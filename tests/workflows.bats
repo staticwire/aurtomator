@@ -2174,19 +2174,20 @@ step_index() {
 # Root reads what builder wrote only once no process of builder runs, and
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
-  local job builder stop
+  local job builder hand
   for job in check prepare verify publish; do
     echo "$job"
     builder=$(yq ".jobs.$job.steps | to_entries | map(select(.value.uses == \"./aurtomator/.github/actions/run-as-builder\")) | .[0].key" "$CHECK_UPDATES")
-    stop=$((builder + 1))
-    # The agents that push and sign end first, while code of builder may still run
+    hand=$((builder + 2))
+    # Stop builder ends every process of builder with its SSH connections, and the gpg-agent of
+    # root, which outlives it, ends right after
     if [[ "$job" == publish ]]; then
-      run yq -o=json -I=0 ".jobs.$job.steps[$stop] | [.name, .if]" "$CHECK_UPDATES"
+      run yq -o=json -I=0 ".jobs.$job.steps[$((builder + 2))] | [.name, .if]" "$CHECK_UPDATES"
       [ "$output" = '["Stop the key agents","always()"]' ]
-      stop=$((stop + 1))
+      hand=$((hand + 1))
     fi
     # Hand over reads nothing while a process of builder may still run
-    run yq -o=json -I=0 "[.jobs.$job.steps[$stop], .jobs.$job.steps[$((stop + 1))], .jobs.$job.steps[-1]] | map([.name, .if, .id])" "$CHECK_UPDATES"
+    run yq -o=json -I=0 "[.jobs.$job.steps[$((builder + 1))], .jobs.$job.steps[$hand], .jobs.$job.steps[-1]] | map([.name, .if, .id])" "$CHECK_UPDATES"
     [ "$status" -eq 0 ]
     [ "$output" = "[[\"Stop builder\",\"always()\",\"stop\"],[\"Hand over\",\"always() && steps.stop.outcome == 'success'\",null],[\"Drop the checkouts\",\"always()\",null]]" ]
     [ "$(step_run "$job" "Hand over")" = "$(step_run check "Hand over")" ]
