@@ -2262,7 +2262,7 @@ BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
   [[ ! "$output" =~ $git_re ]]
 }
 
-# The workspace stays root's: builder gets its own directory and its SSH key
+# The workspace stays root's: builder gets its own directory, its SSH directory and its keyring
 @test "check-updates: nothing gives the workspace to builder" {
   local line count=0
   run bash -c 'yq ".jobs[].steps[] | select(has(\"run\")) | .run" "$1"; yq ".runs.steps[] | .run" "$2"' _ "$CHECK_UPDATES" "$BUILDER_ACTION"
@@ -2270,10 +2270,11 @@ BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
   for line in "${lines[@]}"; do
     [[ "$line" == *chown* && ! "$line" =~ ^[[:space:]]*# ]] || continue
     echo "$line"
-    [[ "$line" == *'chown -R builder:builder "$SSH_DIR"' || "$line" == *'chown -R builder:builder "$WORK"' ]]
+    [[ "$line" == *'chown -R builder:builder "$SSH_DIR"' || "$line" == *'chown -R builder:builder "$BUILDER_GNUPG"' ||
+      "$line" == *'chown -R builder:builder "$WORK"' ]]
     count=$((count + 1))
   done
-  [ "$count" -eq 2 ]
+  [ "$count" -eq 3 ]
 }
 
 # Prints job and step name, tab-separated, of every step that runs
