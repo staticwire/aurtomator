@@ -56,7 +56,7 @@ Days are UTC days. The first run of each day commits the new card, as `chore: up
 
 GitHub shows `stats/events.csv` as a table with a search field, for files of up to 512 KB. Other tools read the journal of public repositories from its raw URL:
 
-- Google Sheets: `=IMPORTDATA("https://raw.githubusercontent.com/<owner>/<repo>/<branch>/stats/events.csv")` in a cell. Sheets reads the URL again about once an hour while the sheet is open.
+- Google Sheets: `=IMPORTDATA("https://raw.githubusercontent.com/<owner>/<repo>/<branch>/stats/events.csv")` in a cell. Sheets reads the URL again about once an hour.
 - Grafana: CSV query of the Infinity data source, on the same URL.
 
 Raw URLs of private repositories need a token that can read their contents. The Infinity data source can send one, and `IMPORTDATA` cannot.

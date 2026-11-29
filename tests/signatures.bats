@@ -236,7 +236,7 @@ vks() {
   serve openpgp.circl.lu "$A_FPR" "$KEYS/a-new.asc"
   run pgp_collect "$RING" "$AUR" "$OUT" "$B_FPR" "$A_FPR"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"keys.openpgp.org failed for the key $B_FPR (HTTP 000, curl exit 28), so this run asks it nothing more"* ]]
+  [[ "$output" == *"keys.openpgp.org failed for the key $B_FPR (HTTP 000, curl exit 28), so the update of this package asks it nothing more"* ]]
   [ "$(ring_keys "$RING" | sort)" = "$(printf '%s\n' "$A_FPR" "$B_FPR" | sort)" ]
   [ "$(cat "$KS_DIR/requests")" = "$(hkp keyserver.ubuntu.com "$B_FPR")
 $(vks "$B_FPR")
