@@ -23,6 +23,13 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 - Anyone who holds your GitHub account, the secrets of your repository or your AUR key can publish packages in your name, and aurtomator cannot tell them from you.
 - Local runs of `./aurtomator.sh check-all`, `validate-pkg` and `update-pkg` download and parse releases as your user, next to your AUR key, with none of the jobs and users that keep them apart in the workflow.
 
+## Settings of your repository
+
+aurtomator runs with the secrets and the token of the repository that calls it, so the settings of that repository decide who else reaches them. These settings fit the [calling workflows](/setup/#the-calling-workflows):
+
+- Write access: users with write access to a repository can read all of its secrets. Collaborators of a repository of a personal account have write access, and so do the roles write, maintain and admin of an organization. Give it only to people you would give your AUR key. Settings > Collaborators lists them.
+- Protection of the default branch: a branch ruleset with the rules Restrict deletions and Block force pushes stops the deletion of the branch and the replacement of its commits, so the history of `packages/` and of the calling workflows stays as it was pushed. Settings > Rulesets > Rulesets > New ruleset > New branch ruleset creates one: give it a name, set the enforcement status to Active, add the default branch under "Target branches", keep the two rules, which a new ruleset selects, and click Create. The two rules stop no ordinary push. Rules that require a pull request or status checks apply to everyone outside the bypass list of the ruleset, and so to the commit of `publish`, which moves the branch through the API without a pull request, see [Verified commit](/internals/workflow/#verified-commit).
+
 ## Threat model
 
 | Threat | Comes from | Counter |
