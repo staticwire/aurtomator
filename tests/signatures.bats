@@ -94,19 +94,19 @@ teardown() {
   teardown_test_env
 }
 
-# A makepkg that runs the makepkg of the system, which refuses root, as nobody under root; its
-# package directories and keyrings go to SIG_DIR, which nobody can reach
+# Runs the makepkg of the system, as nobody under root, which makepkg refuses, and without the
+# nounset that SHELLOPTS of bashcov exports; package directories and keyrings go to SIG_DIR
 use_real_makepkg() {
   SIG_DIR=$(mktemp -d /tmp/aurtomator-sig.XXXXXX)
   chmod 0755 "$SIG_DIR"
   mkdir "$SIG_DIR/home"
   cat >"$MOCK_DIR/makepkg" <<EOF
 #!/usr/bin/env bash
+clean=(env -u SHELLOPTS -u BASH_ENV -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home")
 if ((EUID == 0)); then
-  exec setpriv --reuid=65534 --regid=65534 --clear-groups \
-    env -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home" /usr/bin/makepkg "\$@"
+  exec setpriv --reuid=65534 --regid=65534 --clear-groups "\${clean[@]}" /usr/bin/makepkg "\$@"
 fi
-exec env -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home" /usr/bin/makepkg "\$@"
+exec "\${clean[@]}" /usr/bin/makepkg "\$@"
 EOF
   chmod +x "$MOCK_DIR/makepkg"
 }
