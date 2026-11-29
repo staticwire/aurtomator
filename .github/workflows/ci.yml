@@ -161,7 +161,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed bats git go-yq jq curl openssh namcap python python-coverage ruby ruby-erb ruby-bundler
+          pacman -Su --noconfirm --needed bats git go-yq jq openssh namcap python python-coverage ruby ruby-erb ruby-bundler
 
       # The Arch image builds no locale and leaves out the locale sources but en_US, and the
       # tests of locales fail in CI without en_US.UTF-8 and the source of tr_TR

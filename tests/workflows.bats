@@ -354,12 +354,14 @@ secret_lines() {
   [ "$output" = noop ]
 }
 
-# The image holds bash, and pacman -Su upgrades it, so --needed would warn about it in the list
-@test "ci: the test job lists no bash among its packages" {
-  run yq -r '.jobs["test-part"].steps[] | select(.name == "Install dependencies") | .run' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"pacman -Su --noconfirm --needed "* ]]
-  [[ " $output " != *" bash "* ]]
+# base-devel and pacman bring bash, curl, gnupg and sudo into every image, pacman -Su upgrades them,
+# and --needed would warn about each one a list names
+@test "workflows: no pacman list names bash, curl, gnupg or sudo" {
+  local lines
+  lines=$(grep -rh --include='*.yml' 'pacman -Su --noconfirm --needed ' "$GITHUB_DIR/workflows" "$GITHUB_DIR/actions")
+  [ "$(wc -l <<<"$lines")" -ge 7 ]
+  run grep -wE 'bash|curl|gnupg|sudo' <<<"$lines"
+  [ "$status" -eq 1 ]
 }
 
 # bashcov-bats.sh measures scripts/lib/py_imports.py with coverage.py of the image
@@ -5436,9 +5438,9 @@ close_files_step() {
 # and scripts/lib/rb_requires.rb
 @test "check-updates: rules installs python and ruby, and check neither" {
   run step_run check "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
   run step_run rules "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq python ruby" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq python ruby" ]]
 }
 
 # The requires rules read the Python distributions, the modules and the gems of the repositories
@@ -6407,7 +6409,7 @@ exit "$rc"
   run yq -o=json -I=0 '[.jobs.packages.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
   [ "$output" = '[["Install dependencies",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Find changed packages",null,null],["Validate packages",null,null],["Check the requirements of changed packages",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
   run yq '.jobs.packages.steps[] | select(.name == "Install dependencies") | .run' "$VALIDATE"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
   run yq '.jobs.packages.steps[] | select(.name == "Check the requirements of changed packages") | .env.WORK' "$VALIDATE"
   [ "$output" = /work ]
 }

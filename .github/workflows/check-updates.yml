@@ -125,7 +125,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git go-yq
+          pacman -Su --noconfirm --needed git go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,7 +410,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git openssh namcap jq go-yq pacman-contrib
+          pacman -Su --noconfirm --needed git openssh namcap jq go-yq pacman-contrib
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -493,7 +493,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git go-yq python ruby
+          pacman -Su --noconfirm --needed git go-yq python ruby
 
       # The requires rules read the Python distributions, the modules and the gems of the repositories
       # with pacman -F, and run on without them
@@ -596,7 +596,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git jq go-yq
+          pacman -Su --noconfirm --needed git jq go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -739,7 +739,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git github-cli openssh gnupg jq go-yq
+          pacman -Su --noconfirm --needed git github-cli openssh jq go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
