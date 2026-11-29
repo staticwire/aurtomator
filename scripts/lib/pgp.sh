@@ -59,7 +59,7 @@ pgp_fetch() {
     [[ " ${PGP_DROPPED[*]} " != *" $server "* ]] || continue
     answer="$3/$server-$2.asc"
     rc=0
-    code=$(curl -q --globoff -sL --proto '=https' --proto-redir '=https' --max-time 15 \
+    code=$(curl -qgsL --proto '=https' --proto-redir '=https' --max-time 15 \
       --max-filesize 1048576 -A "$USER_AGENT" -o "$answer" -w '%{http_code}' \
       "$(pgp_server_url "$server" "$2")" 2>/dev/null) || rc=$?
     # curl exits 63 for an answer above the size limit, which says nothing about the server
