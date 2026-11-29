@@ -143,24 +143,6 @@ pgp_missing() {
   done
 }
 
-# Check the checksums and file signatures of the PKGBUILD in directory $1 with keyring $2 for each
-# arch after them; makepkg --verifysource checks the sources of CARCH alone, any keeps makepkg.conf
-pgp_verify_files() {
-  local dir="$1" ring="$2" arch
-  shift 2
-  if (($# == 0)); then
-    log_err "The PKGBUILD lists no arch to check the signatures of"
-    return 1
-  fi
-  for arch; do
-    if [[ "$arch" == any ]]; then
-      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource) || return 1
-    else
-      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --ignorearch) || return 1
-    fi
-  done
-}
-
 # Print the source entries of .SRCINFO $1, one a line
 _pgp_sources() {
   sed -n 's/^[[:space:]]*source\(_[a-z0-9_]*\)\{0,1\} = //p' "$1"

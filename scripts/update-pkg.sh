@@ -311,7 +311,7 @@ else
   else
     log_info "Verifying checksums and the signatures of validpgpkeys"
     pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
-    if ! pgp_verify_files "$aur_dir" "${tmp_dir}/pgp" "${pgp_arches[@]}"; then
+    if ! verify_sources "$aur_dir" "${tmp_dir}/pgp" "${pgp_arches[@]}"; then
       log_err "Checksum or signature verification failed, aborting"
       name_missing_keys
       exit 1

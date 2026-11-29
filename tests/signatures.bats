@@ -370,7 +370,7 @@ $(vks "$B_FPR")" ]
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
   own_sig_dir
-  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 0 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
   [[ "$output" == *"app-1.0-aarch64.tar ... Passed"* ]]
@@ -383,7 +383,7 @@ $(vks "$B_FPR")" ]
   write_app_pkgbuild "$SIG_DIR/app" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
   own_sig_dir
-  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 1 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
   [[ "$output" == *"app-1.0-aarch64.tar ... FAILED (bad signature from public key"* ]]
@@ -394,7 +394,7 @@ $(vks "$B_FPR")" ]
   make_app "$SIG_DIR/app" "$KEYS/sig-b" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc" "$KEYS/b.asc"
   own_sig_dir
-  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 1 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (invalid public key $B_FPR)"* ]]
 }
@@ -404,7 +404,7 @@ $(vks "$B_FPR")" ]
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-revoked.asc"
   own_sig_dir
-  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 1 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (public key "*" has been revoked)"* ]]
 }
@@ -414,13 +414,13 @@ $(vks "$B_FPR")" ]
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-old.asc"
   own_sig_dir
-  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 1 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (unknown public key"* ]]
 }
 
 @test "pgp: refuses to check a PKGBUILD without arches" {
-  run pgp_verify_files "$TEST_TMPDIR" "$RING"
+  run verify_sources "$TEST_TMPDIR" "$RING"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The PKGBUILD lists no arch to check the signatures of"* ]]
 }
