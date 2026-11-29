@@ -76,7 +76,7 @@ load_config
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 tmp_dir=$(mktemp -d)
-trap 'rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # The job that prepares an update has no SSH key
@@ -97,13 +97,31 @@ aur_reanchor "$aur_dir"
 aur_base=$(git -C "$aur_dir" rev-parse HEAD)
 aur_srcinfo_current "$aur_dir" || exit 1
 
-# Copy PKGBUILD, .SRCINFO and the AUR base commit for publish-pkg.sh
+# Copy PKGBUILD, .SRCINFO, the fetched keys and the AUR base commit for publish-pkg.sh
 hand_over() {
-  local dest="${PREPARE_DIR}/${PKG_NAME}"
+  local dest="${PREPARE_DIR}/${PKG_NAME}" key
   mkdir -p "$dest"
   cp "${aur_dir}/PKGBUILD" "${aur_dir}/.SRCINFO" "$dest/"
+  for key in "${tmp_dir}/keys"/*.asc; do
+    [[ -f "$key" ]] || continue
+    mkdir -p "$dest/keys/pgp"
+    cp -- "$key" "$dest/keys/pgp/"
+  done
   echo "$aur_base" >"$dest/base"
   log_ok "Prepared $PKG_NAME $NEW_VERSION in $dest"
+}
+
+# Read validpgpkeys and the arches of the updated PKGBUILD into pgp_keys and pgp_arches
+pgp_keys=()
+pgp_arches=()
+read_signers() {
+  local srcinfo
+  if ! srcinfo=$(cd "$aur_dir" && makepkg --printsrcinfo); then
+    log_err "makepkg --printsrcinfo failed"
+    exit 1
+  fi
+  mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' <<<"$srcinfo")
+  mapfile -t pgp_arches < <(awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' <<<"$srcinfo")
 }
 
 # check-all.sh compares with current, which lags the AUR after a push by hand, or with nothing,
@@ -258,11 +276,24 @@ else
     log_err "updpkgsums failed, refusing to push stale checksums"
     exit 1
   }
-  log_info "Verifying checksums"
-  (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
-    log_err "Checksum verification failed, aborting"
-    exit 1
-  }
+  read_signers
+  if ((${#pgp_keys[@]} == 0)); then
+    log_info "Verifying checksums"
+    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
+      log_err "Checksum verification failed, aborting"
+      exit 1
+    }
+  else
+    log_info "Verifying checksums and the signatures of validpgpkeys"
+    pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
+    if ! pgp_verify_files "$aur_dir" "${tmp_dir}/pgp" "${pgp_arches[@]}"; then
+      log_err "Checksum or signature verification failed, aborting"
+      while IFS= read -r fpr; do
+        log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
+      done < <(pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}")
+      exit 1
+    fi
+  fi
 fi
 
 if command -v namcap &>/dev/null; then

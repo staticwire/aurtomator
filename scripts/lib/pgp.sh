@@ -114,6 +114,33 @@ pgp_collect() {
   done
 }
 
+# Print each fingerprint after $1 whose key keyring $1 lacks
+pgp_missing() {
+  local ring="$1" fpr
+  shift
+  for fpr; do
+    _pgp_has "$ring" "$fpr" || printf '%s\n' "$fpr"
+  done
+}
+
+# Check the checksums and file signatures of the PKGBUILD in directory $1 with keyring $2 for each
+# arch after them; makepkg --verifysource checks the sources of CARCH alone, any keeps makepkg.conf
+pgp_verify_files() {
+  local dir="$1" ring="$2" arch
+  shift 2
+  if (($# == 0)); then
+    log_err "The PKGBUILD lists no arch to check the signatures of"
+    return 1
+  fi
+  for arch; do
+    if [[ "$arch" == any ]]; then
+      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource) || return 1
+    else
+      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --ignorearch) || return 1
+    fi
+  done
+}
+
 # Remove the socket directories that gpg makes under /run/user for keyring $1 and those beside it
 pgp_end() {
   local home

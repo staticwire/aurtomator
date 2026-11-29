@@ -41,6 +41,14 @@ setup_file() {
   tgpg "$k/sign" --armor --export --export-options export-minimal "$B_FPR" >"$k/b.asc"
   tgpg "$k/sign" --armor --export --export-options export-minimal \
     --export-filter keep-uid=uid=nobody "$A_FPR" >"$k/nouid.asc"
+  mkdir "$k/files" "$k/sig-a" "$k/sig-b"
+  printf 'x86_64 build\n' >"$k/files/app-1.0-x86_64.tar"
+  printf 'aarch64 build\n' >"$k/files/app-1.0-aarch64.tar"
+  local file
+  for file in app-1.0-x86_64.tar app-1.0-aarch64.tar; do
+    tgpg "$k/sign" -u "$A_FPR" --detach-sign -o "$k/sig-a/$file.sig" "$k/files/$file"
+    tgpg "$k/sign" -u "$B_FPR" --detach-sign -o "$k/sig-b/$file.sig" "$k/files/$file"
+  done
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
   tgpg "$k/revoke" --armor --export --export-options export-minimal "$A_FPR" >"$k/a-revoked.asc"
@@ -64,15 +72,70 @@ setup() {
 teardown() {
   local home
   pgp_end "$RING"
-  for home in "$TEST_TMPDIR"/ref-*; do
+  for home in "$TEST_TMPDIR"/ref-* "${SIG_DIR:-/nonexistent}/ring"; do
     [[ ! -d "$home" ]] || end_agent "$home"
   done
+  [[ -z "${SIG_DIR:-}" ]] || rm -rf "$SIG_DIR"
   teardown_test_env
+}
+
+# A makepkg that runs the makepkg of the system, which refuses root, as nobody under root; its
+# package directories and keyrings go to SIG_DIR, which nobody can reach
+use_real_makepkg() {
+  SIG_DIR=$(mktemp -d /tmp/aurtomator-sig.XXXXXX)
+  chmod 0755 "$SIG_DIR"
+  mkdir "$SIG_DIR/home"
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+if ((EUID == 0)); then
+  exec setpriv --reuid=65534 --regid=65534 --clear-groups \
+    env -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home" /usr/bin/makepkg "\$@"
+fi
+exec env -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home" /usr/bin/makepkg "\$@"
+EOF
+  chmod +x "$MOCK_DIR/makepkg"
+}
+
+# Give SIG_DIR to nobody when the tests run as root
+own_sig_dir() {
+  ((EUID != 0)) || chown -R 65534:65534 "$SIG_DIR"
+}
+
+# Usage: make_ring <dir> <file>...; a keyring with the keys of the files, where gpg starts no agent
+make_ring() {
+  mkdir -m 0700 "$1"
+  printf 'no-autostart\n' >"$1/gpg.conf"
+  (($# == 1)) || gpg --homedir "$1" --batch --no-tty --quiet --import "${@:2}" 2>/dev/null
+}
+
+# Usage: make_app <dir> <signature dir> <fingerprint>; package app 1.0 for x86_64 and aarch64 in <dir>,
+# with the files of KEYS/files, their signatures in <signature dir> and validpgpkeys=(<fingerprint>)
+make_app() {
+  local file
+  mkdir "$1"
+  for file in app-1.0-x86_64.tar app-1.0-aarch64.tar; do
+    cp "$KEYS/files/$file" "$1/"
+    cp "$2/$file.sig" "$1/"
+  done
+  write_app_pkgbuild "$1" "$3"
+}
+
+# Write the PKGBUILD of make_app in directory $1 for validpgpkeys=($2), with the sums of its files
+write_app_pkgbuild() {
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=app' 'pkgver=1.0' 'pkgrel=1' "arch=('x86_64' 'aarch64')" "license=('MIT')" \
+    "validpgpkeys=('$2')" \
+    'source_x86_64=("https://example.invalid/app-${pkgver}-x86_64.tar"{,.sig})' \
+    'source_aarch64=("https://example.invalid/app-${pkgver}-aarch64.tar"{,.sig})' \
+    "sha256sums_x86_64=('$(sha256sum <"$1/app-1.0-x86_64.tar" | cut -d' ' -f1)' 'SKIP')" \
+    "sha256sums_aarch64=('$(sha256sum <"$1/app-1.0-aarch64.tar" | cut -d' ' -f1)' 'SKIP')" \
+    'package() { :; }' >"$1/PKGBUILD"
 }
 
 # Mock curl of the keyservers: answers a request for key <FPR> of host <host> from KS_DIR/<host>/<FPR>,
 # and with 404 when that file is missing. A file TIMEOUT, ERROR or BIG in KS_DIR/<host> makes the
 # host time out, answer 500 or pass the size limit. Logs the URL to requests and the options to args.
+# Other hosts answer the source check of update-pkg.sh with a file.
 keyserver_stub() {
   cat >"$MOCK_DIR/curl" <<EOF
 #!/usr/bin/env bash
@@ -81,10 +144,14 @@ for arg; do
   [[ "\$prev" != -o ]] || out="\$arg"
   prev="\$arg"
 done
-printf '%s\n' "\$url" >>"$KS_DIR/requests"
-printf '%s\n' "\$*" >>"$KS_DIR/args"
 host="\${url#https://}"
 dir="$KS_DIR/\${host%%/*}"
+if [[ ! -d "\$dir" ]]; then
+  printf '200 application/octet-stream'
+  exit 0
+fi
+printf '%s\n' "\$url" >>"$KS_DIR/requests"
+printf '%s\n' "\$*" >>"$KS_DIR/args"
 if [[ -e "\$dir/TIMEOUT" ]]; then
   printf '000'
   exit 28
@@ -281,4 +348,171 @@ $(vks "$B_FPR")" ]
   [ "$(ring_keys "$RING")" = "$A_FPR" ]
   run pgrep -u "$(id -u)" -f -- "gpg-agent --homedir $RING"
   [ "$status" -eq 1 ]
+}
+
+@test "pgp: makepkg passes the signatures of every arch" {
+  use_real_makepkg
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
+  own_sig_dir
+  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
+  [[ "$output" == *"app-1.0-aarch64.tar ... Passed"* ]]
+}
+
+@test "pgp: makepkg fails a bad signature of the second arch" {
+  use_real_makepkg
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  printf 'swapped build\n' >"$SIG_DIR/app/app-1.0-aarch64.tar"
+  write_app_pkgbuild "$SIG_DIR/app" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
+  own_sig_dir
+  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
+  [[ "$output" == *"app-1.0-aarch64.tar ... FAILED (bad signature from public key"* ]]
+}
+
+@test "pgp: makepkg fails a key outside validpgpkeys" {
+  use_real_makepkg
+  make_app "$SIG_DIR/app" "$KEYS/sig-b" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc" "$KEYS/b.asc"
+  own_sig_dir
+  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (invalid public key $B_FPR)"* ]]
+}
+
+@test "pgp: makepkg fails a revoked key" {
+  use_real_makepkg
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-revoked.asc"
+  own_sig_dir
+  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (public key "*" has been revoked)"* ]]
+}
+
+@test "pgp: makepkg fails without the key" {
+  use_real_makepkg
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-old.asc"
+  own_sig_dir
+  run pgp_verify_files "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... FAILED (unknown public key"* ]]
+}
+
+@test "pgp: refuses to check a PKGBUILD without arches" {
+  run pgp_verify_files "$TEST_TMPDIR" "$RING"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The PKGBUILD lists no arch to check the signatures of"* ]]
+}
+
+# Usage: signed_demo <arches> <fingerprints>; demo 1.0.0 on the AUR for the arches, with a source
+# and its .sig for each and validpgpkeys=(<fingerprints>), a makepkg that prints the .SRCINFO of
+# the PKGBUILD and logs its other calls to makepkg.log, and an updpkgsums and a namcap that pass
+signed_demo() {
+  local arch fpr suffix words="" keys="" old="$TEST_TMPDIR/old.PKGBUILD" sum
+  sum=$(printf '1%.0s' {1..64})
+  create_test_package demo github-release "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  for arch in $1; do
+    words+=" '$arch'"
+  done
+  for fpr in $2; do
+    keys+=" '$fpr'"
+  done
+  {
+    printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=1 'pkgdesc="demo"' "arch=(${words# })" \
+      'url="https://example.com"' "license=('MIT')" "validpgpkeys=(${keys# })"
+    for arch in $1; do
+      suffix="_$arch"
+      [[ "$arch" != any ]] || suffix=""
+      # shellcheck disable=SC2016
+      printf 'source%s=("https://example.com/demo-${pkgver}-%s.tar.gz" "https://example.com/demo-${pkgver}-%s.tar.gz.sig")\n' \
+        "$suffix" "$arch" "$arch"
+      printf "sha256sums%s=('%s' 'SKIP')\n" "$suffix" "$sum"
+    done
+    printf '\npackage() {\n  :\n}\n'
+  } >"$old"
+  cp "$TESTS_DIR/helpers/print-srcinfo.sh" "$TEST_TMPDIR/print-srcinfo.sh"
+  bash "$TEST_TMPDIR/print-srcinfo.sh" "$old" >"$TEST_TMPDIR/old.SRCINFO"
+  make_aur_remote demo "$old" "$TEST_TMPDIR/old.SRCINFO"
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" --printsrcinfo "* ]]; then
+  exec bash "$TEST_TMPDIR/print-srcinfo.sh" ./PKGBUILD
+fi
+printf '%s\n' "CARCH=\${CARCH:-} GNUPGHOME=\${GNUPGHOME:-} \$*" >>"$TEST_TMPDIR/makepkg.log"
+[[ -z "\${MAKEPKG_FAIL:-}" ]]
+EOF
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$MOCK_DIR/updpkgsums"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$MOCK_DIR/namcap"
+  chmod +x "$MOCK_DIR/makepkg" "$MOCK_DIR/updpkgsums" "$MOCK_DIR/namcap"
+}
+
+# Commit file $2 as keys/pgp/$1.asc to the AUR repo of demo
+aur_commit_key() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  mkdir -p "$work/keys/pgp"
+  cp "$2" "$work/keys/pgp/$1.asc"
+  git -C "$work" add keys
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
+    -c commit.gpgsign=false commit -qm "add the key $1"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+@test "update-pkg: checks the signatures for each arch when the PKGBUILD lists validpgpkeys" {
+  signed_demo "x86_64 aarch64" "$A_FPR"
+  aur_commit_key "$A_FPR" "$KEYS/a-new.asc"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  mapfile -t calls <"$TEST_TMPDIR/makepkg.log"
+  [ "${#calls[@]}" -eq 2 ]
+  [[ "${calls[0]}" =~ ^CARCH=x86_64\ GNUPGHOME=(/[^ ]+/pgp)\ --verifysource\ --ignorearch$ ]]
+  local home="${BASH_REMATCH[1]}"
+  [ "${calls[1]}" = "CARCH=aarch64 GNUPGHOME=$home --verifysource --ignorearch" ]
+  [ ! -e "$home" ]
+  [ ! -e "$TEST_TMPDIR/out/demo/keys" ]
+}
+
+@test "update-pkg: keeps --skippgpcheck without validpgpkeys" {
+  signed_demo x86_64 ""
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck" ]
+  [ ! -e "$KS_DIR/requests" ]
+}
+
+@test "update-pkg: checks an any package once, with the CARCH of makepkg.conf" {
+  signed_demo any "$A_FPR"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" =~ ^CARCH=\ GNUPGHOME=/[^\ ]+/pgp\ --verifysource$ ]]
+}
+
+@test "update-pkg: names the keys that no source holds when the check fails" {
+  signed_demo x86_64 "$A_FPR $B_FPR"
+  serve keyserver.ubuntu.com "$B_FPR" "$KEYS/b.asc"
+  export MAKEPKG_FAIL=1
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Checksum or signature verification failed, aborting"* ]]
+  [[ "$output" == *"No source holds the key $A_FPR of validpgpkeys: add keys/pgp/$A_FPR.asc to the AUR repository of demo"* ]]
+  [[ "$output" != *"add keys/pgp/$B_FPR.asc"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg --prepare: hands over the fetched key as keys/pgp/<fingerprint>.asc" {
+  signed_demo x86_64 "$A_FPR"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(ls "$TEST_TMPDIR/out/demo/keys/pgp")" = "$A_FPR.asc" ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
 }
