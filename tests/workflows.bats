@@ -1995,6 +1995,31 @@ run_take_step() {
   [ "$(stat -c %a "$ws/handoff/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = "644" ]
 }
 
+@test "check-updates: verify takes no key file of a package past 32 files or 256 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws" keys="$BATS_TEST_TMPDIR/ws/handoff/prepared/foo/keys"
+  add_attempt 1 foo kept
+  make_many_keys "$ws/handoffs/1" 32 8192
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  rm -r "$ws/handoff"
+  make_many_keys "$ws/handoffs/1" 33 8
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/1/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so verify takes none of them"* ]]
+  [ ! -e "$keys" ]
+  [ -f "$ws/handoff/prepared/foo/PKGBUILD" ]
+
+  rm -r "$ws/handoff" "$ws/handoffs/1/prepared/foo/keys"
+  make_many_keys "$ws/handoffs/1" 5 52429
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$keys" ]
+}
+
 @test "check-updates: verify takes no key file through a linked keys or keys/pgp directory" {
   local ws="$BATS_TEST_TMPDIR/ws" dir
   echo secret >"$BATS_TEST_TMPDIR/secret"
@@ -2610,6 +2635,32 @@ make_builder_inputs() {
   [ "$output" = "$KEYS_TAKEN" ]
 }
 
+@test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
+  local work="$BATS_TEST_TMPDIR/work" handoff="$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  make_many_keys "$handoff" 32 8192
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/handoff/prepared/foo/keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  rm -rf "$work"
+  make_many_keys "$handoff" 33 8
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so builder gets none of them"* ]]
+  [ ! -e "$work/handoff/prepared/foo/keys" ]
+  [ -f "$work/handoff/prepared/foo/PKGBUILD" ]
+
+  rm -rf "$work" "$handoff/prepared/foo/keys"
+  make_many_keys "$handoff" 5 52429
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$work/handoff/prepared/foo/keys" ]
+}
+
 @test "run-as-builder: copies nothing from an input that is a link" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" input
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
@@ -3086,6 +3137,15 @@ make_key_files() {
   echo key >"$dir/other.asc"
 }
 
+# Writes $2 key files of $3 bytes each for foo into keys/pgp/ of the handoff directory $1
+make_many_keys() {
+  local dir="$1/prepared/foo/keys/pgp" i
+  mkdir -p "$dir"
+  for ((i = 1; i <= $2; i++)); do
+    head -c "$3" /dev/zero | tr '\0' k >"$dir/$(printf '%040X' "$i").asc"
+  done
+}
+
 # The key files that make_key_files writes and the handoff takes, as find lists them below foo/
 KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp/1111111111111111111111111111111111111111.asc'
 
@@ -3099,6 +3159,30 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   run bash -c 'cd "$1/upload/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
   [ "$output" = "$KEYS_TAKEN" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = key ]
+}
+
+@test "check-updates: Hand over takes no key file of a package past 32 files or 256 KiB" {
+  local work="$BATS_TEST_TMPDIR/work" up="$BATS_TEST_TMPDIR/data/upload/prepared/foo"
+  make_handoff
+  make_many_keys "$work/handoff" 32 8192
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$up/keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  make_many_keys "$work/handoff" 33 8
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so Hand over takes none of them"* ]]
+  [ ! -e "$up/keys" ]
+  [ -f "$up/PKGBUILD" ]
+
+  rm -r "$work/handoff/prepared/foo/keys"
+  make_many_keys "$work/handoff" 5 52429
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$up/keys" ]
 }
 
 @test "check-updates: Hand over copies the prepared files and the statuses, nothing else" {
