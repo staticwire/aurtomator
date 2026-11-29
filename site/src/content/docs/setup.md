@@ -36,6 +36,7 @@ The schedule runs from the start, before the secrets exist. Runs without a packa
 ### Recommended
 
 - Dependabot version updates: `.github/dependabot.yml` of the template turns them on. Dependabot then opens pull requests that move the pin of the calling workflows to new aurtomator releases, see [The calling workflows](#the-calling-workflows). Forks of the template turn them on under Settings > Advanced Security, "Dependabot version updates".
+- Repository settings: who has write access, a ruleset for the default branch and the Actions settings, see [Settings of your repository](/project/security-model/#settings-of-your-repository).
 - Topics, for public repositories.
 
 ### Badges
