@@ -88,3 +88,18 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 1. `updpkgsums` is missing: `sudo pacman -S --needed pacman-contrib` installs it.
 2. Some download fails outside the URL check: sources that are no `http` or `https` URL, or servers that answer `HEAD` requests and refuse the download. URLs that do not resolve after the bump stop the update earlier, with `Source URL validation failed, aborting`.
+
+## Signature check fails
+
+**Symptom:** a package with `validpgpkeys` gets `update_failed` with `Checksum or signature verification failed, aborting` after makepkg lines such as `app-1.2.tar.gz ... FAILED (bad signature from public key <id>)`, or with `The tag <tag> of <url> fails the signature check: <reason>`, see [Sources with a signature](/supported-packages/#sources-with-a-signature).
+
+**Causes:**
+
+1. `unknown public key`, with `No source holds the key <fingerprint> of validpgpkeys`: neither `keys/pgp/` of the AUR repository nor a keyserver holds the key. `gpg --armor --export --export-options export-minimal <fingerprint> > keys/pgp/<fingerprint>.asc` or `export-pkgbuild-keys` of devtools writes the file; commit it to the AUR repository and push.
+2. `invalid public key <fingerprint>`: a key outside `validpgpkeys` signed the release. Ask upstream about the key, and add its fingerprint to `validpgpkeys` of the PKGBUILD once upstream confirms it.
+3. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
+4. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
+5. `no signature found`: the tag of a `?signed` source carries no signature.
+6. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: the checksums of the PKGBUILD are all `SKIP`. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+
+Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so this run asks it nothing more` name a keyserver that timed out or failed, and the run asks the others.

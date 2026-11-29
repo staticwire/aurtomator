@@ -69,12 +69,12 @@ flowchart TD
 4. Set `pkgrel` to 1, or to the AUR `pkgrel` plus one for rebuilds with a new asset value.
 5. Check source URLs: `HEAD` request, HTTP status and `Content-Type`.
 6. Run `updpkgsums`.
-7. Run `makepkg --verifysource`.
+7. Run `makepkg --verifysource`, which also checks the signatures of PKGBUILDs with `validpgpkeys`.
 8. Run `namcap`.
 9. Run `makepkg --printsrcinfo`.
 10. Check the prepared files against the AUR copy.
 11. Commit and push to the AUR.
 
-In the workflow, `prepare` runs steps 1 to 9. `verify` runs step 10, downloads the sources again and compares every checksum. `publish` runs step 10 once more, then step 11. Steps 6 and 7 are skipped when checksum arrays hold `SKIP` entries other than those of signatures and no remote source has a real checksum, see [Packages with VCS checksums](/supported-packages/#packages-with-vcs-checksums-skip) and [Sources with a signature](/supported-packages/#sources-with-a-signature).
+In the workflow, `prepare` runs steps 1 to 9. `verify` runs step 10, downloads the sources again and compares every checksum. `publish` runs step 10 once more, then step 11. Steps 6 and 7 are skipped when checksum arrays hold `SKIP` entries other than those of signatures and no remote source has a real checksum, and signed git tags are then checked alone, see [Packages with VCS checksums](/supported-packages/#packages-with-vcs-checksums-skip) and [Sources with a signature](/supported-packages/#sources-with-a-signature).
 
 aurtomator does not build packages. For Python and Ruby packages the requires rules compare the requirements and the imports of a release with `depends`, see [Update alerts](/features/update-alerts/); dependencies of binaries, which take `ldd` or `readelf` on a built package, stay the maintainer's work.
