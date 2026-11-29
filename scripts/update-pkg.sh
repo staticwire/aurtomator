@@ -111,17 +111,25 @@ hand_over() {
   log_ok "Prepared $PKG_NAME $NEW_VERSION in $dest"
 }
 
-# Read validpgpkeys and the arches of the updated PKGBUILD into pgp_keys and pgp_arches
+# Write the .SRCINFO of the updated PKGBUILD to signers.SRCINFO, and read its validpgpkeys and
+# arches into pgp_keys and pgp_arches
 pgp_keys=()
 pgp_arches=()
 read_signers() {
-  local srcinfo
-  if ! srcinfo=$(cd "$aur_dir" && makepkg --printsrcinfo); then
+  if ! (cd "$aur_dir" && makepkg --printsrcinfo) >"${tmp_dir}/signers.SRCINFO"; then
     log_err "makepkg --printsrcinfo failed"
     exit 1
   fi
-  mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' <<<"$srcinfo")
-  mapfile -t pgp_arches < <(awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' <<<"$srcinfo")
+  mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${tmp_dir}/signers.SRCINFO")
+  mapfile -t pgp_arches < <(awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' "${tmp_dir}/signers.SRCINFO")
+}
+
+# Name the keys of validpgpkeys that no source holds, after a failed check of signatures
+name_missing_keys() {
+  local fpr
+  while IFS= read -r fpr; do
+    log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
+  done < <(pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}")
 }
 
 # check-all.sh compares with current, which lags the AUR after a push by hand, or with nothing,
@@ -269,6 +277,23 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
     arch_sum_lines "${aur_dir}/PKGBUILD" "$gone" drop "$back_sums" >"${tmp_dir}/PKGBUILD.sums"
     cat "${tmp_dir}/PKGBUILD.sums" >"${aur_dir}/PKGBUILD"
   fi
+  # makepkg checks no source here, so the signed git tags of validpgpkeys are checked alone
+  read_signers
+  mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
+  if ((${#pgp_keys[@]} > 0)) && [[ -n "$(pgp_signature_files "${tmp_dir}/signers.SRCINFO")" ]]; then
+    log_err "$PKG_NAME has signature files and SKIP checksums alone, which aurtomator checks only beside real checksums: run updpkgsums and push the PKGBUILD with its checksums to the AUR"
+    exit 1
+  fi
+  if ((${#pgp_keys[@]} > 0 && ${#signed_sources[@]} > 0)); then
+    log_info "Verifying the signed git tags of validpgpkeys"
+    pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
+    for entry in "${signed_sources[@]}"; do
+      if ! pgp_verify_tag "${tmp_dir}/pgp" "${tmp_dir}/tag" "$entry" "${pgp_keys[@]}"; then
+        name_missing_keys
+        exit 1
+      fi
+    done
+  fi
 else
   require_cmd updpkgsums
   log_info "Updating checksums"
@@ -288,9 +313,7 @@ else
     pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
     if ! pgp_verify_files "$aur_dir" "${tmp_dir}/pgp" "${pgp_arches[@]}"; then
       log_err "Checksum or signature verification failed, aborting"
-      while IFS= read -r fpr; do
-        log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
-      done < <(pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}")
+      name_missing_keys
       exit 1
     fi
   fi

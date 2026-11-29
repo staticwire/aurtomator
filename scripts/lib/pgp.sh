@@ -141,6 +141,118 @@ pgp_verify_files() {
   done
 }
 
+# Print the source entries of .SRCINFO $1, one a line
+_pgp_sources() {
+  sed -n 's/^[[:space:]]*source\(_[a-z0-9_]*\)\{0,1\} = //p' "$1"
+}
+
+# Print the git sources of .SRCINFO $1 that makepkg checks as signed: a query of signed, which
+# makepkg reads after the first ? up to the last #
+pgp_signed_sources() {
+  local entry url query
+  while IFS= read -r entry; do
+    url=${entry#*::}
+    [[ "$url" == *\?* ]] || continue
+    query=${url#*\?}
+    query=${query%#*}
+    if [[ "$query" == signed && "$url" =~ ^(git\+|git://) ]]; then
+      printf '%s\n' "$entry"
+    fi
+  done < <(_pgp_sources "$1")
+}
+
+# Print the sources of .SRCINFO $1 that makepkg checks as signature files, named *.sig, *.sign or *.asc
+pgp_signature_files() {
+  local entry
+  while IFS= read -r entry; do
+    case "${entry%%::*}" in
+      *.sig | *.sign | *.asc) printf '%s\n' "$entry" ;;
+    esac
+  done < <(_pgp_sources "$1")
+}
+
+# Print why gpg status lines $1 fail the rules of makepkg for a signature from one of the keys of the
+# fingerprints after it, and fail; NEWSIG is required, and the primary fingerprint of VALIDSIG counts
+_pgp_status_check() {
+  local type arg1 arg6 arg10 success=0 reason="" fingerprint="" fpr
+  local status
+  status=$(grep '^\[GNUPG:\] ' <<<"$1" || true)
+  shift
+  if [[ "$status" != *"[GNUPG:] NEWSIG"* ]]; then
+    printf 'no signature found\n'
+    return 1
+  fi
+  while read -r _ type arg1 _ _ _ _ arg6 _ _ _ arg10 _; do
+    case "$type" in
+      GOODSIG | EXPSIG | EXPKEYSIG) success=1 ;;
+      REVKEYSIG) success=0 reason="public key $arg1 has been revoked" ;;
+      BADSIG) success=0 reason="bad signature from public key $arg1" ;;
+      ERRSIG)
+        success=0 reason="error during signature verification"
+        [[ "$arg6" != 9 ]] || reason="unknown public key $arg1"
+        ;;
+      VALIDSIG) fingerprint=${arg10:-$arg1} ;;
+    esac
+  done <<<"$status"
+  if ((! success)); then
+    printf '%s\n' "${reason:-error during signature verification}"
+    return 1
+  fi
+  for fpr; do
+    [[ "$fingerprint" != "$fpr" ]] || return 0
+  done
+  printf 'invalid public key %s\n' "$fingerprint"
+  return 1
+}
+
+# Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
+# without blobs in directory $2; the fingerprints of validpgpkeys follow
+pgp_verify_tag() {
+  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason
+  shift 3
+  url=${entry#*::}
+  [[ "$url" != *#* ]] || fragment=${url#*#}
+  fragment=${fragment%\?*}
+  url=${url#git+}
+  url=${url%%#*}
+  url=${url%%\?*}
+  if [[ "${fragment%%=*}" != tag ]]; then
+    log_err "$entry: aurtomator checks the signatures of tags alone, not of ${fragment:-the default branch}"
+    return 1
+  fi
+  # makepkg takes the tag after the last =
+  tag=${fragment##*=}
+  if [[ "$url" != https://* ]]; then
+    log_err "$entry: aurtomator clones signed tags over https alone"
+    return 1
+  fi
+  if [[ -z "$tag" || "$tag" == -* ]]; then
+    log_err "$entry names no tag that git can clone"
+    return 1
+  fi
+  mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
+  # The clone reads no git config of the user, as makepkg sets it for its clones
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  if ! GIT_ALLOW_PROTOCOL=https git clone --quiet --depth 1 --filter=blob:none --no-checkout \
+    --branch "$tag" -- "$url" "$work/clone" 2>"$work/clone.err"; then
+    grep -v 'is not a commit!$' "$work/clone.err" >&2 || true
+    log_err "Could not clone the tag $tag of $url"
+    return 1
+  fi
+  status=$(GNUPGHOME="$ring" git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
+  if reason=$(_pgp_status_check "$status" "$@"); then
+    log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
+    return 0
+  fi
+  log_err "The tag $tag of $url fails the signature check: $reason"
+  return 1
+}
+
+# Print the primary fingerprint of the signature of gpg status lines $1
+_pgp_status_fpr() {
+  awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print ($12 != "" ? $12 : $3) }' <<<"$1"
+}
+
 # Remove the socket directories that gpg makes under /run/user for keyring $1 and those beside it
 pgp_end() {
   local home

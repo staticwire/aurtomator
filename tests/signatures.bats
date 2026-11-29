@@ -49,6 +49,21 @@ setup_file() {
     tgpg "$k/sign" -u "$A_FPR" --detach-sign -o "$k/sig-a/$file.sig" "$k/files/$file"
     tgpg "$k/sign" -u "$B_FPR" --detach-sign -o "$k/sig-b/$file.sig" "$k/files/$file"
   done
+  # Tags of the upstream repository: v1.1.0 signed by A, b-1.1.0 by B, unsigned-1.1.0 without
+  # a signature, plain-1.1.0 a lightweight tag
+  ugit() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GNUPGHOME="$k/sign" \
+      git -c user.name=up -c user.email=up@example.invalid -c commit.gpgsign=false "$@"
+  }
+  ugit init -q -b main "$k/up"
+  printf 'upstream\n' >"$k/up/file"
+  ugit -C "$k/up" add file
+  ugit -C "$k/up" commit -q -m upstream
+  ugit -C "$k/up" tag -s -u "$A_FPR" -m 'release 1.1.0' v1.1.0
+  ugit -C "$k/up" tag -s -u "$B_FPR" -m 'release 1.1.0' b-1.1.0
+  ugit -C "$k/up" tag -a -m 'release 1.1.0' unsigned-1.1.0
+  ugit -C "$k/up" tag plain-1.1.0
+  ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
   tgpg "$k/revoke" --armor --export --export-options export-minimal "$A_FPR" >"$k/a-revoked.asc"
@@ -438,9 +453,32 @@ current: '1.0.0'"
     done
     printf '\npackage() {\n  :\n}\n'
   } >"$old"
+  demo_remote "$old"
+}
+
+# Usage: tagged_demo <source>...; demo 1.0.0 on the AUR for any arch, with the sources, all with
+# SKIP, and validpgpkeys=(<A>); its tools are those of signed_demo
+tagged_demo() {
+  local old="$TEST_TMPDIR/old.PKGBUILD" entry
+  create_test_package demo github-release "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  {
+    printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=1 'pkgdesc="demo"' "arch=('any')" \
+      'url="https://example.com"' "license=('MIT')" "validpgpkeys=('$A_FPR')" 'source=('
+    for entry; do
+      printf '  "%s"\n' "$entry"
+    done
+    printf ')\nsha256sums=(%s)\n\npackage() {\n  :\n}\n' "$(printf "'SKIP' %.0s" "$@")"
+  } >"$old"
+  demo_remote "$old"
+}
+
+# Put PKGBUILD $1 of demo on the AUR with its .SRCINFO, and write the tools of signed_demo
+demo_remote() {
   cp "$TESTS_DIR/helpers/print-srcinfo.sh" "$TEST_TMPDIR/print-srcinfo.sh"
-  bash "$TEST_TMPDIR/print-srcinfo.sh" "$old" >"$TEST_TMPDIR/old.SRCINFO"
-  make_aur_remote demo "$old" "$TEST_TMPDIR/old.SRCINFO"
+  bash "$TEST_TMPDIR/print-srcinfo.sh" "$1" >"$TEST_TMPDIR/old.SRCINFO"
+  make_aur_remote demo "$1" "$TEST_TMPDIR/old.SRCINFO"
   cat >"$MOCK_DIR/makepkg" <<EOF
 #!/usr/bin/env bash
 if [[ " \$* " == *" --printsrcinfo "* ]]; then
@@ -515,4 +553,184 @@ aur_commit_key() {
   [ "$status" -eq 0 ]
   [ "$(ls "$TEST_TMPDIR/out/demo/keys/pgp")" = "$A_FPR.asc" ]
   [ "$(cat "$TEST_TMPDIR/out/demo/keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
+}
+
+# A git that clones https://example.com/up.git from KEYS/up and logs the GIT_ALLOW_PROTOCOL and the
+# arguments of each such clone to tag-clones; other calls go to the git of make_aur_remote, if any
+upstream_git() {
+  [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+if [[ "\$1" == clone && " \$* " == *" https://example.com/up.git "* ]]; then
+  printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-clones"
+  args=()
+  for arg; do
+    [[ "\$arg" != https://example.com/up.git ]] || arg="file://$KEYS/up"
+    args+=("\$arg")
+  done
+  GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "\${args[@]}"
+fi
+[[ ! -x "$MOCK_DIR/git-aur" ]] || exec "$MOCK_DIR/git-aur" "\$@"
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+}
+
+@test "pgp: lists the signed git sources and the signature files of a .SRCINFO" {
+  printf '%s\n' 'pkgbase = demo' \
+    $'\tsource = git+https://example.com/a.git#tag=v1?signed' \
+    $'\tsource = b::git+https://example.com/b.git?signed#tag=v2' \
+    $'\tsource = git+https://example.com/c.git#tag=v3' \
+    $'\tsource_aarch64 = git://example.com/d.git#tag=v4?signed' \
+    $'\tsource = https://example.com/e.tar.gz?signed' \
+    $'\tsource = https://example.com/f.tar.gz.sig' \
+    $'\tsource = g.tar.gz.asc::https://example.com/g' \
+    $'\tsource_x86_64 = https://example.com/h.tar.gz.sign' \
+    '' 'pkgname = demo' >"$TEST_TMPDIR/.SRCINFO"
+  run pgp_signed_sources "$TEST_TMPDIR/.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "git+https://example.com/a.git#tag=v1?signed
+b::git+https://example.com/b.git?signed#tag=v2
+git://example.com/d.git#tag=v4?signed" ]
+  run pgp_signature_files "$TEST_TMPDIR/.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "https://example.com/f.tar.gz.sig
+g.tar.gz.asc::https://example.com/g
+https://example.com/h.tar.gz.sign" ]
+}
+
+@test "pgp: verifies a signed tag through a clone without blobs" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$B_FPR" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
+  [ "$(cat "$TEST_TMPDIR/tag-clones")" = "https clone --quiet --depth 1 --filter=blob:none --no-checkout --branch v1.1.0 -- https://example.com/up.git $TEST_TMPDIR/tag/clone" ]
+  [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
+  git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
+  [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
+  [ -z "$(awk '$2 == "blob"' "$TEST_TMPDIR/objects")" ]
+}
+
+@test "pgp: reads the signed tag of both forms of a source" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "up::git+https://example.com/up.git?signed#tag=v1.1.0" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature"* ]]
+}
+
+@test "pgp: fails a tag signed by a key outside validpgpkeys" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc" "$KEYS/b.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=b-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag b-1.1.0 of https://example.com/up.git fails the signature check: invalid public key $B_FPR"* ]]
+}
+
+@test "pgp: fails a tag without a signature" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=unsigned-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag unsigned-1.1.0 of https://example.com/up.git fails the signature check: no signature found"* ]]
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=plain-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag plain-1.1.0 of https://example.com/up.git fails the signature check: no signature found"* ]]
+}
+
+@test "pgp: fails a tag of a revoked key" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-revoked.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fails the signature check: public key "*" has been revoked"* ]]
+}
+
+@test "pgp: names an unknown key of a tag" {
+  upstream_git
+  make_ring "$RING"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fails the signature check: unknown public key "* ]]
+}
+
+@test "pgp: stops at a signed commit, branch or default branch" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  local id
+  id=$(git -C "$KEYS/up" rev-parse HEAD)
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#commit=$id?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git+https://example.com/up.git#commit=$id?signed: aurtomator checks the signatures of tags alone, not of commit=$id"* ]]
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#branch=main?signed" "$A_FPR"
+  [[ "$output" == *"not of branch=main"* ]]
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git?signed" "$A_FPR"
+  [[ "$output" == *"not of the default branch"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+}
+
+@test "pgp: clones a signed tag over https alone" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0?signed: aurtomator clones signed tags over https alone"* ]]
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+file://$KEYS/up#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"aurtomator clones signed tags over https alone"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+}
+
+@test "pgp: reports a tag that the clone does not find" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v9.9.9?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not clone the tag v9.9.9 of https://example.com/up.git"* ]]
+}
+
+@test "update-pkg: checks a signed tag in a PKGBUILD whose checksums are all SKIP" {
+  # shellcheck disable=SC2016
+  tagged_demo 'git+https://example.com/up.git#tag=v${pkgver}?signed'
+  upstream_git
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-clones")" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/makepkg.log" ]
+  [ "$(ls "$TEST_TMPDIR/out/demo/keys/pgp")" = "$A_FPR.asc" ]
+}
+
+@test "update-pkg: stops at a tag that fails its signature check" {
+  # shellcheck disable=SC2016
+  tagged_demo 'git+https://example.com/up.git#tag=v${pkgver}?signed'
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git fails the signature check: unknown public key"* ]]
+  [[ "$output" == *"No source holds the key $A_FPR of validpgpkeys: add keys/pgp/$A_FPR.asc to the AUR repository of demo"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: stops at signature files in a PKGBUILD whose checksums are all SKIP" {
+  # shellcheck disable=SC2016
+  tagged_demo 'git+https://example.com/up.git#tag=v${pkgver}' 'https://example.com/demo-${pkgver}.tar.gz.sig'
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has signature files and SKIP checksums alone, which aurtomator checks only beside real checksums: run updpkgsums and push the PKGBUILD with its checksums to the AUR"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: asks no keyserver for a SKIP PKGBUILD without signed sources" {
+  # shellcheck disable=SC2016
+  tagged_demo 'git+https://example.com/up.git#tag=v${pkgver}'
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -e "$KS_DIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/tag-clones" ]
 }
