@@ -148,7 +148,7 @@ jobs:
           - part: validate-pkg, strategies
             files: tests/validate-pkg.bats tests/strategies.bats
           - part: the other files
-            files: tests/workflows.bats tests/draft.bats tests/runner.bats tests/setup.bats tests/gpg-flow.bats tests/stats.bats tests/coverage.bats
+            files: tests/workflows.bats tests/draft.bats tests/runner.bats tests/setup.bats tests/gpg-flow.bats tests/stats.bats tests/coverage.bats tests/signatures.bats
     # bundler installs the gems of the lock and stops on a gem whose checksum differs from it. The
     # bundler of the image runs, whatever version the lock names.
     env:
