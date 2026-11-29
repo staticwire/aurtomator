@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 GITHUB_DIR="$BATS_TEST_DIRNAME/../.github"
 CI_IMAGE="$BATS_TEST_DIRNAME/../ci-image/archlinux.Dockerfile"
 
