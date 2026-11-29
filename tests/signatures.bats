@@ -94,15 +94,15 @@ teardown() {
   teardown_test_env
 }
 
-# Runs the makepkg of the system, as nobody under root, which makepkg refuses, and without the
-# nounset that SHELLOPTS of bashcov exports; package directories and keyrings go to SIG_DIR
+# Runs the makepkg of the system as nobody under root, which makepkg refuses, without the nounset
+# of bashcov and with a TMPDIR that nobody can write; its files and keyrings go to SIG_DIR
 use_real_makepkg() {
   SIG_DIR=$(mktemp -d /tmp/aurtomator-sig.XXXXXX)
   chmod 0755 "$SIG_DIR"
-  mkdir "$SIG_DIR/home"
+  mkdir "$SIG_DIR/home" "$SIG_DIR/tmp"
   cat >"$MOCK_DIR/makepkg" <<EOF
 #!/usr/bin/env bash
-clean=(env -u SHELLOPTS -u BASH_ENV -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home")
+clean=(env -u SHELLOPTS -u BASH_ENV -u XDG_CONFIG_HOME LC_ALL=C HOME="$SIG_DIR/home" TMPDIR="$SIG_DIR/tmp")
 if ((EUID == 0)); then
   exec setpriv --reuid=65534 --regid=65534 --clear-groups "\${clean[@]}" /usr/bin/makepkg "\$@"
 fi
@@ -370,7 +370,8 @@ $(vks "$B_FPR")" ]
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
   make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
   own_sig_dir
-  run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
+  # Under root, bashcov-bats.sh exports a TMPDIR of root, where nobody writes no status file
+  TMPDIR=/nonexistent run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 aarch64
   [ "$status" -eq 0 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
   [[ "$output" == *"app-1.0-aarch64.tar ... Passed"* ]]
