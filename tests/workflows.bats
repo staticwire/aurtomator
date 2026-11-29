@@ -738,7 +738,7 @@ run_lint_images() {
 @test "ci: the test job installs the gems of ci-image/Gemfile.lock as the lock holds them" {
   local ci="$GITHUB_DIR/workflows/ci.yml" lock="$GITHUB_DIR/../ci-image/Gemfile.lock" gem
   run yq -o=json -I=0 '.jobs["test-part"].env' "$ci"
-  [ "$output" = '{"BUNDLE_GEMFILE":"ci-image/Gemfile","BUNDLE_FROZEN":"true","BUNDLE_PATH":"/opt/gems","BUNDLE_VERSION":"system"}' ]
+  [ "$output" = '{"BUNDLE_GEMFILE":"ci-image/Gemfile","BUNDLE_FROZEN":"true","BUNDLE_PATH":"/opt/gems","BUNDLE_VERSION":"system","BUNDLE_SILENCE_ROOT_WARNING":"true"}' ]
   run yq '[.jobs["test-part"].steps[] | select(has("run")) | .run | select(test("gem install"))] | length' "$ci"
   [ "$output" = 0 ]
   run yq -r '.jobs["test-part"].steps[] | select(.name == "Install the coverage tools") | .run' "$ci"

@@ -156,6 +156,7 @@ jobs:
       BUNDLE_FROZEN: "true"
       BUNDLE_PATH: /opt/gems
       BUNDLE_VERSION: system
+      BUNDLE_SILENCE_ROOT_WARNING: "true" # the container runs as root, and /opt/gems serves this job alone
     steps:
       - name: Install dependencies
         run: |
@@ -178,6 +179,8 @@ jobs:
       - name: Install the coverage tools
         run: bundle install
 
+      # bashcov warns as root, which the tests of builder and nobody need, and passes PS4 through
+      # BASH_ENV then
       - name: Run BATS tests with coverage
         shell: bash
         env:
