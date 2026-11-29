@@ -621,7 +621,7 @@ jobs:
         run: |
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           mkdir "$DATA/handoff"
-          cd "$DATA"
+          cd "$DATA" || exit 1
           [[ -d handoffs && ! -L handoffs ]] || exit 0
           declare -A newest=()
           for dir in handoffs/*/; do
@@ -777,7 +777,7 @@ jobs:
         run: |
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           mkdir -p "$DATA/handoff/rules"
-          cd "$DATA"
+          cd "$DATA" || exit 1
           [[ -d rules-in && ! -L rules-in ]] || exit 0
           declare -A newest=()
           for dir in rules-in/*/; do
