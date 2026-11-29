@@ -100,6 +100,6 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 3. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
 4. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
 5. `no signature found`: the tag of a `?signed` source carries no signature.
-6. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: the checksums of the PKGBUILD are all `SKIP`. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+6. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
 
 Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so this run asks it nothing more` name a keyserver that timed out or failed, and the run asks the others.

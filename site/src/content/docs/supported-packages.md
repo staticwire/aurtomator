@@ -60,7 +60,7 @@ The keys come from `keys/pgp/<fingerprint>.asc` of the AUR repository, the file 
 
 When the keyservers add to the AUR copy, or the repository has no copy, the push of the update commits the key as `keys/pgp/<fingerprint>.asc`, merged with the AUR copy, so the file keeps every subkey and revocation it holds. Keys that no source holds stop nothing until a signature needs them, and then the update stops with `No source holds the key <fingerprint> of validpgpkeys: add keys/pgp/<fingerprint>.asc to the AUR repository of <package>`.
 
-Packages with `validpgpkeys` whose checksums are all `SKIP`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a clone of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.
+Packages with `validpgpkeys` for which aurtomator skips `updpkgsums`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a clone of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.
 
 ### Other tag formats, dashes and fixed text
 
