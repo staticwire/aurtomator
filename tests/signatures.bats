@@ -856,6 +856,29 @@ keys/pgp/$A_FPR.asc" ]
   [[ "$output" == *"The AUR repo of demo moved from"* ]]
 }
 
+@test "verify-pkg: sees an earlier attempt that pushed the key" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  # The head holds the prepared files, so verify goes on to the checksums of the version the AUR has
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [[ "$output" != *"unbound variable"* ]]
+  [[ "$output" != *"moved from"* ]]
+  [[ "$output" == *"The AUR has demo 1.1.0 already"* ]]
+
+  local work="$TEST_TMPDIR/aur-work-demo"
+  git -C "$work" fetch -q "$AUR_REMOTE" master
+  git -C "$work" reset -q --hard FETCH_HEAD
+  git -C "$work" rm -q "keys/pgp/$A_FPR.asc"
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
+    -c commit.gpgsign=false commit -qm "drop the key"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"The AUR repo of demo moved from"* ]]
+}
+
 @test "update-pkg: commits the fetched key in a local push" {
   signed_demo x86_64 "$A_FPR"
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
