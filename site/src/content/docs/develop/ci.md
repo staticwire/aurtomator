@@ -33,7 +33,7 @@ Comments `# zizmor: ignore[<audit>]` skip findings on lines that the audits misr
 
 ## Test job
 
-Job `test-part` runs the suite in six parts at once, each on a runner of its own, in the image that the `image` job of `ci.yml` reads, the job of [Permissions and container](/internals/workflow/#permissions-and-container) without its pin check. Each part installs `bash bats git go-yq jq curl openssh namcap python python-coverage ruby ruby-erb ruby-bundler`, and after the checkout `bundle install` installs `bashcov` and `simplecov-cobertura` with their dependencies from `ci-image/Gemfile.lock`. The lock holds each gem at its version with its SHA-256, bundler stops on a gem whose checksum differs, and the frozen mode stops on a lock that lags `ci-image/Gemfile`. Then the part runs its test files under bashcov:
+Job `test-part` runs the suite in six parts at once, each on a runner of its own, in the image that the `image` job of `ci.yml` reads, the job of [Permissions and container](/internals/workflow/#permissions-and-container) without its pin check. Each part installs `bats git go-yq jq curl openssh namcap python python-coverage ruby ruby-erb ruby-bundler`, and after the checkout `bundle install` installs `bashcov` and `simplecov-cobertura` with their dependencies from `ci-image/Gemfile.lock`. The lock holds each gem at its version with its SHA-256, bundler stops on a gem whose checksum differs, and the frozen mode stops on a lock that lags `ci-image/Gemfile`. Then the part runs its test files under bashcov:
 
 ```bash
 bundle exec bashcov -- tests/helpers/bashcov-bats.sh "${args[@]}" "${files[@]}"

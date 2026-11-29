@@ -354,6 +354,14 @@ secret_lines() {
   [ "$output" = noop ]
 }
 
+# The image holds bash, and pacman -Su upgrades it, so --needed would warn about it in the list
+@test "ci: the test job lists no bash among its packages" {
+  run yq -r '.jobs["test-part"].steps[] | select(.name == "Install dependencies") | .run' "$GITHUB_DIR/workflows/ci.yml"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pacman -Su --noconfirm --needed "* ]]
+  [[ " $output " != *" bash "* ]]
+}
+
 # bashcov-bats.sh measures scripts/lib/py_imports.py with coverage.py of the image
 @test "ci: the test job installs coverage.py, and lint compiles the Python helpers" {
   local ci="$GITHUB_DIR/workflows/ci.yml"
