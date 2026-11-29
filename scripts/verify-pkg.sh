@@ -59,7 +59,7 @@ check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 base=$(prepared_base "$PREPARED") || exit 1
 
 tmp_dir=$(mktemp -d)
-trap 'rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -68,7 +68,7 @@ aur_reanchor "$aur_dir" --no-checkout
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
 # Such a head goes on to the path of the version the AUR has, which checks its checksums
-if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED"; then
+if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED" "${tmp_dir}/held"; then
   log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
   exit 3
 fi

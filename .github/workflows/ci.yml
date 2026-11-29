@@ -148,7 +148,7 @@ jobs:
           - part: validate-pkg, strategies
             files: tests/validate-pkg.bats tests/strategies.bats
           - part: the other files
-            files: tests/workflows.bats tests/draft.bats tests/runner.bats tests/setup.bats tests/gpg-flow.bats tests/stats.bats tests/coverage.bats
+            files: tests/workflows.bats tests/draft.bats tests/runner.bats tests/setup.bats tests/gpg-flow.bats tests/stats.bats tests/coverage.bats tests/signatures.bats
     # bundler installs the gems of the lock and stops on a gem whose checksum differs from it. The
     # bundler of the image runs, whatever version the lock names.
     env:
@@ -156,11 +156,12 @@ jobs:
       BUNDLE_FROZEN: "true"
       BUNDLE_PATH: /opt/gems
       BUNDLE_VERSION: system
+      BUNDLE_SILENCE_ROOT_WARNING: "true" # the container runs as root, and /opt/gems serves this job alone
     steps:
       - name: Install dependencies
         run: |
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed bash bats git go-yq jq curl openssh namcap python python-coverage ruby ruby-erb ruby-bundler
+          pacman -Su --noconfirm --needed bats git go-yq jq openssh namcap python python-coverage ruby ruby-erb ruby-bundler
 
       # The Arch image builds no locale and leaves out the locale sources but en_US, and the
       # tests of locales fail in CI without en_US.UTF-8 and the source of tr_TR
@@ -178,6 +179,8 @@ jobs:
       - name: Install the coverage tools
         run: bundle install
 
+      # bashcov warns as root, which the tests of builder and nobody need, and passes PS4 through
+      # BASH_ENV then
       - name: Run BATS tests with coverage
         shell: bash
         env:

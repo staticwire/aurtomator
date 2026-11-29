@@ -125,7 +125,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git go-yq
+          pacman -Su --noconfirm --needed git go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,12 +203,12 @@ jobs:
               echo "::warning::$1 is larger than $3 bytes, so Hand over skips it"
             fi
           }
-          # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base
-          # holds one commit id, and a status keeps at most 3900 bytes of an error
+          # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
+          # one commit id, a status keeps at most 3900 bytes of an error, and keys are export-minimal
           handoff_max() {
             case "$1" in
               */base) echo 64 ;;
-              status/*) echo 65536 ;;
+              status/* | */keys/pgp/*) echo 65536 ;;
               *) echo 1048576 ;;
             esac
           }
@@ -216,14 +216,30 @@ jobs:
           # Package names never start with a dot, so . and .. do not match
           name_re='[a-z0-9][a-z0-9.+_-]*'
           if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
+            # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
+            declare -A key_count=() key_bytes=() keys_over=()
+            while IFS=' ' read -r -d '' size f; do
+              [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
+              name=${BASH_REMATCH[1]}
+              key_count[$name]=$((${key_count[$name]:-0} + 1))
+              key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
+            done < <(cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+            for name in "${!key_count[@]}"; do
+              count=${key_count[$name]} bytes=${key_bytes[$name]}
+              if ((count > 32 || bytes > 262144)); then
+                keys_over[$name]=1
+                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so Hand over takes none of them"
+              fi
+            done
             # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
             (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
                 # status/_unverified lists the packages that verify did not reach
-                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base)$ ]] ||
+                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
                   [[ "$f" =~ ^status/(${name_re}|_unverified)$ ]]; then
                   # Jobs of one package hand over that package alone
                   [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
+                  [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
                   take "handoff/$f" "$DATA/upload/$f" "$(handoff_max "$f")"
                 fi
               done
@@ -394,7 +410,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git openssh namcap jq go-yq pacman-contrib
+          pacman -Su --noconfirm --needed git openssh namcap jq go-yq pacman-contrib
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -477,7 +493,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git go-yq python ruby
+          pacman -Su --noconfirm --needed git go-yq python ruby
 
       # The requires rules read the Python distributions, the modules and the gems of the repositories
       # with pacman -F, and run on without them
@@ -580,7 +596,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git jq go-yq
+          pacman -Su --noconfirm --needed git jq go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -621,7 +637,7 @@ jobs:
         run: |
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           mkdir "$DATA/handoff"
-          cd "$DATA"
+          cd "$DATA" || exit 1
           [[ -d handoffs && ! -L handoffs ]] || exit 0
           declare -A newest=()
           for dir in handoffs/*/; do
@@ -639,13 +655,31 @@ jobs:
           done
           for name in "${!newest[@]}"; do
             src="handoffs/${newest[$name]}"
-            for file in "prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name"; do
+            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
+            # The key files of the package, under no linked directory, at most 32 of 256 KiB in all
+            dir="$src/prepared/$name"
+            if [[ ! -L "$src/prepared" && ! -L "$dir" && ! -L "$dir/keys" && ! -L "$dir/keys/pgp" ]]; then
+              keys=()
+              bytes=0
+              for key in "$dir/keys/pgp"/*.asc; do
+                if [[ "${key##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$key" && ! -L "$key" ]]; then
+                  keys+=("prepared/$name/keys/pgp/${key##*/}")
+                  bytes=$((bytes + $(stat -c %s -- "$key")))
+                fi
+              done
+              if ((${#keys[@]} > 32 || bytes > 262144)); then
+                echo "::warning::$dir/keys/pgp holds ${#keys[@]} key files of $bytes bytes, past 32 files or 262144 bytes, so verify takes none of them"
+              else
+                files+=("${keys[@]}")
+              fi
+            fi
+            for file in "${files[@]}"; do
               # No link below the directory of the attempt
               [[ ! -L "$src/${file%%/*}" && ! -L "$src/${file%/*}" && -f "$src/$file" && ! -L "$src/$file" ]] || continue
               # The limits of Hand over in prepare
               case "$file" in
                 */base) max=64 ;;
-                status/*) max=65536 ;;
+                status/* | */keys/pgp/*) max=65536 ;;
                 *) max=1048576 ;;
               esac
               if [ "$(stat -c %s -- "$src/$file")" -gt "$max" ]; then
@@ -705,7 +739,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git github-cli openssh gnupg jq go-yq
+          pacman -Su --noconfirm --needed git github-cli openssh jq go-yq
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -767,7 +801,7 @@ jobs:
         run: |
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           mkdir -p "$DATA/handoff/rules"
-          cd "$DATA"
+          cd "$DATA" || exit 1
           [[ -d rules-in && ! -L rules-in ]] || exit 0
           declare -A newest=()
           for dir in rules-in/*/; do

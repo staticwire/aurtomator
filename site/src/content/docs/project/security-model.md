@@ -29,9 +29,9 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 |---|---|---|
 | Crafted answers of upstream APIs and pages | Hostile or compromised upstreams | HTTPS only, limits on size and time, the check of the version characters, and no use of answers as code |
 | Crafted release archives and metadata | Hostile or compromised upstreams | Parsed only as `builder`: in the job `rules`, one job for each package without secrets or a token, in the requirements check of `validate.yml`, and for their metadata in `check` and `prepare`, with limits on size, time and files, and lines that `publish` checks before it uses them |
-| Hostile PKGBUILD code | Anyone with push access to the AUR repository of a package | Runs only as `builder` in jobs without secrets, and `verify` and `publish` never source it |
+| Hostile PKGBUILD code | Anyone with push access to the AUR repository of a package | Runs only as `builder` in jobs without secrets, `verify` and `publish` never source it, and `publish` commits only keys of `validpgpkeys`, each merged with its AUR copy |
 | Crafted package YAML | Pull requests to a user repository | `validate-pkg.sh` with allow lists of keys and values |
-| Tampered downloads | Network attackers | `verify` downloads every source again over HTTPS and refuses checksums that do not match |
+| Tampered downloads | Network attackers and compromised upstream hosts | `prepare` checks the signatures of PKGBUILDs with `validpgpkeys` against those keys, see [Sources with a signature](/supported-packages/#sources-with-a-signature), and `verify` downloads every source again over HTTPS and refuses checksums that do not match |
 | Theft of secrets | Code that runs in a job | Secrets that push or sign only in `publish`, which runs no PKGBUILD code and gives `builder` the AUR key and the signing subkey only through agents that export no key; the optional `GITLAB_TOKEN_*` secrets, which read GitLab, only in the root step of `check` that asks each GitLab instance for tags with its own token alone and reads none of the answers, while `builder`, which parses them, never gets one; workflow commands stopped in the output of `builder` and in the errors of failed packages that `issues` prints |
 | Changed dependencies | Actions and the base image | Actions pinned by commit SHA, the base image pinned by digest, and Dependabot pull requests that bring each version a week after its release. Security updates of Dependabot skip that week, and the jobs upgrade the packages of the image from the Arch mirrors, see [Permissions and container](/internals/workflow/#permissions-and-container). The Scorecard action pulls its image by tag, see [Scorecard](/develop/ci/#scorecard) |
 
@@ -50,7 +50,7 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 - Separation of privilege: no job holds both PKGBUILD code and the secrets.
 - Fail-safe defaults: unknown keys and values fail validation, and a failed check stops the update of its package.
 - Complete mediation: `verify` and `publish` check the files of `prepare` again before they use them.
-- Defense in depth: an update passes HTTPS downloads, the second download of `verify` and the checks of `publish` before it reaches the AUR.
+- Defense in depth: an update passes HTTPS downloads, the check of upstream signatures for PKGBUILDs with `validpgpkeys`, the second download of `verify` and the checks of `publish` before it reaches the AUR.
 
 ## Weaknesses countered
 
@@ -64,7 +64,7 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 | CWE-295, certificate validation | curl and git verify TLS certificates, and `publish` pins the host key of the AUR |
 | CWE-319, cleartext transmission | Strategies and `verify` download over HTTPS only |
 | CWE-400, resource consumption | Limits on the size and time of answers and downloads, and timeouts on every job |
-| CWE-345, data authenticity | The second download of `verify`, releases pinned by commit SHA, and signed release archives |
+| CWE-345, data authenticity | Upstream signatures checked against `validpgpkeys`, the second download of `verify`, releases pinned by commit SHA, and signed release archives |
 | CWE-532, secrets in logs | Secrets that push or sign only in `publish`, the `GITLAB_TOKEN_*` secrets only in one root step of `check`, every secret masked by GitHub, and workflow commands stopped in the output of `builder` and in the errors of failed packages that `issues` prints |
 
 ## Verify a release

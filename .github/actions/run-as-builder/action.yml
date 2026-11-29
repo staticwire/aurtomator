@@ -88,7 +88,7 @@ runs:
         handoff_max() {
           case "$1" in
             */base) echo 64 ;;
-            status/* | rules/*) echo 65536 ;;
+            status/* | rules/* | */keys/pgp/*) echo 65536 ;;
             *) echo 1048576 ;;
           esac
         }
@@ -141,11 +141,27 @@ runs:
             done
           fi
           if dir_ok "$HANDOFF"; then
+            # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
+            declare -A key_count=() key_bytes=() keys_over=()
+            while IFS=' ' read -r -d '' size f; do
+              [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
+              name=${BASH_REMATCH[1]}
+              key_count[$name]=$((${key_count[$name]:-0} + 1))
+              key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
+            done < <(cd "$HANDOFF" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+            for name in "${!key_count[@]}"; do
+              count=${key_count[$name]} bytes=${key_bytes[$name]}
+              if ((count > 32 || bytes > 262144)); then
+                keys_over[$name]=1
+                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so builder gets none of them"
+              fi
+            done
             (cd "$HANDOFF" && find prepared status rules -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
                 # status/_unverified lists the packages that verify did not reach
-                if [[ "$f" =~ ^prepared/${name_re}/(PKGBUILD|\.SRCINFO|base)$ ]] ||
+                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
                   [[ "$f" =~ ^(status/(${name_re}|_unverified)|rules/${name_re})$ ]]; then
+                  [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
                   take "$HANDOFF/$f" "handoff/$f" "$(handoff_max "$f")"
                 fi
               done

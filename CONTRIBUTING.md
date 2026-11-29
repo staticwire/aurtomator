@@ -51,6 +51,10 @@ CI runs the suite under bashcov, which passes `errexit`, `nounset` and `pipefail
 
 PRs are squash-merged, so the PR title becomes the commit subject on `main` and follows Conventional Commits with a scope, as `fix(strategy): handle empty release list from github-release`. One PR holds one logical change, and unrelated refactors go into another PR.
 
+## AI tools
+
+AI tools are allowed. Each commit made with such a tool names the tool and the model in a `Co-Authored-By` trailer, as in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and the PR description names them in one line. Authors understand every line they submit and answer the review themselves. The full check of [Running the full check locally](#running-the-full-check-locally) holds for every PR. As with any change beyond a typo, an issue or a draft PR is the place to agree on the direction first, see [Before opening a PR](#before-opening-a-pr).
+
 ## Releases
 
 aurtomator follows semantic versioning, and `VERSION` holds the version of the code. After every merge to `main`, release-please (`.github/workflows/release-please.yml`) opens or updates a release PR, since its notes come from GitHub and list every merged PR. The commit types since the last release set the number: `fix` raises the patch number, `feat` the minor one, and before 1.0.0 breaking changes, marked with `!` as in `feat(workflow)!: run as a reusable workflow`, raise the minor one too. Other types, such as `docs`, `ci`, `chore`, `test` and the `build(deps)` commits of Dependabot, raise the patch number, and the maintainer merges a release PR that holds only them once a `fix` or a `feat` is in it. The release PR writes `VERSION`, and its merge tags `vX.Y.Z` and creates a draft release with the notes GitHub generates. `Release-As: X.Y.Z` lines in the body of a squash commit set another number.

@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 GITHUB_DIR="$BATS_TEST_DIRNAME/../.github"
 CI_IMAGE="$BATS_TEST_DIRNAME/../ci-image/archlinux.Dockerfile"
 
@@ -350,6 +352,16 @@ secret_lines() {
   run yq '.jobs["test-part"].steps[] | select(.name == "Upload coverage to Codecov") | .with.plugins' \
     "$GITHUB_DIR/workflows/ci.yml"
   [ "$output" = noop ]
+}
+
+# base-devel and pacman bring bash, curl, gnupg and sudo into every image, pacman -Su upgrades them,
+# and --needed would warn about each one a list names
+@test "workflows: no pacman list names bash, curl, gnupg or sudo" {
+  local lines
+  lines=$(grep -rh --include='*.yml' 'pacman -Su --noconfirm --needed ' "$GITHUB_DIR/workflows" "$GITHUB_DIR/actions")
+  [ "$(wc -l <<<"$lines")" -ge 7 ]
+  run grep -wE 'bash|curl|gnupg|sudo' <<<"$lines"
+  [ "$status" -eq 1 ]
 }
 
 # bashcov-bats.sh measures scripts/lib/py_imports.py with coverage.py of the image
@@ -736,7 +748,7 @@ run_lint_images() {
 @test "ci: the test job installs the gems of ci-image/Gemfile.lock as the lock holds them" {
   local ci="$GITHUB_DIR/workflows/ci.yml" lock="$GITHUB_DIR/../ci-image/Gemfile.lock" gem
   run yq -o=json -I=0 '.jobs["test-part"].env' "$ci"
-  [ "$output" = '{"BUNDLE_GEMFILE":"ci-image/Gemfile","BUNDLE_FROZEN":"true","BUNDLE_PATH":"/opt/gems","BUNDLE_VERSION":"system"}' ]
+  [ "$output" = '{"BUNDLE_GEMFILE":"ci-image/Gemfile","BUNDLE_FROZEN":"true","BUNDLE_PATH":"/opt/gems","BUNDLE_VERSION":"system","BUNDLE_SILENCE_ROOT_WARNING":"true"}' ]
   run yq '[.jobs["test-part"].steps[] | select(has("run")) | .run | select(test("gem install"))] | length' "$ci"
   [ "$output" = 0 ]
   run yq -r '.jobs["test-part"].steps[] | select(.name == "Install the coverage tools") | .run' "$ci"
@@ -1977,6 +1989,63 @@ run_take_step() {
   [ "$output" = "./prepared/foo/.SRCINFO" ]
 }
 
+@test "check-updates: verify takes the key files of the newest attempt within 64 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  add_attempt 1 foo old
+  mkdir -p "$ws/handoffs/1/prepared/foo/keys/pgp"
+  echo old >"$ws/handoffs/1/prepared/foo/keys/pgp/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.asc"
+  add_attempt 2 foo new
+  make_key_files "$ws/handoffs/2"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/2/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/handoff/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$ws"
+  [ "$output" = "$KEYS_TAKEN" ]
+  [ "$(stat -c %a "$ws/handoff/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = "644" ]
+}
+
+@test "check-updates: verify takes no key file of a package past 32 files or 256 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws" keys="$BATS_TEST_TMPDIR/ws/handoff/prepared/foo/keys"
+  add_attempt 1 foo kept
+  make_many_keys "$ws/handoffs/1" 32 8192
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  rm -r "$ws/handoff"
+  make_many_keys "$ws/handoffs/1" 33 8
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/1/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so verify takes none of them"* ]]
+  [ ! -e "$keys" ]
+  [ -f "$ws/handoff/prepared/foo/PKGBUILD" ]
+
+  rm -r "$ws/handoff" "$ws/handoffs/1/prepared/foo/keys"
+  make_many_keys "$ws/handoffs/1" 5 52429
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$keys" ]
+}
+
+@test "check-updates: verify takes no key file through a linked keys or keys/pgp directory" {
+  local ws="$BATS_TEST_TMPDIR/ws" dir
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  for dir in keys keys/pgp; do
+    echo "$dir"
+    rm -rf "$ws" "$BATS_TEST_TMPDIR/elsewhere"
+    add_attempt 1 foo kept
+    make_key_files "$ws/handoffs/1"
+    mv "$ws/handoffs/1/prepared/foo/$dir" "$BATS_TEST_TMPDIR/elsewhere"
+    ln -s "$BATS_TEST_TMPDIR/elsewhere" "$ws/handoffs/1/prepared/foo/$dir"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO kept' './prepared/foo/PKGBUILD kept' './prepared/foo/base kept')" ]
+  done
+}
+
 @test "check-updates: verify takes nothing from handoffs that is a link" {
   local ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere/1/prepared/foo" "$ws"
@@ -2564,6 +2633,44 @@ make_builder_inputs() {
     ./handoff/status/_unverified ./packages/foo.yml)" ]
 }
 
+@test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
+  local work="$BATS_TEST_TMPDIR/work"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  make_key_files "$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/handoff/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$work"
+  [ "$output" = "$KEYS_TAKEN" ]
+}
+
+@test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
+  local work="$BATS_TEST_TMPDIR/work" handoff="$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  make_many_keys "$handoff" 32 8192
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/handoff/prepared/foo/keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  rm -rf "$work"
+  make_many_keys "$handoff" 33 8
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so builder gets none of them"* ]]
+  [ ! -e "$work/handoff/prepared/foo/keys" ]
+  [ -f "$work/handoff/prepared/foo/PKGBUILD" ]
+
+  rm -rf "$work" "$handoff/prepared/foo/keys"
+  make_many_keys "$handoff" 5 52429
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$work/handoff/prepared/foo/keys" ]
+}
+
 @test "run-as-builder: copies nothing from an input that is a link" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" input
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
@@ -3023,6 +3130,69 @@ make_handoff() {
   echo srcinfo >"$dir/prepared/foo/.SRCINFO"
   echo base >"$dir/prepared/foo/base"
   echo "updated: 2.0" >"$dir/status/foo"
+}
+
+# Writes key files of foo into keys/ of the handoff directory $1: two that the handoff takes, one
+# of them of 65,536 bytes, and one larger, a link, and names it leaves out
+make_key_files() {
+  local dir="$1/prepared/foo/keys" good=0123456789ABCDEF0123456789ABCDEF01234567
+  mkdir -p "$dir/pgp"
+  echo key >"$dir/pgp/$good.asc"
+  head -c 65536 /dev/zero | tr '\0' k >"$dir/pgp/1111111111111111111111111111111111111111.asc"
+  head -c 65537 /dev/zero | tr '\0' k >"$dir/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$dir/pgp/FEDCBA9876543210FEDCBA9876543210FEDCBA98.asc"
+  echo key >"$dir/pgp/${good,,}.asc"
+  echo key >"$dir/pgp/${good}0.asc"
+  echo key >"$dir/pgp/$good.gpg"
+  echo key >"$dir/other.asc"
+}
+
+# Writes $2 key files of $3 bytes each for foo into keys/pgp/ of the handoff directory $1
+make_many_keys() {
+  local dir="$1/prepared/foo/keys/pgp" i
+  mkdir -p "$dir"
+  for ((i = 1; i <= $2; i++)); do
+    head -c "$3" /dev/zero | tr '\0' k >"$dir/$(printf '%040X' "$i").asc"
+  done
+}
+
+# The key files that make_key_files writes and the handoff takes, as find lists them below foo/
+KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp/1111111111111111111111111111111111111111.asc'
+
+@test "check-updates: Hand over takes the key files of keys/pgp within 64 KiB" {
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  make_handoff
+  make_key_files "$BATS_TEST_TMPDIR/work/handoff"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/upload/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = "$KEYS_TAKEN" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = key ]
+}
+
+@test "check-updates: Hand over takes no key file of a package past 32 files or 256 KiB" {
+  local work="$BATS_TEST_TMPDIR/work" up="$BATS_TEST_TMPDIR/data/upload/prepared/foo"
+  make_handoff
+  make_many_keys "$work/handoff" 32 8192
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$up/keys/pgp" -type f | wc -l)" -eq 32 ]
+  [[ "$output" != *"key files of"* ]]
+
+  make_many_keys "$work/handoff" 33 8
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so Hand over takes none of them"* ]]
+  [ ! -e "$up/keys" ]
+  [ -f "$up/PKGBUILD" ]
+
+  rm -r "$work/handoff/prepared/foo/keys"
+  make_many_keys "$work/handoff" 5 52429
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"holds 5 key files of 262145 bytes, past 32 files or 262144 bytes"* ]]
+  [ ! -e "$up/keys" ]
 }
 
 @test "check-updates: Hand over copies the prepared files and the statuses, nothing else" {
@@ -5268,9 +5438,9 @@ close_files_step() {
 # and scripts/lib/rb_requires.rb
 @test "check-updates: rules installs python and ruby, and check neither" {
   run step_run check "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
   run step_run rules "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq python ruby" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq python ruby" ]]
 }
 
 # The requires rules read the Python distributions, the modules and the gems of the repositories
@@ -6239,7 +6409,7 @@ exit "$rc"
   run yq -o=json -I=0 '[.jobs.packages.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
   [ "$output" = '[["Install dependencies",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Find changed packages",null,null],["Validate packages",null,null],["Check the requirements of changed packages",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
   run yq '.jobs.packages.steps[] | select(.name == "Install dependencies") | .run' "$VALIDATE"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed sudo git go-yq" ]]
+  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
   run yq '.jobs.packages.steps[] | select(.name == "Check the requirements of changed packages") | .env.WORK' "$VALIDATE"
   [ "$output" = /work ]
 }

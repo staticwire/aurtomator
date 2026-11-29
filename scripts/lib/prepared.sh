@@ -941,13 +941,25 @@ prepared_base() {
   echo "$base"
 }
 
-# Succeeds when PKGBUILD and .SRCINFO at the head of AUR clone $1 are the prepared files in $2
-# byte for byte, as after the push of an earlier attempt of the run
+# Succeeds when the head of AUR clone $1 holds the prepared files of $2 as an earlier attempt pushes
+# them: PKGBUILD and .SRCINFO byte for byte, each key merged with its head copy in directory $3
 head_holds_prepared() {
-  local file head_blob prepared_blob
+  local file head_blob prepared_blob name
   for file in PKGBUILD .SRCINFO; do
     head_blob=$(git -C "$1" rev-parse --verify --quiet "HEAD:$file") || return 1
     prepared_blob=$(git -C "$1" hash-object --no-filters -- "$2/$file") || return 1
+    [[ "$head_blob" == "$prepared_blob" ]] || return 1
+  done
+  [[ ! -L "$2/keys" && ! -L "$2/keys/pgp" ]] || return 1
+  for file in "$2/keys/pgp"/*; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    name=${file##*/}
+    [[ ! -L "$file" && -f "$file" && "$name" =~ ^[0-9A-F]{40}\.asc$ ]] || return 1
+    mkdir -p -- "$3" || return 1
+    pgp_aur_copy "$1" "${name%.asc}" "$3/head-$name" || return 1
+    head_blob=$(git -C "$1" rev-parse --verify --quiet "HEAD:keys/pgp/$name") || return 1
+    prepared_blob=$(pgp_publish_key "$3/pgp" "${name%.asc}" "$file" "$3/head-$name" |
+      git -C "$1" hash-object --stdin --no-filters) || return 1
     [[ "$head_blob" == "$prepared_blob" ]] || return 1
   done
 }

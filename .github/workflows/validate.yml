@@ -87,7 +87,7 @@ jobs:
         run: |
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed sudo git go-yq
+          pacman -Su --noconfirm --needed git go-yq
 
       # Find changed packages compares HEAD with the base of the push or pull request
       - name: Checkout

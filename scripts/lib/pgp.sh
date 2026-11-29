@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+#
+# pgp.sh - The keyring of the upstream signatures of a PKGBUILD with validpgpkeys, built from the
+# keys/pgp files of its AUR repository and from keyservers
+
+# Keyservers in the order they are asked; the first answer that holds a key ends its round
+PGP_SERVERS=(keyserver.ubuntu.com keys.openpgp.org openpgp.circl.lu pgpkeys.eu)
+# Servers of this run that timed out or failed with an answer other than a 404
+PGP_DROPPED=()
+
+# Print the URL that asks keyserver $1 for the key of fingerprint $2
+pgp_server_url() {
+  case "$1" in
+    keys.openpgp.org) printf 'https://keys.openpgp.org/vks/v1/by-fingerprint/%s\n' "$2" ;;
+    *) printf 'https://%s/pks/lookup?op=get&options=mr&search=0x%s\n' "$1" "$2" ;;
+  esac
+}
+
+# gpg in batch mode on keyring $1, the rest its arguments
+_pgp_gpg() {
+  local home="$1"
+  shift
+  gpg --homedir "$home" --batch --no-tty --quiet "$@"
+}
+
+# Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it
+_pgp_ring() {
+  { [[ -d "$1" ]] || mkdir -m 0700 -- "$1"; } && printf 'no-autostart\n' >"$1/gpg.conf"
+}
+
+# Succeeds when keyring $1 holds a key whose primary fingerprint is $2
+_pgp_has() {
+  _pgp_gpg "$1" --with-colons --list-keys "$2" 2>/dev/null |
+    awk -F: -v f="$2" '$1 == "pub" { want = 1; next }
+      $1 == "fpr" && want { if ($10 == f) found = 1; want = 0 } END { exit !found }'
+}
+
+# Print the export of the key of fingerprint $2 from keyring $1, as export-pkgbuild-keys writes it
+_pgp_export() {
+  _pgp_gpg "$1" --armor --export --export-options export-minimal "$2"
+}
+
+# Import into keyring $1 the key of fingerprint $2 from file $3 alone, through scratch keyring $4:
+# self-signatures only, as an export-minimal export. Fails when $3 holds no such key.
+pgp_take() {
+  rm -rf -- "$4"
+  _pgp_ring "$4" || return 1
+  _pgp_gpg "$4" --import-options self-sigs-only --import "$3" 2>/dev/null || true
+  _pgp_has "$4" "$2" || return 1
+  _pgp_export "$4" "$2" | _pgp_gpg "$1" --import-options self-sigs-only --import 2>/dev/null &&
+    _pgp_has "$1" "$2"
+}
+
+# Ask the keyservers in turn for the key of fingerprint $2 and take the first answer that holds it
+# into keyring $1; $3 is a directory for the answers
+pgp_fetch() {
+  local server answer code rc
+  for server in "${PGP_SERVERS[@]}"; do
+    [[ " ${PGP_DROPPED[*]} " != *" $server "* ]] || continue
+    answer="$3/$server-$2.asc"
+    rc=0
+    code=$(curl -qgsL --proto '=https' --proto-redir '=https' --max-time 15 \
+      --max-filesize 1048576 -A "$USER_AGENT" -o "$answer" -w '%{http_code}' \
+      "$(pgp_server_url "$server" "$2")" 2>/dev/null) || rc=$?
+    # curl exits 63 for an answer above the size limit, which says nothing about the server
+    ((rc != 63)) || continue
+    if ((rc != 0)) || [[ "$code" != 200 && "$code" != 404 ]]; then
+      log_warn "$server failed for the key $2 (HTTP ${code:-000}, curl exit $rc), so this run asks it nothing more"
+      PGP_DROPPED+=("$server")
+      continue
+    fi
+    if [[ "$code" == 200 ]] && pgp_take "$1" "$2" "$answer" "$3/scratch"; then
+      log_info "The key $2 comes from $server"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Build keyring $1 for the fingerprints after $3 from keys/pgp/ of AUR clone $2 and the keyservers;
+# directory $3 gets <fingerprint>.asc of each key whose export differs from its AUR copy or has none
+pgp_collect() {
+  local ring="$1" aur="$2" out="$3" work="$1.work" fpr copy found
+  shift 3
+  for fpr in "$@"; do
+    if [[ ! "$fpr" =~ ^[0-9A-F]{40}$ ]]; then
+      log_err "validpgpkeys holds ${fpr@Q}, which is no fingerprint of 40 uppercase hex digits"
+      return 1
+    fi
+  done
+  mkdir -p -- "$out" "$work" && _pgp_ring "$ring" && _pgp_ring "$work/aur" || return 1
+  for fpr in "$@"; do
+    copy="$aur/keys/pgp/$fpr.asc"
+    if [[ -L "$aur/keys" || -L "$aur/keys/pgp" || -L "$copy" || ! -f "$copy" ]]; then
+      copy=""
+    fi
+    found=no
+    if [[ -n "$copy" ]] && pgp_take "$ring" "$fpr" "$copy" "$work/scratch"; then
+      found=yes
+    fi
+    if pgp_fetch "$ring" "$fpr" "$work"; then
+      found=yes
+    fi
+    if [[ "$found" != yes ]]; then
+      log_warn "No source holds the key $fpr of validpgpkeys"
+      continue
+    fi
+    _pgp_export "$ring" "$fpr" >"$work/final.asc" || return 1
+    if [[ -n "$copy" ]] && pgp_take "$work/aur" "$fpr" "$copy" "$work/scratch" &&
+      _pgp_export "$work/aur" "$fpr" | cmp -s - "$work/final.asc"; then
+      continue
+    fi
+    cp -- "$work/final.asc" "$out/$fpr.asc" || return 1
+  done
+}
+
+# Write to file $3 keys/pgp/$2.asc of the HEAD of AUR clone $1; fails when no regular file holds it
+pgp_aur_copy() {
+  local entry mode type sha
+  entry=$(git -C "$1" ls-tree HEAD -- "keys/pgp/$2.asc") || return 1
+  read -r mode type sha _ <<<"$entry"
+  [[ "$mode" == 100* && "$type" == blob ]] || return 1
+  git -C "$1" cat-file blob "$sha" >"$3"
+}
+
+# Print the key to commit for handed over file $3 of fingerprint $2: the export-minimal export of
+# its merge with AUR copy $4, if any, in keyring $1; fails when $3 holds no key of that fingerprint
+pgp_publish_key() {
+  _pgp_ring "$1" || return 1
+  pgp_take "$1" "$2" "$3" "$1.scratch" || return 1
+  if [[ -n "${4:-}" ]]; then
+    pgp_take "$1" "$2" "$4" "$1.scratch" || true
+  fi
+  _pgp_export "$1" "$2"
+}
+
+# Print each fingerprint after $1 whose key keyring $1 lacks
+pgp_missing() {
+  local ring="$1" fpr
+  shift
+  for fpr; do
+    _pgp_has "$ring" "$fpr" || printf '%s\n' "$fpr"
+  done
+}
+
+# Print the source entries of .SRCINFO $1, one a line
+_pgp_sources() {
+  sed -n 's/^[[:space:]]*source\(_[a-z0-9_]*\)\{0,1\} = //p' "$1"
+}
+
+# Print the git sources of .SRCINFO $1 that makepkg checks as signed: a query of signed, which
+# makepkg reads after the first ? up to the last #
+pgp_signed_sources() {
+  local entry url query
+  while IFS= read -r entry; do
+    url=${entry#*::}
+    [[ "$url" == *\?* ]] || continue
+    query=${url#*\?}
+    query=${query%#*}
+    if [[ "$query" == signed && "$url" =~ ^(git\+|git://) ]]; then
+      printf '%s\n' "$entry"
+    fi
+  done < <(_pgp_sources "$1")
+}
+
+# Print the sources of .SRCINFO $1 that makepkg checks as signature files, named *.sig, *.sign or *.asc
+pgp_signature_files() {
+  local entry
+  while IFS= read -r entry; do
+    case "${entry%%::*}" in
+      *.sig | *.sign | *.asc) printf '%s\n' "$entry" ;;
+    esac
+  done < <(_pgp_sources "$1")
+}
+
+# Print why gpg status lines $1 fail the rules of makepkg for a signature from one of the keys of the
+# fingerprints after it, and fail; NEWSIG is required, and the primary fingerprint of VALIDSIG counts
+_pgp_status_check() {
+  local type arg1 arg6 arg10 success=0 reason="" fingerprint="" fpr
+  local status
+  status=$(grep '^\[GNUPG:\] ' <<<"$1" || true)
+  shift
+  if [[ "$status" != *"[GNUPG:] NEWSIG"* ]]; then
+    printf 'no signature found\n'
+    return 1
+  fi
+  while read -r _ type arg1 _ _ _ _ arg6 _ _ _ arg10 _; do
+    case "$type" in
+      GOODSIG | EXPSIG | EXPKEYSIG) success=1 ;;
+      REVKEYSIG) success=0 reason="public key $arg1 has been revoked" ;;
+      BADSIG) success=0 reason="bad signature from public key $arg1" ;;
+      ERRSIG)
+        success=0 reason="error during signature verification"
+        [[ "$arg6" != 9 ]] || reason="unknown public key $arg1"
+        ;;
+      VALIDSIG) fingerprint=${arg10:-$arg1} ;;
+    esac
+  done <<<"$status"
+  if ((! success)); then
+    printf '%s\n' "${reason:-error during signature verification}"
+    return 1
+  fi
+  for fpr; do
+    [[ "$fingerprint" != "$fpr" ]] || return 0
+  done
+  printf 'invalid public key %s\n' "$fingerprint"
+  return 1
+}
+
+# Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
+# without blobs in directory $2; the fingerprints of validpgpkeys follow
+pgp_verify_tag() {
+  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason
+  shift 3
+  url=${entry#*::}
+  [[ "$url" != *#* ]] || fragment=${url#*#}
+  fragment=${fragment%\?*}
+  url=${url#git+}
+  url=${url%%#*}
+  url=${url%%\?*}
+  if [[ "${fragment%%=*}" != tag ]]; then
+    log_err "$entry: aurtomator checks the signatures of tags alone, not of ${fragment:-the default branch}"
+    return 1
+  fi
+  # makepkg takes the tag after the last =
+  tag=${fragment##*=}
+  if [[ "$url" != https://* ]]; then
+    log_err "$entry: aurtomator clones signed tags over https alone"
+    return 1
+  fi
+  if [[ -z "$tag" || "$tag" == -* ]]; then
+    log_err "$entry names no tag that git can clone"
+    return 1
+  fi
+  mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
+  # The clone reads no git config of the user, as makepkg sets it for its clones
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  # Servers send any pack, whatever the filter asks, so the clone takes the limits of a fetch in
+  # verify, 600 MiB for the pack and one object; an ignored SIGXFSZ makes a write past it fail
+  if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
+    GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
+    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 clone --quiet --depth 1 --filter=blob:none \
+    --no-checkout --branch "$tag" -- "$url" "$work/clone") 2>"$work/clone.err"; then
+    grep -v 'is not a commit!$' "$work/clone.err" >&2 || true
+    log_err "Could not clone the tag $tag of $url"
+    return 1
+  fi
+  status=$(GNUPGHOME="$ring" git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
+  if reason=$(_pgp_status_check "$status" "$@"); then
+    log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
+    return 0
+  fi
+  log_err "The tag $tag of $url fails the signature check: $reason"
+  return 1
+}
+
+# Print the primary fingerprint of the signature of gpg status lines $1
+_pgp_status_fpr() {
+  awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print ($12 != "" ? $12 : $3) }' <<<"$1"
+}
+
+# Remove the socket directories that gpg makes under /run/user for keyring $1 and those beside it
+pgp_end() {
+  local home
+  for home in "$1" "$1.work/aur" "$1.work/scratch" "$1.scratch"; do
+    [[ -d "$home" ]] || continue
+    [[ "$(gpgconf --homedir "$home" --list-dirs socketdir 2>/dev/null)" == "$home" ]] ||
+      gpgconf --homedir "$home" --remove-socketdir 2>/dev/null || true
+  done
+}

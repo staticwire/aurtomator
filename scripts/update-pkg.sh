@@ -76,7 +76,7 @@ load_config
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 tmp_dir=$(mktemp -d)
-trap 'rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # The job that prepares an update has no SSH key
@@ -97,13 +97,39 @@ aur_reanchor "$aur_dir"
 aur_base=$(git -C "$aur_dir" rev-parse HEAD)
 aur_srcinfo_current "$aur_dir" || exit 1
 
-# Copy PKGBUILD, .SRCINFO and the AUR base commit for publish-pkg.sh
+# Copy PKGBUILD, .SRCINFO, the fetched keys and the AUR base commit for publish-pkg.sh
 hand_over() {
-  local dest="${PREPARE_DIR}/${PKG_NAME}"
+  local dest="${PREPARE_DIR}/${PKG_NAME}" key
   mkdir -p "$dest"
   cp "${aur_dir}/PKGBUILD" "${aur_dir}/.SRCINFO" "$dest/"
+  for key in "${tmp_dir}/keys"/*.asc; do
+    [[ -f "$key" ]] || continue
+    mkdir -p "$dest/keys/pgp"
+    cp -- "$key" "$dest/keys/pgp/"
+  done
   echo "$aur_base" >"$dest/base"
   log_ok "Prepared $PKG_NAME $NEW_VERSION in $dest"
+}
+
+# Write the .SRCINFO of the updated PKGBUILD to signers.SRCINFO, and read its validpgpkeys and
+# arches into pgp_keys and pgp_arches
+pgp_keys=()
+pgp_arches=()
+read_signers() {
+  if ! (cd "$aur_dir" && makepkg --printsrcinfo) >"${tmp_dir}/signers.SRCINFO"; then
+    log_err "makepkg --printsrcinfo failed"
+    exit 1
+  fi
+  mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${tmp_dir}/signers.SRCINFO")
+  mapfile -t pgp_arches < <(awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' "${tmp_dir}/signers.SRCINFO")
+}
+
+# Name the keys of validpgpkeys that no source holds, after a failed check of signatures
+name_missing_keys() {
+  local fpr
+  while IFS= read -r fpr; do
+    log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
+  done < <(pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}")
 }
 
 # check-all.sh compares with current, which lags the AUR after a push by hand, or with nothing,
@@ -251,6 +277,23 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
     arch_sum_lines "${aur_dir}/PKGBUILD" "$gone" drop "$back_sums" >"${tmp_dir}/PKGBUILD.sums"
     cat "${tmp_dir}/PKGBUILD.sums" >"${aur_dir}/PKGBUILD"
   fi
+  # makepkg checks no source here, so the signed git tags of validpgpkeys are checked alone
+  read_signers
+  mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
+  if ((${#pgp_keys[@]} > 0)) && [[ -n "$(pgp_signature_files "${tmp_dir}/signers.SRCINFO")" ]]; then
+    log_err "$PKG_NAME has signature files and SKIP checksums alone, which aurtomator checks only beside real checksums: run updpkgsums and push the PKGBUILD with its checksums to the AUR"
+    exit 1
+  fi
+  if ((${#pgp_keys[@]} > 0 && ${#signed_sources[@]} > 0)); then
+    log_info "Verifying the signed git tags of validpgpkeys"
+    pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
+    for entry in "${signed_sources[@]}"; do
+      if ! pgp_verify_tag "${tmp_dir}/pgp" "${tmp_dir}/tag" "$entry" "${pgp_keys[@]}"; then
+        name_missing_keys
+        exit 1
+      fi
+    done
+  fi
 else
   require_cmd updpkgsums
   log_info "Updating checksums"
@@ -258,11 +301,22 @@ else
     log_err "updpkgsums failed, refusing to push stale checksums"
     exit 1
   }
-  log_info "Verifying checksums"
-  (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
-    log_err "Checksum verification failed, aborting"
-    exit 1
-  }
+  read_signers
+  if ((${#pgp_keys[@]} == 0)); then
+    log_info "Verifying checksums"
+    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
+      log_err "Checksum verification failed, aborting"
+      exit 1
+    }
+  else
+    log_info "Verifying checksums and the signatures of validpgpkeys"
+    pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
+    if ! verify_sources "$aur_dir" "${tmp_dir}/pgp" "${pgp_arches[@]}"; then
+      log_err "Checksum or signature verification failed, aborting"
+      name_missing_keys
+      exit 1
+    fi
+  fi
 fi
 
 if command -v namcap &>/dev/null; then
@@ -324,6 +378,13 @@ git -C "$aur_dir" read-tree HEAD || exit 1
 for file in PKGBUILD .SRCINFO; do
   blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"${aur_dir}/${file}") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},${file}" || exit 1
+done
+# The fetched keys hold the AUR copy already, merged in the keyring of the check
+for key in "${tmp_dir}/keys"/*.asc; do
+  [[ -f "$key" ]] || continue
+  log_info "Committing the key $(basename "$key" .asc) as keys/pgp/${key##*/}"
+  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$key") || exit 1
+  git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${key##*/}" || exit 1
 done
 aur_commit_push "$aur_dir" "$NEW_VERSION" "$strategy" "$pkgrel" || exit 1
 log_ok "Pushed $PKG_NAME $NEW_VERSION to AUR"
