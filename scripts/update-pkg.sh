@@ -379,6 +379,13 @@ for file in PKGBUILD .SRCINFO; do
   blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"${aur_dir}/${file}") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},${file}" || exit 1
 done
+# The fetched keys hold the AUR copy already, merged in the keyring of the check
+for key in "${tmp_dir}/keys"/*.asc; do
+  [[ -f "$key" ]] || continue
+  log_info "Committing the key $(basename "$key" .asc) as keys/pgp/${key##*/}"
+  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$key") || exit 1
+  git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${key##*/}" || exit 1
+done
 aur_commit_push "$aur_dir" "$NEW_VERSION" "$strategy" "$pkgrel" || exit 1
 log_ok "Pushed $PKG_NAME $NEW_VERSION to AUR"
 

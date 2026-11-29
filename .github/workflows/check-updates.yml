@@ -203,12 +203,12 @@ jobs:
               echo "::warning::$1 is larger than $3 bytes, so Hand over skips it"
             fi
           }
-          # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base
-          # holds one commit id, and a status keeps at most 3900 bytes of an error
+          # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
+          # one commit id, a status keeps at most 3900 bytes of an error, and keys are export-minimal
           handoff_max() {
             case "$1" in
               */base) echo 64 ;;
-              status/*) echo 65536 ;;
+              status/* | */keys/pgp/*) echo 65536 ;;
               *) echo 1048576 ;;
             esac
           }
@@ -220,7 +220,7 @@ jobs:
             (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
                 # status/_unverified lists the packages that verify did not reach
-                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base)$ ]] ||
+                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
                   [[ "$f" =~ ^status/(${name_re}|_unverified)$ ]]; then
                   # Jobs of one package hand over that package alone
                   [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
@@ -639,13 +639,23 @@ jobs:
           done
           for name in "${!newest[@]}"; do
             src="handoffs/${newest[$name]}"
-            for file in "prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name"; do
+            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
+            # The key files of the package, under no linked directory
+            dir="$src/prepared/$name"
+            if [[ ! -L "$src/prepared" && ! -L "$dir" && ! -L "$dir/keys" && ! -L "$dir/keys/pgp" ]]; then
+              for key in "$dir/keys/pgp"/*.asc; do
+                if [[ "${key##*/}" =~ ^[0-9A-F]{40}\.asc$ ]]; then
+                  files+=("prepared/$name/keys/pgp/${key##*/}")
+                fi
+              done
+            fi
+            for file in "${files[@]}"; do
               # No link below the directory of the attempt
               [[ ! -L "$src/${file%%/*}" && ! -L "$src/${file%/*}" && -f "$src/$file" && ! -L "$src/$file" ]] || continue
               # The limits of Hand over in prepare
               case "$file" in
                 */base) max=64 ;;
-                status/*) max=65536 ;;
+                status/* | */keys/pgp/*) max=65536 ;;
                 *) max=1048576 ;;
               esac
               if [ "$(stat -c %s -- "$src/$file")" -gt "$max" ]; then

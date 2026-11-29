@@ -88,7 +88,7 @@ runs:
         handoff_max() {
           case "$1" in
             */base) echo 64 ;;
-            status/* | rules/*) echo 65536 ;;
+            status/* | rules/* | */keys/pgp/*) echo 65536 ;;
             *) echo 1048576 ;;
           esac
         }
@@ -144,7 +144,7 @@ runs:
             (cd "$HANDOFF" && find prepared status rules -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
                 # status/_unverified lists the packages that verify did not reach
-                if [[ "$f" =~ ^prepared/${name_re}/(PKGBUILD|\.SRCINFO|base)$ ]] ||
+                if [[ "$f" =~ ^prepared/${name_re}/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
                   [[ "$f" =~ ^(status/(${name_re}|_unverified)|rules/${name_re})$ ]]; then
                   take "$HANDOFF/$f" "handoff/$f" "$(handoff_max "$f")"
                 fi

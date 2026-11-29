@@ -1977,6 +1977,38 @@ run_take_step() {
   [ "$output" = "./prepared/foo/.SRCINFO" ]
 }
 
+@test "check-updates: verify takes the key files of the newest attempt within 64 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  add_attempt 1 foo old
+  mkdir -p "$ws/handoffs/1/prepared/foo/keys/pgp"
+  echo old >"$ws/handoffs/1/prepared/foo/keys/pgp/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.asc"
+  add_attempt 2 foo new
+  make_key_files "$ws/handoffs/2"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/2/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/handoff/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$ws"
+  [ "$output" = "$KEYS_TAKEN" ]
+  [ "$(stat -c %a "$ws/handoff/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = "644" ]
+}
+
+@test "check-updates: verify takes no key file through a linked keys or keys/pgp directory" {
+  local ws="$BATS_TEST_TMPDIR/ws" dir
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  for dir in keys keys/pgp; do
+    echo "$dir"
+    rm -rf "$ws" "$BATS_TEST_TMPDIR/elsewhere"
+    add_attempt 1 foo kept
+    make_key_files "$ws/handoffs/1"
+    mv "$ws/handoffs/1/prepared/foo/$dir" "$BATS_TEST_TMPDIR/elsewhere"
+    ln -s "$BATS_TEST_TMPDIR/elsewhere" "$ws/handoffs/1/prepared/foo/$dir"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO kept' './prepared/foo/PKGBUILD kept' './prepared/foo/base kept')" ]
+  done
+}
+
 @test "check-updates: verify takes nothing from handoffs that is a link" {
   local ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere/1/prepared/foo" "$ws"
@@ -2564,6 +2596,18 @@ make_builder_inputs() {
     ./handoff/status/_unverified ./packages/foo.yml)" ]
 }
 
+@test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
+  local work="$BATS_TEST_TMPDIR/work"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  make_key_files "$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/handoff/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$work"
+  [ "$output" = "$KEYS_TAKEN" ]
+}
+
 @test "run-as-builder: copies nothing from an input that is a link" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" input
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
@@ -3023,6 +3067,36 @@ make_handoff() {
   echo srcinfo >"$dir/prepared/foo/.SRCINFO"
   echo base >"$dir/prepared/foo/base"
   echo "updated: 2.0" >"$dir/status/foo"
+}
+
+# Writes key files of foo into keys/ of the handoff directory $1: two that the handoff takes, one
+# of them of 65,536 bytes, and one larger, a link, and names it leaves out
+make_key_files() {
+  local dir="$1/prepared/foo/keys" good=0123456789ABCDEF0123456789ABCDEF01234567
+  mkdir -p "$dir/pgp"
+  echo key >"$dir/pgp/$good.asc"
+  head -c 65536 /dev/zero | tr '\0' k >"$dir/pgp/1111111111111111111111111111111111111111.asc"
+  head -c 65537 /dev/zero | tr '\0' k >"$dir/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$dir/pgp/FEDCBA9876543210FEDCBA9876543210FEDCBA98.asc"
+  echo key >"$dir/pgp/${good,,}.asc"
+  echo key >"$dir/pgp/${good}0.asc"
+  echo key >"$dir/pgp/$good.gpg"
+  echo key >"$dir/other.asc"
+}
+
+# The key files that make_key_files writes and the handoff takes, as find lists them below foo/
+KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp/1111111111111111111111111111111111111111.asc'
+
+@test "check-updates: Hand over takes the key files of keys/pgp within 64 KiB" {
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  make_handoff
+  make_key_files "$BATS_TEST_TMPDIR/work/handoff"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
+  run bash -c 'cd "$1/upload/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = "$KEYS_TAKEN" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/prepared/foo/keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc")" = key ]
 }
 
 @test "check-updates: Hand over copies the prepared files and the statuses, nothing else" {

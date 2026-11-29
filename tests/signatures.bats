@@ -734,3 +734,136 @@ https://example.com/h.tar.gz.sign" ]
   [ ! -e "$KS_DIR/requests" ]
   [ ! -e "$TEST_TMPDIR/tag-clones" ]
 }
+
+# Prepares demo 1.1.0 of signed_demo into PREPARED, with the key of A that keyserver.ubuntu.com
+# serves as file $1
+prepare_signed() {
+  serve keyserver.ubuntu.com "$A_FPR" "$1"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  PREPARED="$TEST_TMPDIR/out/demo"
+}
+
+# Print the colon listing of the key of fingerprint $2 that file $1 holds
+listed_key() {
+  local home
+  home=$(mktemp -d "$TEST_TMPDIR/ref-XXXXXX")
+  chmod 0700 "$home"
+  printf 'no-autostart\n' >"$home/gpg.conf"
+  gpg --homedir "$home" --batch --no-tty --quiet --import "$1" 2>/dev/null
+  gpg --homedir "$home" --batch --no-tty --with-colons --list-keys "$2" 2>/dev/null
+}
+
+@test "publish-pkg: commits the handed over key beside PKGBUILD" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Committing the key $A_FPR as keys/pgp/$A_FPR.asc"* ]]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
+  [ "$(git -C "$AUR_REMOTE" diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)" = ".SRCINFO
+PKGBUILD
+keys/pgp/$A_FPR.asc" ]
+  [ "$(git -C "$AUR_REMOTE" show "HEAD:keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
+  [ "$(git -C "$AUR_REMOTE" ls-tree HEAD -- "keys/pgp/$A_FPR.asc" | cut -d' ' -f1)" = 100644 ]
+}
+
+@test "publish-pkg: refuses a key file whose fingerprint is not in validpgpkeys" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  local head
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$B_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/$B_FPR.asc is no key of validpgpkeys"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+}
+
+@test "publish-pkg: refuses a key file that holds another key" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  local head
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc holds no key of the fingerprint $A_FPR"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+}
+
+@test "publish-pkg: refuses a prepared key file of another name, a link, or under a link" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  local head keys="$PREPARED/keys/pgp"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$keys/$A_FPR.asc" "$TEST_TMPDIR/a.asc"
+  mv "$keys/$A_FPR.asc" "$keys/${A_FPR,,}.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/${A_FPR,,}.asc is no regular file named by a fingerprint of 40 uppercase hex digits"* ]]
+  rm "$keys/${A_FPR,,}.asc"
+  ln -s "$TEST_TMPDIR/a.asc" "$keys/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is no regular file named by a fingerprint"* ]]
+  rm "$keys/$A_FPR.asc"
+  mkdir "$TEST_TMPDIR/elsewhere"
+  cp "$TEST_TMPDIR/a.asc" "$TEST_TMPDIR/elsewhere/$A_FPR.asc"
+  rmdir "$keys"
+  ln -s "$TEST_TMPDIR/elsewhere" "$keys"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/ or keys/pgp/ is a link"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+}
+
+@test "publish-pkg: keeps the revocation of the AUR copy" {
+  signed_demo x86_64 "$A_FPR"
+  aur_commit_key "$A_FPR" "$KEYS/a-revoked.asc"
+  prepare_signed "$KEYS/a-new.asc"
+  # The AUR copy holds all that the server has, and a hostile prepare hands over the key without
+  # its revocation
+  [ ! -e "$PREPARED/keys" ]
+  mkdir -p "$PREPARED/keys/pgp"
+  cp "$KEYS/a-new.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show "HEAD:keys/pgp/$A_FPR.asc" >"$TEST_TMPDIR/committed.asc"
+  listed_key "$TEST_TMPDIR/committed.asc" "$A_FPR" >"$TEST_TMPDIR/listed"
+  [ "$(awk -F: '$1 == "pub" { print $2 }' "$TEST_TMPDIR/listed")" = r ]
+  [ "$(grep -c '^sub:' "$TEST_TMPDIR/listed")" -eq 1 ]
+}
+
+@test "publish-pkg: sees an earlier attempt that pushed the key" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+
+  # A head without the key holds another state than the prepared files
+  local work="$TEST_TMPDIR/aur-work-demo"
+  git -C "$work" fetch -q "$AUR_REMOTE" master
+  git -C "$work" reset -q --hard FETCH_HEAD
+  git -C "$work" rm -q "keys/pgp/$A_FPR.asc"
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
+    -c commit.gpgsign=false commit -qm "drop the key"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"The AUR repo of demo moved from"* ]]
+}
+
+@test "update-pkg: commits the fetched key in a local push" {
+  signed_demo x86_64 "$A_FPR"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Committing the key $A_FPR as keys/pgp/$A_FPR.asc"* ]]
+  [ "$(git -C "$AUR_REMOTE" diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)" = ".SRCINFO
+PKGBUILD
+keys/pgp/$A_FPR.asc" ]
+  [ "$(git -C "$AUR_REMOTE" show "HEAD:keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
+}

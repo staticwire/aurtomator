@@ -114,6 +114,26 @@ pgp_collect() {
   done
 }
 
+# Write to file $3 keys/pgp/$2.asc of the HEAD of AUR clone $1; fails when no regular file holds it
+pgp_aur_copy() {
+  local entry mode type sha
+  entry=$(git -C "$1" ls-tree HEAD -- "keys/pgp/$2.asc") || return 1
+  read -r mode type sha _ <<<"$entry"
+  [[ "$mode" == 100* && "$type" == blob ]] || return 1
+  git -C "$1" cat-file blob "$sha" >"$3"
+}
+
+# Print the key to commit for handed over file $3 of fingerprint $2: the export-minimal export of
+# its merge with AUR copy $4, if any, in keyring $1; fails when $3 holds no key of that fingerprint
+pgp_publish_key() {
+  _pgp_ring "$1" || return 1
+  pgp_take "$1" "$2" "$3" "$1.scratch" || return 1
+  if [[ -n "${4:-}" ]]; then
+    pgp_take "$1" "$2" "$4" "$1.scratch" || true
+  fi
+  _pgp_export "$1" "$2"
+}
+
 # Print each fingerprint after $1 whose key keyring $1 lacks
 pgp_missing() {
   local ring="$1" fpr
