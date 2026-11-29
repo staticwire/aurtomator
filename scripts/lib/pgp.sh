@@ -5,7 +5,7 @@
 
 # Keyservers in the order they are asked; the first answer that holds a key ends its round
 PGP_SERVERS=(keyserver.ubuntu.com keys.openpgp.org openpgp.circl.lu pgpkeys.eu)
-# Servers of this run that timed out or failed with an answer other than a 404
+# Servers that time out or fail with an answer other than a 404 in the update of this package
 PGP_DROPPED=()
 
 # Print the URL that asks keyserver $1 for the key of fingerprint $2
@@ -65,7 +65,7 @@ pgp_fetch() {
     # curl exits 63 for an answer above the size limit, which says nothing about the server
     ((rc != 63)) || continue
     if ((rc != 0)) || [[ "$code" != 200 && "$code" != 404 ]]; then
-      log_warn "$server failed for the key $2 (HTTP ${code:-000}, curl exit $rc), so this run asks it nothing more"
+      log_warn "$server failed for the key $2 (HTTP ${code:-000}, curl exit $rc), so the update of this package asks it nothing more"
       PGP_DROPPED+=("$server")
       continue
     fi

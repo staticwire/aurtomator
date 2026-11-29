@@ -102,4 +102,4 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 5. `no signature found`: the tag of a `?signed` source carries no signature.
 6. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
 
-Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so this run asks it nothing more` name a keyserver that timed out or failed, and the run asks the others.
+Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so the update of this package asks it nothing more` name a keyserver that times out or fails, and the update asks the others.
