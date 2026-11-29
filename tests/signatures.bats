@@ -63,6 +63,9 @@ setup_file() {
   ugit -C "$k/up" tag -s -u "$B_FPR" -m 'release 1.1.0' b-1.1.0
   ugit -C "$k/up" tag -a -m 'release 1.1.0' unsigned-1.1.0
   ugit -C "$k/up" tag plain-1.1.0
+  # bad-1.1.0 holds the signature of v1.1.0 over another message
+  ugit -C "$k/up" cat-file tag v1.1.0 | sed 's/^release 1.1.0$/release 9.9.9/' >"$k/bad.tag"
+  ugit -C "$k/up" update-ref refs/tags/bad-1.1.0 "$(ugit -C "$k/up" mktag <"$k/bad.tag")"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -650,6 +653,26 @@ https://example.com/h.tar.gz.sign" ]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=plain-1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The tag plain-1.1.0 of https://example.com/up.git fails the signature check: no signature found"* ]]
+}
+
+@test "pgp: fails a tag whose signature does not match it" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=bad-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag bad-1.1.0 of https://example.com/up.git fails the signature check: bad signature from public key "* ]]
+}
+
+@test "pgp: refuses an empty tag and one that git would read as an option" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git+https://example.com/up.git#tag=?signed names no tag that git can clone"* ]]
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=-v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"names no tag that git can clone"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-clones" ]
 }
 
 @test "pgp: fails a tag of a revoked key" {
