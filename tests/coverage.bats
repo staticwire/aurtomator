@@ -116,6 +116,17 @@ require_simplecov() {
   [ ! -e "${env_out[0]}" ]
 }
 
+# The tests of the workflow steps run each step as a script in BATS_TEST_TMPDIR, which bats removes
+# when it exits, before bashcov reads the scripts
+@test "bashcov-bats.sh: keeps the scripts that a test runs in BATS_TEST_TMPDIR until bashcov exits" {
+  require_bashcov
+  make_fixture "printf 'true\n' >\"\$BATS_TEST_TMPDIR/step.sh\" && bash \"\$BATS_TEST_TMPDIR/step.sh\""
+  run_bashcov
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok 1 demo"* ]]
+  [[ "$output" != *"was executed but has been deleted"* ]]
+}
+
 @test "bashcov-bats.sh: exits with the status of bats" {
   require_bashcov
   make_fixture 'false'
@@ -144,7 +155,7 @@ require_simplecov() {
   if python3 -I -m coverage --version &>/dev/null || ruby -e 'require "simplecov"; require "simplecov-cobertura"' &>/dev/null; then
     [ -d "$TEST_TMPDIR/cwd/coverage" ]
   fi
-  bats_line=$(grep -n 'bats "\$@"' "$script" | cut -d: -f1)
+  bats_line=$(grep -n 'exec bats ' "$script" | cut -d: -f1)
   run gawk -v d="$d" -v script="$script" -v last="$bats_line" '
     BEGIN { RS = "[+]+BASHCOV>" d }
     NR > 1 && split($0, field, d) > 2 && field[2] == script { n++; if (field[1] > last) print }

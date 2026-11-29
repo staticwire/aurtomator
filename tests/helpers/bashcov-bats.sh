@@ -55,7 +55,8 @@ set +euo pipefail
 (
   BASH_XTRACEFD=$filter_fd
   set -x
-  exec bats "$@"
+  # The scripts that tests run from BATS_TEST_TMPDIR stay in TMPDIR, which goes after bashcov
+  exec bats --no-tempdir-cleanup "$@"
 )
 status=$?
 exec {filter_fd}>&-
