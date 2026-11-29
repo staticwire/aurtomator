@@ -560,17 +560,27 @@ aur_commit_key() {
 # arguments of each such clone to tag-clones; other calls go to the git of make_aur_remote, if any
 upstream_git() {
   [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
+  # Each such clone also logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT,
+  # and 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, to tag-clone-limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
-if [[ "\$1" == clone && " \$* " == *" https://example.com/up.git "* ]]; then
+configs=()
+while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
+  configs+=(-c "\$2")
+  shift 2
+done
+if [[ "\${1:-}" == clone && " \$* " == *" https://example.com/up.git "* ]]; then
   printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-clones"
+  ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-clone-limits"
   args=()
   for arg; do
     [[ "\$arg" != https://example.com/up.git ]] || arg="file://$KEYS/up"
     args+=("\$arg")
   done
-  GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "\${args[@]}"
+  GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "\${configs[@]}" "\${args[@]}"
 fi
+set -- "\${configs[@]}" "\$@"
 [[ ! -x "$MOCK_DIR/git-aur" ]] || exec "$MOCK_DIR/git-aur" "\$@"
 exec /usr/bin/git "\$@"
 EOF
@@ -607,6 +617,8 @@ https://example.com/h.tar.gz.sign" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
   [ "$(cat "$TEST_TMPDIR/tag-clones")" = "https clone --quiet --depth 1 --filter=blob:none --no-checkout --branch v1.1.0 -- https://example.com/up.git $TEST_TMPDIR/tag/clone" ]
+  # A server can send any pack whatever the filter asks, so the clone takes the limits of verify
+  [ "$(cat "$TEST_TMPDIR/tag-clone-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=614400 alloc=629145600 xfsz=1" ]
   [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
