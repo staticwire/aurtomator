@@ -18,6 +18,8 @@ Report vulnerabilities privately through GitHub's Private Vulnerability Reportin
 3. Attach proof-of-concept material to the draft advisory instead of linking to external services.
 4. Submit. The advisory stays private between you and the maintainer until it is published.
 
+Reports of vulnerabilities found with AI tools are accepted only with a reproduction that the reporter ran.
+
 Expect an acknowledgment within 7 days. aurtomator has one maintainer, and there is no SLA for triage, fix or disclosure after the acknowledgment. Without an acknowledgment after 7 days, submit a new advisory that mentions the first one.
 
 ## Scope
