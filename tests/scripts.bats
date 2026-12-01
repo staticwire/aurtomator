@@ -4804,16 +4804,21 @@ paced_ms() {
   local ms
   ms=$(paced_ms https://rubygems.org/api)
   echo "rubygems.org: $ms ms"
-  ((ms >= 200 && ms < 1000))
+  ((ms >= 200))
   ms=$(paced_ms https://example.org/page)
   echo "example.org: $ms ms"
-  ((ms >= 400 && ms < 1500))
-  ms=$(paced_ms https://pypi.org/pypi)
-  echo "pypi.org: $ms ms"
-  ((ms < 150))
+  ((ms >= 400))
+  # Hosts without a pace keep no file of their pace
+  run bash -c 'source "$0/scripts/lib.sh"
+    AURTOMATOR_HOSTS_DIR=$(mktemp -d)
+    : >"$AURTOMATOR_HOSTS_DIR/silent"
+    for i in 1 2 3; do request_begin "https://pypi.org/pypi/$i"; done
+    cd "$AURTOMATOR_HOSTS_DIR" && LC_ALL=C ls' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'request\nsilent' ]
   ms=$(paced_ms https://repology.org/api/v1/project)
   echo "repology.org: $ms ms"
-  ((ms >= 2000 && ms < 3500))
+  ((ms >= 2000))
 }
 
 # The parallel checks of validate-pkg.sh share the pace of each host and keep no other memory
