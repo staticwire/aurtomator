@@ -1139,35 +1139,35 @@ rules_package() {
     0) [[ -z "$errors" ]] || printf '%s\n' "$errors" >&2 ;;
     4) return 0 ;;
     124 | 137)
-      log_err "$shown: requires rules: timed out after $CHECK_TIMEOUT s"
+      log_err "$shown: 'requires' rules: timed out after $CHECK_TIMEOUT s"
       return 1
       ;;
     *)
-      log_err "$shown: requires rules: ${message:-failed}"
+      log_err "$shown: 'requires' rules: ${message:-failed}"
       return 1
       ;;
   esac
-  log_info "$shown: requires rules in $((tenths / 10)).$((tenths % 10)) s"
+  log_info "$shown: 'requires' rules in $((tenths / 10)).$((tenths % 10)) s"
   while IFS=$'\t' read -r action note; do
     [[ -z "$action" ]] || log_info "$shown: $action: $note"
   done <<<"$out"
   if [[ "$out" == *'imports: not read within the time of the rules'* ]]; then
-    log_err "$shown: requires rules: imports not read within the $CHECK_TIMEOUT s of the rules$(skip_hint "$file")"
+    log_err "$shown: 'requires' rules: 'imports' not read within the $CHECK_TIMEOUT s of the rules$(skip_hint "$file")"
     return 3
   fi
   [[ -n "$RULES_WARN" ]] || return 0
   if ((tenths * 2 > CHECK_TIMEOUT * 10)); then
-    log_alert "$shown: the requires rules take $((tenths / 10)).$((tenths % 10)) s on this machine, more than half of the $CHECK_TIMEOUT s they get in CI. CI runners are slower than most machines, so this package can run out of time there$(skip_hint "$file")."
+    log_alert "$shown: the 'requires' rules take $((tenths / 10)).$((tenths % 10)) s on this machine, more than half of the $CHECK_TIMEOUT s they get in CI. CI runners are slower than most machines, so this package can run out of time there$(skip_hint "$file")."
   fi
   if [[ "$out" == *'imports: pacman has no files database, not read'* ]]; then
-    log_alert "$shown: pacman has no files database, so imports reads nothing and its time says nothing; sudo pacman -Fy downloads it."
+    log_alert "$shown: pacman has no files database, so 'imports' reads nothing and its time says nothing; 'sudo pacman -Fy' downloads it."
   fi
 }
 
 # Print the hint on python.skip for package file $1 when it has a Python side
 skip_hint() {
   if [[ "$(pkg_get "$1" .strategy)" == pypi || "$(pkg_get "$1" '.python | tag')" == '!!map' ]]; then
-    echo "; python.skip leaves out directories that the package does not install"
+    echo "; 'python.skip' leaves out directories that the package does not install"
   fi
 }
 
@@ -1329,10 +1329,10 @@ if [[ "${1:-}" == --rules ]]; then
   fi
   failed=$((${#FAILED_FILES[@]} + ${#LATE_FILES[@]}))
   if ((failed > 0)); then
-    log_err "Requires rules failed: $failed/${#NAMES[@]} packages have errors"
+    log_err "'requires' rules failed: $failed/${#NAMES[@]} packages have errors"
     exit 1
   fi
-  log_ok "Requires rules of ${#NAMES[@]} packages read"
+  log_ok "'requires' rules of ${#NAMES[@]} packages read"
   exit 0
 fi
 

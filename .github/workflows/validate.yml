@@ -360,9 +360,9 @@ jobs:
             if [[ ! "$name" =~ $name_re || -z "${asked[$name]:-}" || "$MOVED" != true || -n "${changed[$name]:-}" ]]; then
               fail=1
             elif [[ "$kind" == failed ]]; then
-              echo "::warning file=packages/$name.yml::The requires rules of this aurtomator fail for $name, so the check of its next version fails; the log of this job says why"
+              echo "::warning file=packages/$name.yml::The 'requires' rules of this aurtomator fail for $name, so the check of its next version fails; the log of this job says why"
             elif [[ "$kind" == late ]]; then
-              echo "::warning file=packages/$name.yml::The imports rule of this aurtomator runs out of time for $name, so the check of its next version reads none of its imports; the log of this job shows the time of its rules"
+              echo "::warning file=packages/$name.yml::The 'imports' rule of this aurtomator runs out of time for $name, so the check of its next version reads none of its imports; the log of this job shows the time of its rules"
             else
               fail=1
             fi
@@ -388,5 +388,5 @@ jobs:
       - name: Fail when a needed job failed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: |
-          echo "::error::A job of Validate packages failed or was canceled"
+          echo "::error::A job of 'Validate packages' failed or was canceled"
           exit 1

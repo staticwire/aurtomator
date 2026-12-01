@@ -6116,7 +6116,7 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
   yq '.jobs.result.steps[0].run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
   run bash "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::A job of Validate packages failed or was canceled" ]
+  [ "$output" = "::error::A job of 'Validate packages' failed or was canceled" ]
 }
 
 @test "validate: runs validate-pkg.sh --all of the pinned checkout without a secret" {
@@ -6547,10 +6547,10 @@ exit "$rc"
 @test "validate: the rules job warns of the packages that a pin move does not change and fails for the ones it changes" {
   FAIL=b run_rules_step
   [ "$status" -eq 0 ]
-  [ "${lines[-1]}" = "::warning file=packages/b.yml::The imports rule of this aurtomator runs out of time for b, so the check of its next version reads none of its imports; the log of this job shows the time of its rules" ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The 'imports' rule of this aurtomator runs out of time for b, so the check of its next version reads none of its imports; the log of this job shows the time of its rules" ]
   FAIL=b KIND=failed run_rules_step
   [ "$status" -eq 0 ]
-  [ "${lines[-1]}" = "::warning file=packages/b.yml::The requires rules of this aurtomator fail for b, so the check of its next version fails; the log of this job says why" ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The 'requires' rules of this aurtomator fail for b, so the check of its next version fails; the log of this job says why" ]
   local case
   for case in changed unmoved c ../b kind; do
     case $case in
