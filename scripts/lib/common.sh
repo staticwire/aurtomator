@@ -1143,5 +1143,6 @@ fi
 
 log_ok() { printf "${_GREEN}✓${_RESET} %s\n" "$*" >&2; }
 log_warn() { printf "${_YELLOW}!${_RESET} %s\n" "$*" >&2; }
+log_alert() { printf "${_YELLOW}⚠️${_RESET}  %s\n" "$*" >&2; }
 log_err() { printf "${_RED}✗${_RESET} %s\n" "$*" >&2; }
 log_info() { printf "${_BOLD}→${_RESET} %s\n" "$*" >&2; }

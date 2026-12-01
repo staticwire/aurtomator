@@ -1155,6 +1155,13 @@ rules_package() {
     log_err "$shown: requires rules: imports not read within the $CHECK_TIMEOUT s of the rules$(skip_hint "$file")"
     return 3
   fi
+  [[ -n "$RULES_WARN" ]] || return 0
+  if ((tenths * 2 > CHECK_TIMEOUT * 10)); then
+    log_alert "$shown: the requires rules take $((tenths / 10)).$((tenths % 10)) s on this machine, more than half of the $CHECK_TIMEOUT s they get in CI. CI runners are slower than most machines, so this package can run out of time there$(skip_hint "$file")."
+  fi
+  if [[ "$out" == *'imports: pacman has no files database, not read'* ]]; then
+    log_alert "$shown: pacman has no files database, so imports reads nothing and its time says nothing; sudo pacman -Fy downloads it."
+  fi
 }
 
 # Print the hint on python.skip for package file $1 when it has a Python side
@@ -1293,9 +1300,14 @@ if [[ "${1:-}" == --online || ("${1:-}" == --all && $# -gt 1 && "${2:-}" != --on
   exit 1
 fi
 
+# Modes other than --rules run on the machine of a person, where slow rules and a missing files database
+# of pacman give warnings
+RULES_WARN=1
+
 # The jobs of the matrix of validate.yml: the requires rules of the packages that file $2 names, one at a
 # time, since rules that share the cores of a runner take longer than in the check
 if [[ "${1:-}" == --rules ]]; then
+  RULES_WARN=""
   CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
   read_names "$2"
   FAILED_FILES=() LATE_FILES=()

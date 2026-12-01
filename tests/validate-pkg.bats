@@ -3472,6 +3472,35 @@ rules_env() {
   [[ "$output" != *"requires rules"* ]]
 }
 
+# CI runners are slower than most machines, so local runs warn at half of the time limit of the rules
+@test "validate: warns of requires rules that take more than half of their time limit" {
+  local slow="$BATS_TEST_TMPDIR/slow"
+  rules_env
+  mkdir -p "$slow"
+  # The first pacman call of the rules takes 21 s, and imports starts before its deadline at 30 s
+  printf '#!/usr/bin/env bash\nif [[ -n "${RULES_DEADLINE:-}" && ! -e "%s/slept" ]]; then\n  touch "%s/slept"\n  sleep 21\nfi\nexec "%s/pacman" "$@"\n' \
+    "$slow" "$slow" "$MOCK_DIR" >"$slow/pacman"
+  chmod +x "$slow/pacman"
+  PATH="$slow:$PATH" AURTOMATOR_CHECK_TIMEOUT=40 run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ⚠️\ \ packages/demo\.yml:\ the\ requires\ rules\ take\ [0-9]+\.[0-9]\ s\ on\ this\ machine,\ more\ than\ half\ of\ the\ 40\ s\ they\ get\ in\ CI\. ]]
+  [[ "$output" == *"CI runners are slower than most machines, so this package can run out of time there; python.skip leaves out directories that the package does not install."* ]]
+}
+
+# Without a files database imports reads nothing, and the rules job of the workflow downloads one
+@test "validate: warns when pacman has no files database, and --rules does not" {
+  rules_env
+  export MOCK_PACMAN_NO_FILES=1
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️  packages/demo.yml: pacman has no files database, so imports reads nothing and its time says nothing; sudo pacman -Fy downloads it."* ]]
+  [[ "$output" != *"more than half"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: notice: imports: pacman has no files database, not read"* ]]
+  [[ "$output" != *"⚠️"* ]]
+}
+
 # The rules job of validate.yml runs one batch, and the time of each package compares with the limit of the rules
 @test "validate --rules: runs the requires rules of each package and prints their time and notes" {
   rules_env
