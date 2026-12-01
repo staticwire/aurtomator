@@ -3819,6 +3819,20 @@ ${4:-}"
   [ "$output" = $'notice\timport numba: python-numba not in depends' ]
 }
 
+# python -m runs the __main__.py of a package
+@test "pyrules.sh: python_imports takes the __main__.py of a top-level package as an entry point" {
+  imports_env
+  local w="$TEST_TMPDIR/wheel"
+  mkdir -p "$w/demo"
+  : >"$w/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$w/demo/__main__.py"
+  pypi_fake_wheel demo 1.0 "$w"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
+}
+
 # Python imports directories without __init__.py as namespace packages
 @test "pyrules.sh: python_imports follows entry points and imports into packages without __init__.py" {
   imports_env

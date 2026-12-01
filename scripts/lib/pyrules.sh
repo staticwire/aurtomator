@@ -421,6 +421,8 @@ _python_imports_classify() {
     elif [[ -d "$entry" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ -n "$(find "$entry" -name '*.py' -print -quit)" ]]; then
       own[$name]=1
       [[ ! -f "$entry/__init__.py" ]] || queue+=("$name/__init__.py")
+      # python -m runs it
+      [[ ! -f "$entry/__main__.py" ]] || queue+=("$name/__main__.py")
     fi
   done
   while IFS=$'\t' read -r kind path module scope; do
