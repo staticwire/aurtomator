@@ -28,7 +28,12 @@ python_map() {
       printf '%s\n' "$value"
       return 0
     fi
-  done < <(pkg_get "$1" '.python.map // {} | select(tag == "!!map") | to_entries[] | [.key, .value] | join("\t")')
+  done < <(_python_map_lines "$1")
+}
+
+# Print the entries of python.map of package file $1, lines of the key, a tab and the value
+_python_map_lines() {
+  pkg_get "$1" '.python.map // {} | select(tag == "!!map") | to_entries[] | [.key, .value] | join("\t")'
 }
 
 # Set MATCH_PKG, MATCH_VERSION and MATCH_FROM, dist, pkgver or aur, for the entry of depends of
@@ -511,31 +516,45 @@ _python_owners_index() {
   printf '%s\n' "${names[@]}" >>"$asked"
 }
 
-# Print the dotted prefix of module $1 that names its owners in py-owners, then the owners, one a
-# line, for the longest prefix that some package owns; nothing when none does
+# Read py-owners of the run cache into PY_OWNERS: each module path that a line answers, as a directory,
+# a .py file without .py or a .so file up to its first dot, to its pkgnames, one a line
+_python_owners_table() {
+  local LC_ALL=C path pkg
+  declare -gA PY_OWNERS=()
+  while IFS=$'\t' read -r path pkg; do
+    PY_OWNERS[$path]+="$pkg"$'\n'
+  done < <(awk -F'\t' '{
+      n = split($2, part, "/"); dir = ""
+      for (i = 1; i < n; i++) { dir = dir (i > 1 ? "/" : "") part[i]; print dir "\t" $1 }
+      base = part[n]; pre = (n > 1 ? dir "/" : "")
+      if (base ~ /\.py$/) { sub(/\.py$/, "", base); print pre base "\t" $1 }
+      else if (base ~ /\.so$/) { sub(/\..*$/, "", base); print pre base "\t" $1 }
+    }' "$AURTOMATOR_RUN_CACHE/py-owners" | sort -u)
+}
+
+# Set PY_OWNED_PREFIX to the dotted prefix of module $1 that names its owners in PY_OWNERS, and PY_OWNED
+# to the owners, for the longest prefix that some package owns; both empty when none does
 _python_owners() {
-  local LC_ALL=C prefix owners path n
+  local IFS=/ path n
   local -a parts
+  PY_OWNED_PREFIX="" PY_OWNED=()
   IFS=. read -ra parts <<<"$1"
+  # Each path of a package holds its top-level name as well
+  [[ -n "${parts[0]:-}" && -n "${PY_OWNERS[${parts[0]}]:-}" ]] || return 0
   for ((n = ${#parts[@]}; n > 0; n--)); do
-    path=$(IFS=/ && printf '%s' "${parts[*]:0:n}")
-    owners=$(awk -F'\t' -v p="$path" '$2 == p ".py" || index($2, p "/") == 1 ||
-      (index($2, p ".") == 1 && $2 ~ /\.so$/ && index(substr($2, length(p) + 2), "/") == 0) { print $1 }' \
-      "$AURTOMATOR_RUN_CACHE/py-owners" | sort -u)
-    if [[ -n "$owners" ]]; then
-      prefix=$(IFS=. && printf '%s' "${parts[*]:0:n}")
-      printf '%s\n%s\n' "$prefix" "$owners"
-      return 0
-    fi
+    path="${parts[*]:0:n}"
+    [[ -n "${PY_OWNERS[$path]:-}" ]] || continue
+    PY_OWNED_PREFIX=${path//\//.}
+    mapfile -t PY_OWNED <<<"${PY_OWNERS[$path]%$'\n'}"
+    return 0
   done
 }
 
 # Print the notes of pkgname $3 of .SRCINFO $2 of package file $1, with PY_REQUIRED, PY_OPTIONAL
 # and PY_ERRORS of the release; $4 is the number of pkgnames, and more than one names the pkgname
 _python_imports_notes() {
-  local file=$1 srcinfo=$2 pkgname=$3 prefix="" module dep key lower owner met entry
-  local -a lines
-  local -A in_depends=() in_opt=() noted=()
+  local file=$1 srcinfo=$2 pkgname=$3 prefix="" module dep key lower owner met entry value
+  local -A in_depends=() in_opt=() noted=() mapped=()
   local -a owners tops=()
   (($4 < 2)) || prefix="$pkgname: "
   while IFS= read -r dep; do
@@ -557,14 +576,21 @@ _python_imports_notes() {
     tops+=("${module%%.*}")
   done
   _python_owners_index "${tops[@]}" || return 1
+  _python_owners_table
+  # The first key of each PEP 503 name wins, as in python_map
+  while IFS=$'\t' read -r key value; do
+    if _pypi_norm "$key" && [[ -z "${mapped[$PYPI_NORM]+set}" ]]; then
+      mapped[$PYPI_NORM]=$value
+    fi
+  done < <(_python_map_lines "$file")
   for module in "${PY_REQUIRED[@]}" "${PY_OPTIONAL[@]}"; do
     owners=()
-    mapfile -t lines < <(_python_owners "$module")
+    _python_owners "$module"
     key=${module%%.*}
-    if ((${#lines[@]} > 0)); then
-      owners=("${lines[@]:1}")
+    if ((${#PY_OWNED[@]} > 0)); then
+      owners=("${PY_OWNED[@]}")
       # Namespace packages, as google, have owners that differ by sub-path
-      [[ "$(_python_owners "$key" | wc -l)" -le 2 ]] || key=${lines[0]}
+      [[ "${PY_OWNERS[$key]%$'\n'}" != *$'\n'* ]] || key=$PY_OWNED_PREFIX
     else
       for dep in "${!in_depends[@]}" "${!in_opt[@]}"; do
         lower=${key,,}
@@ -573,9 +599,8 @@ _python_imports_notes() {
           break
         fi
       done
-      if ((${#owners[@]} == 0)) && _pypi_norm "$key"; then
-        owner=$(python_map "$file" "$PYPI_NORM")
-        [[ -z "$owner" ]] || owners=("$owner")
+      if ((${#owners[@]} == 0)) && _pypi_norm "$key" && [[ -n "${mapped[$PYPI_NORM]:-}" ]]; then
+        owners=("${mapped[$PYPI_NORM]}")
       fi
     fi
     [[ -z "${noted[$key]:-}" ]] || continue

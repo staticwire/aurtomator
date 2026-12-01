@@ -3768,6 +3768,36 @@ ${4:-}"
   [ "${#lines[@]}" -eq 2 ]
 }
 
+# Owners come from the longest prefix that a package holds; google has owners that differ by sub-path,
+# and extension modules count by their name up to the first dot
+@test "pyrules.sh: python_imports takes the owners of the longest prefix of a module that a package holds" {
+  imports_env
+  local w="$TEST_TMPDIR/wheel" line
+  mkdir -p "$w/demo"
+  printf '%s\n' 'import google.protobuf' 'import google.auth.transport' 'import tqdm.auto' 'import _cffi_backend' \
+    'import nowhere.sub' 'import cv2' >"$w/demo/__init__.py"
+  pypi_fake_wheel demo 1.0 "$w"
+  for line in 'python-protobuf google/protobuf/__init__.py' 'python-google-auth google/auth/__init__.py' \
+    'python-google-auth google/auth/transport/__init__.py' 'python-tqdm tqdm/auto.py' \
+    'python-cffi _cffi_backend.cpython-314-x86_64-linux-gnu.so'; do
+    printf 'extra\t%s\t1-1\tusr/lib/python3.14/site-packages/%s\n' "${line% *}" "${line#* }"
+  done >>"$MOCK_PACMAN_FILES"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  # The first key of python.map whose PEP 503 form is the name wins
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0 "python:
+  map:
+    CV2: python-opencv
+    cv2: python-other"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = notice$'\t'"import _cffi_backend: python-cffi not in depends" ]
+  [ "${lines[1]}" = notice$'\t'"import cv2: python-opencv not in depends" ]
+  [ "${lines[2]}" = notice$'\t'"import google.auth.transport: python-google-auth not in depends" ]
+  [ "${lines[3]}" = notice$'\t'"import google.protobuf: python-protobuf not in depends" ]
+  [ "${lines[4]}" = notice$'\t'"import nowhere: no package owns it" ]
+  [ "${lines[5]}" = notice$'\t'"import tqdm: python-tqdm not in depends" ]
+  [ "${#lines[@]}" -eq 6 ]
+}
+
 @test "pyrules.sh: python_imports reads an sdist without tests, docs and python.skip, and the modules of src/" {
   imports_env
   local s="$TEST_TMPDIR/sdist" stem=demo-2.0
@@ -5448,6 +5478,25 @@ ruby:
     "$TEST_TMPDIR/d.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\trequire missing: no package owns it' ]
+}
+
+@test "rbrules.sh: ruby_imports takes the owner of a require that no package holds from ruby.map" {
+  gems_env 1.3.2
+  local g="$TEST_TMPDIR/mapped"
+  mkdir -p "$g/lib"
+  printf '%s\n' 'require "missing/part"' 'require "other"' >"$g/lib/demo.rb"
+  gem_build demo 1.0 "$g" $'name: demo\nrequire_paths:\n- lib\n'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  create_test_package "demo" "rubygems" "upstream:
+  registry: demo
+ruby:
+  map:
+    missing: ruby-missing
+    other: [x]"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_imports "$@"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" \
+    "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\trequire missing/part: ruby-missing not in depends\nnotice\trequire other: no package owns it' ]
 }
 
 @test "rbrules.sh: ruby_map compares the keys of ruby.map with a gem name as written" {

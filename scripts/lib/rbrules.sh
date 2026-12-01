@@ -155,7 +155,12 @@ ruby_map() {
       printf '%s\n' "$value"
       return 0
     fi
-  done < <(pkg_get "$1" '.ruby.map // {} | select(tag == "!!map") | to_entries[] | select(.value | tag == "!!str") | [.key, .value] | join("\t")')
+  done < <(_ruby_map_lines "$1")
+}
+
+# Print the entries of ruby.map of package file $1 with a string value, lines of the key, a tab and the value
+_ruby_map_lines() {
+  pkg_get "$1" '.ruby.map // {} | select(tag == "!!map") | to_entries[] | select(.value | tag == "!!str") | [.key, .value] | join("\t")'
 }
 
 # Set MATCH_PKG, MATCH_VERSION and MATCH_FROM, gem, pkgver or aur, for the entry of depends of pkgname
@@ -547,8 +552,8 @@ _ruby_owners() {
 # Print the notes of pkgname $3 of .SRCINFO $2 of package file $1, with RB_REQUIRED, RB_OPTIONAL and
 # RB_ERRORS of the release and the owners of file $5; $4 is the number of pkgnames, more than one names it
 _ruby_imports_notes() {
-  local LC_ALL=C file=$1 srcinfo=$2 prefix="" req dep owner met entry first
-  local -A in_depends=() in_opt=() noted=()
+  local LC_ALL=C file=$1 srcinfo=$2 prefix="" req dep owner met entry first path pkg
+  local -A in_depends=() in_opt=() noted=() table=() mapped=()
   local -a owners skips all=("${RB_REQUIRED[@]}" "${RB_OPTIONAL[@]}")
   (($4 < 2)) || prefix="$3: "
   mapfile -t skips < <(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")')
@@ -572,18 +577,25 @@ _ruby_imports_notes() {
   for entry in "${RB_ERRORS[@]}"; do
     printf 'notice\t%simports: %s does not parse: %s\n' "$prefix" "${entry%%: *}" "${entry#*: }"
   done
+  while IFS=$'\t' read -r path pkg; do
+    [[ -z "$path" ]] || table[$path]+="$pkg"$'\n'
+  done <"$5"
+  # The first entry of each key wins, as in ruby_map
+  while IFS=$'\t' read -r path pkg; do
+    [[ -z "$path" || -n "${mapped[$path]+set}" ]] || mapped[$path]=$pkg
+  done < <(_ruby_map_lines "$file")
   for req in "${all[@]}"; do
     [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}" || continue
     noted[$req]=1
-    mapfile -t owners < <(awk -F'\t' -v r="$req" '$1 == r { print $2 }' "$5")
+    owners=()
+    [[ -z "${table[$req]:-}" ]] || mapfile -t owners <<<"${table[$req]%$'\n'}"
     if ((${#owners[@]} == 0)); then
       first=${req%%/*}
       for dep in "${!in_depends[@]}" "${!in_opt[@]}"; do
         [[ "$dep" != "ruby-${first,,}" && "$dep" != "ruby-${first//_/-}" ]] || owners=("$dep")
       done
-      if ((${#owners[@]} == 0)); then
-        owner=$(ruby_map "$file" "$first")
-        [[ -z "$owner" ]] || owners=("$owner")
+      if ((${#owners[@]} == 0)) && [[ -n "${mapped[$first]:-}" ]]; then
+        owners=("${mapped[$first]}")
       fi
     fi
     if ((${#owners[@]} == 0)); then
