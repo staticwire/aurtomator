@@ -485,8 +485,8 @@ _python_imports_classify() {
   done
 }
 
-# Print the files under root $1 that importing dotted module $2 runs: the __init__.py of each
-# package on the way, then the module file or the __init__.py of the package it names
+# Print the files under root $1 that importing dotted module $2 runs: the __init__.py of each package
+# on the way, then the module file or the __init__.py it names; namespace packages, without one, run none
 _python_module_files() {
   local path="" part
   local -a parts
@@ -498,7 +498,7 @@ _python_module_files() {
     elif [[ -f "$1/$path.py" ]]; then
       printf '%s\n' "$path.py"
       return 0
-    else
+    elif [[ ! -d "$1/$path" ]]; then
       return 0
     fi
   done

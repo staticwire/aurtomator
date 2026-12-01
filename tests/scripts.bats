@@ -3819,6 +3819,23 @@ ${4:-}"
   [ "$output" = $'notice\timport numba: python-numba not in depends' ]
 }
 
+# Python imports directories without __init__.py as namespace packages
+@test "pyrules.sh: python_imports follows entry points and imports into packages without __init__.py" {
+  imports_env
+  local s="$TEST_TMPDIR/sdist" stem=demo-2.0
+  mkdir -p "$s/$stem/src/demo"
+  printf '%s\n' 'import tqdm' 'import demo.util' >"$s/$stem/src/demo/main.py"
+  printf '%s\n' 'import numba' >"$s/$stem/src/demo/util.py"
+  printf '%s\n' '[project]' 'name = "demo"' '[project.scripts]' 'demo = "demo.main:main"' >"$s/$stem/pyproject.toml"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$s/$stem/PKG-INFO"
+  bsdtar -czf "$MOCK_FILES_DIR/$stem.tar.gz" -C "$s" "$stem"
+  pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport numba: python-numba not in depends\nnotice\timport tqdm: python-tqdm not in depends' ]
+}
+
 # Sdists without *.egg-info/entry_points.txt name their entry points in pyproject.toml alone
 @test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of an sdist as entry points" {
   imports_env
