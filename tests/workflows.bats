@@ -86,7 +86,8 @@ permission_lines() {
     'validate.yml {"contents":"read"}' \
     'validate.yml ["image",null]' \
     'validate.yml ["packages",null]' \
-    'validate.yml ["rules",null]' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml ["rules",null]' \
+    'validate.yml ["result",{}]' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -126,7 +127,8 @@ permission_lines() {
     'spec-watch.yml watch watch' \
     'validate.yml image image' \
     'validate.yml packages packages' \
-    'validate.yml rules rules' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml rules rules' \
+    'validate.yml result result' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -6094,10 +6096,27 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
 
 # Caller job `validate` shows them as `validate / image`, `validate / packages` and the jobs of
 # `validate / rules`
-@test "validate: has the jobs image, packages and rules" {
+@test "validate: has the jobs image, packages, rules and result" {
   run yq '.jobs | keys | join(" ")' "$VALIDATE"
   [ "$status" -eq 0 ]
-  [ "$output" = "image packages rules" ]
+  [ "$output" = "image packages rules result" ]
+}
+
+# The jobs of the rules matrix follow the number of packages, so rulesets require validate / result,
+# which fails when a job before it failed
+@test "validate: result needs every other job, runs after a failed one and fails only for a failed or canceled one" {
+  run yq '.jobs | keys | map(select(. != "result")) | join(" ")' "$VALIDATE"
+  local jobs="$output"
+  run yq '.jobs.result.needs | join(" ")' "$VALIDATE"
+  [ "$output" = "$jobs" ]
+  run yq -o=json -I=0 '.jobs.result | [.if, .["runs-on"], .["timeout-minutes"], .permissions, (.steps | length)]' "$VALIDATE"
+  [ "$output" = '["always()","ubuntu-latest",5,{},1]' ]
+  run yq '.jobs.result.steps[0].if' "$VALIDATE"
+  [ "$output" = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')" ]
+  yq '.jobs.result.steps[0].run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
+  run bash "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::A job of Validate packages failed or was canceled" ]
 }
 
 @test "validate: runs validate-pkg.sh --all of the pinned checkout without a secret" {

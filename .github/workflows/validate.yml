@@ -372,3 +372,21 @@ jobs:
       - name: Stop builder
         if: always()
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
+
+  # The one check of this workflow that a ruleset can require, since the number of rules jobs follows the
+  # number of packages. Without always() a failed need would skip it, and a ruleset counts a skipped check
+  # as passed; skipped needs pass, as rules is skipped when no package needs it.
+  result:
+    name: result
+    needs: [image, packages, rules]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Fail when a needed job failed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A job of Validate packages failed or was canceled"
+          exit 1
