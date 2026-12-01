@@ -149,6 +149,30 @@ _fired_requires() {
   printf '%s\t%s\n' "$action" "${note:+$note: }$joined"
 }
 
+# Print the seconds, from 1 to $1, that RULES_DEADLINE, epoch seconds, leaves the imports rule; $1 without one.
+# check-all.sh sets it 10 s before the time limit of the rules, so imports ends in a note and changed and unmet go out.
+rules_seconds() {
+  local left
+  if [[ ! "${RULES_DEADLINE:-}" =~ ^[0-9]+$ ]]; then
+    echo "$1"
+    return 0
+  fi
+  left=$((10#$RULES_DEADLINE - EPOCHSECONDS))
+  ((left > 0)) || left=1
+  ((left < $1)) || left=$1
+  echo "$left"
+}
+
+# Succeed past RULES_DEADLINE
+rules_late() {
+  [[ "${RULES_DEADLINE:-}" =~ ^[0-9]+$ ]] && ((EPOCHSECONDS >= 10#$RULES_DEADLINE))
+}
+
+# Print the note of an imports rule that ran past RULES_DEADLINE
+imports_late_note() {
+  printf 'notice\timports: not read within the time of the rules\n'
+}
+
 # Print the lines of hold or notice, a tab and the note, of requires rule $1 on the Python side; changed
 # compares the release of current, which pkgver_format, pkgver_dash and newest change
 _python_rule() {

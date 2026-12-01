@@ -220,6 +220,10 @@ python_imports() {
     ! pkgname_has_python "$2" "$pkgname" || any=1
   done
   [[ -n "$any" ]] || return 0
+  if rules_late; then
+    imports_late_note
+    return 0
+  fi
   files_index_python || return 1
   if [[ "$ARCHDB_FILES" == none ]]; then
     printf 'notice\timports: pacman has no files database, not read\n'
@@ -227,8 +231,13 @@ python_imports() {
   fi
   archdb_cache || return 1
   work=$(mktemp -d "$AURTOMATOR_RUN_CACHE/imports.XXXXXX") || return 1
+  # Exit code 3 is RULES_DEADLINE, and the notes read until then are dropped
   out=$(_python_imports_read "$1" "$2" "$3" "$4" "$work" "${pkgnames[@]}") || rc=$?
   rm -rf "$work"
+  if ((rc == 3)); then
+    imports_late_note
+    return 0
+  fi
   ((rc == 0)) || return 1
   [[ -z "$out" ]] || printf '%s\n' "$out" | LC_ALL=C sort -u
 }
@@ -305,11 +314,16 @@ _python_imports_read() {
   ((${#files[@]} > 0)) || return 0
   helper="${BASH_SOURCE[0]%/*}/py_imports.py"
   printf '%s\0' "${files[@]}" >"$work/names"
-  timeout 60 python3 -I -S "$helper" "$root" <"$work/names" >"$work/imports" 2>/dev/null || rc=$?
-  ((rc != 0)) || timeout 60 python3 -I -S "$helper" --stdlib >"$work/stdlib" 2>/dev/null || rc=$?
+  ! rules_late || return 3
+  timeout "$(rules_seconds 60)" python3 -I -S "$helper" "$root" <"$work/names" >"$work/imports" 2>/dev/null || rc=$?
+  if ((rc == 0)); then
+    ! rules_late || return 3
+    timeout "$(rules_seconds 60)" python3 -I -S "$helper" --stdlib >"$work/stdlib" 2>/dev/null || rc=$?
+  fi
   case $rc in
     0) ;;
     124)
+      ! rules_late || return 3
       printf 'notice\timports: not read within 60 s\n'
       return 0
       ;;
@@ -325,7 +339,7 @@ _python_imports_read() {
   _python_imports_classify "$top" "$root" "$work/imports" "$work/stdlib" || return 1
   for pkgname in "${pkgnames[@]}"; do
     pkgname_has_python "$srcinfo" "$pkgname" || continue
-    _python_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" || return 1
+    _python_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" || return
   done
 }
 
@@ -576,6 +590,7 @@ _python_imports_notes() {
     tops+=("${module%%.*}")
   done
   _python_owners_index "${tops[@]}" || return 1
+  ! rules_late || return 3
   _python_owners_table
   # The first key of each PEP 503 name wins, as in python_map
   while IFS=$'\t' read -r key value; do
@@ -584,6 +599,7 @@ _python_imports_notes() {
     fi
   done < <(_python_map_lines "$file")
   for module in "${PY_REQUIRED[@]}" "${PY_OPTIONAL[@]}"; do
+    ! rules_late || return 3
     owners=()
     _python_owners "$module"
     key=${module%%.*}

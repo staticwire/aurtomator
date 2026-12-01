@@ -4043,6 +4043,22 @@ EOF
   [ "$output" = $'notice\timports: pacman has no files database, not read' ]
 }
 
+# Past the deadline of the rules imports drops its notes, so the lines of changed and unmet go out
+@test "pyrules.sh: python_imports gives one note past the deadline of the rules, also within py_imports.py" {
+  imports_env
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  RULES_DEADLINE=$((EPOCHSECONDS - 1)) run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+  printf '#!/usr/bin/env bash\nsleep 5\n' >"$MOCK_DIR/python3"
+  chmod +x "$MOCK_DIR/python3"
+  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  RULES_DEADLINE=$((EPOCHSECONDS + 1)) run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+}
+
 # Readers block on a FIFO until a writer opens it; the python3 here lists what py_imports.py would meet
 @test "pyrules.sh: python_imports drops members of the archive that are no regular file or directory" {
   imports_env
@@ -4887,6 +4903,19 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/rules/kube-diagrams")" = $'error\nno new version from the check run' ]
 }
 
+# imports ends 10 s before the time limit of the rules, and the lines of unmet go out
+@test "check-all: --rules ends imports 10 s before the time limit of the rules" {
+  python_package $'python:\n  pypi: KubeDiagrams' bash python python-yaml python-diagrams
+  pypi_fake KubeDiagrams 1.1.0 PyYAML diagrams graphviz2drawio
+  mkdir -p "$TEST_TMPDIR/.status"
+  echo "new_version: 1.1.0" >"$TEST_TMPDIR/.status/kube-diagrams"
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$TEST_TMPDIR/rules/kube-diagrams")" = $'version\t1.1.0' ]
+  grep -qxF $'notice\tgraphviz2drawio: not in depends' "$TEST_TMPDIR/rules/kube-diagrams"
+  grep -qxF $'notice\timports: not read within the time of the rules' "$TEST_TMPDIR/rules/kube-diagrams"
+}
+
 # The rules job gets the YAMLs of the other packages for their upstream.pin_from, and their statuses stay out
 @test "check-all: --rules takes the pin of a companion and runs the rules of packages with a status alone" {
   unmet_env
@@ -5354,6 +5383,20 @@ run_ruby_imports() {
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"bashcov-4.0.3.gem does not match its sha256"* ]]
+}
+
+@test "rbrules.sh: ruby_imports gives one note past the deadline of the rules, also within rb_requires.rb" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  RULES_DEADLINE=$((EPOCHSECONDS - 1)) run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+  printf '#!/usr/bin/env bash\nsleep 5\n' >"$MOCK_DIR/ruby"
+  chmod +x "$MOCK_DIR/ruby"
+  RULES_DEADLINE=$((EPOCHSECONDS + 1)) run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
 }
 
 # Owner names with spaces shift the columns of bsdtar -tv

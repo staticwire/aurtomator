@@ -319,6 +319,10 @@ ruby_imports() {
     ! pkgname_has_ruby "$2" "$pkgname" || any=1
   done
   [[ -n "$any" ]] || return 0
+  if rules_late; then
+    imports_late_note
+    return 0
+  fi
   files_index_gems || return 1
   if [[ "$ARCHDB_GEMS" == none ]]; then
     printf 'notice\timports: pacman has no files database, not read\n'
@@ -326,8 +330,13 @@ ruby_imports() {
   fi
   archdb_cache || return 1
   work=$(mktemp -d "$AURTOMATOR_RUN_CACHE/rb-imports.XXXXXX") || return 1
+  # Exit code 3 is RULES_DEADLINE, and the notes read until then are dropped
   out=$(_ruby_imports_read "$1" "$2" "$3" "$4" "$work" "${pkgnames[@]}") || rc=$?
   rm -rf "$work"
+  if ((rc == 3)); then
+    imports_late_note
+    return 0
+  fi
   ((rc == 0)) || return 1
   [[ -z "$out" ]] || printf '%s\n' "$out" | LC_ALL=C sort -u
 }
@@ -425,11 +434,16 @@ _ruby_imports_read() {
   ((${#files[@]} > 0)) || return 0
   helper="${BASH_SOURCE[0]%/*}/rb_requires.rb"
   printf '%s\0' "${files[@]}" >"$work/names"
-  timeout 60 ruby --disable-gems "$helper" "$work/tree" <"$work/names" >"$work/requires" 2>/dev/null || rc=$?
-  ((rc != 0)) || timeout 60 ruby --disable-gems "$helper" --builtin >"$work/builtin" 2>/dev/null || rc=$?
+  ! rules_late || return 3
+  timeout "$(rules_seconds 60)" ruby --disable-gems "$helper" "$work/tree" <"$work/names" >"$work/requires" 2>/dev/null || rc=$?
+  if ((rc == 0)); then
+    ! rules_late || return 3
+    timeout "$(rules_seconds 60)" ruby --disable-gems "$helper" --builtin >"$work/builtin" 2>/dev/null || rc=$?
+  fi
   case $rc in
     0) ;;
     124)
+      ! rules_late || return 3
       printf 'notice\timports: not read within 60 s\n'
       return 0
       ;;
@@ -444,9 +458,10 @@ _ruby_imports_read() {
   esac
   _ruby_imports_classify "$work/tree" "$work/requires" "$work/builtin" "$gem" "$bindir" "${paths[@]}" || return 1
   _ruby_owners "${RB_REQUIRED[@]}" "${RB_OPTIONAL[@]}" >"$work/owners" || return 1
+  ! rules_late || return 3
   for pkgname in "${pkgnames[@]}"; do
     pkgname_has_ruby "$srcinfo" "$pkgname" || continue
-    _ruby_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" "$work/owners" || return 1
+    _ruby_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" "$work/owners" || return
   done
 }
 
@@ -585,6 +600,7 @@ _ruby_imports_notes() {
     [[ -z "$path" || -n "${mapped[$path]+set}" ]] || mapped[$path]=$pkg
   done < <(_ruby_map_lines "$file")
   for req in "${all[@]}"; do
+    ! rules_late || return 3
     [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}" || continue
     noted[$req]=1
     owners=()
