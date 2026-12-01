@@ -85,7 +85,8 @@ permission_lines() {
     'spec-watch.yml ["watch",{"contents":"read","issues":"write"}]' \
     'validate.yml {"contents":"read"}' \
     'validate.yml ["image",null]' \
-    'validate.yml ["packages",null]' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml ["packages",null]' \
+    'validate.yml ["rules",null]' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -124,7 +125,8 @@ permission_lines() {
     'scorecard.yml analysis analysis' \
     'spec-watch.yml watch watch' \
     'validate.yml image image' \
-    'validate.yml packages packages' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml packages packages' \
+    'validate.yml rules rules' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -6090,12 +6092,12 @@ SCORECARD="$GITHUB_DIR/workflows/scorecard.yml"
 
 VALIDATE="$GITHUB_DIR/workflows/validate.yml"
 
-# Caller job `validate` shows them as `validate / image` and
-# `validate / packages`
-@test "validate: has the jobs image and packages" {
+# Caller job `validate` shows them as `validate / image`, `validate / packages` and the jobs of
+# `validate / rules`
+@test "validate: has the jobs image, packages and rules" {
   run yq '.jobs | keys | join(" ")' "$VALIDATE"
   [ "$status" -eq 0 ]
-  [ "$output" = "image packages" ]
+  [ "$output" = "image packages rules" ]
 }
 
 @test "validate: runs validate-pkg.sh --all of the pinned checkout without a secret" {
@@ -6141,16 +6143,26 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
 
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
+# Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
+# with exit code TEST_X_RC for sudo -u builder test, and a chown that logs to chown.log
+builder_stubs() {
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
+    "$BATS_TEST_TMPDIR" >"$1/sudo"
+  printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
+  chmod +x "$1/sudo" "$1/chown"
+}
+
 # Runs the step Find changed packages of validate.yml and then the step $STEP, by default the one that
 # checks the requirements of changed packages, in a repository whose
 # first commit holds packages a, b and c and a workflow whose job validate calls validate.yml at
-# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d,
+# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d and the packages of $MORE,
 # changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
-# with the copy it reads and fails for b, and logs the files of --changed or the word all for --all.
+# with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
+# the files of --changed or the word all for --all.
 # Root of the job does not own the checkout of the runner, which
-# git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo logs its calls to $BATS_TEST_TMPDIR/sudo.log and
-# runs the command, and chown logs to chown.log.
+# git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo and chown come from builder_stubs, and the outputs
+# of the step go to runner-temp/step-output.
 run_changed_step() {
   local repo="$BATS_TEST_TMPDIR/repo" bin="$BATS_TEST_TMPDIR/bin" name pin="${PIN-$OLD_PIN}" all
   local temp="$BATS_TEST_TMPDIR/runner-temp"
@@ -6170,6 +6182,9 @@ run_changed_step() {
   else
     echo "name: d" >"$repo/packages/d.yml"
   fi
+  for name in ${MORE:-}; do
+    echo "name: $name" >"$repo/packages/$name.yml"
+  done
   echo "current: '2'" >>"$repo/packages/a.yml"
   if [[ -n "${RENAME:-}" ]]; then
     git -C "$repo" mv packages/c.yml packages/e.yml
@@ -6196,6 +6211,7 @@ while read -r name; do
       rc=1
       [ -n "${NO_RESULTS:-}" ] || printf "failed\\t%%s\\n" "$name" >>"$3"
       ;;
+    *) [ "$4" != --rules-later ] || printf "rules\\t%%s\\n" "$name" >>"$3" ;;
   esac
 done <"$2"
 if [ -n "${RESULTS:-}" ]; then
@@ -6205,10 +6221,7 @@ fi
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/checked" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
-    "$BATS_TEST_TMPDIR" >"$bin/sudo"
-  printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$bin/chown"
-  chmod +x "$bin/sudo" "$bin/chown"
+  builder_stubs "$bin"
   yq '.jobs.packages.steps[] | select(.name == "Find changed packages") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/find.sh"
   yq ".jobs.packages.steps[] | select(.name == \"${STEP:-Check the requirements of changed packages}\") | .run" \
     "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
@@ -6222,7 +6235,12 @@ exit "$rc"
   moved=$(sed -n 's/^moved=//p' "$temp/output")
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" ALL="$all" \
     MOVED="$moved" RUNNER_TEMP="$temp" TEST_X_RC="${TEST_X_RC:-0}" FAIL="${FAIL-b}" NO_RESULTS="${NO_RESULTS:-}" \
-    RESULTS="${RESULTS:-}" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    RESULTS="${RESULTS:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Prints the output $1 of the last run_changed_step
+step_output() {
+  sed -n "s/^$1=//p" "$BATS_TEST_TMPDIR/runner-temp/step-output"
 }
 
 # The requires rules read the requirements of each new version, so validate-pkg.sh reads them online for
@@ -6373,7 +6391,7 @@ exit "$rc"
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder cat -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -6388,6 +6406,164 @@ exit "$rc"
   [ "${lines[2]}" = "::warning::from d" ]
   [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
   [ "${#lines[@]}" -eq 4 ]
+}
+
+# The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as
+# the check of requirements runs at a time
+@test "validate: hands the packages whose requirements it read to the rules matrix, 8 to a job" {
+  local new=abcdef0123456789abcdef0123456789abcdef01
+  run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d"}]' ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  FAIL="" MORE="f g h i j k l" run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d f g h i j k"},{"batch":2,"names":"l"}]' ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  # Pin moves hand over the packages they do not change too
+  FAIL="" PIN=$new run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d b"}]' ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  # Packages whose requirements fail get no rules
+  FAIL="a d" run_changed_step
+  [ "$status" -eq 1 ]
+  [ "$(step_output batches)" = '[]' ]
+}
+
+# The rules download and parse releases, so builder runs them in jobs of their own, with the interpreters
+# and the files databases that the rules job of check-updates.yml has
+@test "validate: the rules job runs each batch of the packages job in the image" {
+  run yq -o=json -I=0 '.jobs.packages.outputs' "$VALIDATE"
+  [ "$output" = '{"batches":"${{ steps.requirements.outputs.batches }}","changed":"${{ steps.requirements.outputs.changed }}","moved":"${{ steps.changed.outputs.moved }}"}' ]
+  run yq -o=json -I=0 '.jobs.rules | [.needs, .container, .["runs-on"], .["timeout-minutes"], .strategy]' "$VALIDATE"
+  [ "$output" = '[["image","packages"],"${{ needs.image.outputs.ref }}","ubuntu-latest",25,{"fail-fast":false,"matrix":{"include":"${{ fromJSON(needs.packages.outputs.batches) }}"}}]' ]
+  # GitHub fails a matrix of no job
+  run yq '.jobs.rules.if' "$VALIDATE"
+  [ "$output" = "needs.packages.outputs.batches != '' && needs.packages.outputs.batches != '[]'" ]
+  run yq -o=json -I=0 '[.jobs.rules.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
+  [ "$output" = '[["Install dependencies",null,null],["Sync the files databases",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Time the requires rules",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
+  local step
+  for step in "Install dependencies" "Sync the files databases"; do
+    [ "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$VALIDATE")" = \
+      "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$CHECK_UPDATES")" ]
+  done
+  run yq -o=json -I=0 '[.jobs.rules.steps[] | select(.uses | test("^actions/checkout@")) | .with]' "$VALIDATE"
+  [ "$output" = '[{"persist-credentials":false},{"repository":"${{ job.workflow_repository }}","ref":"${{ job.workflow_sha }}","path":"aurtomator","persist-credentials":false}]' ]
+  run yq -o=json -I=0 '.jobs.rules.steps[] | select(.name == "Time the requires rules") | .env' "$VALIDATE"
+  [ "$output" = '{"CHANGED":"${{ needs.packages.outputs.changed }}","MOVED":"${{ needs.packages.outputs.moved }}","NAMES":"${{ matrix.names }}","WORK":"/work"}' ]
+}
+
+# Runs the step Time the requires rules of validate.yml in a repository with packages a, b and c and
+# a link l.yml to a YAML outside it, with NAMES, CHANGED and MOVED from PIN_MOVED, by default "a b", a and true, and a
+# validate-pkg.sh that logs each name of --rules with the copy it reads and writes the line
+# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS; builder_stubs
+# gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
+run_rules_step() {
+  local repo="$BATS_TEST_TMPDIR/rules-repo" bin="$BATS_TEST_TMPDIR/bin" name
+  rm -rf "$repo"
+  mkdir -p "$repo/packages" "$repo/aurtomator/scripts" "$bin"
+  for name in a b c; do
+    echo "name: $name" >"$repo/packages/$name.yml"
+  done
+  echo "name: l" >"$BATS_TEST_TMPDIR/outside.yml"
+  ln -s "$BATS_TEST_TMPDIR/outside.yml" "$repo/packages/l.yml"
+  printf '#!/bin/sh
+log=%s
+[ "$1 $3" = "--rules results" ] || exit 2
+rc=0
+: >"$3"
+while read -r name; do
+  echo "$name $(head -n 1 "packages/$name.yml") cwd=$PWD" >>"$log"
+  echo "::warning::from $name"
+  case " ${FAIL:-} " in
+    *" $name "*)
+      rc=1
+      printf "%%s\\t%%s\\n" "$KIND" "$name" >>"$3"
+      ;;
+  esac
+done <"$2"
+if [ -n "${RESULTS:-}" ]; then
+  printf "%%s\\n" "$RESULTS" >>"$3"
+  rc=1
+fi
+exit "$rc"
+' "$BATS_TEST_TMPDIR/ruled" >"$repo/aurtomator/scripts/validate-pkg.sh"
+  chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
+  builder_stubs "$bin"
+  yq '.jobs.rules.steps[] | select(.name == "Time the requires rules") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/rules.sh"
+  rm -rf "$BATS_TEST_TMPDIR/ruled" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log"
+  [[ -n "${KEEP_WORK:-}" ]] || rm -rf "$BATS_TEST_TMPDIR/work"
+  run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" NAMES="${NAMES-a b}" \
+    CHANGED="${CHANGED-a}" MOVED="${PIN_MOVED-true}" FAIL="${FAIL:-}" KIND="${KIND:-late}" RESULTS="${RESULTS:-}" \
+    TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+}
+
+# upstream.pin_from of a package reads the YAMLs of the others, and text of an upstream cannot act as a
+# workflow command
+@test "validate: the rules job runs its batch as builder on copies of every YAML, with workflow commands stopped" {
+  local work="$BATS_TEST_TMPDIR/work" script="$BATS_TEST_TMPDIR/rules-repo/aurtomator/scripts/validate-pkg.sh"
+  run_rules_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ruled")" = "a name: a cwd=$work"$'\n'"b name: b cwd=$work" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
+  [ "$(stat -c %a "$work")" = 700 ]
+  [ "$(cat "$work/names")" = $'a\nb' ]
+  run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
+  [ "$output" = $'./names\n./packages\n./packages/a.yml\n./packages/b.yml\n./packages/c.yml\n./results' ]
+  [ "$(stat -c %a "$work/packages/c.yml")" = 644 ]
+  run_rules_step
+  [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
+  [ "${lines[1]}" = "::warning::from a" ]
+  [ "${lines[2]}" = "::warning::from b" ]
+  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
+# Packages that a pin move leaves alone met the rules of the release before it, and their check publishes
+# a version whose imports run out of time with a note
+@test "validate: the rules job warns of the packages that a pin move does not change and fails for the ones it changes" {
+  FAIL=b run_rules_step
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The imports rule of this aurtomator runs out of time for b, so the check of its next version reads none of its imports; the log of this job shows the time of its rules" ]
+  FAIL=b KIND=failed run_rules_step
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The requires rules of this aurtomator fail for b, so the check of its next version fails; the log of this job says why" ]
+  local case
+  for case in changed unmoved c ../b kind; do
+    case $case in
+      changed) FAIL=a run_rules_step ;;
+      unmoved) FAIL=b PIN_MOVED=false run_rules_step ;;
+      c) RESULTS=$'late\tc' run_rules_step ;;
+      ../b) RESULTS=$'late\t../b' run_rules_step ;;
+      kind) FAIL=b KIND=passed run_rules_step ;;
+    esac
+    [ "$status" -eq 1 ] && [[ "$output" != *"::warning file="* ]] || {
+      echo "passed: $case"
+      return 1
+    }
+  done
+}
+
+@test "validate: the rules job runs nothing for a name outside its repository, or when builder cannot run validate-pkg.sh" {
+  local names
+  for names in "a l" "a ../b" "a d"; do
+    NAMES=$names run_rules_step
+    [ "$status" -eq 1 ]
+    [ "$output" = "::error::The batch names no package of this repository: '${names#a }'" ]
+    [ ! -e "$BATS_TEST_TMPDIR/ruled" ]
+  done
+  TEST_X_RC=1 run_rules_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::builder cannot run $BATS_TEST_TMPDIR/rules-repo/aurtomator/scripts/validate-pkg.sh" ]
+  mkdir -p "$BATS_TEST_TMPDIR/work"
+  KEEP_WORK=1 run_rules_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::$BATS_TEST_TMPDIR/work exists already" ]
+  [ ! -e "$BATS_TEST_TMPDIR/ruled" ]
 }
 
 @test "validate: checks no requirement when builder cannot run validate-pkg.sh or its directory exists" {
