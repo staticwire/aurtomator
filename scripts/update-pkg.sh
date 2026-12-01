@@ -25,7 +25,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --prepare)
       if [[ -z "${2:-}" ]]; then
-        log_err "--prepare needs a directory"
+        log_err "'--prepare' needs a directory"
         exit 1
       fi
       PREPARE_DIR="$2"
@@ -33,7 +33,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --asset)
       if [[ -z "${2:-}" ]]; then
-        log_err "--asset needs a value"
+        log_err "'--asset' needs a value"
         exit 1
       fi
       ASSET="$2"
@@ -41,7 +41,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --arch-out)
       if [[ $# -lt 2 ]]; then
-        log_err "--arch-out needs a list of arches, which may be empty"
+        log_err "'--arch-out' needs a list of arches, which may be empty"
         exit 1
       fi
       ARCH_EDIT=1
@@ -57,12 +57,12 @@ done
 readonly DRY_RUN PREPARE_DIR ASSET ARCH_EDIT ARCH_OUT
 validate_pkgver "$NEW_VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
-  log_err "--arch-out must name arches other than x86_64, separated by single spaces: ${ARCH_OUT@Q}"
+  log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
   exit 1
 fi
 # Only publish-pkg.sh records in arch_out the arches an update left out
 if [[ -n "$ARCH_EDIT" && -z "$PREPARE_DIR" ]]; then
-  log_err "--arch-out needs --prepare"
+  log_err "'--arch-out' needs '--prepare'"
   exit 1
 fi
 PKG_FILE="$(pkg_file "$PKG_NAME")"
@@ -89,7 +89,7 @@ log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "$aur_url" "$aur_dir" || exit 1
 
 if [[ ! -f "${aur_dir}/PKGBUILD" ]]; then
-  log_err "No PKGBUILD found in AUR repo"
+  log_err "No 'PKGBUILD' found in AUR repo"
   exit 1
 fi
 
@@ -117,7 +117,7 @@ pgp_keys=()
 pgp_arches=()
 read_signers() {
   if ! (cd "$aur_dir" && makepkg --printsrcinfo) >"${tmp_dir}/signers.SRCINFO"; then
-    log_err "makepkg --printsrcinfo failed"
+    log_err "'makepkg --printsrcinfo' failed"
     exit 1
   fi
   mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${tmp_dir}/signers.SRCINFO")
@@ -139,10 +139,10 @@ allow_downgrade=$(pkg_bool "$PKG_FILE" .allow_downgrade) || exit 1
 allow_version_jump=$(pkg_bool "$PKG_FILE" .allow_version_jump) || exit 1
 if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
   if [[ -z "$(pkg_get "$PKG_FILE" '.current // ""')" ]]; then
-    log_err "$PKG_NAME has no current, and the AUR .SRCINFO holds no pkgver to compare $NEW_VERSION with"
+    log_err "$PKG_NAME has no 'current', and the AUR '.SRCINFO' holds no 'pkgver' to compare $NEW_VERSION with"
     exit 1
   fi
-  log_warn "The AUR .SRCINFO of $PKG_NAME holds no pkgver to compare $NEW_VERSION with, so only current counts"
+  log_warn "The AUR '.SRCINFO' of $PKG_NAME holds no 'pkgver' to compare $NEW_VERSION with, so only 'current' counts"
 elif [[ "$aur_pkgver" != "$NEW_VERSION" ]]; then
   if [[ "$(vercmp "$aur_pkgver" "$NEW_VERSION")" -gt 0 && "$allow_downgrade" != true ]]; then
     log_err "$PKG_NAME has $aur_pkgver on the AUR, and $NEW_VERSION is below it"
@@ -182,7 +182,7 @@ new_words=()
 back=""
 if [[ -n "$ARCH_EDIT" ]]; then
   if ! arch_text=$(pkgbuild_arch_words "${aur_dir}/PKGBUILD"); then
-    log_err "--arch-out needs one arch=(...) line of plain arch names in the PKGBUILD"
+    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"
     exit 1
   fi
   mapfile -t arch_words <<<"$arch_text"
@@ -210,10 +210,10 @@ if [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgver)" == "$NEW_VERSION" ]] &&
   exit 2
 fi
 
-_edit_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD" "$ASSET_VAR")" "AUR PKGBUILD" || exit 1
+_edit_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD" "$ASSET_VAR")" "AUR 'PKGBUILD'" || exit 1
 # pkgrel goes into a sed replacement
 if ! (LC_ALL=C && [[ "$pkgrel" =~ ^[0-9]+([.][0-9]+)?$ ]]); then
-  log_err "The AUR PKGBUILD has pkgrel=${pkgrel@Q}, which makepkg does not take"
+  log_err "The AUR 'PKGBUILD' has 'pkgrel' ${pkgrel@Q}, which 'makepkg' does not take"
   exit 1
 fi
 if [[ -n "$ASSET_VAR" ]]; then
@@ -240,7 +240,7 @@ if [[ -n "$ARCH_EDIT" ]]; then
     [[ " ${new_words[*]} " == *" $arch "* ]] || skip_arches+="${skip_arches:+ }$arch"
   done
   if ((${#new_words[@]} == 0)); then
-    log_err "--arch-out would leave no arch in arch=()"
+    log_err "'--arch-out' would leave no arch in 'arch=()'"
     exit 1
   fi
   if [[ "${new_words[*]}" != "${arch_words[*]}" ]]; then
@@ -268,7 +268,7 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   gone=$(arch_minus "${arch_words[*]}" "${new_words[*]}")
   if [[ -n "$gone$back" ]]; then
     # The arrays move by their lines, which only the leading assignments keep apart from code
-    _sum_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD")" "AUR PKGBUILD" || exit 1
+    _sum_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD")" "AUR 'PKGBUILD'" || exit 1
     back_sums=""
     for arch in $back; do
       _sum_parts_ok "$(_pkgbuild_parts "${tmp_dir}/ref/$arch/PKGBUILD")" "PKGBUILD of arch_out.$arch" || exit 1
@@ -281,7 +281,7 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   read_signers
   mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
   if ((${#pgp_keys[@]} > 0)) && [[ -n "$(pgp_signature_files "${tmp_dir}/signers.SRCINFO")" ]]; then
-    log_err "$PKG_NAME has signature files and SKIP checksums alone, which aurtomator checks only beside real checksums: run updpkgsums and push the PKGBUILD with its checksums to the AUR"
+    log_err "$PKG_NAME has signature files and 'SKIP' checksums alone, which aurtomator checks only beside real checksums: run 'updpkgsums' and push the 'PKGBUILD' with its checksums to the AUR"
     exit 1
   fi
   if ((${#pgp_keys[@]} > 0 && ${#signed_sources[@]} > 0)); then
@@ -298,7 +298,7 @@ else
   require_cmd updpkgsums
   log_info "Updating checksums"
   (cd "$aur_dir" && updpkgsums) || {
-    log_err "updpkgsums failed, refusing to push stale checksums"
+    log_err "'updpkgsums' failed, refusing to push stale checksums"
     exit 1
   }
   read_signers
@@ -347,9 +347,9 @@ if command -v namcap &>/dev/null; then
   fi
 fi
 
-log_info "Generating .SRCINFO"
+log_info "Generating '.SRCINFO'"
 (cd "$aur_dir" && makepkg --printsrcinfo >.SRCINFO) || {
-  log_err "makepkg --printsrcinfo failed"
+  log_err "'makepkg --printsrcinfo' failed"
   exit 1
 }
 log_ok ".SRCINFO generated"

@@ -16,7 +16,7 @@ source "${SCRIPT_DIR}/../scripts/lib/gemver.sh"
 pkg_file=$(pkg_file "$NAME")
 registry=$(pkg_get "$pkg_file" .upstream.registry)
 if ! (LC_ALL=C && [[ "$registry" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
-  echo "upstream.registry must be a gem name of A-Za-z0-9._- that starts with a letter or digit: ${registry@Q}" >&2
+  echo "'upstream.registry' must be a gem name of A-Za-z0-9._- that starts with a letter or digit: ${registry@Q}" >&2
   exit 1
 fi
 

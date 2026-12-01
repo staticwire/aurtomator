@@ -180,7 +180,7 @@ srcinfo_pkgver() {
 # refuses or that starts with +. Empty ones pass, and _bump_version then changes nothing.
 aur_pkgver_ok() {
   if [[ -n "$1" ]] && { ! validate_pkgver "$1" 2>/dev/null || [[ "$1" == +* ]]; }; then
-    log_err "The AUR .SRCINFO has pkgver = $(_shown_line "$1"), which aurtomator does not take"
+    log_err "The AUR '.SRCINFO' has pkgver = $(_shown_line "$1"), which aurtomator does not take"
     return 1
   fi
 }
@@ -255,7 +255,7 @@ arch_refs() {
     if [[ ! "$arch" =~ ^[a-z0-9_]+$ ]] || [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] || ! mkdir -p "$5/$arch" ||
       ! git -C "$1" cat-file blob "$commit:PKGBUILD" >"$5/$arch/PKGBUILD" 2>/dev/null ||
       ! git -C "$1" cat-file blob "$commit:.SRCINFO" >"$5/$arch/.SRCINFO" 2>/dev/null; then
-      log_err "The commit of arch_out.$arch is not in the AUR repo: $commit"
+      log_err "The commit of 'arch_out.$arch' is not in the AUR repo: $commit"
       return 1
     fi
     back+="${back:+ }$arch"
@@ -287,7 +287,7 @@ prepared_arch_words() {
   local text back kept="" arch words
   local -a aur_words new_words=()
   if ! text=$(pkgbuild_arch_words "$2"); then
-    log_err "--arch-out needs one arch=(...) line of plain arch names in the PKGBUILD"
+    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"
     return 1
   fi
   mapfile -t aur_words <<<"$text"
@@ -313,7 +313,7 @@ check_arches_back() {
     ref="$1/$arch"
     sums=$(_arch_sum_arrays "$(_pkgbuild_parts "$ref/PKGBUILD")" "$arch" keep)
     if [[ "$(_arch_sum_arrays "$(_pkgbuild_parts "$2/PKGBUILD")" "$arch" keep)" != "$sums" ]]; then
-      log_err "Prepared PKGBUILD puts $arch back with other checksum arrays than the commit of arch_out.$arch"
+      log_err "Prepared 'PKGBUILD' puts $arch back with other checksum arrays than the commit of 'arch_out.$arch'"
       return 1
     fi
     old_ver=$(srcinfo_pkgver "$ref/.SRCINFO")
@@ -328,7 +328,7 @@ check_arches_back() {
     mapfile -t ref_lines < <(srcinfo_arch_lines "$ref/.SRCINFO" "$arch")
     mapfile -t new_lines < <(srcinfo_arch_lines "$2/.SRCINFO" "$arch")
     if ((${#ref_lines[@]} != ${#new_lines[@]})); then
-      log_err "Prepared .SRCINFO has ${#new_lines[@]} lines of $arch, the commit of arch_out.$arch has ${#ref_lines[@]}"
+      log_err "Prepared '.SRCINFO' has ${#new_lines[@]} lines of $arch, the commit of 'arch_out.$arch' has ${#ref_lines[@]}"
       return 1
     fi
     # Each line is that of the commit in its section, with the version replaced
@@ -355,7 +355,7 @@ check_arches_back() {
       fi
       [[ "${new_lines[$i]%%$'\t'*}" == "${ref_lines[$i]%%$'\t'*}" ]] || ok=false
       if [[ "$ok" == false ]]; then
-        log_err "Prepared .SRCINFO puts $arch back with ${new#$'\t'} in ${new_lines[$i]%%$'\t'*}, expected ${want#$'\t'} in ${ref_lines[$i]%%$'\t'*}"
+        log_err "Prepared '.SRCINFO' puts $arch back with ${new#$'\t'} in ${new_lines[$i]%%$'\t'*}, expected ${want#$'\t'} in ${ref_lines[$i]%%$'\t'*}"
         return 1
       fi
     done

@@ -33,6 +33,10 @@ upstream:
 
 It checks YAML syntax, required fields and strategy fields. Online, it also reads what the requires rules of each new version need, as the check reads them: the `.SRCINFO` of the package on the AUR, the `python` or `ruby` key of a package with Python or Ruby in `depends`, and the requirements of the release of `current` on PyPI or rubygems.org, see [Update alerts](/features/update-alerts/). It fails when a rule could not read them, and when the network fails.
 
+Then it runs the requires rules of the package on that release, as the check of a new version runs them, and prints their time and notes, as in `packages/my-package.yml: 'requires' rules in 4.2 s`. The check gives the rules of a package 120 seconds, and `imports` stops 10 seconds before that with a note. Packages whose `imports` stops there fail, since the check of their new versions would read none of their imports. `python.skip` leaves out directories of a Python release that the package does not install, see [Python packages](/features/update-alerts/#python-packages). `./aurtomator.sh validate-pkg --all --online` runs the rules of every package, as many at a time as the machine has cores.
+
+CI runners are slower than most machines, so runs on your machine print a line with `⚠️` when the rules of a package take more than half of their 120 seconds. They print one too when pacman has no files database: `imports` then reads nothing, and its time says nothing about the check. `sudo pacman -Fy` downloads the database.
+
 ## 4. Test the version check
 
 ```bash

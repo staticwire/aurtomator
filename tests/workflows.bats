@@ -85,7 +85,9 @@ permission_lines() {
     'spec-watch.yml ["watch",{"contents":"read","issues":"write"}]' \
     'validate.yml {"contents":"read"}' \
     'validate.yml ["image",null]' \
-    'validate.yml ["packages",null]' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml ["packages",null]' \
+    'validate.yml ["rules",null]' \
+    'validate.yml ["result",{}]' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -124,7 +126,9 @@ permission_lines() {
     'scorecard.yml analysis analysis' \
     'spec-watch.yml watch watch' \
     'validate.yml image image' \
-    'validate.yml packages packages' >"$BATS_TEST_TMPDIR/expected"
+    'validate.yml packages packages' \
+    'validate.yml rules rules' \
+    'validate.yml result result' >"$BATS_TEST_TMPDIR/expected"
   diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
 }
 
@@ -310,7 +314,7 @@ secret_lines() {
     run env -C "$work" GITHUB_OUTPUT="$work/out" bash -e "$step"
     echo "$from: $output"
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::ci-image/archlinux.Dockerfile must pin a dated tag of archlinux:base-devel by digest" ]
+    [ "$output" = "::error::'ci-image/archlinux.Dockerfile' must pin a dated tag of 'archlinux:base-devel' by digest" ]
     [ ! -s "$work/out" ]
   done
   printf '%s\n' "# FROM archlinux:latest" "FROM archlinux:$tag@sha256:$digest" >"$work/ci-image/archlinux.Dockerfile"
@@ -577,7 +581,7 @@ run_lint_images() {
   run_lint_images "FROM koalaman/shellcheck:v0.11.0@sha256:$digest AS shellcheck" "FROM mvdan/shfmt:v3.14.1 AS shfmt" \
     "FROM rhysd/actionlint:1.7.12@sha256:$digest AS actionlint"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::ci-image/lint.Dockerfile must pin the image of shfmt by tag and digest, as FROM <image>:<tag>@sha256:<digest> AS shfmt" ]
+  [ "$output" = "::error::'ci-image/lint.Dockerfile' must pin the image of 'shfmt' by tag and digest, as 'FROM <image>:<tag>@sha256:<digest> AS shfmt'" ]
 }
 
 # The images come by digest from lint.Dockerfile, which Dependabot updates, in place of the tools of apt and go
@@ -1307,7 +1311,7 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
 
   MANIFEST=0.13.0 TAG_SHA=def456 run_release_step "Find the release to sign"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::v0.13.0 is a draft of the commit def456; rerun all jobs of the run of release-please.yml on that commit to sign and publish it" ]
+  [ "$output" = "::error::v0.13.0 is a draft of the commit def456; rerun all jobs of the run of 'release-please.yml' on that commit to sign and publish it" ]
 }
 
 # The tag of the manifest version exists in every run, and a skipped sign leaves the release a draft
@@ -1378,7 +1382,7 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
   printf '%s\n' "{\"dsseEnvelope\":$SAMPLE_ENVELOPE}" >"$bundle"
   VERSION=0.13.1 BUNDLE="$bundle" ASSETS=$'aurtomator-0.13.1.tar.gz\ninstall.sh' run_release_step "Attach the archive and publish the release"
   [ "$status" -ne 0 ]
-  [ "$output" = "::error::The draft of v0.13.1 holds install.sh, which sign does not attach" ]
+  [ "$output" = "::error::The draft of v0.13.1 holds install.sh, which 'sign' does not attach" ]
   [ "$(<"$GH_LOG")" = 'release view v0.13.1 -R owner/repo --json assets --jq .assets[].name' ]
 
   ASSETS=$'aurtomator-0.13.1.tar.gz\naurtomator-0.13.1.tar.gz.sigstore.json\naurtomator-0.13.1.tar.gz.intoto.jsonl' \
@@ -1491,10 +1495,10 @@ action_run() {
   step_run image "Check the pin" >"$step"
   run env SHA= bash -e "$step"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::job.workflow_sha is not a commit SHA: ''" ]
+  [ "$output" = "::error::'job.workflow_sha' is not a commit SHA: ''" ]
   run env SHA=abc bash -e "$step"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::job.workflow_sha is not a commit SHA: 'abc'" ]
+  [ "$output" = "::error::'job.workflow_sha' is not a commit SHA: 'abc'" ]
   run env SHA=0123456789abcdef0123456789abcdef01234567 bash -e "$step"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -1810,20 +1814,20 @@ decide_stats() {
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
   [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
-  grep -qx '::warning::stats/events.csv is a link or no regular file, so this run records no statistics' \
+  grep -qx "::warning::'stats/events.csv' is a link or no regular file, so this run records no statistics" \
     "$BATS_TEST_TMPDIR/decide.out"
   rm -r "$ws/stats"
   echo x >"$ws/stats"
   run run_decide_step a=up_to_date
   [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
-  grep -qx '::warning::stats is a link or no directory, so this run records no statistics' "$BATS_TEST_TMPDIR/decide.out"
+  grep -qx "::warning::'stats' is a link or no directory, so this run records no statistics" "$BATS_TEST_TMPDIR/decide.out"
   rm "$ws/stats"
   decide_stats 2026-11-09
   mv "$ws/stats" "$ws/other"
   ln -s other "$ws/stats"
   run run_decide_step a=up_to_date
   [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
-  grep -qx '::warning::stats is a link or no directory, so this run records no statistics' "$BATS_TEST_TMPDIR/decide.out"
+  grep -qx "::warning::'stats' is a link or no directory, so this run records no statistics" "$BATS_TEST_TMPDIR/decide.out"
 }
 
 @test "check-updates: Decide leaves the run alone when it cannot draw the card" {
@@ -2018,7 +2022,7 @@ run_take_step() {
   make_many_keys "$ws/handoffs/1" 33 8
   run run_take_step
   [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::handoffs/1/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so verify takes none of them"* ]]
+  [[ "$output" == *"::warning::handoffs/1/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so 'verify' takes none of them"* ]]
   [ ! -e "$keys" ]
   [ -f "$ws/handoff/prepared/foo/PKGBUILD" ]
 
@@ -2119,7 +2123,7 @@ run_rules_hand_over() {
   truncate -s $((64 * 1024 + 1)) "$work/rules/foo"
   PACKAGE=foo run run_rules_hand_over
   [ "$status" -eq 0 ]
-  [ "$output" = "::warning::rules/foo is larger than 65536 bytes, so Hand over the rules skips it" ]
+  [ "$output" = "::warning::rules/foo is larger than 65536 bytes, so 'Hand over the rules' skips it" ]
   PACKAGE=../foo run run_rules_hand_over
   [ "$status" -ne 0 ]
   [ "$output" = "::error::Not a package name: ../foo" ]
@@ -2153,7 +2157,7 @@ run_take_rules() {
   truncate -s $((64 * 1024 + 1)) "$ws/rules-in/1/big"
   run run_take_rules
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' '::warning::rules-in/1/big is larger than 65536 bytes, so publish skips it' './bar first' './foo new')" ]
+  [ "$output" = "$(printf '%s\n' "::warning::rules-in/1/big is larger than 65536 bytes, so 'publish' skips it" './bar first' './foo new')" ]
 }
 
 @test "check-updates: publish takes no rules without them or through a link" {
@@ -2510,7 +2514,7 @@ sudo_commands() {
   [ "$status" -eq 0 ]
   for i in "${!lines[@]}"; do
     [[ ! "${lines[i]}" =~ ^::[0-9a-f]{32}::$ ]] || resumed=$i
-    [[ "${lines[i]}" != "::warning::README.md stays as it is"* ]] || warned=$i
+    [[ "${lines[i]}" != "::warning::'README.md' stays as it is"* ]] || warned=$i
   done
   ((resumed >= 0 && warned > resumed))
   # The step refuses a directory of builder that an earlier step left
@@ -2522,7 +2526,7 @@ sudo_commands() {
   rm -rf "$BATS_TEST_TMPDIR/work"
   SUDO_OUT=ok README_RC=124 run_builder_step publish "Publish updates"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::update-readme.sh ran out of its 180 s in this run"* ]]
+  [[ "$output" == *"::warning::'update-readme.sh' ran out of its 180 s in this run"* ]]
 }
 
 # The commit removes the pages that a run with a README did not write, and a script killed in the
@@ -2659,7 +2663,7 @@ make_builder_inputs() {
   make_many_keys "$handoff" 33 8
   SUDO_OUT=ok run_builder_step verify "Verify checksums"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so builder gets none of them"* ]]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so 'builder' gets none of them"* ]]
   [ ! -e "$work/handoff/prepared/foo/keys" ]
   [ -f "$work/handoff/prepared/foo/PKGBUILD" ]
 
@@ -2855,7 +2859,7 @@ make_builder_inputs() {
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   TEST_X_RC=1 SUDO_OUT=ok run_builder_step check "Check updates"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::builder cannot run $BATS_TEST_TMPDIR/ws/aurtomator/scripts/check-all.sh"* ]]
+  [[ "$output" == *"::error::'builder' cannot run $BATS_TEST_TMPDIR/ws/aurtomator/scripts/check-all.sh"* ]]
   [[ "$output" != *"::stop-commands::"* ]]
   [ ! -e "$SUDO_LOG" ]
 }
@@ -2989,13 +2993,13 @@ run_add_builder_step() {
 @test "check-updates: Add builder fails when builder owns a file of the runner" {
   FOUND=/__w/_temp/_runner_file_commands/set_env_1 run_add_builder_step
   [ "$status" -ne 0 ]
-  [ "$output" = "::error::builder owns /__w/_temp/_runner_file_commands/set_env_1" ]
+  [ "$output" = "::error::'builder' owns /__w/_temp/_runner_file_commands/set_env_1" ]
 }
 
 @test "check-updates: Add builder fails when find cannot read the mounts" {
   FIND_RC=1 run_add_builder_step
   [ "$status" -ne 0 ]
-  [ "$output" = "::error::find could not search /__w, /__e and /__t for the files of builder" ]
+  [ "$output" = "::error::'find' could not search /__w, /__e and /__t for the files of 'builder'" ]
 }
 
 @test "check-updates: Add builder fails when stat cannot read the owner of the runner temp" {
@@ -3183,7 +3187,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   make_many_keys "$work/handoff" 33 8
   run_hand_over_step
   [ "$status" -eq 0 ]
-  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so Hand over takes none of them"* ]]
+  [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp holds 33 key files of 264 bytes, past 32 files or 262144 bytes, so 'Hand over' takes none of them"* ]]
   [ ! -e "$up/keys" ]
   [ -f "$up/PKGBUILD" ]
 
@@ -5180,7 +5184,7 @@ list_agent_keys() {
   [ "${#lines[@]}" -eq 1 ]
   run_setup_ssh_step ""
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::The secret AUR_SSH_KEY is empty" ]
+  [ "$output" = "::error::The secret 'AUR_SSH_KEY' is empty" ]
   [ ! -e "$KEYS_DIR/home/.ssh" ]
   [ ! -s "$BATS_TEST_TMPDIR/output" ]
 }
@@ -5243,7 +5247,7 @@ list_agent_keys() {
   chmod 0755 "$KEYS_DIR/bin/ssh-agent"
   run_setup_ssh_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::builder can read the memory of ssh-agent" ]
+  [ "$output" = "::error::'builder' can read the memory of 'ssh-agent'" ]
   [[ "$(<"$BATS_TEST_TMPDIR/output")" =~ ^agent-pid=[1-9][0-9]*$ ]]
 }
 
@@ -5256,7 +5260,7 @@ list_agent_keys() {
     [[ "$kind" == junk ]] || key=$(<"$(make_ssh_key secret)")
     run_setup_ssh_step "$key"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"::error::ssh-add could not load AUR_SSH_KEY, a key with a passphrase cannot load in CI" ]]
+    [[ "$output" == *"::error::'ssh-add' could not load 'AUR_SSH_KEY', a key with a passphrase cannot load in CI" ]]
     run list_agent_keys
     [ "$output" = "The agent has no identities." ]
   done
@@ -5269,7 +5273,7 @@ list_agent_keys() {
   chmod 0755 "$KEYS_DIR/bin/ssh-add"
   run_setup_ssh_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::The agent of builder holds other than one key" ]
+  [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
 }
 
 # Runs before setup secrets push nothing and commit the README
@@ -5470,7 +5474,7 @@ exit "${PACMAN_RC:-0}"
   [ "$(cat "$BATS_TEST_TMPDIR/pacman.log")" = "-Fy --noconfirm" ]
   run env PATH="$bin:$PATH" PACMAN_RC=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "::warning::pacman -Fy failed, so the requires rules run without the files databases of the repositories" ]
+  [ "$output" = "::warning::'pacman -Fy' failed, so the 'requires' rules run without the files databases of the repositories" ]
 }
 
 @test "check-updates: each job with a checkout closes its files before downloads and builder" {
@@ -5601,7 +5605,7 @@ make_gpg_key() {
   chmod 0755 "$KEYS_DIR/bin/gpg"
   run_setup_gpg_step "$key"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::builder can export the GPG key" ]]
+  [[ "$output" == *"::error::'builder' can export the GPG key" ]]
   [ ! -s "$BATS_TEST_TMPDIR/env" ]
 }
 
@@ -5615,7 +5619,7 @@ make_gpg_key() {
   chmod 0755 "$KEYS_DIR/bin/chmod"
   run_setup_gpg_step "$key"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::builder cannot sign through $KEYS_DIR/run/S.gpg-agent.extra" ]]
+  [[ "$output" == *"::error::'builder' cannot sign through $KEYS_DIR/run/S.gpg-agent.extra" ]]
   [ ! -s "$BATS_TEST_TMPDIR/env" ]
 }
 
@@ -5629,9 +5633,9 @@ make_gpg_key() {
     run_setup_gpg_step "$key"
     [ "$status" -eq 1 ]
     if [[ "$kind" == junk ]]; then
-      [[ "$output" == *"::error::gpg could not import GPG_SIGNING_KEY"* ]]
+      [[ "$output" == *"::error::'gpg' could not import 'GPG_SIGNING_KEY'"* ]]
     else
-      [[ "$output" == *"::error::GPG_SIGNING_KEY holds no secret key that can sign"* ]]
+      [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
     fi
     [ ! -s "$BATS_TEST_TMPDIR/env" ]
   done
@@ -5656,14 +5660,14 @@ EOF
     export FAKE_ID="$id"
     run_setup_gpg_step key
     [ "$status" -eq 1 ]
-    [[ "$output" == *"::error::GPG_SIGNING_KEY holds no secret key that can sign"* ]]
+    [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
     [ ! -s "$BATS_TEST_TMPDIR/env" ]
   done
   # The ID passes, and the stub starts no agent
   export FAKE_ID=0123456789ABCDEF
   run_setup_gpg_step key
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::gpg-agent opened no socket at $KEYS_DIR/run/S.gpg-agent.extra" ]]
+  [[ "$output" == *"::error::'gpg-agent' opened no socket at $KEYS_DIR/run/S.gpg-agent.extra" ]]
   [[ "$output" != *"holds no secret key"* ]]
   [ ! -s "$BATS_TEST_TMPDIR/env" ]
 }
@@ -5718,7 +5722,7 @@ run_stop_agents_step() {
   run_stop_agents_step "$pid" 2
   kill -HUP "$pid"
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::A key agent of publish is still running" ]
+  [ "$output" = "::error::A key agent of 'publish' is still running" ]
   # gpgconf that ends no agent leaves gpg-agent of root running
   key=$(make_gpg_key secret)
   run_setup_gpg_step "$key"
@@ -5727,7 +5731,7 @@ run_stop_agents_step() {
   chmod 0755 "$KEYS_DIR/bin/gpgconf"
   run_stop_agents_step "" 2
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::A key agent of publish is still running" ]
+  [ "$output" = "::error::A key agent of 'publish' is still running" ]
 }
 
 # Branch names can hold # and %, which a URL path reads as a fragment and an escape
@@ -6090,12 +6094,29 @@ SCORECARD="$GITHUB_DIR/workflows/scorecard.yml"
 
 VALIDATE="$GITHUB_DIR/workflows/validate.yml"
 
-# Caller job `validate` shows them as `validate / image` and
-# `validate / packages`
-@test "validate: has the jobs image and packages" {
+# Caller job `validate` shows them as `validate / image`, `validate / packages` and the jobs of
+# `validate / rules`
+@test "validate: has the jobs image, packages, rules and result" {
   run yq '.jobs | keys | join(" ")' "$VALIDATE"
   [ "$status" -eq 0 ]
-  [ "$output" = "image packages" ]
+  [ "$output" = "image packages rules result" ]
+}
+
+# The jobs of the rules matrix follow the number of packages, so rulesets require validate / result,
+# which fails when a job before it failed
+@test "validate: result needs every other job, runs after a failed one and fails only for a failed or canceled one" {
+  run yq '.jobs | keys | map(select(. != "result")) | join(" ")' "$VALIDATE"
+  local jobs="$output"
+  run yq '.jobs.result.needs | join(" ")' "$VALIDATE"
+  [ "$output" = "$jobs" ]
+  run yq -o=json -I=0 '.jobs.result | [.if, .["runs-on"], .["timeout-minutes"], .permissions, (.steps | length)]' "$VALIDATE"
+  [ "$output" = '["always()","ubuntu-latest",5,{},1]' ]
+  run yq '.jobs.result.steps[0].if' "$VALIDATE"
+  [ "$output" = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')" ]
+  yq '.jobs.result.steps[0].run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
+  run bash "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::A job of 'Validate packages' failed or was canceled" ]
 }
 
 @test "validate: runs validate-pkg.sh --all of the pinned checkout without a secret" {
@@ -6141,16 +6162,26 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
 
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
+# Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
+# with exit code TEST_X_RC for sudo -u builder test, and a chown that logs to chown.log
+builder_stubs() {
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
+    "$BATS_TEST_TMPDIR" >"$1/sudo"
+  printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
+  chmod +x "$1/sudo" "$1/chown"
+}
+
 # Runs the step Find changed packages of validate.yml and then the step $STEP, by default the one that
 # checks the requirements of changed packages, in a repository whose
 # first commit holds packages a, b and c and a workflow whose job validate calls validate.yml at
-# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d,
+# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d and the packages of $MORE,
 # changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
-# with the copy it reads and fails for b, and logs the files of --changed or the word all for --all.
+# with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
+# the files of --changed or the word all for --all.
 # Root of the job does not own the checkout of the runner, which
-# git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo logs its calls to $BATS_TEST_TMPDIR/sudo.log and
-# runs the command, and chown logs to chown.log.
+# git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo and chown come from builder_stubs, and the outputs
+# of the step go to runner-temp/step-output.
 run_changed_step() {
   local repo="$BATS_TEST_TMPDIR/repo" bin="$BATS_TEST_TMPDIR/bin" name pin="${PIN-$OLD_PIN}" all
   local temp="$BATS_TEST_TMPDIR/runner-temp"
@@ -6170,6 +6201,9 @@ run_changed_step() {
   else
     echo "name: d" >"$repo/packages/d.yml"
   fi
+  for name in ${MORE:-}; do
+    echo "name: $name" >"$repo/packages/$name.yml"
+  done
   echo "current: '2'" >>"$repo/packages/a.yml"
   if [[ -n "${RENAME:-}" ]]; then
     git -C "$repo" mv packages/c.yml packages/e.yml
@@ -6196,6 +6230,7 @@ while read -r name; do
       rc=1
       [ -n "${NO_RESULTS:-}" ] || printf "failed\\t%%s\\n" "$name" >>"$3"
       ;;
+    *) [ "$4" != --rules-later ] || printf "rules\\t%%s\\n" "$name" >>"$3" ;;
   esac
 done <"$2"
 if [ -n "${RESULTS:-}" ]; then
@@ -6205,10 +6240,7 @@ fi
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/checked" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
-    "$BATS_TEST_TMPDIR" >"$bin/sudo"
-  printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$bin/chown"
-  chmod +x "$bin/sudo" "$bin/chown"
+  builder_stubs "$bin"
   yq '.jobs.packages.steps[] | select(.name == "Find changed packages") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/find.sh"
   yq ".jobs.packages.steps[] | select(.name == \"${STEP:-Check the requirements of changed packages}\") | .run" \
     "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
@@ -6222,7 +6254,12 @@ exit "$rc"
   moved=$(sed -n 's/^moved=//p' "$temp/output")
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" ALL="$all" \
     MOVED="$moved" RUNNER_TEMP="$temp" TEST_X_RC="${TEST_X_RC:-0}" FAIL="${FAIL-b}" NO_RESULTS="${NO_RESULTS:-}" \
-    RESULTS="${RESULTS:-}" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    RESULTS="${RESULTS:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Prints the output $1 of the last run_changed_step
+step_output() {
+  sed -n "s/^$1=//p" "$BATS_TEST_TMPDIR/runner-temp/step-output"
 }
 
 # The requires rules read the requirements of each new version, so validate-pkg.sh reads them online for
@@ -6318,7 +6355,7 @@ exit "$rc"
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   token=${BASH_REMATCH[1]}
   [ "${lines[-2]}" = "::$token::" ]
-  [ "${lines[-1]}" = "::warning file=packages/b.yml::The requires rules of this aurtomator cannot read the requirements of b, so the check of its next version fails; the log of this step says why" ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The 'requires' rules of this aurtomator cannot read the requirements of b, so the check of its next version fails; the log of this step says why" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   RESULTS=$'unchecked\tb' FAIL="" PIN=$new run_changed_step
   [ "$status" -eq 0 ]
@@ -6373,7 +6410,7 @@ exit "$rc"
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder cat -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -6390,10 +6427,168 @@ exit "$rc"
   [ "${#lines[@]}" -eq 4 ]
 }
 
+# The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as
+# the check of requirements runs at a time
+@test "validate: hands the packages whose requirements it read to the rules matrix, 8 to a job" {
+  local new=abcdef0123456789abcdef0123456789abcdef01
+  run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d"}]' ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  FAIL="" MORE="f g h i j k l" run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d f g h i j k"},{"batch":2,"names":"l"}]' ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  # Pin moves hand over the packages they do not change too
+  FAIL="" PIN=$new run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output batches)" = '[{"batch":1,"names":"a d b"}]' ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  # Packages whose requirements fail get no rules
+  FAIL="a d" run_changed_step
+  [ "$status" -eq 1 ]
+  [ "$(step_output batches)" = '[]' ]
+}
+
+# The rules download and parse releases, so builder runs them in jobs of their own, with the interpreters
+# and the files databases that the rules job of check-updates.yml has
+@test "validate: the rules job runs each batch of the packages job in the image" {
+  run yq -o=json -I=0 '.jobs.packages.outputs' "$VALIDATE"
+  [ "$output" = '{"batches":"${{ steps.requirements.outputs.batches }}","changed":"${{ steps.requirements.outputs.changed }}","moved":"${{ steps.changed.outputs.moved }}"}' ]
+  run yq -o=json -I=0 '.jobs.rules | [.needs, .container, .["runs-on"], .["timeout-minutes"], .strategy]' "$VALIDATE"
+  [ "$output" = '[["image","packages"],"${{ needs.image.outputs.ref }}","ubuntu-latest",25,{"fail-fast":false,"matrix":{"include":"${{ fromJSON(needs.packages.outputs.batches) }}"}}]' ]
+  # GitHub fails a matrix of no job
+  run yq '.jobs.rules.if' "$VALIDATE"
+  [ "$output" = "needs.packages.outputs.batches != '' && needs.packages.outputs.batches != '[]'" ]
+  run yq -o=json -I=0 '[.jobs.rules.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
+  [ "$output" = '[["Install dependencies",null,null],["Sync the files databases",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Time the requires rules",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
+  local step
+  for step in "Install dependencies" "Sync the files databases"; do
+    [ "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$VALIDATE")" = \
+      "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$CHECK_UPDATES")" ]
+  done
+  run yq -o=json -I=0 '[.jobs.rules.steps[] | select(.uses | test("^actions/checkout@")) | .with]' "$VALIDATE"
+  [ "$output" = '[{"persist-credentials":false},{"repository":"${{ job.workflow_repository }}","ref":"${{ job.workflow_sha }}","path":"aurtomator","persist-credentials":false}]' ]
+  run yq -o=json -I=0 '.jobs.rules.steps[] | select(.name == "Time the requires rules") | .env' "$VALIDATE"
+  [ "$output" = '{"CHANGED":"${{ needs.packages.outputs.changed }}","MOVED":"${{ needs.packages.outputs.moved }}","NAMES":"${{ matrix.names }}","WORK":"/work"}' ]
+}
+
+# Runs the step Time the requires rules of validate.yml in a repository with packages a, b and c and
+# a link l.yml to a YAML outside it, with NAMES, CHANGED and MOVED from PIN_MOVED, by default "a b", a and true, and a
+# validate-pkg.sh that logs each name of --rules with the copy it reads and writes the line
+# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS; builder_stubs
+# gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
+run_rules_step() {
+  local repo="$BATS_TEST_TMPDIR/rules-repo" bin="$BATS_TEST_TMPDIR/bin" name
+  rm -rf "$repo"
+  mkdir -p "$repo/packages" "$repo/aurtomator/scripts" "$bin"
+  for name in a b c; do
+    echo "name: $name" >"$repo/packages/$name.yml"
+  done
+  echo "name: l" >"$BATS_TEST_TMPDIR/outside.yml"
+  ln -s "$BATS_TEST_TMPDIR/outside.yml" "$repo/packages/l.yml"
+  printf '#!/bin/sh
+log=%s
+[ "$1 $3" = "--rules results" ] || exit 2
+rc=0
+: >"$3"
+while read -r name; do
+  echo "$name $(head -n 1 "packages/$name.yml") cwd=$PWD" >>"$log"
+  echo "::warning::from $name"
+  case " ${FAIL:-} " in
+    *" $name "*)
+      rc=1
+      printf "%%s\\t%%s\\n" "$KIND" "$name" >>"$3"
+      ;;
+  esac
+done <"$2"
+if [ -n "${RESULTS:-}" ]; then
+  printf "%%s\\n" "$RESULTS" >>"$3"
+  rc=1
+fi
+exit "$rc"
+' "$BATS_TEST_TMPDIR/ruled" >"$repo/aurtomator/scripts/validate-pkg.sh"
+  chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
+  builder_stubs "$bin"
+  yq '.jobs.rules.steps[] | select(.name == "Time the requires rules") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/rules.sh"
+  rm -rf "$BATS_TEST_TMPDIR/ruled" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log"
+  [[ -n "${KEEP_WORK:-}" ]] || rm -rf "$BATS_TEST_TMPDIR/work"
+  run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" NAMES="${NAMES-a b}" \
+    CHANGED="${CHANGED-a}" MOVED="${PIN_MOVED-true}" FAIL="${FAIL:-}" KIND="${KIND:-late}" RESULTS="${RESULTS:-}" \
+    TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+}
+
+# upstream.pin_from of a package reads the YAMLs of the others, and text of an upstream cannot act as a
+# workflow command
+@test "validate: the rules job runs its batch as builder on copies of every YAML, with workflow commands stopped" {
+  local work="$BATS_TEST_TMPDIR/work" script="$BATS_TEST_TMPDIR/rules-repo/aurtomator/scripts/validate-pkg.sh"
+  run_rules_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ruled")" = "a name: a cwd=$work"$'\n'"b name: b cwd=$work" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
+  [ "$(stat -c %a "$work")" = 700 ]
+  [ "$(cat "$work/names")" = $'a\nb' ]
+  run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
+  [ "$output" = $'./names\n./packages\n./packages/a.yml\n./packages/b.yml\n./packages/c.yml\n./results' ]
+  [ "$(stat -c %a "$work/packages/c.yml")" = 644 ]
+  run_rules_step
+  [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
+  [ "${lines[1]}" = "::warning::from a" ]
+  [ "${lines[2]}" = "::warning::from b" ]
+  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
+# Packages that a pin move leaves alone met the rules of the release before it, and their check publishes
+# a version whose imports run out of time with a note
+@test "validate: the rules job warns of the packages that a pin move does not change and fails for the ones it changes" {
+  FAIL=b run_rules_step
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The 'imports' rule of this aurtomator runs out of time for b, so the check of its next version reads none of its imports; the log of this job shows the time of its rules" ]
+  FAIL=b KIND=failed run_rules_step
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "::warning file=packages/b.yml::The 'requires' rules of this aurtomator fail for b, so the check of its next version fails; the log of this job says why" ]
+  local case
+  for case in changed unmoved c ../b kind; do
+    case $case in
+      changed) FAIL=a run_rules_step ;;
+      unmoved) FAIL=b PIN_MOVED=false run_rules_step ;;
+      c) RESULTS=$'late\tc' run_rules_step ;;
+      ../b) RESULTS=$'late\t../b' run_rules_step ;;
+      kind) FAIL=b KIND=passed run_rules_step ;;
+    esac
+    [ "$status" -eq 1 ] && [[ "$output" != *"::warning file="* ]] || {
+      echo "passed: $case"
+      return 1
+    }
+  done
+}
+
+@test "validate: the rules job runs nothing for a name outside its repository, or when builder cannot run validate-pkg.sh" {
+  local names
+  for names in "a l" "a ../b" "a d"; do
+    NAMES=$names run_rules_step
+    [ "$status" -eq 1 ]
+    [ "$output" = "::error::The batch names no package of this repository: '${names#a }'" ]
+    [ ! -e "$BATS_TEST_TMPDIR/ruled" ]
+  done
+  TEST_X_RC=1 run_rules_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::'builder' cannot run $BATS_TEST_TMPDIR/rules-repo/aurtomator/scripts/validate-pkg.sh" ]
+  mkdir -p "$BATS_TEST_TMPDIR/work"
+  KEEP_WORK=1 run_rules_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::$BATS_TEST_TMPDIR/work exists already" ]
+  [ ! -e "$BATS_TEST_TMPDIR/ruled" ]
+}
+
 @test "validate: checks no requirement when builder cannot run validate-pkg.sh or its directory exists" {
   TEST_X_RC=1 run_changed_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::builder cannot run $BATS_TEST_TMPDIR/repo/aurtomator/scripts/validate-pkg.sh" ]
+  [ "$output" = "::error::'builder' cannot run $BATS_TEST_TMPDIR/repo/aurtomator/scripts/validate-pkg.sh" ]
   [ ! -e "$BATS_TEST_TMPDIR/checked" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   mkdir "$BATS_TEST_TMPDIR/work"
@@ -6464,7 +6659,7 @@ run_pin_release_step() {
   [ "${lines[-1]}" = "::error::GitHub answers no release v1.2.0 of owner/aurtomator" ]
   SHA=4444444444444444444444444444444444444444 run_pin_release_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::4444444444444444444444444444444444444444 is the commit of no release tag of owner/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "::error::4444444444444444444444444444444444444444 is the commit of no release tag of owner/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
   GIT_RC=128 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not list the tags of owner/aurtomator" ]
@@ -6637,7 +6832,7 @@ EOF
 @test "check-updates: Check builder fails first thing when sudo cannot run a command as builder" {
   TRUE_RC=1 run_check_builder_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::sudo could not run a command as builder" ]
+  [ "$output" = "::error::'sudo' could not run a command as 'builder'" ]
   [ "$(cat "$CALLS/sudo")" = true ]
 }
 
@@ -6647,7 +6842,7 @@ EOF
     echo "$path"
     REACH="-w:$path" run_check_builder_step
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::builder passes test -w $path" ]
+    [ "$output" = "::error::'builder' passes 'test -w $path'" ]
     [ "$(wc -l <"$CALLS/sudo")" -eq 29 ]
   done
 }
@@ -6656,7 +6851,7 @@ EOF
 @test "check-updates: Check builder fails when builder can enter the tool cache" {
   REACH="-x:/__t" run_check_builder_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::builder passes test -x /__t" ]
+  [ "$output" = "::error::'builder' passes 'test -x /__t'" ]
 }
 
 # The event names the repository and the sender, and the step scripts and file commands hold
@@ -6667,7 +6862,7 @@ EOF
     echo "$path"
     REACH="-r:$path" run_check_builder_step
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::builder passes test -r $path" ]
+    [ "$output" = "::error::'builder' passes 'test -r $path'" ]
   done
 }
 
@@ -6677,7 +6872,7 @@ EOF
     echo "$path"
     REACH="-r:$path" run_check_builder_step
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::builder passes test -r $path" ]
+    [ "$output" = "::error::'builder' passes 'test -r $path'" ]
   done
 }
 
@@ -6687,7 +6882,7 @@ EOF
     echo "$flag"
     REACH="$flag:/var/run/docker.sock" run_check_builder_step
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::builder passes test $flag /var/run/docker.sock" ]
+    [ "$output" = "::error::'builder' passes 'test $flag /var/run/docker.sock'" ]
   done
 }
 
@@ -6695,13 +6890,13 @@ EOF
 @test "check-updates: Check builder fails when builder can write anything in the runner directories" {
   WRITABLE=/__t/node/22.0.0 run_check_builder_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::builder can write /__t/node/22.0.0" ]
+  [ "$output" = "::error::'builder' can write /__t/node/22.0.0" ]
 }
 
 @test "check-updates: Check builder fails when find cannot search the runner directories as builder" {
   FIND_RC=1 run_check_builder_step
   [ "$status" -eq 1 ]
-  [ "$output" = "::error::find could not search /__w, /__e, /__t, /github and /__w/repo/repo/aurtomator as builder" ]
+  [ "$output" = "::error::'find' could not search /__w, /__e, /__t, /github and /__w/repo/repo/aurtomator as 'builder'" ]
 }
 
 @test "check-updates: Check builder fails when sudo passes a variable of the runner to builder" {
@@ -6710,6 +6905,6 @@ EOF
     echo "$name"
     BUILDER_ENV="HOME $name PATH" run_check_builder_step
     [ "$status" -eq 1 ]
-    [ "$output" = "::error::sudo passes $name to builder" ]
+    [ "$output" = "::error::'sudo' passes $name to 'builder'" ]
   done
 }

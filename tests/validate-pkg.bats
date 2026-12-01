@@ -91,7 +91,7 @@ current: '$current'"
 current: '$current'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"current must be r<count>.<hash> for git-latest, the form the strategy prints: $current"* ]]
+    [[ "$output" == *"'current' must be r<count>.<hash> for 'git-latest', the form the strategy prints: $current"* ]]
   done
 }
 
@@ -103,7 +103,7 @@ current: '$current'"
 current: '$current'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"current must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: ${current@Q}"* ]]
+    [[ "$output" == *"'current' must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: ${current@Q}"* ]]
   done
   create_test_package "mypkg" "github-release" "upstream:
   project: owner/repo
@@ -134,7 +134,7 @@ current: ''"
   branch: '$branch'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.branch is not a valid branch name: $branch"* ]]
+    [[ "$output" == *"'upstream.branch' is not a valid branch name: $branch"* ]]
   done
 }
 
@@ -159,7 +159,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
   describe: 'yes'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.describe must be tags or annotated: yes"* ]]
+  [[ "$output" == *"'upstream.describe' must be 'tags' or 'annotated': yes"* ]]
 }
 
 @test "validate: describe for another strategy rejected" {
@@ -168,7 +168,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
   describe: tags"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.describe applies to the git-latest strategy only"* ]]
+  [[ "$output" == *"'upstream.describe' applies to the 'git-latest' strategy only"* ]]
 }
 
 @test "validate: git-latest tag_prefix without describe rejected" {
@@ -178,7 +178,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
   tag_prefix: v"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.tag_prefix applies with upstream.describe only"* ]]
+  [[ "$output" == *"'upstream.tag_prefix' applies with 'upstream.describe' only"* ]]
 }
 
 @test "validate: git-latest tag_prefix outside the characters of a tag rejected" {
@@ -191,7 +191,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
   tag_prefix: '$prefix'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.tag_prefix may hold A-Za-z0-9._+/- only: $prefix"* ]]
+    [[ "$output" == *"'upstream.tag_prefix' may hold A-Za-z0-9._+/- only: $prefix"* ]]
   done
 }
 
@@ -206,7 +206,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
 current: '$current'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"current must be <tag>.r<count>.g<hash> for git-latest with upstream.describe, the form the strategy prints: $current"* ]]
+    [[ "$output" == *"'current' must be <tag>.r<count>.g<hash> for 'git-latest' with 'upstream.describe', the form the strategy prints: $current"* ]]
   done
 }
 
@@ -216,7 +216,7 @@ current: '$current'"
   branch: main"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.branch applies to the git-latest strategy only"* ]]
+  [[ "$output" == *"'upstream.branch' applies to the 'git-latest' strategy only"* ]]
 }
 
 @test "validate: upstream.host is a host name with a port or none" {
@@ -226,7 +226,7 @@ current: '$current'"
   host: '$host'
   project: owner/repo"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"upstream.host must be a host name, with a port or none: '$host'"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"'upstream.host' must be a host name, with a port or none: '$host'"* ]] || {
       echo "taken: $host"
       return 1
     }
@@ -259,7 +259,7 @@ current: '$current'"
     create_test_package "mypkg" "$strategy" "upstream:
   $field: '$value'${fields:+$'\n'$fields}"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"upstream.$field must be "*": '$value'"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"'upstream.$field' must be "*": '$value'"* ]] || {
       echo "taken: $entry"
       echo "$output"
       return 1
@@ -298,7 +298,7 @@ current: '$current'"
   project: owner/repo"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.host must be a host name, with a port or none: 'gitlab.com@127.0.0.1'"* ]]
+  [[ "$output" == *"'upstream.host' must be a host name, with a port or none: 'gitlab.com@127.0.0.1'"* ]]
 }
 
 # Under en_US.UTF-8 a bracket range of bash takes the letters that sort between its ends
@@ -309,7 +309,7 @@ current: '$current'"
   project: owner/repo"
   LC_ALL=en_US.UTF-8 run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"a key or a value outside alerts[].note holds a character other than printable ASCII and tab"* ]]
+  [[ "$output" == *"a key or a value outside 'alerts[].note' holds a character other than printable ASCII and tab"* ]]
 }
 
 @test "validate: no value holds a control character" {
@@ -361,7 +361,7 @@ current: '$current'"
     printf 'name: mypkg\nstrategy: github-tag\nupstream:\n  project: owner/repo # upstream%s  project: example/evil\n' "$sep" \
       >"$TEST_TMPDIR/packages/mypkg.yml"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml holds a carriage return inside a line, a NEL, a U+2028 or a U+2029, which yq reads as a line break"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml holds a carriage return inside a line, a NEL, a U+2028 or a U+2029, which 'yq' reads as a line break"* ]] || {
       echo "taken: ${sep@Q}"
       return 1
     }
@@ -390,7 +390,7 @@ alerts:
     match: '^3'"
     V="${entry#*|}" yq -i "${entry%%|*} = strenv(V)" "$TEST_TMPDIR/packages/mypkg.yml"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: a key or a value outside alerts[].note holds a character other than printable ASCII and tab"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: a key or a value outside 'alerts[].note' holds a character other than printable ASCII and tab"* ]] || {
       echo "taken: ${entry@Q}"
       return 1
     }
@@ -407,7 +407,7 @@ alerts:
     match: '^3'
     note: $note"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: alerts[].note holds a format character, a blank letter or mark, or a space other than U+0020"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: 'alerts[].note' holds a format character, a blank letter or mark, or a space other than U+0020"* ]] || {
       echo "taken: $note"
       return 1
     }
@@ -436,7 +436,7 @@ alerts:
     match: '^3'
     note: \"$note\""
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: alerts[].note holds a format character, a blank letter or mark, or a space other than U+0020"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: 'alerts[].note' holds a format character, a blank letter or mark, or a space other than U+0020"* ]] || {
       echo "taken: $note"
       return 1
     }
@@ -469,7 +469,7 @@ alerts:
       create_test_package "mypkg" "$strategy" "upstream:$extra
   url: '$url'"
       run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-      [ "$status" -eq 1 ] && [[ "$output" == *"upstream.url must name its host after https:// in ASCII letters, digits, dots and dashes, with a port at most"* ]] || {
+      [ "$status" -eq 1 ] && [[ "$output" == *"'upstream.url' must name its host after https:// in ASCII letters, digits, dots and dashes, with a port at most"* ]] || {
         echo "taken: $strategy $url"
         return 1
       }
@@ -671,7 +671,7 @@ alerts:
     create_test_package "mypkg" "$strategy" "upstream:$extra
   url: https://api.github.com@127.0.0.1/repo"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"upstream.url must hold no user name: 'https://api.github.com@127.0.0.1/repo'"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"'upstream.url' must hold no user name: 'https://api.github.com@127.0.0.1/repo'"* ]] || {
       echo "taken by $strategy: $output"
       return 1
     }
@@ -684,7 +684,7 @@ alerts:
   url: file:///srv/repo"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.url must use HTTPS: file:///srv/repo"* ]]
+  [[ "$output" == *"'upstream.url' must use HTTPS: file:///srv/repo"* ]]
 }
 
 @test "validate: git-latest git type fails on an HTTP URL" {
@@ -693,7 +693,7 @@ alerts:
   url: http://git.example.com/repo.git"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.url must use HTTPS: http://git.example.com/repo.git"* ]]
+  [[ "$output" == *"'upstream.url' must use HTTPS: http://git.example.com/repo.git"* ]]
 }
 
 @test "validate: pypi passes" {
@@ -721,7 +721,7 @@ alerts:
   create_test_package "mypkg" "archpkg" ""
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
-  [ "$output" = "✓ mypkg: valid" ]
+  [ "$output" = "✅ mypkg: valid" ]
 }
 
 @test "validate: archpkg with testing passes" {
@@ -739,7 +739,7 @@ alerts:
   testing: true"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.testing applies to the archpkg strategy only"* ]]
+  [[ "$output" == *"'upstream.testing' applies to the 'archpkg' strategy only"* ]]
 }
 
 @test "validate: testing that is not a boolean rejected" {
@@ -749,7 +749,7 @@ alerts:
   testing: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.testing must be true or false"* ]]
+    [[ "$output" == *"'upstream.testing' must be 'true' or 'false'"* ]]
   done
 }
 
@@ -780,7 +780,7 @@ alerts:
   project: \"$project\""
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.project must be a tarball name of A-Za-z0-9@._+-: $project"* ]]
+    [[ "$output" == *"'upstream.project' must be a tarball name of A-Za-z0-9@._+-: $project"* ]]
   done
 }
 
@@ -792,7 +792,7 @@ alerts:
   path: '$path'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.path must be a directory on download.kde.org, such as unstable/alkimia: $path"* ]]
+    [[ "$output" == *"'upstream.path' must be a directory on download.kde.org, such as unstable/alkimia: $path"* ]]
   done
 }
 
@@ -848,7 +848,7 @@ EOF
   printf "name: 'fée'\nstrategy: github-release\nupstream:\n  project: owner/repo\n" >"$TEST_TMPDIR/packages/fée.yml"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/\$'f\\303\\251e.yml': a key or a value outside alerts[].note holds a character other than printable ASCII and tab"* ]]
+  [[ "$output" == *"packages/\$'f\\303\\251e.yml': a key or a value outside 'alerts[].note' holds a character other than printable ASCII and tab"* ]]
   for name in "space name" -dash 'quo"te' _assets @demo +demo Demo de@mo; do
     rm -f "$TEST_TMPDIR"/packages/*.yml
     printf 'name: %s\nstrategy: github-release\nupstream:\n  project: owner/repo\n' "'$name'" >"$TEST_TMPDIR/packages/$name.yml"
@@ -899,7 +899,7 @@ EOF
     : >"$TEST_TMPDIR/packages/$file"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
     [ "$status" -eq 1 ]
-    [[ "$output" == *"packages/$file: no run reads it, as the runs read the regular files packages/<name>.yml alone"* ]] || {
+    [[ "$output" == *"packages/$file: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"* ]] || {
       echo "taken: $file"
       return 1
     }
@@ -951,7 +951,7 @@ EOF
     esac
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
     [ "$status" -eq 1 ] &&
-      [[ "$output" == *"packages/foo.yml: no run reads it, as the runs read the regular files packages/<name>.yml alone"* ]] || {
+      [[ "$output" == *"packages/foo.yml: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"* ]] || {
       echo "taken: $entry"
       echo "$output"
       return 1
@@ -1007,7 +1007,7 @@ allow_downgrades: true
 pkgver_dashes: _"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/mypkg.yml: unknown key: allow_downgrades, pkgver_dashes"* ]]
+  [[ "$output" == *"packages/mypkg.yml: unknown key: 'allow_downgrades', 'pkgver_dashes'"* ]]
 }
 
 # The data directory is the same for every file of a run, and in CI it is a
@@ -1022,8 +1022,8 @@ alerts:
   for args in mypkg --all; do
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "$args"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"packages/mypkg.yml: unknown key: tpyo"* ]]
-    [[ "$output" == *"packages/mypkg.yml: alerts[0].when must be major, got minor"* ]]
+    [[ "$output" == *"packages/mypkg.yml: unknown key: 'tpyo'"* ]]
+    [[ "$output" == *"packages/mypkg.yml: 'alerts[0].when' must be 'major', got 'minor'"* ]]
     [[ "$output" != *"$TEST_TMPDIR"* ]]
   done
   echo "name: [" >"$TEST_TMPDIR/packages/mypkg.yml"
@@ -1039,8 +1039,8 @@ alerts:
 \"name strategy\": x"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/mypkg.yml: unknown key: name strategy"* ]]
-  [[ "$output" == *"mypkg.yml: upstream.project tag_version_regex is not a field of any strategy"* ]]
+  [[ "$output" == *"packages/mypkg.yml: unknown key: 'name strategy'"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.project tag_version_regex' is not a field of any strategy"* ]]
 }
 
 # The keys come from the reads of the scripts, so a key that a script
@@ -1074,7 +1074,7 @@ alerts:
   create_test_package "mypkg" "github-release" "upstream: owner/repo"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream must be a map"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream' must be a map"* ]]
   [[ "$output" != *"applies to"* ]]
 }
 
@@ -1098,7 +1098,7 @@ alerts:
   projet: owner/repo"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.projet is not a field of any strategy"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.projet' is not a field of any strategy"* ]]
 }
 
 # Keys that a strategy script starts to read cannot be refused
@@ -1124,7 +1124,7 @@ alerts:
   url: https://example.com/"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: validate-pkg.sh lists no upstream keys for the strategy forked"* ]]
+  [[ "$output" == *"mypkg.yml: 'validate-pkg.sh' lists no 'upstream' keys for the strategy 'forked'"* ]]
   [[ "$output" != *"upstream.url applies to"* ]]
 
   create_test_package "mypkg" "forked" ""
@@ -1258,7 +1258,7 @@ alerts:
   url: http://git.example.org/~owner/repo"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.url must use HTTPS: http://git.example.org/~owner/repo"* ]]
+  [[ "$output" == *"'upstream.url' must use HTTPS: http://git.example.org/~owner/repo"* ]]
 }
 
 @test "validate: git-latest fails without upstream.type" {
@@ -1292,7 +1292,7 @@ alerts:
   host: gitlab.example.com"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"git-latest type 'gitlab' requires 'upstream.project'"* ]]
+  [[ "$output" == *"'git-latest' 'type: gitlab' requires 'upstream.project'"* ]]
 }
 
 @test "validate: refuses a YAML file that does not parse" {
@@ -1321,11 +1321,11 @@ alerts:
 
 @test "validate: git-latest fields that the type does not read rejected" {
   local entry type field message base
-  for entry in "github|host: invent.kde.org|upstream.host applies to type gitlab only" \
-    "github|url: https://git.example.com/repo.git|upstream.url applies to type git only" \
-    "gitlab|url: https://git.example.com/repo.git|upstream.url applies to type git only" \
-    "git|host: invent.kde.org|upstream.host applies to type gitlab only" \
-    "git|project: owner/repo|upstream.project applies to types github and gitlab only"; do
+  for entry in "github|host: invent.kde.org|'upstream.host' applies to 'type: gitlab' only" \
+    "github|url: https://git.example.com/repo.git|'upstream.url' applies to 'type: git' only" \
+    "gitlab|url: https://git.example.com/repo.git|'upstream.url' applies to 'type: git' only" \
+    "git|host: invent.kde.org|'upstream.host' applies to 'type: gitlab' only" \
+    "git|project: owner/repo|'upstream.project' applies to 'type: github' and 'type: gitlab' only"; do
     IFS='|' read -r type field message <<<"$entry"
     case "$type" in
       github) base="project: owner/repo" ;;
@@ -1369,7 +1369,7 @@ alerts:
   version_source: release_date"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.version_source must be tag, release_body, tag_date or published_date: release_date"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.version_source' must be 'tag', 'release_body', 'tag_date' or 'published_date': release_date"* ]]
 }
 
 @test "validate: github-nightly release_body without version_pattern rejected" {
@@ -1378,7 +1378,7 @@ alerts:
   version_source: release_body"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.version_source release_body needs upstream.version_pattern"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.version_source' 'release_body' needs 'upstream.version_pattern'"* ]]
 }
 
 # The strategy reads the release body with grep -P, and a pattern it cannot
@@ -1390,7 +1390,7 @@ alerts:
   version_pattern: 'NVIM v(?<x'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.version_pattern is not valid PCRE regex: NVIM v(?<x"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.version_pattern' is not valid PCRE regex: NVIM v(?<x"* ]]
   [[ "$output" != *"grep:"* ]]
 }
 
@@ -1405,14 +1405,14 @@ alerts:
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     echo "$tag: $output"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"mypkg.yml: upstream.version_source tag_date reads the date in the tag name, and the fixed tag $tag has none"* ]]
+    [[ "$output" == *"mypkg.yml: 'upstream.version_source' 'tag_date' reads the date in the tag name, and the fixed tag '$tag' has none"* ]]
   done
   create_test_package "mypkg" "github-nightly" "upstream:
   project: owner/repo
   version_source: tag_date"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"the fixed tag nightly has none"* ]]
+  [[ "$output" == *"the fixed tag 'nightly' has none"* ]]
 }
 
 # The tag of a separate nightly repo and that of a channel release move
@@ -1440,7 +1440,7 @@ alerts:
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     echo "$source: $output"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"mypkg.yml: upstream.version_pattern applies to version_source release_body only"* ]]
+    [[ "$output" == *"mypkg.yml: 'upstream.version_pattern' applies to 'version_source' 'release_body' only"* ]]
   done
 }
 
@@ -1452,14 +1452,14 @@ alerts:
   channel: Nightly"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.nightly_tag latest takes the place of channel"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.nightly_tag: latest' takes the place of 'channel'"* ]]
   create_test_package "mypkg" "github-nightly" "upstream:
   project: owner/repo
   nightly_tag: nightly
   channel: Nightly"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.channel takes the place of nightly_tag"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.channel' takes the place of 'nightly_tag'"* ]]
 }
 
 @test "validate: pypi fails without upstream.registry" {
@@ -1487,7 +1487,7 @@ alerts:
   registry: zensical-ui
   pin_from: '$value'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"upstream.pin_from must be a PyPI project name of A-Za-z0-9._- that starts and ends with a letter or digit: '$value'"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"'upstream.pin_from' must be a PyPI project name of A-Za-z0-9._- that starts and ends with a letter or digit: '$value'"* ]] || {
       echo "taken: $value"
       echo "$output"
       return 1
@@ -1501,7 +1501,7 @@ alerts:
   pin_from: express"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg.yml: upstream.pin_from applies to the pypi strategy only"* ]]
+  [[ "$output" == *"mypkg.yml: 'upstream.pin_from' applies to the 'pypi' strategy only"* ]]
 }
 
 @test "validate: npm fails without upstream.registry" {
@@ -1554,7 +1554,7 @@ alerts:
   user_agent: 'Exämple/2.0'"
   run env LC_ALL=C.UTF-8 "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"a key or a value outside alerts[].note holds a character other than printable ASCII and tab"* ]]
+  [[ "$output" == *"a key or a value outside 'alerts[].note' holds a character other than printable ASCII and tab"* ]]
 }
 
 @test "validate: webpage-scrape fails without upstream.url" {
@@ -1721,7 +1721,7 @@ exec "%s" "$@"
   project: owner/p$i
   tag_version_regex: '(x'
 cooldown_days: -1"
-      expected+="packages/p$i.yml: cooldown_days,packages/p$i.yml: upstream.tag_version_regex,"
+      expected+="packages/p$i.yml: 'cooldown_days,packages/p$i.yml: 'upstream.tag_version_regex,"
     else
       create_test_package "p$i" github-release "upstream:
   project: owner/p$i"
@@ -1729,7 +1729,7 @@ cooldown_days: -1"
   done
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
   [ "$status" -eq 1 ]
-  [ "$(grep -o 'packages/p[0-9]*\.yml: [a-z_.]*' <<<"$output" | tr '\n' ,)" = "$expected" ]
+  [ "$(grep -o "packages/p[0-9]*\.yml: '[a-z_.]*" <<<"$output" | tr '\n' ,)" = "$expected" ]
   [[ "${lines[-1]}" == *"Validation failed: 4/12 packages have errors" ]]
 }
 
@@ -1740,15 +1740,15 @@ cooldown_days: -1"
   project: owner/a"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/a.yml: upstream.<< is not a field of any strategy"* ]]
-  [[ "$output" == *"packages/a.yml: upstream.tag_version_regex must contain a capture group (): (x"* ]]
+  [[ "$output" == *"packages/a.yml: 'upstream.<<' is not a field of any strategy"* ]]
+  [[ "$output" == *"packages/a.yml: 'upstream.tag_version_regex' must contain a capture group (): (x"* ]]
   create_test_package a github-release "<<: {current: 'x y'}
 upstream:
   project: owner/a"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/a.yml: unknown key: <<"* ]]
-  [[ "$output" == *"packages/a.yml: current must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: 'x y'"* ]]
+  [[ "$output" == *"packages/a.yml: unknown key: '<<'"* ]]
+  [[ "$output" == *"packages/a.yml: 'current' must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: 'x y'"* ]]
 }
 
 # validate.yml passes the files that git diff -z names for the push or the pull request
@@ -1855,7 +1855,7 @@ upstream:
   pattern: '$pattern'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.pattern must contain a capture group: $pattern"* ]]
+    [[ "$output" == *"'upstream.pattern' must contain a capture group: $pattern"* ]]
   done
 }
 
@@ -1892,7 +1892,7 @@ allow_downgrade: true"
 allow_downgrade: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"allow_downgrade must be true or false"* ]]
+    [[ "$output" == *"'allow_downgrade' must be 'true' or 'false'"* ]]
   done
 }
 
@@ -1912,7 +1912,7 @@ allow_version_jump: true"
 allow_version_jump: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"allow_version_jump must be true or false"* ]]
+    [[ "$output" == *"'allow_version_jump' must be 'true' or 'false'"* ]]
   done
 }
 
@@ -1953,7 +1953,7 @@ cooldown_days: $value"
   max_answer_mb: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"packages/mypkg.yml: upstream.max_answer_mb must be a whole number from 1 to 500"* ]] || {
+    [[ "$output" == *"packages/mypkg.yml: 'upstream.max_answer_mb' must be a whole number from 1 to 500"* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -1968,7 +1968,7 @@ cooldown_days: $value"
   max_answer_mb: 80"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.max_answer_mb applies to the "*" strategies only"* ]]
+  [[ "$output" == *"'upstream.max_answer_mb' applies to the '"*"' strategies only"* ]]
 }
 
 # The tag listing of git ls-remote takes the answer limit too
@@ -1989,7 +1989,7 @@ cooldown_days: $value"
 cooldown_days: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"packages/mypkg.yml: cooldown_days must be a whole number from 0 to 365"* ]] || {
+    [[ "$output" == *"packages/mypkg.yml: 'cooldown_days' must be a whole number from 0 to 365"* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -2020,7 +2020,7 @@ last_updated: $value"
 last_updated: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"packages/mypkg.yml: last_updated must be a date YYYY-MM-DD: '"* ]] || {
+    [[ "$output" == *"packages/mypkg.yml: 'last_updated' must be a date YYYY-MM-DD: '"* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -2031,7 +2031,7 @@ last_updated: $value"
 last_updated: '$(date -u -d '1 day' +%F)'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"packages/mypkg.yml: last_updated is later than today: $(date -u -d '1 day' +%F)"* ]]
+  [[ "$output" == *"packages/mypkg.yml: 'last_updated' is later than today: $(date -u -d '1 day' +%F)"* ]]
 }
 
 @test "validate: allow_missing_arch true or false passes" {
@@ -2056,7 +2056,7 @@ allow_missing_arch: $value"
 allow_missing_arch: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"packages/mypkg.yml: allow_missing_arch must be true or false"* ]] || {
+    [[ "$output" == *"packages/mypkg.yml: 'allow_missing_arch' must be 'true' or 'false'"* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -2077,12 +2077,12 @@ arch_out:
 @test "validate: arch_out that is not a map of arch names to commit ids rejected" {
   local sha=3a5f6f12a7c9176a4c87bb402f1a3e938ec04011 entry expected
   local -a cases=(
-    "  - aarch64|arch_out must be a map of arch names to commit ids"
-    "  AArch64: $sha|arch_out: an arch name may hold a-z0-9_ only: 'AArch64'"
-    "  'a b': $sha|arch_out: an arch name may hold a-z0-9_ only: 'a b'"
-    "  aarch64: ${sha:1}|arch_out.aarch64 must be a commit id of 40 hex digits: '${sha:1}'"
-    "  aarch64: ${sha^^}|arch_out.aarch64 must be a commit id of 40 hex digits: '${sha^^}'"
-    "  aarch64: HEAD|arch_out.aarch64 must be a commit id of 40 hex digits: 'HEAD'"
+    "  - aarch64|'arch_out' must be a map of arch names to commit ids"
+    "  AArch64: $sha|'arch_out': an arch name may hold a-z0-9_ only: 'AArch64'"
+    "  'a b': $sha|'arch_out': an arch name may hold a-z0-9_ only: 'a b'"
+    "  aarch64: ${sha:1}|'arch_out.aarch64' must be a commit id of 40 hex digits: '${sha:1}'"
+    "  aarch64: ${sha^^}|'arch_out.aarch64' must be a commit id of 40 hex digits: '${sha^^}'"
+    "  aarch64: HEAD|'arch_out.aarch64' must be a commit id of 40 hex digits: 'HEAD'"
   )
   for entry in "${cases[@]}"; do
     expected=${entry#*|}
@@ -2131,11 +2131,11 @@ arch_wait:
 
   local commit_value arches
   local -a cases=(
-    "main|aarch64|arch_wait.commit must be a commit id of 40 hex digits: 'main'"
-    "${commit}0|aarch64|arch_wait.commit must be a commit id of 40 hex digits: '${commit}0'"
-    "x$commit|aarch64|arch_wait.commit must be a commit id of 40 hex digits: 'x$commit'"
-    "$commit|x86_64|arch_wait.arches must name arches other than x86_64, separated by single spaces: 'x86_64'"
-    "$commit||arch_wait.arches must name arches other than x86_64, separated by single spaces: ''"
+    "main|aarch64|'arch_wait.commit' must be a commit id of 40 hex digits: 'main'"
+    "${commit}0|aarch64|'arch_wait.commit' must be a commit id of 40 hex digits: '${commit}0'"
+    "x$commit|aarch64|'arch_wait.commit' must be a commit id of 40 hex digits: 'x$commit'"
+    "$commit|x86_64|'arch_wait.arches' must name arches other than 'x86_64', separated by single spaces: 'x86_64'"
+    "$commit||'arch_wait.arches' must name arches other than 'x86_64', separated by single spaces: ''"
   )
   for entry in "${cases[@]}"; do
     IFS='|' read -r commit_value arches expected <<<"$entry"
@@ -2159,25 +2159,25 @@ arch_wait:
   local later entry expected
   later=$(date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)
   local -a cases=(
-    "arch_wait: 28+23|arch_wait must be a map with version and since, or version, since, commit and arches, and no other key"
+    "arch_wait: 28+23|'arch_wait' must be a map with 'version' and 'since', or 'version', 'since', 'commit' and 'arches', and no other key"
     "arch_wait:
-  version: 28+23|arch_wait must be a map with version and since, or version, since, commit and arches, and no other key"
+  version: 28+23|'arch_wait' must be a map with 'version' and 'since', or 'version', 'since', 'commit' and 'arches', and no other key"
     "arch_wait:
   version: 28+23
   since: 2026-11-06T11:17:00Z
-  arches: aarch64|arch_wait must be a map with version and since, or version, since, commit and arches, and no other key"
+  arches: aarch64|'arch_wait' must be a map with 'version' and 'since', or 'version', 'since', 'commit' and 'arches', and no other key"
     "arch_wait:
   version: '28 23'
-  since: 2026-11-06T11:17:00Z|arch_wait.version must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: '28 23'"
+  since: 2026-11-06T11:17:00Z|'arch_wait.version' must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: '28 23'"
     "arch_wait:
   version: 28+23
-  since: '2026-11-06'|arch_wait.since must be a UTC time YYYY-MM-DDTHH:MM:SSZ: '2026-11-06'"
+  since: '2026-11-06'|'arch_wait.since' must be a UTC time YYYY-MM-DDTHH:MM:SSZ: '2026-11-06'"
     "arch_wait:
   version: 28+23
-  since: '2026-02-30T11:17:00Z'|arch_wait.since must be a UTC time YYYY-MM-DDTHH:MM:SSZ: '2026-02-30T11:17:00Z'"
+  since: '2026-02-30T11:17:00Z'|'arch_wait.since' must be a UTC time YYYY-MM-DDTHH:MM:SSZ: '2026-02-30T11:17:00Z'"
     "arch_wait:
   version: 28+23
-  since: '$later'|arch_wait.since is later than now: $later"
+  since: '$later'|'arch_wait.since' is later than now: $later"
   )
   for entry in "${cases[@]}"; do
     expected=${entry#*|}
@@ -2218,7 +2218,7 @@ alerts:
   note: New major"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"alerts must be a list"* ]]
+  [[ "$output" == *"'alerts' must be a list"* ]]
 }
 
 @test "validate: an alert that is not a map rejected" {
@@ -2228,7 +2228,7 @@ alerts:
   - major"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"alerts[0] must be a map with note and one of when, from, match"* ]]
+  [[ "$output" == *"'alerts[0]' must be a map with 'note' and one of 'when', 'from', 'match'"* ]]
 }
 
 @test "validate: an alert with an unknown key rejected" {
@@ -2240,7 +2240,7 @@ alerts:
     notify: true"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"packages/mypkg.yml: alerts[0]: unknown key: notify"* ]]
+  [[ "$output" == *"packages/mypkg.yml: 'alerts[0]': unknown key: 'notify'"* ]]
 }
 
 @test "validate: an alert without one condition rejected" {
@@ -2255,7 +2255,7 @@ alerts:
     $conditions"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0] must hold exactly one of when, from, match"* ]]
+    [[ "$output" == *"'alerts[0]' must hold exactly one of 'when', 'from', 'match'"* ]]
   done
 }
 
@@ -2269,7 +2269,7 @@ alerts:
     note: New major"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].when must be major, got "* ]]
+    [[ "$output" == *"'alerts[0].when' must be 'major', got '"* ]]
   done
 }
 
@@ -2283,7 +2283,7 @@ alerts:
     note: License change"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].from must be a version of at most 64 characters of A-Za-z0-9 . _ + with a digit"* ]]
+    [[ "$output" == *"'alerts[0].from' must be a version of at most 64 characters of A-Za-z0-9 . _ + with a digit"* ]]
   done
 }
 
@@ -2307,7 +2307,7 @@ alerts:
     note: New line"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].match must be a non-empty ERE that bash accepts"* ]]
+    [[ "$output" == *"'alerts[0].match' must be a non-empty ERE that bash accepts"* ]]
   done
 }
 
@@ -2331,7 +2331,7 @@ alerts:
     $note"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].note must be one line of text"* ]]
+    [[ "$output" == *"'alerts[0].note' must be one line of text"* ]]
     [[ "$output" != *"in quotes"* ]]
   done
 }
@@ -2346,7 +2346,7 @@ alerts:
     note: \"Raise foo\\tto 2\""
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"alerts[0].note must be one line of text without tabs"* ]]
+  [[ "$output" == *"'alerts[0].note' must be one line of text without tabs"* ]]
 }
 
 @test "validate: an alert note that YAML reads as a number, a boolean or a date asks for quotes" {
@@ -2359,7 +2359,7 @@ alerts:
     note: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].note must be one line of text: put $value in quotes"* ]]
+    [[ "$output" == *"'alerts[0].note' must be one line of text: put $value in quotes"* ]]
   done
 }
 
@@ -2374,7 +2374,7 @@ alerts:
     note: New major"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"alerts[0].hold must be true or false"* ]]
+    [[ "$output" == *"'alerts[0].hold' must be 'true' or 'false'"* ]]
   done
 }
 
@@ -2418,7 +2418,7 @@ alerts:
     note: License change"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"alerts[1].hold must be true or false"* ]]
+  [[ "$output" == *"'alerts[1].hold' must be 'true' or 'false'"* ]]
   [[ "$output" != *"alerts[0]"* ]]
 }
 
@@ -2431,7 +2431,7 @@ alerts:
     note: New major"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"alerts[0]: when: major does not apply with pkgver_format"* ]]
+  [[ "$output" == *"'alerts[0]': 'when: major' does not apply with 'pkgver_format'"* ]]
 }
 
 @test "validate: an alert from or match with pkgver_format passes" {
@@ -2503,7 +2503,7 @@ alerts:
     hold: true"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/mypkg.yml: alerts[0].hold does not apply to requires: imports"* ]]
+  [[ "$output" == *"packages/mypkg.yml: 'alerts[0].hold' does not apply to 'requires: imports'"* ]]
 }
 
 @test "validate: ruby takes none or gem, and requires runs with ruby.gem" {
@@ -2520,11 +2520,11 @@ $body"
     }
   done
   local entry strategy message
-  for entry in "github-release|ruby: other|ruby must be none or a map" \
-    "github-release|ruby: {gem: ../x}|ruby.gem must be a gem name of A-Za-z0-9._- that starts with a letter or digit: '../x'" \
-    "rubygems|ruby: {gem: x}|ruby.gem does not apply to the rubygems strategy, which reads upstream.registry" \
+  for entry in "github-release|ruby: other|'ruby' must be 'none' or a map" \
+    "github-release|ruby: {gem: ../x}|'ruby.gem' must be a gem name of A-Za-z0-9._- that starts with a letter or digit: '../x'" \
+    "rubygems|ruby: {gem: x}|'ruby.gem' does not apply to the 'rubygems' strategy, which reads 'upstream.registry'" \
     "github-release|ruby: none
-alerts: [{requires: unmet}]|alerts[0]: requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem"; do
+alerts: [{requires: unmet}]|'alerts[0]': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"; do
     strategy=${entry%%|*}
     body=${entry#*|}
     message=${body#*|}
@@ -2559,11 +2559,11 @@ alerts:
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
   local entry body message
-  for entry in "ruby: [x]|ruby must be none or a map" "ruby: {map: [a]}|ruby.map must be a map of gem names to package names" \
-    "ruby: {map: {-x: ruby-x}}|ruby.map: '-x' is not a gem name" \
-    "ruby: {map: {x: Ruby-X}}|ruby.map.x must be a package name of a-z, 0-9 and @ . _ + -: 'Ruby-X'" \
-    "ruby: {skip: x}|ruby.skip must be a list of gem names" "ruby: {skip: [../x]}|ruby.skip: '../x' is not a gem name" \
-    "ruby: {relax: maybe}|ruby.relax must be true or false" "ruby: {other: x}|ruby: unknown key: other"; do
+  for entry in "ruby: [x]|'ruby' must be 'none' or a map" "ruby: {map: [a]}|'ruby.map' must be a map of gem names to package names" \
+    "ruby: {map: {-x: ruby-x}}|'ruby.map': '-x' is not a gem name" \
+    "ruby: {map: {x: Ruby-X}}|'ruby.map.x' must be a package name of a-z, 0-9 and @ . _ + -: 'Ruby-X'" \
+    "ruby: {skip: x}|'ruby.skip' must be a list of gem names" "ruby: {skip: [../x]}|'ruby.skip': '../x' is not a gem name" \
+    "ruby: {relax: maybe}|'ruby.relax' must be 'true' or 'false'" "ruby: {other: x}|'ruby': unknown key: 'other'"; do
     body=${entry%%|*}
     message=${entry#*|}
     create_test_package "mypkg" "rubygems" "upstream:
@@ -2598,23 +2598,23 @@ $body"
 
 @test "validate: python sources out of their forms rejected" {
   local entry strategy body message
-  for entry in "github-release|python: [x]|python must be none or a map" \
-    "github-release|python: other|python must be none or a map" \
-    "github-release|python: {pypi: -x}|python.pypi must be a PyPI project name of A-Za-z0-9._- that starts and ends with a letter or digit: '-x'" \
-    "github-release|python: {pypi: x, release: oldest}|python.release must be newest: 'oldest'" \
-    "github-release|python: {release: newest}|python.release applies with python.pypi alone" \
-    "github-release|python: {pyproject: ../pyproject.toml}|python.pyproject must be a relative path to a .toml file without ..: '../pyproject.toml'" \
-    "github-release|python: {pyproject: /pyproject.toml}|python.pyproject must be a relative path to a .toml file without ..: '/pyproject.toml'" \
-    "github-release|python: {pyproject: setup.cfg}|python.pyproject must be a relative path to a .toml file without ..: 'setup.cfg'" \
-    "github-release|python: {pypi: x, pyproject: pyproject.toml}|python.pypi and python.pyproject exclude each other" \
-    "pypi|python: {pypi: x}|python.pypi, python.release and python.pyproject do not apply to the pypi strategy, which reads upstream.registry" \
-    "github-release|alerts: [{requires: unmet}]|alerts[0]: requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem" \
+  for entry in "github-release|python: [x]|'python' must be 'none' or a map" \
+    "github-release|python: other|'python' must be 'none' or a map" \
+    "github-release|python: {pypi: -x}|'python.pypi' must be a PyPI project name of A-Za-z0-9._- that starts and ends with a letter or digit: '-x'" \
+    "github-release|python: {pypi: x, release: oldest}|'python.release' must be 'newest': 'oldest'" \
+    "github-release|python: {release: newest}|'python.release' applies with 'python.pypi' alone" \
+    "github-release|python: {pyproject: ../pyproject.toml}|'python.pyproject' must be a relative path to a .toml file without ..: '../pyproject.toml'" \
+    "github-release|python: {pyproject: /pyproject.toml}|'python.pyproject' must be a relative path to a .toml file without ..: '/pyproject.toml'" \
+    "github-release|python: {pyproject: setup.cfg}|'python.pyproject' must be a relative path to a .toml file without ..: 'setup.cfg'" \
+    "github-release|python: {pypi: x, pyproject: pyproject.toml}|'python.pypi' and 'python.pyproject' exclude each other" \
+    "pypi|python: {pypi: x}|'python.pypi', 'python.release' and 'python.pyproject' do not apply to the 'pypi' strategy, which reads 'upstream.registry'" \
+    "github-release|alerts: [{requires: unmet}]|'alerts[0]': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'" \
     "github-release|python: none
-alerts: [{requires: imports}]|alerts[0]: requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem" \
+alerts: [{requires: imports}]|'alerts[0]': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'" \
     "github-release|python: {pypi: x, release: newest}
-alerts: [{requires: changed}]|alerts[0]: requires: changed does not apply with python.release or python.pyproject" \
+alerts: [{requires: changed}]|'alerts[0]': 'requires: changed' does not apply with 'python.release' or 'python.pyproject'" \
     "github-release|python: {pyproject: pyproject.toml}
-alerts: [{requires: changed}]|alerts[0]: requires: changed does not apply with python.release or python.pyproject"; do
+alerts: [{requires: changed}]|'alerts[0]': 'requires: changed' does not apply with 'python.release' or 'python.pyproject'"; do
     strategy=${entry%%|*}
     body=${entry#*|}
     body=${body%|*}
@@ -2645,15 +2645,15 @@ python:
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
   local entry body message
-  for entry in "python: {map: [a]}|python.map must be a map of PyPI names to package names" \
-    "python: {map: {-x: python-x}}|python.map: '-x' is not a PyPI name" \
-    "python: {map: {x: Python-X}}|python.map.x must be a package name of a-z, 0-9 and @ . _ + -: 'Python-X'" \
-    "python: {map: {x: [a]}}|python.map.x must be a package name of a-z, 0-9 and @ . _ + -: '[\"a\"]'" \
-    "python: {source: x}|python: unknown key: source" "python: {skip: docs}|python.skip must be a list of relative paths" \
-    "python: {skip: [../x]}|python.skip: '../x' must be a relative path without .." \
-    "python: {skip: [/abs]}|python.skip: '/abs' must be a relative path without .." \
-    "python: {skip: [a/../b]}|python.skip: 'a/../b' must be a relative path without .." \
-    "python: {skip: ['']}|python.skip: '' must be a relative path without .."; do
+  for entry in "python: {map: [a]}|'python.map' must be a map of PyPI names to package names" \
+    "python: {map: {-x: python-x}}|'python.map': '-x' is not a PyPI name" \
+    "python: {map: {x: Python-X}}|'python.map.x' must be a package name of a-z, 0-9 and @ . _ + -: 'Python-X'" \
+    "python: {map: {x: [a]}}|'python.map.x' must be a package name of a-z, 0-9 and @ . _ + -: '[\"a\"]'" \
+    "python: {source: x}|'python': unknown key: 'source'" "python: {skip: docs}|'python.skip' must be a list of relative paths" \
+    "python: {skip: [../x]}|'python.skip': '../x' must be a relative path without .." \
+    "python: {skip: [/abs]}|'python.skip': '/abs' must be a relative path without .." \
+    "python: {skip: [a/../b]}|'python.skip': 'a/../b' must be a relative path without .." \
+    "python: {skip: ['']}|'python.skip': '' must be a relative path without .."; do
     body=${entry%%|*}
     message=${entry#*|}
     create_test_package "mypkg" "pypi" "upstream:
@@ -2670,15 +2670,15 @@ $body"
 
 @test "validate: an alert requires outside changed, pypi and the spelling of PyPI rejected" {
   local entry strategy body message
-  for entry in "pypi|  - requires: always|alerts[0].requires must be changed, unmet or imports, got always" \
-    "npm|  - requires: changed|alerts[0]: requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem" \
+  for entry in "pypi|  - requires: always|'alerts[0].requires' must be 'changed', 'unmet' or 'imports', got 'always'" \
+    "npm|  - requires: changed|'alerts[0]': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'" \
     "pypi|  - requires: changed
-    from: '1.0'|alerts[0] must hold exactly one of when, from, match, requires" \
+    from: '1.0'|'alerts[0]' must hold exactly one of 'when', 'from', 'match', 'requires'" \
     "pypi|  - requires: changed
   - requires: unmet
   - requires: changed
-    hold: true|alerts[2].requires: changed is set twice" \
-    "npm|  - requires: unmet|alerts[0]: requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem"; do
+    hold: true|'alerts[2].requires': 'changed' is set twice" \
+    "npm|  - requires: unmet|'alerts[0]': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"; do
     strategy=${entry%%|*}
     body=${entry#*|}
     body=${body%|*}
@@ -2701,7 +2701,7 @@ ${entry%|*}
 alerts:
   - requires: changed"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: alerts[0]: requires does not apply with ${entry#*|}"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: 'alerts[0]': 'requires' does not apply with '${entry#*|}'"* ]] || {
       echo "$entry"
       echo "$output"
       return 1
@@ -2728,7 +2728,7 @@ pkgver_dash: '$value'"
 pkgver_dash: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"pkgver_dash must be _, . or ''"* ]]
+    [[ "$output" == *"'pkgver_dash' must be '_', '.' or ''"* ]]
   done
 }
 
@@ -2745,7 +2745,7 @@ pkgver_format: '4.%s'"
     create_test_package "mypkg" "repology" "pkgver_format: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"pkgver_format must hold %s once, with only A-Za-z0-9 . _ + around it"* ]]
+    [[ "$output" == *"'pkgver_format' must hold %s once, with only A-Za-z0-9 . _ + around it"* ]]
   done
 }
 
@@ -2754,7 +2754,7 @@ pkgver_format: '4.%s'"
 pkgver_format: '4.%s'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"current 3.4215 does not fit pkgver_format 4.%s"* ]]
+  [[ "$output" == *"'current' 3.4215 does not fit 'pkgver_format' '4.%s'"* ]]
 }
 
 # === crates prerelease validation ===
@@ -2780,7 +2780,7 @@ pkgver_dash: $value"
   prerelease: $value"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.prerelease needs pkgver_dash"* ]] || {
+    [[ "$output" == *"'upstream.prerelease' needs 'pkgver_dash'"* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -2805,7 +2805,7 @@ pkgver_dash: $value"
 pkgver_dash: _"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.prerelease applies to the crates strategy only"* ]]
+  [[ "$output" == *"'upstream.prerelease' applies to the 'crates' strategy only"* ]]
 }
 
 @test "validate: prerelease that is not a boolean rejected" {
@@ -2817,7 +2817,7 @@ pkgver_dash: _"
 pkgver_dash: _"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.prerelease must be true or false"* ]]
+    [[ "$output" == *"'upstream.prerelease' must be 'true' or 'false'"* ]]
   done
 }
 
@@ -2882,7 +2882,7 @@ pkgver_dash: _"
       [[ "$output" != *"upstream.tag_version_regex applies to"* ]]
     else
       [ "$status" -eq 1 ]
-      [[ "$output" == *"upstream.tag_version_regex applies to the github-release, github-tag, github-nightly, gitlab-tag, gitea-tag, gitea-release and git-tag strategies only"* ]]
+      [[ "$output" == *"'upstream.tag_version_regex' applies to the 'github-release', 'github-tag', 'github-nightly', 'gitlab-tag', 'gitea-tag', 'gitea-release' and 'git-tag' strategies only"* ]]
     fi
   done
 }
@@ -2909,7 +2909,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.version_source applies to the github-nightly strategy only"* ]]
+  [[ "$output" == *"'upstream.version_source' applies to the 'github-nightly' strategy only"* ]]
   [[ "$output" != *"tag_version_regex applies to version_source tag only"* ]]
   [[ "$output" != *"tag_version_replace applies to version_source tag only"* ]]
 }
@@ -2924,7 +2924,7 @@ pkgver_dash: _"
   tag_version_regex: '^v(.+)$'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.tag_version_regex applies to version_source tag only"* ]]
+    [[ "$output" == *"'upstream.tag_version_regex' applies to 'version_source: tag' only"* ]]
   done
 }
 
@@ -2940,7 +2940,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.tag_version_replace applies to version_source tag only"* ]]
+    [[ "$output" == *"'upstream.tag_version_replace' applies to 'version_source: tag' only"* ]]
     [[ "$output" != *"needs upstream.tag_version_regex"* ]]
   done
 }
@@ -2962,7 +2962,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.tag_version_replace needs upstream.tag_version_regex"* ]]
+  [[ "$output" == *"'upstream.tag_version_replace' needs 'upstream.tag_version_regex'"* ]]
 }
 
 @test "validate: tag_version_replace with a character a version lacks rejected" {
@@ -2972,7 +2972,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1-\\2'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'upstream.tag_version_replace may hold only A-Za-z0-9 . _ +, \1 to \9 and \p'* ]]
+  [[ "$output" == *"'upstream.tag_version_replace' may hold only A-Za-z0-9 . _ +, \1 to \9 and \p"* ]]
 }
 
 @test "validate: tag_version_replace naming a group the regex lacks rejected" {
@@ -2982,7 +2982,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1.\\4'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.tag_version_replace names a group tag_version_regex does not have"* ]]
+  [[ "$output" == *"'upstream.tag_version_replace' names a group 'tag_version_regex' does not have"* ]]
 }
 
 # Without version_source the strategy reads the tag
@@ -3008,7 +3008,7 @@ pkgver_dash: _"
   tag_version_replace: '\\1.\\p'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *'upstream.tag_version_replace holds \p, which only github-nightly fills'* ]]
+  [[ "$output" == *"'upstream.tag_version_replace' holds \p, which only 'github-nightly' fills"* ]]
 }
 
 # === nightly_tag_regex validation ===
@@ -3028,7 +3028,7 @@ pkgver_dash: _"
   nightly_tag_regex: '^nightly-'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.nightly_tag_regex applies to the github-nightly strategy only"* ]]
+  [[ "$output" == *"'upstream.nightly_tag_regex' applies to the 'github-nightly' strategy only"* ]]
 }
 
 @test "validate: nightly_tag_regex next to nightly_tag or channel rejected" {
@@ -3040,7 +3040,7 @@ pkgver_dash: _"
   $field"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.nightly_tag_regex takes the place of nightly_tag and channel"* ]]
+    [[ "$output" == *"'upstream.nightly_tag_regex' takes the place of 'nightly_tag' and 'channel'"* ]]
   done
 }
 
@@ -3050,7 +3050,7 @@ pkgver_dash: _"
   nightly_tag_regex: '([0-9]'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.nightly_tag_regex is not valid ERE regex: ([0-9]"* ]]
+  [[ "$output" == *"'upstream.nightly_tag_regex' is not valid ERE regex: ([0-9]"* ]]
 }
 
 # === date_format validation ===
@@ -3079,7 +3079,7 @@ pkgver_dash: _"
   date_format: '%Y%m%d'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *'upstream.date_format applies to version_source tag_date and published_date and to \p in tag_version_replace'* ]]
+    [[ "$output" == *"'upstream.date_format' applies to 'version_source' 'tag_date' and 'published_date' and to \p in 'tag_version_replace'"* ]]
   done
 }
 
@@ -3090,7 +3090,7 @@ pkgver_dash: _"
   date_format: '%Y-%m-%d'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.date_format must give a valid version, it gives '2026-01-02'"* ]]
+  [[ "$output" == *"'upstream.date_format' must give a valid version, it gives '2026-01-02'"* ]]
 }
 
 # date pads a field to any width, so 12 bytes of YAML could ask for megabytes
@@ -3103,7 +3103,7 @@ pkgver_dash: _"
   date_format: '$format'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.date_format must hold at most 32 characters and no field width such as %10d: '$format'"* ]]
+    [[ "$output" == *"'upstream.date_format' must hold at most 32 characters and no field width such as %10d: '$format'"* ]]
     [[ "$output" != *"it gives"* ]]
   done
 }
@@ -3137,14 +3137,14 @@ ${3:-}"
   asset_yaml github-tag "  asset_regex: '^app-(.+)\\.tar\\.gz\$'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.asset_regex and upstream.asset_var go together"* ]]
+  [[ "$output" == *"'upstream.asset_regex' and 'upstream.asset_var' go together"* ]]
 }
 
 @test "validate: asset_var without asset_regex rejected" {
   asset_yaml github-tag "  asset_var: _build"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.asset_regex and upstream.asset_var go together"* ]]
+  [[ "$output" == *"'upstream.asset_regex' and 'upstream.asset_var' go together"* ]]
 }
 
 @test "validate: asset_regex of another strategy rejected" {
@@ -3152,7 +3152,7 @@ ${3:-}"
   asset_var: _build"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.asset_regex applies to the github-release and github-tag strategies only"* ]]
+  [[ "$output" == *"'upstream.asset_regex' applies to the 'github-release' and 'github-tag' strategies only"* ]]
 }
 
 @test "validate: asset_regex without exactly one capture group rejected" {
@@ -3162,7 +3162,7 @@ ${3:-}"
   asset_var: _build"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.asset_regex must be an ERE that bash accepts, with exactly one capture group: $regex"* ]]
+    [[ "$output" == *"'upstream.asset_regex' must be an ERE that bash accepts, with exactly one capture group: $regex"* ]]
   done
 }
 
@@ -3172,7 +3172,7 @@ ${3:-}"
   asset_var: _build"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.asset_regex must be an ERE that bash accepts, with exactly one capture group: (?:app)-(.+)"* ]]
+  [[ "$output" == *"'upstream.asset_regex' must be an ERE that bash accepts, with exactly one capture group: (?:app)-(.+)"* ]]
   [[ "$output" != *"invalid regular expression"* ]]
 }
 
@@ -3183,7 +3183,7 @@ ${3:-}"
   asset_var: _build"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"upstream.asset_regex must be an ERE that bash accepts, with exactly one capture group"* ]]
+  [[ "$output" == *"'upstream.asset_regex' must be an ERE that bash accepts, with exactly one capture group"* ]]
 }
 
 # sed and awk read the name as part of a pattern
@@ -3194,7 +3194,7 @@ ${3:-}"
   asset_var: '$var'"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"upstream.asset_var must be a name that starts with _: '$var'"* ]]
+    [[ "$output" == *"'upstream.asset_var' must be a name that starts with _: '$var'"* ]]
   done
 }
 
@@ -3203,7 +3203,7 @@ ${3:-}"
   asset_var: _build" "current_asset: '~root'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"current_asset must start with a letter or a digit and hold only A-Za-z0-9 . _ + ~ -: '~root'"* ]]
+  [[ "$output" == *"'current_asset' must start with a letter or a digit and hold only A-Za-z0-9 . _ + ~ -: '~root'"* ]]
 }
 
 @test "validate: current_asset without asset_var rejected" {
@@ -3212,7 +3212,7 @@ ${3:-}"
 current_asset: 1.0-build7"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"current_asset needs upstream.asset_var"* ]]
+  [[ "$output" == *"'current_asset' needs 'upstream.asset_var'"* ]]
 }
 
 # === Requirements that the requires rules read ===
@@ -3238,11 +3238,11 @@ $2"
   requires_package 1.1.0 "" bash python python-yaml
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"* ]]
+  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"* ]]
   requires_package 4.0.3 "" ruby ruby-simplecov
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/demo.yml: its depends hold Ruby packages, so set ruby.gem or ruby: none"* ]]
+  [[ "$output" == *"packages/demo.yml: its depends hold Ruby packages, so set 'ruby.gem' or 'ruby: none'"* ]]
   requires_package 1.1.0 "python: none" bash python python-yaml
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
   [ "$status" -eq 0 ]
@@ -3252,6 +3252,11 @@ $2"
 }
 
 @test "validate: reads the requirements of the current release on PyPI and rubygems.org" {
+  # The requires rules run after the requirements, with no files database and no download of releases
+  use_mock_pacman
+  export MOCK_PACMAN_NO_FILES=1 MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync"
+  printf '%s\n' 'bash 5.3.9-1 core' 'python 3.14.10-1 core python3' 'python-yaml 6.0.4-1 extra python-pyyaml' \
+    'ruby 3.4.13-1 extra' 'ruby-simplecov 0.22.0-1 extra' >"$MOCK_PACMAN_SYNC"
   requires_package 1.1.0 $'python:\n  pypi: KubeDiagrams' bash python python-yaml
   pypi_fake KubeDiagrams 1.1.0 PyYAML
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
@@ -3282,7 +3287,7 @@ $2"
   [ ! -e "$CURL_ARGS_LOG" ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"* ]]
+  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"* ]]
   [[ "$output" == *"Validation failed: 1/1 packages have errors"* ]]
   # The AUR serves an empty repository for a package it lacks, and git fails to clone this one
   rm -rf "$TEST_TMPDIR/aur-remote/demo.git"
@@ -3291,9 +3296,10 @@ $2"
   [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results>]"* ]]
+  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
   local args
-  for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c"; do
+  for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
+    "--requirements a --rules-later" "--requirements a b --rules-later c" --rules "--rules a b c"; do
     # shellcheck disable=SC2086
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" $args
     [ "$status" -eq 1 ]
@@ -3325,7 +3331,7 @@ $2"
     aur_meta "$meta"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
     [ "$status" -eq 1 ] &&
-      [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"* ]] &&
+      [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"* ]] &&
       [[ "$output" == *"Requirements failed: 1/1 packages have errors"* ]] || {
       echo "screened out: $meta"
       echo "$output"
@@ -3388,13 +3394,16 @@ $2"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
   [ "$status" -eq 1 ]
   [[ "$output" == *"$names: '../demo' is no package name"* ]]
-  # Pushes that change no package download nothing
+  # Pushes that change no package download nothing, and their file of results is empty
   : >"$names"
   export CURL_ARGS_LOG="$BATS_TEST_TMPDIR/curl-args"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
+  rm -f "$BATS_TEST_TMPDIR/results"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names" "$BATS_TEST_TMPDIR/results" --rules-later
   [ "$status" -eq 0 ]
   [[ "$output" == *"No package to check"* ]]
   [ ! -e "$CURL_ARGS_LOG" ]
+  [ -f "$BATS_TEST_TMPDIR/results" ]
+  [ ! -s "$BATS_TEST_TMPDIR/results" ]
 }
 
 # Online checks run eight at a time, and one directory keeps the pace of each host for all of them
@@ -3421,10 +3430,143 @@ $2"
   for value in "BASH_VERSINFO[\$(touch $TEST_TMPDIR/pwned)]" 1.5 -1 010 09; do
     AURTOMATOR_VALIDATE_BUDGET=$value run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"AURTOMATOR_VALIDATE_BUDGET must be a whole number of seconds from 0 to 999999: "* ]] || {
+    [[ "$output" == *"'AURTOMATOR_VALIDATE_BUDGET' must be a whole number of seconds from 0 to 999999: "* ]] || {
       echo "taken: $value"
       return 1
     }
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
+}
+
+# === Requires rules ===
+
+# Helper: package demo of KubeDiagrams 1.1.0 on PyPI, whose AUR depends miss graphviz2drawio, with the
+# mock pacman that knows python and python-yaml; the file names holds demo
+rules_env() {
+  use_mock_pacman
+  export MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync" MOCK_PACMAN_FILES="$TEST_TMPDIR/pacman-files"
+  printf '%s\n' 'bash 5.3.9-1 core' 'python 3.14.10-1 core python3' 'python-yaml 6.0.4-1 extra python-pyyaml' >"$MOCK_PACMAN_SYNC"
+  printf 'extra\tpython-yaml\t1-1\tusr/lib/python3.14/site-packages/PyYAML-6.0.2.dist-info/METADATA\n' >"$MOCK_PACMAN_FILES"
+  requires_package 1.1.0 $'python:\n  pypi: KubeDiagrams' bash python python-yaml
+  pypi_fake KubeDiagrams 1.1.0 PyYAML graphviz2drawio
+  aur_meta '{"Name":"demo","PackageBase":"demo","Depends":["python"]}'
+  echo demo >"$BATS_TEST_TMPDIR/names"
+}
+
+# Local runs of one package or of every package time the rules too
+@test "validate: runs the requires rules of one package, and --all --online of every package" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ \'requires\'\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [[ "$output" == *"demo: valid"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: 'imports' not read within the 10 s of the rules"* ]]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Validation failed: 1/1 packages have errors"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"'requires' rules"* ]]
+}
+
+# CI runners are slower than most machines, so local runs warn at half of the time limit of the rules
+@test "validate: warns of requires rules that take more than half of their time limit" {
+  local slow="$BATS_TEST_TMPDIR/slow"
+  rules_env
+  mkdir -p "$slow"
+  # The first pacman call of the rules takes 21 s, and imports starts before its deadline at 30 s
+  printf '#!/usr/bin/env bash\nif [[ -n "${RULES_DEADLINE:-}" && ! -e "%s/slept" ]]; then\n  touch "%s/slept"\n  sleep 21\nfi\nexec "%s/pacman" "$@"\n' \
+    "$slow" "$slow" "$MOCK_DIR" >"$slow/pacman"
+  chmod +x "$slow/pacman"
+  PATH="$slow:$PATH" AURTOMATOR_CHECK_TIMEOUT=40 run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ⚠️\ \ packages/demo\.yml:\ the\ \'requires\'\ rules\ take\ [0-9]+\.[0-9]\ s\ on\ this\ machine,\ more\ than\ half\ of\ the\ 40\ s\ they\ get\ in\ CI\. ]]
+  [[ "$output" == *"CI runners are slower than most machines, so this package can run out of time there; 'python.skip' leaves out directories that the package does not install."* ]]
+}
+
+# Without a files database imports reads nothing, and the rules job of the workflow downloads one
+@test "validate: warns when pacman has no files database, and --rules does not" {
+  rules_env
+  export MOCK_PACMAN_NO_FILES=1
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️  packages/demo.yml: pacman has no files database, so 'imports' reads nothing and its time says nothing; 'sudo pacman -Fy' downloads it."* ]]
+  [[ "$output" != *"more than half"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: notice: imports: pacman has no files database, not read"* ]]
+  [[ "$output" != *"sudo pacman -Fy"* ]]
+}
+
+# The rules job of validate.yml runs one batch, and the time of each package compares with the limit of the rules
+@test "validate --rules: runs the requires rules of each package and prints their time and notes" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ \'requires\'\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/results" ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+}
+
+# The check publishes such a package with a note, and a package that a pull request adds has to fit
+@test "validate --rules: fails a package whose imports rule runs to the deadline of the rules" {
+  rules_env
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [[ "$output" == *"packages/demo.yml: notice: imports: not read within the time of the rules"* ]]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: 'imports' not read within the 10 s of the rules; 'python.skip' leaves out directories that the package does not install"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+  # python.skip takes paths of a Python release, and gems have no such key
+  printf '%s\n' 'ruby 3.4.13-1 extra' 'ruby-simplecov 0.22.0-1 extra' >>"$MOCK_PACMAN_SYNC"
+  requires_package 4.0.3 $'ruby:\n  gem: bashcov' ruby ruby-simplecov
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: 'imports' not read within the 10 s of the rules"* ]]
+  [[ "$output" != *python.skip* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+}
+
+@test "validate --rules: fails a package whose requires rules run past their time limit" {
+  local slow="$BATS_TEST_TMPDIR/slow"
+  rules_env
+  mkdir -p "$slow"
+  printf '#!/usr/bin/env bash\nsleep 5\nexec "%s/pacman" "$@"\n' "$MOCK_DIR" >"$slow/pacman"
+  chmod +x "$slow/pacman"
+  PATH="$slow:$PATH" AURTOMATOR_CHECK_TIMEOUT=2 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: timed out after 2 s"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
+}
+
+# validate.yml hands the rules to the jobs of its matrix, and local runs time them right after the requirements
+@test "validate --requirements: runs the requires rules of the packages whose requirements it read" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ \'requires\'\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results" --rules-later
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"'requires' rules in"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'rules\tdemo' ]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: 'imports' not read within the 10 s of the rules"* ]]
+  [[ "$output" == *"Requirements failed: 1/1 packages have errors"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+  # Packages whose requirements cannot be read get no rules
+  requires_package 1.1.0 "" bash python python-yaml
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"'requires' rules in"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
 }

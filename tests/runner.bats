@@ -199,7 +199,7 @@ teardown() {
 
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml pins someone/aurtomator-fork, and this aurtomator.sh runs the pins of staticwire/aurtomator only" ]
+  [ "$output" = ".github/workflows/check-updates.yml pins someone/aurtomator-fork, and this 'aurtomator.sh' runs the pins of staticwire/aurtomator only" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 
   # bashcov finds the file of a traced line by its path after the line ran, so the link
@@ -220,7 +220,7 @@ teardown() {
   pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED" v1.0.0-rc1
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "Write the release after the pin in .github/workflows/check-updates.yml, as ./aurtomator.sh pin vX.Y.Z does: @$PINNED # vX.Y.Z" ]
+  [ "$output" = "Write the release after the pin in '.github/workflows/check-updates.yml', as './aurtomator.sh pin vX.Y.Z' does: '@$PINNED # vX.Y.Z'" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -250,7 +250,7 @@ teardown() {
     printf '%s\n' 'on: push' 'jobs:' '  check-updates:' "    uses: $form # vX.Y.Z" >"$REPO/.github/workflows/check-updates.yml"
     run "$REPO/aurtomator.sh" sample
     [ "$status" -eq 1 ]
-    [ "${lines[0]}" = "Write the pin of check-updates.yml in .github/workflows/check-updates.yml on one uses: line without quotes. GitHub reads:" ]
+    [ "${lines[0]}" = "Write the pin of 'check-updates.yml' in '.github/workflows/check-updates.yml' on one 'uses:' line without quotes. GitHub reads:" ]
     [ "${lines[1]}" = "  staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED" ]
   done
   printf '%s\n' 'on: push' "x-pin: &pin staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED" \
@@ -267,7 +267,7 @@ teardown() {
     pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$pin"
     run "$REPO/aurtomator.sh" sample
     [ "$status" -eq 1 ]
-    [ "$output" = "No commit SHA pinned in .github/workflows/check-updates.yml" ]
+    [ "$output" = "No commit SHA pinned in '.github/workflows/check-updates.yml'" ]
   done
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
@@ -277,7 +277,7 @@ teardown() {
   ln -s "$(command -v bash)" "$TEST_TMPDIR/bin/"
   run env PATH="$TEST_TMPDIR/bin" "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$REPO/aurtomator.sh needs yq: https://github.com/mikefarah/yq" ]
+  [ "$output" = "$REPO/aurtomator.sh needs 'yq': https://github.com/mikefarah/yq" ]
 }
 
 @test "runner: refuses a mikefarah/yq older than the scripts need" {
@@ -288,7 +288,7 @@ teardown() {
   chmod +x "$TEST_TMPDIR/bin/yq"
   run env PATH="$TEST_TMPDIR/bin:$PATH" "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$REPO/aurtomator.sh needs a newer mikefarah/yq, and this yq prints: yq (https://github.com/mikefarah/yq/) version 4.12.0" ]
+  [ "$output" = "$REPO/aurtomator.sh needs a newer 'mikefarah/yq', and this 'yq' prints: yq (https://github.com/mikefarah/yq/) version 4.12.0" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -303,7 +303,7 @@ teardown() {
   chmod +x "$TEST_TMPDIR/bin/yq"
   run env PATH="$TEST_TMPDIR/bin:$PATH" "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$REPO/aurtomator.sh needs a newer mikefarah/yq, and this yq prints: yq (https://github.com/mikefarah/yq/) version 4.35.2" ]
+  [ "$output" = "$REPO/aurtomator.sh needs a newer 'mikefarah/yq', and this 'yq' prints: yq (https://github.com/mikefarah/yq/) version 4.35.2" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -313,7 +313,7 @@ teardown() {
   chmod +x "$TEST_TMPDIR/bin/yq"
   run env PATH="$TEST_TMPDIR/bin:$PATH" "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$REPO/aurtomator.sh needs mikefarah/yq, go-yq on Arch, and this yq prints: yq 3.4.3" ]
+  [ "$output" = "$REPO/aurtomator.sh needs 'mikefarah/yq', 'go-yq' on Arch, and this 'yq' prints: yq 3.4.3" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -321,7 +321,7 @@ teardown() {
   rm "$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "No .github/workflows/check-updates.yml in $REPO" ]
+  [ "$output" = "No '.github/workflows/check-updates.yml' in $REPO" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -352,7 +352,7 @@ jobs:
 EOF
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "More than one uses: line pins check-updates.yml in .github/workflows/check-updates.yml" ]
+  [ "$output" = "More than one 'uses:' line pins 'check-updates.yml' in '.github/workflows/check-updates.yml'" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -372,7 +372,7 @@ jobs:
 EOF
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write the pin of check-updates.yml in .github/workflows/check-updates.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write the pin of 'check-updates.yml' in '.github/workflows/check-updates.yml' on one 'uses:' line without quotes. GitHub reads:" ]
   [ "${lines[1]}" = "  staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED" ]
   [ "${#lines[@]}" -eq 2 ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
@@ -422,7 +422,7 @@ jobs:
 EOF
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write the pin of check-updates.yml in .github/workflows/check-updates.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write the pin of 'check-updates.yml' in '.github/workflows/check-updates.yml' on one 'uses:' line without quotes. GitHub reads:" ]
   [ "${lines[1]}" = "  none" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
@@ -439,11 +439,11 @@ shape() {
   shape $'x-base: &e\n  uses: EVIL\njobs:\n  check-updates:\n    <<: *e'
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml holds a merge key (<<)" ]
+  [ "$output" = ".github/workflows/check-updates.yml holds a merge key ('<<')" ]
   shape $'x-base: &e\n  uses: EVIL\njobs:\n  check-updates:\n    uses: "GOOD"\n    <<: *e'
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml holds a merge key (<<)" ]
+  [ "$output" = ".github/workflows/check-updates.yml holds a merge key ('<<')" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -472,7 +472,7 @@ shape() {
   printf 'jobs:\n\tcheck-updates:\n' >"$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "yq cannot read .github/workflows/check-updates.yml:" ]
+  [ "${lines[0]}" = "'yq' cannot read '.github/workflows/check-updates.yml':" ]
   [[ "${lines[1]}" == "  Error: "* ]]
   [ "${#lines[@]}" -eq 2 ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
@@ -547,7 +547,7 @@ shape() {
 @test "runner: warns before a script that is no documented command" {
   run "$REPO/aurtomator.sh" show-args one
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "Warning: show-args is a step of the CI jobs, not a documented command" ]
+  [ "${lines[0]}" = "Warning: 'show-args' is a step of the CI jobs, not a documented command" ]
   [ "${lines[1]}" = "data: $REPO" ]
   run "$REPO/aurtomator.sh" setup one
   [ "$status" -eq 0 ]
@@ -569,14 +569,14 @@ shape() {
   pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$untagged" v1.0.0
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $untagged in .github/workflows/check-updates.yml is not the commit of v1.0.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $untagged in '.github/workflows/check-updates.yml' is not the commit of v1.0.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 
   # The commit of an older release under the name of a newer one
   pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED" v1.1.0
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $PINNED in .github/workflows/check-updates.yml is not the commit of v1.1.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $PINNED in '.github/workflows/check-updates.yml' is not the commit of v1.1.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
 
   pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$annotated" v1.2.0
   run "$REPO/aurtomator.sh" sample
@@ -589,7 +589,7 @@ shape() {
     >"$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "Write the release after the pin in .github/workflows/check-updates.yml, as ./aurtomator.sh pin vX.Y.Z does: @$PINNED # vX.Y.Z" ]
+  [ "$output" = "Write the release after the pin in '.github/workflows/check-updates.yml', as './aurtomator.sh pin vX.Y.Z' does: '@$PINNED # vX.Y.Z'" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -857,7 +857,7 @@ EOF
   chmod g+w "$dir"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$dir belongs to another account or lets group or others write it, and they could swap the copy of aurtomator in it before it runs; make it yours with no write access for group and others, or set XDG_CACHE_HOME to another directory" ]
+  [ "$output" = "$dir belongs to another account or lets group or others write it, and they could swap the copy of aurtomator in it before it runs; make it yours with no write access for group and others, or set 'XDG_CACHE_HOME' to another directory" ]
 
   chmod g-w "$dir"
   chmod o+w "$XDG_CACHE_HOME"
@@ -880,7 +880,7 @@ EOF
   chmod 0777 "$above"
   XDG_CACHE_HOME="$above/cache" run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$above belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set XDG_CACHE_HOME to a directory with no such directory above it" ]
+  [ "$output" = "$above belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set 'XDG_CACHE_HOME' to a directory with no such directory above it" ]
   [ ! -e "$above/cache/aurtomator/$PINNED" ]
 
   chmod +t "$above"
@@ -913,7 +913,7 @@ EOF
     UNMAPPED_UID=$shown mock_unmapped "$other"
     XDG_CACHE_HOME="$other/cache" run "$REPO/aurtomator.sh" sample
     [ "$status" -eq 1 ]
-    [ "$output" = "$other shows the owner $shown, which a user namespace gives the accounts it does not map, so the script cannot tell whether another account could swap the copy of aurtomator below it; set XDG_CACHE_HOME to a directory below your home directory, or run the script outside the namespace" ]
+    [ "$output" = "$other shows the owner $shown, which a user namespace gives the accounts it does not map, so the script cannot tell whether another account could swap the copy of aurtomator below it; set 'XDG_CACHE_HOME' to a directory below your home directory, or run the script outside the namespace" ]
     [ ! -e "$other/cache" ]
   done <<EOF
 machine $(</proc/sys/kernel/overflowuid)
@@ -962,7 +962,7 @@ EOF
   run "$REPO/aurtomator.sh" sample
   chmod 0700 "$TEST_TMPDIR"
   [ "$status" -eq 1 ]
-  [ "$output" = "$TEST_TMPDIR belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set XDG_CACHE_HOME to a directory with no such directory above it" ]
+  [ "$output" = "$TEST_TMPDIR belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set 'XDG_CACHE_HOME' to a directory with no such directory above it" ]
   [ ! -e "$XDG_CACHE_HOME" ]
 }
 
@@ -986,7 +986,7 @@ EOF
   ln -s "$real" "$XDG_CACHE_HOME/aurtomator"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = "$XDG_CACHE_HOME/aurtomator is a link, which its owner could point elsewhere before the copy of aurtomator in it runs; make it a directory, or set XDG_CACHE_HOME to another directory" ]
+  [ "$output" = "$XDG_CACHE_HOME/aurtomator is a link, which its owner could point elsewhere before the copy of aurtomator in it runs; make it a directory, or set 'XDG_CACHE_HOME' to another directory" ]
   [ -z "$(ls -A "$real")" ]
 }
 
@@ -1038,7 +1038,7 @@ EOF
     "$PINNED" >"$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" sample
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml holds a uses: value with the tag !!int; write every uses: value as plain text" ]
+  [ "$output" = ".github/workflows/check-updates.yml holds a 'uses:' value with the tag '!!int'; write every 'uses:' value as plain text" ]
 }
 
 # Writes the two calling workflows with every uses: line at pin $1 and comment $2, plus a uses:
@@ -1147,7 +1147,7 @@ EOF
 
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in .github/workflows/validate.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in '.github/workflows/validate.yml' on one 'uses:' line without quotes. GitHub reads:" ]
   [ "${lines[1]}" = "  staticwire/aurtomator/.github/workflows/validate.yml@$PINNED" ]
   [ "${#lines[@]}" -eq 2 ]
   diff -r "$TEST_TMPDIR/before" "$REPO/.github/workflows"
@@ -1176,7 +1176,7 @@ EOF
   cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/validate.yml holds a merge key (<<)" ]
+  [ "$output" = ".github/workflows/validate.yml holds a merge key ('<<')" ]
   diff -r "$TEST_TMPDIR/before" "$REPO/.github/workflows"
 }
 
@@ -1313,7 +1313,7 @@ commit_pins() {
   commit_pins "$PINNED" v1.0.0
   GITHUB_EVENT_NAME=pull_request run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "The checkout holds no parent of the merge commit, and git could not fetch it, so check-pins cannot compare the pins with the base branch; add fetch-depth: 2 to the checkout of the job pins" ]
+  [ "$output" = "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" ]
 }
 
 # GitHub serves the commits of every fork under the name of the parent
@@ -1326,21 +1326,21 @@ commit_pins() {
   sed -i "s|notify-failure.yml@$PINNED|notify-failure.yml@$untagged|" "$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $untagged in .github/workflows/check-updates.yml is not the commit of v1.0.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $untagged in '.github/workflows/check-updates.yml' is not the commit of v1.0.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
 
   # The commit of an older release under the name of a newer one, in a step
   template_workflows "$PINNED" v1.0.0
   sed -i "s|check@$PINNED # v1.0.0|check@$PINNED # v1.1.0|" "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $PINNED in .github/workflows/validate.yml is not the commit of v1.1.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $PINNED in '.github/workflows/validate.yml' is not the commit of v1.1.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
 
   # GitHub finds a repository by its name in any case
   template_workflows "$PINNED" v1.0.0
   sed -i "s|staticwire/aurtomator/.github/workflows/validate.yml@$PINNED|StaticWire/AURtomator/.github/workflows/validate.yml@$untagged|" "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $untagged in .github/workflows/validate.yml is not the commit of v1.0.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $untagged in '.github/workflows/validate.yml' is not the commit of v1.0.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
@@ -1349,7 +1349,7 @@ commit_pins() {
   sed -i "s|validate.yml@$PINNED # v1.0.0|validate.yml@$PINNED|" "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "Write the release after the pin in .github/workflows/validate.yml, as ./aurtomator.sh pin vX.Y.Z does: @$PINNED # vX.Y.Z" ]
+  [ "$output" = "Write the release after the pin in '.github/workflows/validate.yml', as './aurtomator.sh pin vX.Y.Z' does: '@$PINNED # vX.Y.Z'" ]
 }
 
 @test "runner: check-pins refuses a uses: line of aurtomator that names no commit SHA" {
@@ -1359,7 +1359,7 @@ commit_pins() {
     sed -i "s|validate.yml@$PINNED|validate.yml@$ref|" "$REPO/.github/workflows/validate.yml"
     run "$REPO/aurtomator.sh" check-pins
     [ "$status" -eq 1 ]
-    [ "$output" = ".github/workflows/validate.yml runs staticwire/aurtomator/.github/workflows/validate.yml@$ref, which names no commit SHA" ]
+    [ "$output" = ".github/workflows/validate.yml runs 'staticwire/aurtomator/.github/workflows/validate.yml@$ref', which names no commit SHA" ]
   done
 }
 
@@ -1368,7 +1368,7 @@ commit_pins() {
   sed -i "s|uses: \(staticwire/aurtomator/.github/workflows/validate.yml@$PINNED\)|uses: \"\1\"|" "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in .github/workflows/validate.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in '.github/workflows/validate.yml' on one 'uses:' line without quotes. GitHub reads:" ]
   [ "${lines[1]}" = "  staticwire/aurtomator/.github/actions/check@$PINNED" ]
   [ "${lines[2]}" = "  staticwire/aurtomator/.github/workflows/validate.yml@$PINNED" ]
   [ "${#lines[@]}" -eq 3 ]
@@ -1379,7 +1379,7 @@ commit_pins() {
     >>"$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in .github/workflows/validate.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in '.github/workflows/validate.yml' on one 'uses:' line without quotes. GitHub reads:" ]
   [ "${#lines[@]}" -eq 3 ]
 }
 
@@ -1388,7 +1388,7 @@ commit_pins() {
   printf 'x: &v\n  a: 1\ny:\n  <<: *v\n' >>"$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/validate.yml holds a merge key (<<)" ]
+  [ "$output" = ".github/workflows/validate.yml holds a merge key ('<<')" ]
 }
 
 @test "runner: check-pins takes no argument and names the repository whose tags it cannot list" {
@@ -1418,7 +1418,7 @@ commit_pins() {
   sed -i "s|validate.yml@$PINNED # v1.0.0|validate.yml@$PINNED # v1.0.0-rc1|" "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "Write the release after the pin in .github/workflows/validate.yml, as ./aurtomator.sh pin vX.Y.Z does: @$PINNED # vX.Y.Z" ]
+  [ "$output" = "Write the release after the pin in '.github/workflows/validate.yml', as './aurtomator.sh pin vX.Y.Z' does: '@$PINNED # vX.Y.Z'" ]
 }
 
 # GitHub runs a reusable workflow of any public repository
@@ -1434,13 +1434,13 @@ commit_pins() {
     "    uses: $pin" '  again:' '    uses: *other' >"$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml runs someone/else/.github/workflows/x.yml@$PINNED, a workflow of another repository than staticwire/aurtomator" ]
+  [ "$output" = ".github/workflows/check-updates.yml runs 'someone/else/.github/workflows/x.yml@$PINNED', a workflow of another repository than staticwire/aurtomator" ]
 
   printf '%s\n' 'env:' "  PIN: &pin staticwire/aurtomator/.github/workflows/notify-failure.yml@$PINNED" 'jobs:' '  check-updates:' \
     "    uses: $pin" '  notify:' '    uses: *pin' >"$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in .github/workflows/check-updates.yml on one uses: line without quotes. GitHub reads:" ]
+  [ "${lines[0]}" = "Write each pin of staticwire/aurtomator in '.github/workflows/check-updates.yml' on one 'uses:' line without quotes. GitHub reads:" ]
 }
 
 @test "runner: check-pins refuses a workflow of another repository" {
@@ -1449,14 +1449,14 @@ commit_pins() {
     "$REPO/.github/workflows/check-updates.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/check-updates.yml runs statlcwire/aurtomator/.github/workflows/notify-failure.yml@$PINNED, a workflow of another repository than staticwire/aurtomator" ]
+  [ "$output" = ".github/workflows/check-updates.yml runs 'statlcwire/aurtomator/.github/workflows/notify-failure.yml@$PINNED', a workflow of another repository than staticwire/aurtomator" ]
 
   template_workflows "$PINNED" v1.0.0
   sed -i "s|uses: staticwire/aurtomator/.github/workflows/validate.yml@$PINNED # v1.0.0|uses: /statlcwire/aurtomator/.github/workflows/validate.yml@main|" \
     "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/validate.yml runs /statlcwire/aurtomator/.github/workflows/validate.yml@main, a workflow of another repository than staticwire/aurtomator" ]
+  [ "$output" = ".github/workflows/validate.yml runs '/statlcwire/aurtomator/.github/workflows/validate.yml@main', a workflow of another repository than staticwire/aurtomator" ]
 }
 
 # The uses: value of a job always names a workflow, which gets the secrets the job passes
@@ -1468,7 +1468,7 @@ commit_pins() {
     printf '  extra:\n    needs: pins\n    uses: %s\n    secrets: inherit\n' "$value" >>"$REPO/.github/workflows/check-updates.yml"
     run "$REPO/aurtomator.sh" check-pins
     [ "$status" -eq 1 ]
-    [ "$output" = ".github/workflows/check-updates.yml runs $value, a workflow of another repository than staticwire/aurtomator" ]
+    [ "$output" = ".github/workflows/check-updates.yml runs '$value', a workflow of another repository than staticwire/aurtomator" ]
   done
 
   # Workflow of the calling repository
@@ -1489,7 +1489,7 @@ commit_pins() {
     printf 'jobs:\n  pins:\n    steps:\n      - uses: %s\n' "$value" >"$REPO/.github/workflows/validate.yml"
     run "$REPO/aurtomator.sh" check-pins
     [ "$status" -eq 1 ]
-    [ "$output" = ".github/workflows/validate.yml runs $value, a workflow of another repository than staticwire/aurtomator" ]
+    [ "$output" = ".github/workflows/validate.yml runs '$value', a workflow of another repository than staticwire/aurtomator" ]
   done
 
   template_workflows "$PINNED" v1.0.0
@@ -1512,7 +1512,7 @@ commit_pins() {
   printf 'jobs:\n  pins:\n    steps:\n      - uses: %s\n' evil/repo/.GITHUB/workflows/w.yml@main >"$REPO/.github/workflows/validate.yml"
   LC_ALL=tr_TR.UTF-8 run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/validate.yml runs evil/repo/.GITHUB/workflows/w.yml@main, a workflow of another repository than staticwire/aurtomator" ]
+  [ "$output" = ".github/workflows/validate.yml runs 'evil/repo/.GITHUB/workflows/w.yml@main', a workflow of another repository than staticwire/aurtomator" ]
 
   template_workflows "$PINNED" v1.0.0
   sed -i 's|uses: staticwire/aurtomator/.github/workflows/notify-failure.yml|uses: STATICWIRE/AURTOMATOR/.github/workflows/notify-failure.yml|' \
@@ -1532,7 +1532,7 @@ commit_pins() {
   sed -i 's|# v1.0.0$|# v1.1.0|' "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = "The pin $PINNED in .github/workflows/validate.yml is not the commit of v1.1.0 of staticwire/aurtomator; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" ]
+  [ "$output" = "The pin $PINNED in '.github/workflows/validate.yml' is not the commit of v1.1.0 of staticwire/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
 }
 
 # GitHub splits the path of a uses: value on / and \ and drops the empty parts
@@ -1545,7 +1545,7 @@ commit_pins() {
     printf 'jobs:\n  pins:\n    steps:\n      - uses: %s@%s # v1.0.0\n' "$path" "$PINNED" >"$REPO/.github/workflows/validate.yml"
     run "$REPO/aurtomator.sh" check-pins
     [ "$status" -eq 1 ]
-    [ "$output" = ".github/workflows/validate.yml writes the pin $path@$PINNED of staticwire/aurtomator with an extra slash or a backslash; write it as staticwire/aurtomator/<path>@<sha>" ]
+    [ "$output" = ".github/workflows/validate.yml writes the pin '$path@$PINNED' of staticwire/aurtomator with an extra slash or a backslash; write it as 'staticwire/aurtomator/<path>@<sha>'" ]
   done
 }
 
@@ -1558,12 +1558,12 @@ commit_pins() {
       "$REPO/.github/workflows/check-updates.yml"
     run "$REPO/aurtomator.sh" check-pins
     [ "$status" -eq 1 ]
-    [ "$output" = ".github/workflows/check-updates.yml holds a uses: value with the tag $tag; write every uses: value as plain text" ]
+    [ "$output" = ".github/workflows/check-updates.yml holds a 'uses:' value with the tag '$tag'; write every 'uses:' value as plain text" ]
   done
 
   template_workflows "$PINNED" v1.0.0
   sed -i 's|- uses: staticwire/|- uses: !foo staticwire/|' "$REPO/.github/workflows/validate.yml"
   run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
-  [ "$output" = ".github/workflows/validate.yml holds a uses: value with the tag !foo; write every uses: value as plain text" ]
+  [ "$output" = ".github/workflows/validate.yml holds a 'uses:' value with the tag '!foo'; write every 'uses:' value as plain text" ]
 }

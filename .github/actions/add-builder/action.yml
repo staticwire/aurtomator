@@ -18,16 +18,16 @@ runs:
           exit 1
         fi
         if [[ "$(id -u builder)" == "$temp_owner" ]]; then
-          echo "::error::builder has the uid of the account that owns $RUNNER_TEMP"
+          echo "::error::'builder' has the uid of the account that owns $RUNNER_TEMP"
           exit 1
         fi
         # Close files to builder closes the tool cache /__t, so builder reaches no file under it
         if ! owned=$(find /__w /__e /__t \( -user builder -o -group builder \) -print -quit -o -path /__t -prune); then
-          echo "::error::find could not search /__w, /__e and /__t for the files of builder"
+          echo "::error::'find' could not search /__w, /__e and /__t for the files of 'builder'"
           exit 1
         fi
         if [[ -n "$owned" ]]; then
-          echo "::error::builder owns $owned"
+          echo "::error::'builder' owns $owned"
           exit 1
         fi
 
@@ -61,14 +61,14 @@ runs:
       shell: sh
       run: |
         if ! sudo -u builder true; then
-          echo "::error::sudo could not run a command as builder"
+          echo "::error::'sudo' could not run a command as 'builder'"
           exit 1
         fi
         fail=0
         # Runs test with flag $1 on path $2 as builder, which has to fail
         check() {
           if sudo -u builder test "$1" "$2"; then
-            echo "::error::builder passes test $1 $2"
+            echo "::error::'builder' passes 'test $1 $2'"
             fail=1
           fi
         }
@@ -87,15 +87,15 @@ runs:
         # so aurtomator/ in it, which builder reaches by its name, takes a search of its own
         if ! writable=$(sudo -u builder find /__w /__e /__t /github "$GITHUB_WORKSPACE/aurtomator" \
           \( -writable -print -quit \) -o \( -type d \( ! -readable -o ! -executable \) -prune \)); then
-          echo "::error::find could not search /__w, /__e, /__t, /github and $GITHUB_WORKSPACE/aurtomator as builder"
+          echo "::error::'find' could not search /__w, /__e, /__t, /github and $GITHUB_WORKSPACE/aurtomator as 'builder'"
           fail=1
         elif [ -n "$writable" ]; then
-          echo "::error::builder can write $writable"
+          echo "::error::'builder' can write $writable"
           fail=1
         fi
         names=$(sudo -u builder env | cut -d= -f1)
         if leaked=$(printf '%s\n' "$names" | grep -E '^(GITHUB|ACTIONS|RUNNER)_'); then
-          echo "::error::sudo passes $(printf '%s\n' "$leaked" | paste -sd ' ' -) to builder"
+          echo "::error::'sudo' passes $(printf '%s\n' "$leaked" | paste -sd ' ' -) to 'builder'"
           fail=1
         fi
         exit "$fail"

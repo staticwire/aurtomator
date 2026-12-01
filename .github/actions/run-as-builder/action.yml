@@ -66,7 +66,7 @@ runs:
           exit 1
         fi
         if ! sudo -u builder test -x "$code/scripts/check-all.sh"; then
-          echo "::error::builder cannot run $code/scripts/check-all.sh"
+          echo "::error::'builder' cannot run $code/scripts/check-all.sh"
           exit 1
         fi
         name_re='[a-z0-9][a-z0-9.+_-]*'
@@ -79,7 +79,7 @@ runs:
         take() {
           [[ -f "$1" && ! -L "$1" ]] || return 0
           if (($(stat -c %s -- "$1") > $3)); then
-            echo "::warning::$2 is larger than $3 bytes, so builder does not get it"
+            echo "::warning::$2 is larger than $3 bytes, so 'builder' does not get it"
             return 0
           fi
           install -D -m 0644 "$1" "$WORK/$2"
@@ -153,7 +153,7 @@ runs:
               count=${key_count[$name]} bytes=${key_bytes[$name]}
               if ((count > 32 || bytes > 262144)); then
                 keys_over[$name]=1
-                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so builder gets none of them"
+                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'builder' gets none of them"
               fi
             done
             (cd "$HANDOFF" && find prepared status rules -type f -print0 2>/dev/null || true) |
@@ -203,9 +203,9 @@ runs:
         echo "::$token::"
         # update-readme.sh ends with 3 when it leaves README.md as it is, and the run goes on
         if [[ "$readme_rc" -eq 3 ]]; then
-          echo "::warning::README.md stays as it is, the log of this step names the reason"
+          echo "::warning::'README.md' stays as it is, the log of this step names the reason"
         elif [[ "$readme_rc" -eq 124 || "$readme_rc" -eq 137 ]]; then
-          echo "::warning::update-readme.sh ran out of its $AURTOMATOR_README_BUDGET s in this run"
+          echo "::warning::'update-readme.sh' ran out of its $AURTOMATOR_README_BUDGET s in this run"
           # Its pages can stand beside the README of the checkout, so the run hands over neither
           rm -rf -- "$WORK/README.md" "$WORK/table"
         elif [[ "$readme_rc" -ne 0 ]]; then

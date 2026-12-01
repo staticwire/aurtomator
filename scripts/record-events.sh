@@ -17,7 +17,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --journal | --statuses | --before | --after | --out)
       if [[ -z "${2:-}" ]]; then
-        log_err "$1 needs a value"
+        log_err "'$1' needs a value"
         exit 1
       fi
       ARG[${1#--}]="$2"
@@ -47,11 +47,11 @@ if [[ ! "$RUN" =~ ^[0-9]*$ ]]; then
   exit 1
 fi
 if [[ -L "${ARG[before]}" || ! -d "${ARG[before]}" ]]; then
-  log_err "--before is a link or no directory: ${ARG[before]}"
+  log_err "'--before' is a link or no directory: ${ARG[before]}"
   exit 1
 fi
 if [[ -L "${ARG[after]}" || (-e "${ARG[after]}" && ! -d "${ARG[after]}") ]]; then
-  log_err "--after is a link or no directory: ${ARG[after]}"
+  log_err "'--after' is a link or no directory: ${ARG[after]}"
   exit 1
 fi
 

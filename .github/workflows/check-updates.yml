@@ -48,7 +48,7 @@ jobs:
           SHA: ${{ job.workflow_sha }}
         run: |
           if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::job.workflow_sha is not a commit SHA: '$SHA'"
+            echo "::error::'job.workflow_sha' is not a commit SHA: '$SHA'"
             exit 1
           fi
 
@@ -68,7 +68,7 @@ jobs:
           tag=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
             sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -V | tail -n 1)
           if [[ -z "$tag" ]]; then
-            echo "::error::$SHA is the commit of no release tag of $REPO; ./aurtomator.sh pin vX.Y.Z pins the commit of a release"
+            echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
           fi
           if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
@@ -93,7 +93,7 @@ jobs:
         run: |
           ref=$(sed -n 's/^FROM //p' ci-image/archlinux.Dockerfile)
           if [[ ! "$ref" =~ ^archlinux:base-devel-[0-9]{8}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::ci-image/archlinux.Dockerfile must pin a dated tag of archlinux:base-devel by digest"
+            echo "::error::'ci-image/archlinux.Dockerfile' must pin a dated tag of 'archlinux:base-devel' by digest"
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
@@ -200,7 +200,7 @@ jobs:
             sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
             if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
               rm -f -- "$2"
-              echo "::warning::$1 is larger than $3 bytes, so Hand over skips it"
+              echo "::warning::$1 is larger than $3 bytes, so 'Hand over' skips it"
             fi
           }
           # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
@@ -228,7 +228,7 @@ jobs:
               count=${key_count[$name]} bytes=${key_bytes[$name]}
               if ((count > 32 || bytes > 262144)); then
                 keys_over[$name]=1
-                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so Hand over takes none of them"
+                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'Hand over' takes none of them"
               fi
             done
             # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
@@ -351,9 +351,9 @@ jobs:
           if compgen -G 'packages/*.yml' >/dev/null; then
             packages=true
             if [[ -L stats || (-e stats && ! -d stats) ]]; then
-              echo "::warning::stats is a link or no directory, so this run records no statistics"
+              echo "::warning::'stats' is a link or no directory, so this run records no statistics"
             elif [[ -L stats/events.csv || (-e stats/events.csv && ! -f stats/events.csv) ]]; then
-              echo "::warning::stats/events.csv is a link or no regular file, so this run records no statistics"
+              echo "::warning::'stats/events.csv' is a link or no regular file, so this run records no statistics"
             elif [[ ! -e stats/events.csv ]]; then
               work=true
             elif mkdir -p "$RESULTS/stats" &&
@@ -500,7 +500,7 @@ jobs:
       - name: Sync the files databases
         run: |
           if ! pacman -Fy --noconfirm; then
-            echo "::warning::pacman -Fy failed, so the requires rules run without the files databases of the repositories"
+            echo "::warning::'pacman -Fy' failed, so the 'requires' rules run without the files databases of the repositories"
           fi
 
       - name: Checkout
@@ -563,7 +563,7 @@ jobs:
             sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
             if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
               rm -f -- "$2"
-              echo "::warning::$1 is larger than $3 bytes, so Hand over the rules skips it"
+              echo "::warning::$1 is larger than $3 bytes, so 'Hand over the rules' skips it"
             fi
           }
           take "rules/$PACKAGE" "$out/$PACKAGE" 65536
@@ -668,7 +668,7 @@ jobs:
                 fi
               done
               if ((${#keys[@]} > 32 || bytes > 262144)); then
-                echo "::warning::$dir/keys/pgp holds ${#keys[@]} key files of $bytes bytes, past 32 files or 262144 bytes, so verify takes none of them"
+                echo "::warning::$dir/keys/pgp holds ${#keys[@]} key files of $bytes bytes, past 32 files or 262144 bytes, so 'verify' takes none of them"
               else
                 files+=("${keys[@]}")
               fi
@@ -683,7 +683,7 @@ jobs:
                 *) max=1048576 ;;
               esac
               if [ "$(stat -c %s -- "$src/$file")" -gt "$max" ]; then
-                echo "::warning::$src/$file is larger than $max bytes, so verify skips it"
+                echo "::warning::$src/$file is larger than $max bytes, so 'verify' skips it"
                 continue
               fi
               install -D -m 0644 "$src/$file" "handoff/$file"
@@ -821,7 +821,7 @@ jobs:
             file="rules-in/${newest[$name]}/$name"
             [[ -f "$file" && ! -L "$file" ]] || continue
             if [ "$(stat -c %s -- "$file")" -gt 65536 ]; then
-              echo "::warning::$file is larger than 65536 bytes, so publish skips it"
+              echo "::warning::$file is larger than 65536 bytes, so 'publish' skips it"
               continue
             fi
             install -D -m 0644 "$file" "handoff/rules/$name"
@@ -855,7 +855,7 @@ jobs:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
         run: |
           if [[ -z "$AUR_SSH_KEY" ]]; then
-            echo "::error::The secret AUR_SSH_KEY is empty"
+            echo "::error::The secret 'AUR_SSH_KEY' is empty"
             exit 1
           fi
           SSH_DIR="/home/builder/.ssh"
@@ -879,20 +879,20 @@ jobs:
           agent=$(sudo -u builder ssh-agent -s -a "$SSH_DIR/agent.sock")
           pid=$(sed -n 's/^SSH_AGENT_PID=\([0-9][0-9]*\);.*/\1/p' <<<"$agent")
           if [[ -z "$pid" ]]; then
-            echo "::error::ssh-agent printed no pid"
+            echo "::error::'ssh-agent' printed no pid"
             exit 1
           fi
           echo "agent-pid=$pid" >>"$GITHUB_OUTPUT"
           if sudo -u builder head -c 1 "/proc/$pid/environ" >/dev/null 2>&1; then
-            echo "::error::builder can read the memory of ssh-agent"
+            echo "::error::'builder' can read the memory of 'ssh-agent'"
             exit 1
           fi
           if ! printf '%s\n' "$AUR_SSH_KEY" | sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -q -; then
-            echo "::error::ssh-add could not load AUR_SSH_KEY, a key with a passphrase cannot load in CI"
+            echo "::error::'ssh-add' could not load 'AUR_SSH_KEY', a key with a passphrase cannot load in CI"
             exit 1
           fi
           if [[ "$(sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -l | wc -l)" -ne 1 ]]; then
-            echo "::error::The agent of builder holds other than one key"
+            echo "::error::The agent of 'builder' holds other than one key"
             exit 1
           fi
 
@@ -914,7 +914,7 @@ jobs:
           printf '%s\n' "extra-socket $KEYS/S.gpg-agent.extra" "pinentry-program /usr/bin/false" >"$KEYS/gnupg/gpg-agent.conf"
           export GNUPGHOME="$KEYS/gnupg"
           if ! printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import; then
-            echo "::error::gpg could not import GPG_SIGNING_KEY"
+            echo "::error::'gpg' could not import 'GPG_SIGNING_KEY'"
             exit 1
           fi
           keys=$(gpg --batch --with-colons --list-secret-keys)
@@ -923,11 +923,11 @@ jobs:
           # passphrase cannot sign in batch mode
           if [[ ! "$GPG_KEY_ID" =~ ^[0-9A-F]{16}$ ]] ||
             ! printf 'aurtomator\n' | gpg --batch --local-user "$GPG_KEY_ID" --sign >/dev/null; then
-            echo "::error::GPG_SIGNING_KEY holds no secret key that can sign"
+            echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
             exit 1
           fi
           if [[ ! -S "$KEYS/S.gpg-agent.extra" ]]; then
-            echo "::error::gpg-agent opened no socket at $KEYS/S.gpg-agent.extra"
+            echo "::error::'gpg-agent' opened no socket at $KEYS/S.gpg-agent.extra"
             exit 1
           fi
           chgrp builder "$KEYS/S.gpg-agent.extra"
@@ -941,11 +941,11 @@ jobs:
           printf '%%Assuan%%\nsocket=%s\n' "$KEYS/S.gpg-agent.extra" | sudo -u builder tee -- "$sock" >/dev/null
           gpg --batch --armor --export "$GPG_KEY_ID" | sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --import
           if ! printf 'aurtomator\n' | sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --local-user "$GPG_KEY_ID" --sign >/dev/null; then
-            echo "::error::builder cannot sign through $KEYS/S.gpg-agent.extra"
+            echo "::error::'builder' cannot sign through $KEYS/S.gpg-agent.extra"
             exit 1
           fi
           if [[ -n "$(sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --export-secret-subkeys 2>/dev/null)" ]]; then
-            echo "::error::builder can export the GPG key"
+            echo "::error::'builder' can export the GPG key"
             exit 1
           fi
           echo "GPG_KEY_ID=$GPG_KEY_ID" >>"$GITHUB_ENV"
@@ -997,7 +997,7 @@ jobs:
             alive || exit 0
             sleep 1
           done
-          echo "::error::A key agent of publish is still running"
+          echo "::error::A key agent of 'publish' is still running"
           exit 1
 
       - *hand-over

@@ -383,7 +383,7 @@ pypi_metadata() {
     pick=${linux[0]:-${other[0]:-}}
   fi
   if [[ -z "$pick" && "${3:-}" == wheels ]]; then
-    log_err "$1 $2: PyPI holds no wheel with metadata, which pin_from reads"
+    log_err "$1 $2: PyPI holds no wheel with metadata, which 'pin_from' reads"
     return 4
   fi
   pick=${pick:-${sdists[0]:-}}
@@ -445,7 +445,7 @@ _metadata_headers() {
     if has_control "$line"; then
       case ${header,,} in
         metadata-version | name | version | requires-dist | requires-python | dynamic)
-          log_err "$2 holds a control character in $header"
+          log_err "$2 holds a control character in '$header'"
           return 1
           ;;
       esac
@@ -598,7 +598,7 @@ _requires_list() {
   REQUIRES_PYTHON=${python[0]:-}
   for req in "${REQUIRES_LIST[@]}"; do
     if has_control "$req"; then
-      log_err "$2: Requires-Dist holds a control character: ${req@Q}"
+      log_err "$2: 'Requires-Dist' holds a control character: ${req@Q}"
       return 1
     fi
   done

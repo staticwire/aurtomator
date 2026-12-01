@@ -115,7 +115,7 @@ ERROR_MAX=3900
 script_error() {
   case "$1" in
     124 | 137) echo "${4:+$4: }timed out after $3 s" ;;
-    *) last_bytes "$2" | LC_ALL=C sed 's/^✗ //' ;;
+    *) last_bytes "$2" | LC_ALL=C sed 's/^❌ //' ;;
   esac
 }
 
@@ -292,7 +292,7 @@ if [[ "$MODE" == "verify" ]]; then
       continue
     fi
     if ((SECONDS >= VERIFY_BUDGET)); then
-      log_warn "$pkg_name: verify ran out of its $((VERIFY_BUDGET / 60)) minutes in this run"
+      log_warn "$pkg_name: 'verify' ran out of its $((VERIFY_BUDGET / 60)) minutes in this run"
       rm -rf "$prepared"
       mkdir -p "${WORK_DIR}/status"
       printf '%s\n' "$pkg_name" >>"${WORK_DIR}/status/_unverified"
@@ -371,7 +371,7 @@ if [[ "$MODE" == rules ]]; then
     fi
     if ((rules_rc != 0)); then
       rules_err=$(script_error "$rules_rc" "$err_file" "$CHECK_TIMEOUT")
-      log_err "Failed to run the requires rules of $pkg_name: $(status_text "$rules_err")"
+      log_err "Failed to run the 'requires' rules of $pkg_name: $(status_text "$rules_err")"
       status_text "error"$'\n'"$rules_err" >"${WORK_DIR}/${pkg_name}"
     else
       printf 'version\t%s\n%s' "$version" "${lines:+$lines$'\n'}" >"${WORK_DIR}/${pkg_name}"
@@ -462,7 +462,7 @@ checked_version() {
       return 1
       ;;
     *)
-      echo "not checked before --prepare" >&2
+      echo "not checked before '--prepare'" >&2
       return 1
       ;;
   esac
@@ -823,7 +823,7 @@ run_package() {
         fi
         # Later runs find the version again, as for a package the check run deferred
         if ((SECONDS >= PUBLISH_BUDGET - README_BUDGET)); then
-          log_warn "$pkg_name: publish ran out of its $((PUBLISH_BUDGET / 60)) minutes in this run"
+          log_warn "$pkg_name: 'publish' ran out of its $((PUBLISH_BUDGET / 60)) minutes in this run"
           printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           return
         fi
@@ -936,7 +936,7 @@ run_package() {
   # older line, so a lower version needs allow_downgrade
   if [[ "$is_downgrade" == "true" ]] &&
     [[ "$(pkg_bool "$pkg_file" .allow_downgrade)" != true ]]; then
-    log_warn "$pkg_name: DOWNGRADE detected $current → $latest, skipped: allow_downgrade is not set"
+    log_warn "$pkg_name: DOWNGRADE detected $current → $latest, skipped: 'allow_downgrade' is not set"
     echo "downgrade_skipped: ${latest}" >"${STATUS_DIR}/${pkg_name}"
     return
   fi
@@ -945,7 +945,7 @@ run_package() {
   # such as build tags beside release tags, so they need allow_version_jump
   if version_jump "$current" "$latest" &&
     [[ "$(pkg_bool "$pkg_file" .allow_version_jump)" != true ]]; then
-    log_warn "$pkg_name: version jump $current → $latest, skipped: allow_version_jump is not set"
+    log_warn "$pkg_name: version jump $current → $latest, skipped: 'allow_version_jump' is not set"
     echo "jump_skipped: ${latest}" >"${STATUS_DIR}/${pkg_name}"
     return
   fi
@@ -1052,8 +1052,8 @@ run_package() {
         if ((check_rc != 0)) || [[ "$needed" != yes && "$needed" != no ]]; then
           check_err=$(script_error "$check_rc" "$err_file" "$CHECK_TIMEOUT" "$in_flight")
           rm -f "$err_file"
-          log_err "Failed to check $pkg_name: $(status_text "${check_err:-the AUR .SRCINFO could not be read}")"
-          status_text "check_failed: ${check_err:-the AUR .SRCINFO could not be read}" >"${STATUS_DIR}/${pkg_name}"
+          log_err "Failed to check $pkg_name: $(status_text "${check_err:-the AUR '.SRCINFO' could not be read}")"
+          status_text "check_failed: ${check_err:-the AUR '.SRCINFO' could not be read}" >"${STATUS_DIR}/${pkg_name}"
           note_failed_host "$pkg_name" "$in_flight"
           if ((pass == 1)) && [[ -n "$in_flight" ]] && second_pass "$check_rc" "$in_flight"; then
             RECHECK+=("$pkg_file")
@@ -1195,7 +1195,7 @@ if [[ "$MODE" == check ]]; then
   # Each run takes the next packages after those of the run before, by its number
   budget=${HOST_BUDGET[repology]}
   if [[ ! "$budget" =~ ^[1-9][0-9]{0,4}$ ]]; then
-    log_err "AURTOMATOR_REPOLOGY_BUDGET must be a number of checks from 1: ${budget@Q}"
+    log_err "'AURTOMATOR_REPOLOGY_BUDGET' must be a number of checks from 1: ${budget@Q}"
     exit 1
   fi
   if ((${#repology_files[@]} > budget)); then

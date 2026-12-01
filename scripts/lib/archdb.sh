@@ -42,7 +42,7 @@ aur_srcinfo() {
       return 3
     fi
     if ! git -C "$dir" show HEAD:.SRCINFO >"$srcinfo.part"; then
-      log_err "https://aur.archlinux.org/$1.git holds no .SRCINFO at HEAD"
+      log_err "https://aur.archlinux.org/$1.git holds no '.SRCINFO' at HEAD"
       rm -f "$srcinfo.part"
       return 1
     fi

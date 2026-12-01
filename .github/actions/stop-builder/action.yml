@@ -33,6 +33,6 @@ runs:
         rc=0
         live || rc=$?
         if [ "$rc" -ne 1 ]; then
-          echo "::error::A process of builder is still running, or the process list failed"
+          echo "::error::A process of 'builder' is still running, or the process list failed"
           exit 1
         fi

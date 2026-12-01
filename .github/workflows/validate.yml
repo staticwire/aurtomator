@@ -25,7 +25,7 @@ jobs:
           SHA: ${{ job.workflow_sha }}
         run: |
           if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::job.workflow_sha is not a commit SHA: '$SHA'"
+            echo "::error::'job.workflow_sha' is not a commit SHA: '$SHA'"
             exit 1
           fi
 
@@ -45,7 +45,7 @@ jobs:
           tag=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
             sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -V | tail -n 1)
           if [[ -z "$tag" ]]; then
-            echo "::error::$SHA is the commit of no release tag of $REPO; ./aurtomator.sh pin vX.Y.Z pins the commit of a release"
+            echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
           fi
           if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
@@ -70,7 +70,7 @@ jobs:
         run: |
           ref=$(sed -n 's/^FROM //p' ci-image/archlinux.Dockerfile)
           if [[ ! "$ref" =~ ^archlinux:base-devel-[0-9]{8}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::ci-image/archlinux.Dockerfile must pin a dated tag of archlinux:base-devel by digest"
+            echo "::error::'ci-image/archlinux.Dockerfile' must pin a dated tag of 'archlinux:base-devel' by digest"
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
@@ -81,6 +81,10 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
     timeout-minutes: 30
+    outputs:
+      batches: ${{ steps.requirements.outputs.batches }}
+      changed: ${{ steps.requirements.outputs.changed }}
+      moved: ${{ steps.changed.outputs.moved }}
 
     steps:
       - name: Install dependencies
@@ -160,7 +164,9 @@ jobs:
 
       # The requires rules read the requirements of each new version, so validate-pkg.sh reads them online in
       # one process. builder downloads and parses the releases, with copies of the YAMLs in a directory of its own.
+      # The packages whose requirements it read go to the job rules, 8 to a job, as many as it checks at a time.
       - name: Check the requirements of changed packages
+        id: requirements
         env:
           ALL: ${{ steps.changed.outputs.all }}
           MOVED: ${{ steps.changed.outputs.moved }}
@@ -170,7 +176,7 @@ jobs:
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
           if ! sudo -u builder test -x "$script"; then
-            echo "::error::builder cannot run $script"
+            echo "::error::'builder' cannot run $script"
             exit 1
           fi
           # Directories of an earlier step could hold files that builder chose
@@ -202,27 +208,185 @@ jobs:
           token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           echo "::stop-commands::$token"
           fail=0
-          (cd "$WORK" && sudo -u builder "$script" --requirements names results) 2>&1 | cat || fail=1
+          (cd "$WORK" && sudo -u builder "$script" --requirements names results --rules-later) 2>&1 | cat || fail=1
           echo "::$token::"
-          # Pin moves warn of the packages they do not change, which met the rules of the release before.
           # builder writes the results, so root reads them as builder and takes the names it asked for alone.
-          if ((fail)) && [[ "$MOVED" == true ]] && results=$(sudo -u builder cat -- "$WORK/results") &&
-            [[ -n "$results" ]]; then
-            fail=0
-            while IFS=$'\t' read -r kind name; do
-              if [[ ! "$name" =~ $name_re || -z "${seen[$name]:-}" || -n "${changed[packages/$name.yml]:-}" ]]; then
-                fail=1
-              elif [[ "$kind" == failed ]]; then
-                echo "::warning file=packages/$name.yml::The requires rules of this aurtomator cannot read the requirements of $name, so the check of its next version fails; the log of this step says why"
-              elif [[ "$kind" == unchecked ]]; then
-                echo "::warning file=packages/$name.yml::The check of requirements used its time before it reached $name"
-              else
-                fail=1
-              fi
-            done <<<"$results"
+          # Pin moves warn of the packages they do not change, which met the rules of the release before.
+          if ! results=$(sudo -u builder cat -- "$WORK/results"); then
+            results="" fail=1
           fi
+          rules=() bad=0 warned=0
+          while IFS=$'\t' read -r kind name; do
+            [[ -n "$kind$name" ]] || continue
+            if [[ ! "$name" =~ $name_re || -z "${seen[$name]:-}" ]]; then
+              bad=1
+            elif [[ "$kind" == rules ]]; then
+              rules+=("$name")
+            elif [[ "$MOVED" != true || -n "${changed[packages/$name.yml]:-}" ]]; then
+              bad=1
+            elif [[ "$kind" == failed ]]; then
+              echo "::warning file=packages/$name.yml::The 'requires' rules of this aurtomator cannot read the requirements of $name, so the check of its next version fails; the log of this step says why"
+              warned=1
+            elif [[ "$kind" == unchecked ]]; then
+              echo "::warning file=packages/$name.yml::The check of requirements used its time before it reached $name"
+              warned=1
+            else
+              bad=1
+            fi
+          done <<<"$results"
+          if ((warned && !bad)); then
+            fail=0
+          fi
+          ((!bad)) || fail=1
+          # Names match name_re, so they need no escape in JSON
+          batches="" changed_names=""
+          for ((i = 0; i < ${#rules[@]}; i += 8)); do
+            batches+="${batches:+,}{\"batch\":$((i / 8 + 1)),\"names\":\"${rules[*]:i:8}\"}"
+          done
+          for f in "${!changed[@]}"; do
+            name=${f#packages/}
+            name=${name%.yml}
+            [[ -z "${seen[$name]:-}" ]] || changed_names+="${changed_names:+ }$name"
+          done
+          echo "batches=[$batches]" >>"$GITHUB_OUTPUT"
+          echo "changed=$changed_names" >>"$GITHUB_OUTPUT"
           exit "$fail"
 
       - name: Stop builder
         if: always()
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
+
+  # Times the requires rules of the packages whose requirements the job packages read, 8 to a job and one
+  # at a time in it, so each time compares with the limit of the rules job of check-updates.yml
+  rules:
+    name: rules
+    needs: [image, packages]
+    if: needs.packages.outputs.batches != '' && needs.packages.outputs.batches != '[]'
+    runs-on: ubuntu-latest
+    container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.packages.outputs.batches) }}
+
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman-key --init
+          pacman -Sy --noconfirm --needed archlinux-keyring
+          pacman -Su --noconfirm --needed git go-yq python ruby
+
+      # The requires rules read the Python distributions, the modules and the gems of the repositories
+      # with pacman -F, and run on without them
+      - name: Sync the files databases
+        run: |
+          if ! pacman -Fy --noconfirm; then
+            echo "::warning::'pacman -Fy' failed, so the 'requires' rules run without the files databases of the repositories"
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout aurtomator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: aurtomator
+          persist-credentials: false
+
+      - name: Add builder
+        uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
+
+      # builder runs the rules on copies of all YAMLs, which upstream.pin_from of a package reads. Pin moves
+      # warn of the packages they do not change, as the job packages does.
+      - name: Time the requires rules
+        env:
+          CHANGED: ${{ needs.packages.outputs.changed }}
+          MOVED: ${{ needs.packages.outputs.moved }}
+          NAMES: ${{ matrix.names }}
+          WORK: /work
+        run: |
+          set -o pipefail
+          name_re='^[a-z0-9][a-z0-9.+_-]*$'
+          script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
+          if ! sudo -u builder test -x "$script"; then
+            echo "::error::'builder' cannot run $script"
+            exit 1
+          fi
+          # Directories of an earlier step could hold files that builder chose
+          if [[ -e "$WORK" || -L "$WORK" ]]; then
+            echo "::error::$WORK exists already"
+            exit 1
+          fi
+          install -d -m 0700 "$WORK" "$WORK/packages"
+          for f in packages/*.yml; do
+            name=${f#packages/}
+            name=${name%.yml}
+            [[ "$name" =~ $name_re && -f "$f" && ! -L "$f" ]] || continue
+            install -m 0644 "$f" "$WORK/packages/$name.yml"
+          done
+          declare -A asked=() changed=()
+          read -ra names <<<"$NAMES"
+          for name in "${names[@]}"; do
+            if [[ ! "$name" =~ $name_re || ! -f "$WORK/packages/$name.yml" ]]; then
+              echo "::error::The batch names no package of this repository: ${name@Q}"
+              exit 1
+            fi
+            asked[$name]=1
+            printf '%s\n' "$name" >>"$WORK/names"
+          done
+          read -ra names <<<"$CHANGED"
+          for name in "${names[@]}"; do
+            changed[$name]=1
+          done
+          chown -R builder:builder "$WORK"
+          # The runner ignores workflow commands until it reads the token, which builder never sees.
+          # cat ends when no process of builder holds the pipe, so the token comes last.
+          token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          echo "::stop-commands::$token"
+          fail=0
+          (cd "$WORK" && sudo -u builder "$script" --rules names results) 2>&1 | cat || fail=1
+          echo "::$token::"
+          ((fail)) || exit 0
+          # builder writes the results, so root reads them as builder and takes the names it asked for alone
+          results=$(sudo -u builder cat -- "$WORK/results") || exit 1
+          [[ -n "$results" ]] || exit 1
+          fail=0
+          while IFS=$'\t' read -r kind name; do
+            if [[ ! "$name" =~ $name_re || -z "${asked[$name]:-}" || "$MOVED" != true || -n "${changed[$name]:-}" ]]; then
+              fail=1
+            elif [[ "$kind" == failed ]]; then
+              echo "::warning file=packages/$name.yml::The 'requires' rules of this aurtomator fail for $name, so the check of its next version fails; the log of this job says why"
+            elif [[ "$kind" == late ]]; then
+              echo "::warning file=packages/$name.yml::The 'imports' rule of this aurtomator runs out of time for $name, so the check of its next version reads none of its imports; the log of this job shows the time of its rules"
+            else
+              fail=1
+            fi
+          done <<<"$results"
+          exit "$fail"
+
+      - name: Stop builder
+        if: always()
+        uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
+
+  # The one check of this workflow that a ruleset can require, since the number of rules jobs follows the
+  # number of packages. Without always() a failed need would skip it, and a ruleset counts a skipped check
+  # as passed; skipped needs pass, as rules is skipped when no package needs it.
+  result:
+    name: result
+    needs: [image, packages, rules]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Fail when a needed job failed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "::error::A job of 'Validate packages' failed or was canceled"
+          exit 1

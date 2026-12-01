@@ -436,7 +436,7 @@ upstream:
   registry: requests
 ```
 
-With `upstream.pin_from`, the version is the pin on `upstream.registry` in the requirements of the newest release of that project, the release that `.info.version` of `https://pypi.org/pypi/{pin_from}/json` names. The check reads the requirements from the `.metadata` of a wheel of that release, since it parses no release archive, and fails with `<pin_from> <version>: PyPI holds no wheel with metadata, which pin_from reads` for a release without one, as one with an sdist alone. zensical 0.1.3 requires `zensical-ui==0.0.43`, so python-zensical-ui gets `0.0.43`:
+With `upstream.pin_from`, the version is the pin on `upstream.registry` in the requirements of the newest release of that project, the release that `.info.version` of `https://pypi.org/pypi/{pin_from}/json` names. The check reads the requirements from the `.metadata` of a wheel of that release, since it parses no release archive, and fails with `<pin_from> <version>: PyPI holds no wheel with metadata, which 'pin_from' reads` for a release without one, as one with an sdist alone. zensical 0.1.3 requires `zensical-ui==0.0.43`, so python-zensical-ui gets `0.0.43`:
 
 ```yaml
 name: python-zensical-ui
@@ -455,8 +455,8 @@ Names compare in their PEP 503 form, so `Zensical_UI` and `zensical-ui` are one 
 Packages with `upstream.pin_from` wait for the package of the project that pins them, since their version fits the newest release of that project. They wait whenever a package with strategy `pypi` whose `upstream.registry` is `pin_from` in PEP 503 form does not reach that release in the same run: when its update is held, waits in its cooldown or for an arch, is skipped as a downgrade or a version jump, or fails. The waiting package gets `held` with its new version, and the README shows `✋ 0.0.43 held`. The log gets one of the lines below. The issue of a held update of the project names the wait with `python-zensical-ui waits for this update`, while the waiting package gets no issue of its own. Packages with `pin_from` are checked after the other packages, and after the second check of a package of their project that failed in the first one. `--publish` pushes them after the packages of their project, and keeps their update for the next run when the push of such a package fails. The wait applies to updates that no rule of the package holds, and once the package of the project reaches the release, the next run lets the waiting package through.
 
 ```text
-! python-zensical-ui: update 0.0.41 → 0.0.43 waits for the held update of zensical-bin
-! python-zensical-ui: update 0.0.41 → 0.0.43 waits for the update of zensical-bin
+⚠️  python-zensical-ui: update 0.0.41 → 0.0.43 waits for the held update of zensical-bin
+⚠️  python-zensical-ui: update 0.0.41 → 0.0.43 waits for the update of zensical-bin
 ```
 
 In environment markers, `os_name` is `posix`, `sys_platform` is `linux`, `platform_system` is `Linux`, `platform_python_implementation` is `CPython` and `implementation_name` is `cpython`. `python_version`, `python_full_version` and `implementation_version` come from the version of the `python` package that `pacman -Si python` prints, and compare as PEP 440 does: `python_version == "3.14.0"` holds for Python 3.14. `in` and `not in` test their text as a substring, as packaging does, so `python_version in "3.13, 3.14"` holds for Python 3.14. `~=` and `===` on a field of text, such as `sys_platform`, are unknown, since packaging refuses them. The check asks for no extras, so `extra == "test"` is false. Comparisons on other fields, such as `platform_machine`, and with text outside PEP 440 are unknown, and requirements count unless their marker is false.

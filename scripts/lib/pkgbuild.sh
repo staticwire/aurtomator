@@ -105,10 +105,10 @@ audit_pkgbuild() {
   local -a fixed
   mapfile -t fixed < <(fixed_skip_sources "$pkgbuild")
   if ((${#fixed[@]} > 0)) && has_remote_hash "$pkgbuild"; then
-    log_err "BLOCKED: SKIP checksums mixed with real hashes for remote sources."
-    log_err "  updpkgsums runs for the real hashes and would turn the SKIP of these sources into a hash, which the check of the prepared files refuses:"
+    log_err "BLOCKED: 'SKIP' checksums mixed with real hashes for remote sources."
+    log_err "  'updpkgsums' runs for the real hashes and would turn the 'SKIP' of these sources into a hash, which the check of the prepared files refuses:"
     printf '    %s\n' "${fixed[@]}" >&2
-    log_err "  Run updpkgsums once and push the PKGBUILD with these hashes to the AUR, see https://aurtomator.dev/supported-packages/#mixed-skip-and-real-checksums-blocked"
+    log_err "  Run 'updpkgsums' once and push the 'PKGBUILD' with these hashes to the AUR, see https://aurtomator.dev/supported-packages/#mixed-skip-and-real-checksums-blocked"
     fatals=$((fatals + 1))
   fi
 
@@ -225,7 +225,7 @@ verify_sources() {
   local dir="$1" ring="$2" arch
   shift 2
   if (($# == 0)); then
-    log_err "The PKGBUILD lists no arch to check the signatures of"
+    log_err "The 'PKGBUILD' lists no arch to check the signatures of"
     return 1
   fi
   for arch; do

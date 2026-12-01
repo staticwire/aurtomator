@@ -25,11 +25,11 @@ load_config() {
   # git puts a tracked file in place of the ignored one at a checkout or a
   # merge, so its values can come from any commit
   if git -C "$AURTOMATOR_DATA_DIR" ls-files --error-unmatch -- .aurtomator.conf >/dev/null 2>&1; then
-    echo "$config is tracked by git, so a commit can set its values. Check them, then take the file out of the repository: git rm --cached .aurtomator.conf" >&2
+    echo "$config is tracked by 'git', so a commit can set its values. Check them, then take the file out of the repository: 'git rm --cached .aurtomator.conf'" >&2
     return 1
   fi
   if [[ -L "$config" ]]; then
-    echo "$config is a symbolic link, so setup.sh would write the file it points to. Remove the link: rm .aurtomator.conf" >&2
+    echo "$config is a symbolic link, so 'setup.sh' would write the file it points to. Remove the link: 'rm .aurtomator.conf'" >&2
     return 1
   fi
   [[ -f "$config" ]] || return 0
@@ -41,7 +41,7 @@ load_config() {
       printf -v "${BASH_REMATCH[1]}" '%s' "$value"
       continue
     fi
-    echo "$config: line $n is not NAME='value' for GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GPG_KEY_ID or AUR_SSH_KEY" >&2
+    echo "$config: line $n is not NAME='value' for 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GPG_KEY_ID' or 'AUR_SSH_KEY'" >&2
     return 1
   done <"$config"
 }

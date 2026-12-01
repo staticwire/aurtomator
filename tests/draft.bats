@@ -67,7 +67,7 @@ stub_git_latest() {
     'depends = python'
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"* ]]
+  [[ "$output" == *"packages/demo.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"* ]]
   [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
 }
 
@@ -348,7 +348,7 @@ stub_git_latest() {
   git clone -q --bare "$work" "$TEST_TMPDIR/aur/demo.git"
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The .SRCINFO of demo is no regular file"* ]]
+  [[ "$output" == *"The '.SRCINFO' of demo is no regular file"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
   ln -sf missing "$work/.SRCINFO"
   git -C "$work" add -A
@@ -357,7 +357,7 @@ stub_git_latest() {
   git clone -q --bare "$work" "$TEST_TMPDIR/aur/demo.git"
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The .SRCINFO of demo is no regular file"* ]]
+  [[ "$output" == *"The '.SRCINFO' of demo is no regular file"* ]]
 }
 
 @test "draft: reads no .SRCINFO that is a directory" {
@@ -372,7 +372,7 @@ stub_git_latest() {
   git clone -q --bare "$work" "$TEST_TMPDIR/aur/demo.git"
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The .SRCINFO of demo is no regular file"* ]]
+  [[ "$output" == *"The '.SRCINFO' of demo is no regular file"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
 }
 
@@ -421,7 +421,7 @@ stub_git_latest() {
     aur_package "demo$i" 1.0.0 "$source"
     cd "$TEST_TMPDIR"
     run "$TEST_TMPDIR/scripts/draft.sh" "demo$i"
-    [ "$status" -eq 1 ] && [[ "$output" == *"The .SRCINFO of demo$i holds a control character, so no YAML is written"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"The '.SRCINFO' of demo$i holds a control character, so no YAML is written"* ]] || {
       echo "taken: ${source@Q}"
       return 1
     }
@@ -435,7 +435,7 @@ stub_git_latest() {
   cd "$TEST_TMPDIR"
   run timeout 20 "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The .SRCINFO of demo is larger than 1 MiB, so no YAML is written"* ]]
+  [[ "$output" == *"The '.SRCINFO' of demo is larger than 1 MiB, so no YAML is written"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
 }
 
@@ -452,7 +452,7 @@ stub_git_latest() {
       [[ "$output" != *"larger than 1 MiB"* ]]
     else
       [ "$status" -eq 1 ]
-      [[ "$output" == *"The .SRCINFO of demo1 is larger than 1 MiB, so no YAML is written"* ]]
+      [[ "$output" == *"The '.SRCINFO' of demo1 is larger than 1 MiB, so no YAML is written"* ]]
     fi
   done
 }
@@ -464,7 +464,7 @@ stub_git_latest() {
     aur_package "ctl$i" 1.0.0 "url = https://example.invalid/a${c}b"
     cd "$TEST_TMPDIR"
     run "$TEST_TMPDIR/scripts/draft.sh" "ctl$i"
-    [ "$status" -eq 1 ] && [[ "$output" == *"The .SRCINFO of ctl$i holds a control character, so no YAML is written"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"The '.SRCINFO' of ctl$i holds a control character, so no YAML is written"* ]] || {
       echo "taken: ${c@Q}"
       return 1
     }
@@ -490,7 +490,7 @@ stub_git_latest() {
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
   [[ "$output" == *"Version string rejected, only A-Za-z0-9 . _ + are allowed: '1.0.0\$(touch pwned)'"* ]]
-  [[ "$output" == *"The .SRCINFO of demo has a pkgver that current cannot hold, so no YAML is written"* ]]
+  [[ "$output" == *"The '.SRCINFO' of demo has a 'pkgver' that 'current' cannot hold, so no YAML is written"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
   [ ! -e "$TEST_TMPDIR/pwned" ]
 }
@@ -530,7 +530,7 @@ stub_git_latest() {
   aur_package demo 1.0.0 'source = https://download.kde.org/stable/.hidden/demo-1.0.0.tar.xz'
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.path must be a directory on download.kde.org"* ]]
+  [[ "$output" == *"'upstream.path' must be a directory on download.kde.org"* ]]
   [[ "$output" != *"Checking demo"* ]]
   [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
   [ -e "$TEST_TMPDIR/packages/demo.yml" ]

@@ -55,18 +55,16 @@ NON_INTERACTIVE=false
 STEPS=()
 
 if [[ -t 1 ]]; then
-  GREEN=$'\033[0;32m'
-  YELLOW=$'\033[0;33m'
-  RED=$'\033[0;31m'
   BOLD=$'\033[1m'
   RESET=$'\033[0m'
 else
-  GREEN="" YELLOW="" RED="" BOLD="" RESET=""
+  BOLD="" RESET=""
 fi
 
-ok() { printf "  %s✓%s %s\n" "$GREEN" "$RESET" "$*"; }
-warn() { printf "  %s!%s %s\n" "$YELLOW" "$RESET" "$*"; }
-fail() { printf "  %s✗%s %s\n" "$RED" "$RESET" "$*"; }
+# ⚠️ ends in U+FE0F, which terminals that ignore it draw one cell wide, so a second space follows it
+ok() { printf '  ✅ %s\n' "$*"; }
+warn() { printf '  ⚠️  %s\n' "$*"; }
+fail() { printf '  ❌ %s\n' "$*"; }
 header() { printf "\n%s[%s]%s %s\n\n" "$BOLD" "$1" "$RESET" "$2"; }
 
 ask() {
@@ -82,7 +80,7 @@ ask() {
       echo "$default"
       return
     fi
-    fail "No default for: $prompt (--non-interactive mode)" >&2
+    fail "No default for: $prompt ('--non-interactive' mode)" >&2
     exit 1
   fi
   local reply
@@ -120,12 +118,12 @@ save_config() {
   local name value
   for name in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GPG_KEY_ID AUR_SSH_KEY; do
     if [[ "${!name}" == *[[:cntrl:]]* ]]; then
-      fail "$name holds a control character, which .aurtomator.conf cannot keep"
+      fail "'$name' holds a control character, which '.aurtomator.conf' cannot keep"
       return 1
     fi
     # load_config reads no line with a byte that is no UTF-8 under a UTF-8 locale
     if ! printf '%s' "${!name}" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-      fail "$name holds a byte that is no UTF-8, which .aurtomator.conf cannot keep"
+      fail "'$name' holds a byte that is no UTF-8, which '.aurtomator.conf' cannot keep"
       return 1
     fi
   done
@@ -332,7 +330,7 @@ setup_gpg() {
   # Without a key from --gpg-key or the saved config, GPG signing is opt-in
   if [[ -z "$GPG_KEY_ID" ]]; then
     if [[ "$NON_INTERACTIVE" == "true" ]]; then
-      ok "GPG signing skipped (no --gpg-key provided)"
+      ok "GPG signing skipped (no '--gpg-key' provided)"
       return 0
     fi
     local enable_gpg
@@ -473,7 +471,7 @@ setup_secrets() {
     if [[ -n "$GPG_CLEAN_KEY" ]]; then
       gpg_source="copy"
     elif gpg_key_has_passphrase "$GPG_KEY_ID"; then
-      warn "GPG key $GPG_KEY_ID has a passphrase, GPG_SIGNING_KEY not set"
+      warn "GPG key $GPG_KEY_ID has a passphrase, 'GPG_SIGNING_KEY' not set"
       warn "Run $SETUP_CMD gpg secrets to make a passphrase-free copy"
     else
       gpg_source="key"
@@ -715,14 +713,14 @@ verify_all() {
   fi
 
   if [[ "$errors" -eq 0 ]]; then
-    printf "\n  %s%sReady.%s Add your first package:\n" "$GREEN" "$BOLD" "$RESET"
+    printf "\n  %s✅ Ready.%s Add your first package:\n" "$BOLD" "$RESET"
     if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
       printf "    %s draft <name>\n\n" "$AURTOMATOR_RUNNER"
     else
       printf "    AURTOMATOR_DATA_DIR=%s %s/scripts/draft.sh <name>\n\n" "$AURTOMATOR_DATA_DIR" "$AURTOMATOR_DIR"
     fi
   else
-    printf "\n  %s%s%d issue(s) found.%s Fix and re-run:\n" "$YELLOW" "$BOLD" "$errors" "$RESET"
+    printf "\n  %s❌ %d issue(s) found.%s Fix and re-run:\n" "$BOLD" "$errors" "$RESET"
     printf "    %s verify\n\n" "$SETUP_CMD"
     return 1
   fi
@@ -739,7 +737,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --git-name | --git-email | --gpg-key | --ssh-key)
       if [[ $# -lt 2 ]]; then
-        echo "$1 needs a value (see $SETUP_CMD --help)" >&2
+        echo "$1 needs a value (see '$SETUP_CMD --help')" >&2
         exit 1
       fi
       case "$1" in
@@ -759,7 +757,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "Unknown option: $1 (see $SETUP_CMD --help)" >&2
+      echo "Unknown option: $1 (see '$SETUP_CMD --help')" >&2
       exit 1
       ;;
   esac
@@ -784,5 +782,5 @@ for step in "${STEPS[@]}"; do
   esac
   save_config
 done
-ok "Config saved to .aurtomator.conf in $AURTOMATOR_DATA_DIR"
+ok "Config saved to '.aurtomator.conf' in $AURTOMATOR_DATA_DIR"
 exit "$EXIT_STATUS"

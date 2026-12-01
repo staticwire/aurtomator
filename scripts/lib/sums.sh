@@ -232,21 +232,21 @@ verify_prepared_sums() {
 
   for key in "${!srcinfo[@]}"; do
     if [[ "$key" == *sums* && -z "${pkgbuild[$key]+set}" ]]; then
-      log_err "Prepared .SRCINFO lists ${key}, the PKGBUILD does not"
+      log_err "Prepared '.SRCINFO' lists ${key}, the 'PKGBUILD' does not"
       return 1
     fi
   done
 
   for key in "${keys[@]}"; do
     if [[ "${srcinfo[$key]:-}" != "${pkgbuild[$key]}" ]]; then
-      log_err "Prepared PKGBUILD and .SRCINFO differ in ${key}"
+      log_err "Prepared 'PKGBUILD' and '.SRCINFO' differ in ${key}"
       return 1
     fi
     algo="${key%%sums*}"
     mapfile -t sums < <(printf '%s' "${pkgbuild[$key]}")
     mapfile -t sources < <(printf '%s' "${srcinfo[source${key#*sums}]:-}")
     if [[ "${#sums[@]}" -ne "${#sources[@]}" ]]; then
-      log_err "Prepared .SRCINFO has ${#sums[@]} ${key} for ${#sources[@]} sources"
+      log_err "Prepared '.SRCINFO' has ${#sums[@]} ${key} for ${#sources[@]} sources"
       return 1
     fi
     for i in "${!sums[@]}"; do

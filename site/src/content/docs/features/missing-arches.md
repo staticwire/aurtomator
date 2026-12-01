@@ -30,8 +30,8 @@ Each check sends `HEAD` requests to the `https` URLs of `source_<arch>` at the n
 The wait starts in the first run that finds the archive missing, and newer versions start a new wait. `pending` packages open no issue. The log names the missing archive:
 
 ```text
-! jdk-temurin-ea-bin 28+23: no archive for aarch64 at https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28+23-ea-beta/OpenJDK-jdk_aarch64_linux_hotspot_28_23-ea.tar.gz
-! jdk-temurin-ea-bin 28+23: no archive for aarch64, pending for 24 h from 2026-11-06T11:17:00Z
+⚠️  jdk-temurin-ea-bin 28+23: no archive for aarch64 at https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28+23-ea-beta/OpenJDK-jdk_aarch64_linux_hotspot_28_23-ea.tar.gz
+⚠️  jdk-temurin-ea-bin 28+23: no archive for aarch64, pending for 24 h from 2026-11-06T11:17:00Z
 ```
 
 ## State in the package YAML

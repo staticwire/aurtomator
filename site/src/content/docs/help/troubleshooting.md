@@ -22,7 +22,7 @@ title: Troubleshooting
 
 ## GPG: No secret key / unusable secret key
 
-**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `GPG_SIGNING_KEY holds no secret key that can sign`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
+**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
 
 **Causes:**
 
@@ -44,7 +44,7 @@ Without `gh`, set the secrets in the web UI, see [Manual setup](/setup/#manual-s
 
 ## Secrets not set / workflow fails with missing secret
 
-**Symptom:** the `publish` job fails in `Setup AUR SSH` with `The secret AUR_SSH_KEY is empty` or `ssh-add could not load AUR_SSH_KEY, a key with a passphrase cannot load in CI`, or with an SSH key error.
+**Symptom:** the `publish` job fails in `Setup AUR SSH` with `The secret 'AUR_SSH_KEY' is empty` or `'ssh-add' could not load 'AUR_SSH_KEY', a key with a passphrase cannot load in CI`, or with an SSH key error.
 
 **Fixes:**
 
@@ -76,7 +76,7 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 ## update-pkg.sh fails: "No PKGBUILD found"
 
-**Symptom:** the clone succeeds, and the script reports `No PKGBUILD found in AUR repo`.
+**Symptom:** the clone succeeds, and the script reports `No 'PKGBUILD' found in AUR repo`.
 
 **Cause:** the package does not exist on the AUR yet. aurtomator updates existing packages, so push the first PKGBUILD by hand.
 
