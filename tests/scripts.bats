@@ -3768,6 +3768,36 @@ ${4:-}"
   [ "${#lines[@]}" -eq 2 ]
 }
 
+# Owners come from the longest prefix that a package holds; google has owners that differ by sub-path,
+# and extension modules count by their name up to the first dot
+@test "pyrules.sh: python_imports takes the owners of the longest prefix of a module that a package holds" {
+  imports_env
+  local w="$TEST_TMPDIR/wheel" line
+  mkdir -p "$w/demo"
+  printf '%s\n' 'import google.protobuf' 'import google.auth.transport' 'import tqdm.auto' 'import _cffi_backend' \
+    'import nowhere.sub' 'import cv2' >"$w/demo/__init__.py"
+  pypi_fake_wheel demo 1.0 "$w"
+  for line in 'python-protobuf google/protobuf/__init__.py' 'python-google-auth google/auth/__init__.py' \
+    'python-google-auth google/auth/transport/__init__.py' 'python-tqdm tqdm/auto.py' \
+    'python-cffi _cffi_backend.cpython-314-x86_64-linux-gnu.so'; do
+    printf 'extra\t%s\t1-1\tusr/lib/python3.14/site-packages/%s\n' "${line% *}" "${line#* }"
+  done >>"$MOCK_PACMAN_FILES"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  # The first key of python.map whose PEP 503 form is the name wins
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0 "python:
+  map:
+    CV2: python-opencv
+    cv2: python-other"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = notice$'\t'"import _cffi_backend: python-cffi not in depends" ]
+  [ "${lines[1]}" = notice$'\t'"import cv2: python-opencv not in depends" ]
+  [ "${lines[2]}" = notice$'\t'"import google.auth.transport: python-google-auth not in depends" ]
+  [ "${lines[3]}" = notice$'\t'"import google.protobuf: python-protobuf not in depends" ]
+  [ "${lines[4]}" = notice$'\t'"import nowhere: no package owns it" ]
+  [ "${lines[5]}" = notice$'\t'"import tqdm: python-tqdm not in depends" ]
+  [ "${#lines[@]}" -eq 6 ]
+}
+
 @test "pyrules.sh: python_imports reads an sdist without tests, docs and python.skip, and the modules of src/" {
   imports_env
   local s="$TEST_TMPDIR/sdist" stem=demo-2.0
@@ -3787,6 +3817,60 @@ ${4:-}"
     - tools"
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timport numba: python-numba not in depends' ]
+}
+
+# python -m runs the __main__.py of a package
+@test "pyrules.sh: python_imports takes the __main__.py of a top-level package as an entry point" {
+  imports_env
+  local w="$TEST_TMPDIR/wheel"
+  mkdir -p "$w/demo"
+  : >"$w/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$w/demo/__main__.py"
+  pypi_fake_wheel demo 1.0 "$w"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
+}
+
+# Python imports directories without __init__.py as namespace packages
+@test "pyrules.sh: python_imports follows entry points and imports into packages without __init__.py" {
+  imports_env
+  local s="$TEST_TMPDIR/sdist" stem=demo-2.0
+  mkdir -p "$s/$stem/src/demo"
+  printf '%s\n' 'import tqdm' 'import demo.util' >"$s/$stem/src/demo/main.py"
+  printf '%s\n' 'import numba' >"$s/$stem/src/demo/util.py"
+  printf '%s\n' '[project]' 'name = "demo"' '[project.scripts]' 'demo = "demo.main:main"' >"$s/$stem/pyproject.toml"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$s/$stem/PKG-INFO"
+  bsdtar -czf "$MOCK_FILES_DIR/$stem.tar.gz" -C "$s" "$stem"
+  pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport numba: python-numba not in depends\nnotice\timport tqdm: python-tqdm not in depends' ]
+}
+
+# Sdists without *.egg-info/entry_points.txt name their entry points in pyproject.toml alone
+@test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of an sdist as entry points" {
+  imports_env
+  local s="$TEST_TMPDIR/sdist" stem=demo-2.0
+  mkdir -p "$s/$stem/demo"
+  : >"$s/$stem/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$s/$stem/demo/cli.py"
+  printf '%s\n' 'import numba' >"$s/$stem/demo/gui.py"
+  printf '%s\n' 'import pandas' >"$s/$stem/demo/plugin.py"
+  printf '%s\n' '[project]' 'name = "demo"' '[project.scripts]' 'demo = "demo.cli:main"' '[project.gui-scripts]' \
+    'demo-gui = "demo.gui:run"' '[project.entry-points.demo_plugins]' 'x = "demo.plugin"' >"$s/$stem/pyproject.toml"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$s/$stem/PKG-INFO"
+  bsdtar -czf "$MOCK_FILES_DIR/$stem.tar.gz" -C "$s" "$stem"
+  pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = notice$'\t'"import numba: python-numba not in depends" ]
+  [ "${lines[1]}" = notice$'\t'"import pandas (optional): python-pandas in neither depends nor optdepends" ]
+  [ "${lines[2]}" = notice$'\t'"import tqdm: python-tqdm not in depends" ]
+  [ "${#lines[@]}" -eq 3 ]
 }
 
 # Builds and test runners read these files of an sdist, and the build installs none of them
@@ -4013,6 +4097,22 @@ EOF
   [ "$output" = $'notice\timports: pacman has no files database, not read' ]
 }
 
+# Past the deadline of the rules imports drops its notes, so the lines of changed and unmet go out
+@test "pyrules.sh: python_imports gives one note past the deadline of the rules, also within py_imports.py" {
+  imports_env
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  RULES_DEADLINE=$((EPOCHSECONDS - 1)) run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+  printf '#!/usr/bin/env bash\nsleep 5\n' >"$MOCK_DIR/python3"
+  chmod +x "$MOCK_DIR/python3"
+  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  RULES_DEADLINE=$((EPOCHSECONDS + 1)) run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+}
+
 # Readers block on a FIFO until a writer opens it; the python3 here lists what py_imports.py would meet
 @test "pyrules.sh: python_imports drops members of the archive that are no regular file or directory" {
   imports_env
@@ -4114,6 +4214,15 @@ toml_reads() {
   toml_reads $'[project.urls]\nhome = "https://x"\n[project]\nname = "demo"\nurls.docs = "https://y"\ndependencies = ["a"]\n' "$demo"
 }
 
+# Entry points of other groups, such as plugins, run only in the program that loads them
+@test "pyrules.sh: _toml_project reads the entries of [project.scripts] and [project.gui-scripts] alone" {
+  toml_reads $'[project]\nname = "demo"\n[project.scripts]\ndemo = "demo.cli:main"\n[project.gui-scripts]\ndemo-gui = "demo.gui:run"\n[project.entry-points.demo_plugins]\nx = "demo.plugin"\n' \
+    $'name\tdemo\nscript\tdemo.cli:main\nscript\tdemo.gui:run'
+  toml_reads $'project.name = "demo"\nproject.scripts.demo = "demo.cli:main"\n' $'name\tdemo\nscript\tdemo.cli:main'
+  toml_reads $'[project]\nname = "demo"\nscripts = { demo = "demo.cli:main", "other" = "demo.o:m" }\n' \
+    $'name\tdemo\nscript\tdemo.cli:main\nscript\tdemo.o:m'
+}
+
 # The rules write these values into headers, where an escape or a control character changes their meaning
 @test "pyrules.sh: python_source refuses escapes and control characters in pyproject.toml values" {
   local value
@@ -4145,6 +4254,24 @@ toml_reads() {
   pyproject: pyproject.toml"
   [ "$status" -eq 0 ]
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of python.pyproject as entry points" {
+  local dir="$TEST_TMPDIR/src/demo-1.1.0"
+  pyproject_env $'[project]\nname = "demo"\ndependencies = ["click"]\n[project.scripts]\ndemo = "demo.cli:main"\n' pyproject.toml
+  mkdir -p "$dir/demo"
+  : >"$dir/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$dir/demo/cli.py"
+  bsdtar -czf "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" -C "$TEST_TMPDIR/src" demo-1.1.0
+  printf 'extra\tpython-tqdm\t1-1\tusr/lib/python3.14/site-packages/tqdm/__init__.py\n' >>"$MOCK_PACMAN_FILES"
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0 "$2" &&
+    python_imports "$1" "$2" "$PY_PROJECT" "$PY_VERSION"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
 }
 
 @test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_format" {
@@ -4857,6 +4984,19 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/rules/kube-diagrams")" = $'error\nno new version from the check run' ]
 }
 
+# imports ends 10 s before the time limit of the rules, and the lines of unmet go out
+@test "check-all: --rules ends imports 10 s before the time limit of the rules" {
+  python_package $'python:\n  pypi: KubeDiagrams' bash python python-yaml python-diagrams
+  pypi_fake KubeDiagrams 1.1.0 PyYAML diagrams graphviz2drawio
+  mkdir -p "$TEST_TMPDIR/.status"
+  echo "new_version: 1.1.0" >"$TEST_TMPDIR/.status/kube-diagrams"
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$TEST_TMPDIR/rules/kube-diagrams")" = $'version\t1.1.0' ]
+  grep -qxF $'notice\tgraphviz2drawio: not in depends' "$TEST_TMPDIR/rules/kube-diagrams"
+  grep -qxF $'notice\timports: not read within the time of the rules' "$TEST_TMPDIR/rules/kube-diagrams"
+}
+
 # The rules job gets the YAMLs of the other packages for their upstream.pin_from, and their statuses stay out
 @test "check-all: --rules takes the pin of a companion and runs the rules of packages with a status alone" {
   unmet_env
@@ -5326,6 +5466,20 @@ run_ruby_imports() {
   [[ "$stderr" == *"bashcov-4.0.3.gem does not match its sha256"* ]]
 }
 
+@test "rbrules.sh: ruby_imports gives one note past the deadline of the rules, also within rb_requires.rb" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  RULES_DEADLINE=$((EPOCHSECONDS - 1)) run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+  printf '#!/usr/bin/env bash\nsleep 5\n' >"$MOCK_DIR/ruby"
+  chmod +x "$MOCK_DIR/ruby"
+  RULES_DEADLINE=$((EPOCHSECONDS + 1)) run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: not read within the time of the rules' ]
+}
+
 # Owner names with spaces shift the columns of bsdtar -tv
 @test "rbrules.sh: ruby_imports reads no release past 20 MB of Ruby files, whatever the owner names of its files" {
   gems_env 1.3.2
@@ -5448,6 +5602,25 @@ ruby:
     "$TEST_TMPDIR/d.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\trequire missing: no package owns it' ]
+}
+
+@test "rbrules.sh: ruby_imports takes the owner of a require that no package holds from ruby.map" {
+  gems_env 1.3.2
+  local g="$TEST_TMPDIR/mapped"
+  mkdir -p "$g/lib"
+  printf '%s\n' 'require "missing/part"' 'require "other"' >"$g/lib/demo.rb"
+  gem_build demo 1.0 "$g" $'name: demo\nrequire_paths:\n- lib\n'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  create_test_package "demo" "rubygems" "upstream:
+  registry: demo
+ruby:
+  map:
+    missing: ruby-missing
+    other: [x]"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_imports "$@"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" \
+    "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\trequire missing/part: ruby-missing not in depends\nnotice\trequire other: no package owns it' ]
 }
 
 @test "rbrules.sh: ruby_map compares the keys of ruby.map with a gem name as written" {

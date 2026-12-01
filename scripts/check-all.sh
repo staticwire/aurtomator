@@ -84,6 +84,9 @@ bounded() {
 # Prints fired_alerts of package file $1 from version $2 to $3 under the check timeout, since
 # bash matches each alert in one call that no check of the time reaches
 bounded_alerts() {
+  local -x RULES_DEADLINE=""
+  # imports ends 10 s before the timeout with a note, so the lines of changed and unmet go out
+  [[ "$MODE" == update ]] || RULES_DEADLINE=$((EPOCHSECONDS + CHECK_TIMEOUT - 10))
   # shellcheck disable=SC2016
   bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && fired_alerts "${@:2}"' _ "$AURTOMATOR_DIR" "$@"
 }
@@ -592,7 +595,7 @@ rules_handed() {
   fi
   if [[ "$(head -n 1 -- "$file")" == error ]]; then
     message=$(tail -n +2 -- "$file" | shown_text)
-    echo "${message:-the rules job failed}"
+    echo "${message:+requires rules: }${message:-the rules job failed}"
     return 1
   fi
   # Attempts of a run hand over the rules of the version of their check run
