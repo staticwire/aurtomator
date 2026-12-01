@@ -68,6 +68,11 @@ RECHECK_DELAY=$(env_seconds AURTOMATOR_RECHECK_DELAY 60) || exit 1
 # The UTC day of the run, for the cooldown
 TODAY=$(date -u +%F)
 
+# Packages without current_source whose sources a check run compares with the AUR sums; the loop
+# starts at another package in each run, so the next ones get theirs in the next runs
+readonly SOURCE_FIRST_MAX=20
+SOURCE_FIRSTS=0
+
 # Runs a command under timeout, which ends its children as well. --update runs
 # it bare: under timeout git and ssh cannot read a passphrase from the terminal.
 # Args: $1=budget in seconds, the command after it
@@ -383,6 +388,8 @@ fi
 
 rm -rf "$STATUS_DIR"
 mkdir -p "$STATUS_DIR"
+# The issues job reads the sources of the packages from it
+: >"${STATUS_DIR}/_sources"
 
 # Failed requests for the latest release record nothing, so they close no
 # issue; --prepare and --publish carry the record of the check run
@@ -671,6 +678,81 @@ find_asset() {
   printf '%s\t%s\n' "$2" "$ASSET_VALUE" >>"${STATUS_DIR}/_assets"
 }
 
+# Succeeds for package file $1 of a strategy whose versions are GitHub tags
+source_strategy() {
+  case "$(pkg_get "$1" '.strategy // ""')" in
+    github-release | github-tag) return 0 ;;
+  esac
+  return 1
+}
+
+# Sets SOURCE_COMMIT and SOURCE_ASSETS to what check-source.sh reads for version $2 of package $1.
+# Failures leave both empty with a warning, and the status stays as it is.
+observe_source() {
+  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?$'
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_SEEN=1
+  err_file=$(mktemp)
+  line=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-source.sh" "$1" "$2" 2>"$err_file") || rc=$?
+  err=$(script_error "$rc" "$err_file" "$CHECK_TIMEOUT" "$(request_done "$rc")")
+  rm -f "$err_file"
+  if ((rc == 0)) && [[ "$line" =~ $re ]]; then
+    SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]}
+    return 0
+  fi
+  ((rc != 0)) || err="check-source.sh printed ${line@Q}"
+  log_warn "$1: the sources of $2 stay unchecked in this run: $(status_text "$err")"
+}
+
+# Print field<TAB>value for each field of map $2 of package file $1 whose value is not what
+# upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
+source_map_diff() {
+  local field value observed
+  for field in commit assets; do
+    value=$(pkg_get "$1" ".$2.$field // \"\"")
+    observed=$SOURCE_COMMIT
+    [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
+    [[ -z "$value" || "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
+  done
+}
+
+# Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream
+# gives, check for a current_source of other sources or none in the first checks of the run, else nothing
+source_current() {
+  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value
+  SOURCE_FLAG=""
+  ! source_map_ok "$file" current_source || record=true
+  ! source_map_ok "$file" accept_moved || accept=true
+  if [[ "$record" == false && "$accept" == false ]] && ((SOURCE_FIRSTS >= SOURCE_FIRST_MAX)); then
+    return 0
+  fi
+  observe_source "$pkg" "$version"
+  [[ -n "$SOURCE_COMMIT" ]] || return 0
+  if [[ "$accept" == true ]]; then
+    diff=$(source_map_diff "$file" accept_moved)
+    if [[ -z "$diff" ]]; then
+      SOURCE_FLAG=accept
+      return 0
+    fi
+    while IFS=$'\t' read -r field value; do
+      [[ "$field" == commit ]] && log_warn "$pkg: 'accept_moved' names commit $value, and upstream gives $SOURCE_COMMIT for $version"
+      [[ "$field" == assets ]] && log_warn "$pkg: 'accept_moved' names assets $value, and upstream gives ${SOURCE_ASSETS:-none} for $version"
+    done <<<"$diff"
+  fi
+  if [[ "$record" == true ]]; then
+    [[ -z "$(source_map_diff "$file" current_source)" ]] || SOURCE_FLAG=check
+  elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
+    SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
+    SOURCE_FLAG=check
+  fi
+}
+
+# Appends SOURCE_COMMIT, SOURCE_ASSETS and accept for SOURCE_FLAG accept to _sources for package $1
+record_source() {
+  local flag=""
+  [[ "$SOURCE_FLAG" != accept ]] || flag=accept
+  [[ -z "$SOURCE_COMMIT" ]] || printf '%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" >>"${STATUS_DIR}/_sources"
+}
+
 # Print the line of package $1 in _arches of the check run. awk compares two fields that look
 # like numbers as numbers, so the comparisons of names add an empty string.
 arch_record_line() {
@@ -918,6 +1000,18 @@ run_package() {
     ARCH_BACK="${ARCH_BACK#* }"
   fi
 
+  # Up-to-date packages of the GitHub strategies compare the sources of current with current_source
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_FLAG="" SOURCE_SEEN=""
+  if [[ -z "$latest" && "$MODE" == check ]] && source_strategy "$pkg_file" && check_time_left; then
+    source_current "$pkg_file" "$pkg_name" "$current"
+    if [[ "$SOURCE_FLAG" == check ]]; then
+      echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
+      record_source "$pkg_name"
+      return
+    fi
+    [[ "$SOURCE_FLAG" != accept ]] || latest="$current"
+  fi
+
   if [[ -z "$latest" ]]; then
     echo "up_to_date" >"${STATUS_DIR}/${pkg_name}"
     return
@@ -1024,11 +1118,20 @@ run_package() {
   if [[ "$arches_read" == false ]]; then
     find_arches "$pkg_file" "$pkg_name" "$latest" "$pass" || return 0
   fi
+  # The sources of the version to publish, which publish-pkg.sh records in current_source; accept_moved
+  # of them turns the version the AUR has into a rebuild
+  if [[ "$MODE" == check && -z "$SOURCE_SEEN" ]] && source_strategy "$pkg_file" && check_time_left; then
+    observe_source "$pkg_name" "$latest"
+    if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved &&
+      [[ -z "$(source_map_diff "$pkg_file" accept_moved)" ]]; then
+      SOURCE_FLAG=accept
+    fi
+  fi
 
   if [[ -n "$ARCH_BACK" ]]; then
     available="arch_back: ${latest} ${ARCH_BACK}"
     pushed="arch_added: ${latest} ${ARCH_BACK}"
-  elif [[ "$latest" == "$current" ]]; then
+  elif [[ "$latest" == "$current" || "$SOURCE_FLAG" == accept ]]; then
     available="new_build: ${latest}"
     pushed="rebuilt: ${latest}"
   elif [[ "$is_downgrade" == "true" ]]; then
@@ -1063,6 +1166,7 @@ run_package() {
         rm -f "$err_file"
         [[ "$needed" != yes ]] || printf '%s\n' "$pkg_name" >>"${STATUS_DIR}/_rules"
       fi
+      record_source "$pkg_name"
       echo "$available" >"${STATUS_DIR}/${pkg_name}"
       return
       ;;

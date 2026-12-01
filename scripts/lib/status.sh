@@ -26,6 +26,7 @@ status_label() {
     jump_skipped:*) echo "🔺 ${1#jump_skipped: } skipped (version jump)" ;;
     held:*) echo "✋ ${1#held: } held" ;;
     new_build:*) echo "🔨 ${1#new_build: } rebuild available" ;;
+    source_check:*) echo "🔎 ${1#source_check: } sources checked" ;;
     rebuilt:*) echo "🔨 ${1#rebuilt: } rebuilt" ;;
     pending:*) echo "⏳ ${1#pending: } pending" ;;
     cooldown:*) echo "💤 next update ${1#cooldown: }" ;;
@@ -59,13 +60,17 @@ clean_statuses() {
         _clean_requirements "$file"
         continue
         ;;
+      _sources)
+        _clean_sources "$file"
+        continue
+        ;;
       _*) continue ;;
     esac
     case "$status" in
       up_to_date | check_failed:* | update_failed:* | unchecked:*) continue ;;
       "cooldown: "*) ! valid_date "${status#cooldown: }" || continue ;;
       "updated: "* | "downgrade: "* | "rebuilt: "* | "new_version: "* | "available_downgrade: "* | "new_build: "* | \
-        "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "*)
+        "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "* | "source_check: "*)
         ! validate_pkgver "${status#*: }" 2>/dev/null || continue
         ;;
       "arch_back: "* | "arch_added: "*)
@@ -87,6 +92,16 @@ _clean_without() {
     if arch_list_ok "$arches" && validate_pkgver "$version" 2>/dev/null; then
       kept+="$line"$'\n'
     fi
+  done <"$1"
+  printf '%s' "$kept" >"$1"
+}
+
+# Keep the lines of _sources file $1 that name a package, a commit, assets or nothing, and accept or
+# nothing, split by tabs, as check-all.sh writes them
+_clean_sources() {
+  local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9a-f]{40}\t([0-9a-f]{64})?\t(accept)?$'
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ ! "$line" =~ $re ]] || kept+="$line"$'\n'
   done <"$1"
   printf '%s' "$kept" >"$1"
 }

@@ -143,7 +143,7 @@ lib() {
     run lib stats_event "$kind: 2.5.0rc1" 2.4.6
     [ "$output" = "$kind,2.5.0rc1" ]
   done
-  for kind in new_version available_downgrade new_build; do
+  for kind in new_version available_downgrade new_build source_check; do
     run lib stats_event "$kind: 2.0" 1.0
     [ "$status" -eq 0 ]
     [ -z "$output" ]

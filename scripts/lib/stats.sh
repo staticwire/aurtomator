@@ -72,7 +72,7 @@ stats_event() {
       event=arch_added
       version=$(arch_status_version "${status#arch_added: }") || return 1
       ;;
-    "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | unchecked:*) return 0 ;;
+    "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "* | "arch_back: "* | unchecked:*) return 0 ;;
     *) return 1 ;;
   esac
   printf '%s,%s\n' "$event" "$version"

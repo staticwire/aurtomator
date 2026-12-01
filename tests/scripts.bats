@@ -9653,6 +9653,168 @@ current_asset: '7'"
   [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/demo-1.0.0-8-aarch64.tar.gz\nhttps://example.com/demo-1.0.0-8-x86_64.tar.gz' ]
 }
 
+# === check-all.sh: moved sources ===
+
+# Print character $1 $2 times: a commit takes 40, the assets of a source 64
+repeat_char() {
+  local s
+  s=$(printf '%*s' "$2" '')
+  printf '%s\n' "${s// /$1}"
+}
+
+# Helper: a check-source.sh that logs its arguments to check-source.args and prints commit $1 and assets $2,
+# cccc... and aaaa... by default, or fails with fail
+# Usage: stand_in_source [commit|fail] [assets]
+stand_in_source() {
+  local body='echo "tags unreadable" >&2; exit 1'
+  if [[ "${1:-}" != fail ]]; then
+    body=$(printf 'printf "%%s\\t%%s\\n" %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}")
+  fi
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\n%s\n' "$TEST_TMPDIR/check-source.args" "$body" >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+}
+
+# Helper: pkg of strategy github-tag at current 1.0.0, whose strategy gives version $2, 1.0.0 by default,
+# with the YAML lines $1
+# Usage: moved_package [lines] [version]
+moved_package() {
+  stand_in_strategy github-tag "${2:-1.0.0}"
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'
+${1:-}"
+}
+
+@test "check-all: keeps a package up to date while upstream gives the sources of current_source" {
+  moved_package "current_source:
+  commit: $(repeat_char c 40)"
+  # The assets of the release are no part of a record without them
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
+  [ -f "$TEST_TMPDIR/.status/_sources" ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+}
+
+@test "check-all: checks the sources of current when upstream gives others than current_source" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+  assets: $(repeat_char a 64)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+  [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
+  # Other assets of the commit of the record
+  yq -i ".current_source.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/pkg.yml"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # A release without fingerprint, as one with an asset without digest
+  stand_in_source "$(repeat_char c 40)" ""
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t\t' ]
+}
+
+@test "check-all: checks the sources of 20 packages without current_source a run, from the run number on" {
+  local i first second
+  stand_in_strategy github-tag 1.0.0
+  stand_in_source
+  for i in $(seq -w 1 22); do
+    create_test_package "pkg$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  GITHUB_RUN_NUMBER=1 run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -lx 'source_check: 1.0.0' "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 20 ]
+  [ "$(grep -c . "$TEST_TMPDIR/.status/_sources")" = 20 ]
+  first=$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg*)
+  [ "$(wc -l <<<"$first")" = 2 ]
+  GITHUB_RUN_NUMBER=2 run "$TEST_TMPDIR/scripts/check-all.sh"
+  second=$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg*)
+  [ "$(wc -l <<<"$second")" = 2 ]
+  [ "$first" != "$second" ]
+}
+
+@test "check-all: gives a rebuild of current when accept_moved names the sources that upstream gives" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\taccept' ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
+}
+
+@test "check-all: checks the sources and names both when accept_moved names others than upstream gives" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char e 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40), and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
+}
+
+@test "check-all: reads the sources of a new version without a comparison" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)" 2.0.0
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+}
+
+# The AUR of a package without current can hold the version of the check, whose prepare hands it over
+@test "check-all: reads the sources of a package without current, and accept_moved gives a rebuild" {
+  stand_in_strategy github-tag 0.16.0
+  create_test_package "nomm" "github-tag" "upstream:
+  project: owner/repo"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_version: 0.16.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "nomm"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+  yq -i ".accept_moved.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/nomm.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_build: 0.16.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "nomm"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\taccept' ]
+}
+
+@test "check-all: reads no sources of strategies other than github-release and github-tag" {
+  stand_in_strategy step 1.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -e "$TEST_TMPDIR/check-source.args" ]
+}
+
+@test "check-all: keeps the status of a package whose sources cannot be read" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source fail
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [[ "$output" == *"pkg: the sources of 1.0.0 stay unchecked in this run: tags unreadable"* ]]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+}
+
 # === check-all.sh: values from release asset names ===
 
 # Helper: a check-asset.sh that logs its arguments to check-asset.args and

@@ -4634,11 +4634,11 @@ current: '1.0.0'"
 flaky_check() {
   local pkg="$1"
   shift
-  create_test_package "flaky" "github-release" "upstream:
-  project: owner/repo
+  create_test_package "flaky" "git-tag" "upstream:
+  url: https://example.org/repo.git
 current: '1.0.0'"
-  create_test_package "steady" "github-release" "upstream:
-  project: owner/repo
+  create_test_package "steady" "git-tag" "upstream:
+  url: https://example.org/repo.git
 current: '1.0.0'"
   printf '%s\n' "$@" >"$TEST_TMPDIR/codes"
   rm -f "$TEST_TMPDIR/scripts/check-update.sh"
@@ -4754,8 +4754,8 @@ EOF
 @test "check-all: leaves no package unchecked in more than two runs in a row" {
   local i run missed=() unchecked=0
   for i in 0 1 2 3 4 5 6 7 8 9; do
-    create_test_package "p$i" "github-release" "upstream:
-  project: owner/repo
+    create_test_package "p$i" "git-tag" "upstream:
+  url: https://example.org/repo.git
 current: '1.0.0'"
     missed[i]=0
   done
@@ -5010,8 +5010,8 @@ host_checks() {
   local name
   printf '%s\n' "$@" >"$TEST_TMPDIR/plan"
   while read -r name _; do
-    create_test_package "$name" "github-release" "upstream:
-  project: owner/repo
+    create_test_package "$name" "git-tag" "upstream:
+  url: https://example.org/repo.git
 current: '1.0.0'"
   done <"$TEST_TMPDIR/plan"
   rm -f "$TEST_TMPDIR/scripts/check-update.sh"
@@ -6025,6 +6025,8 @@ body_packages() {
   [ "$output" = "💤 next update 2026-11-12" ]
   run status_label "unchecked: the check ran out of its 20 minutes in this run"
   [ "$output" = "⌛ not checked in this run" ]
+  run status_label "source_check: 1.0.0"
+  [ "$output" = "🔎 1.0.0 sources checked" ]
   run status_label "unknown: 1.0"
   [ "$output" = "✅ tracking" ]
 }
@@ -6070,6 +6072,23 @@ body_packages() {
   for name in bad bare lead wide alone; do
     [ "$(cat "$TEST_TMPDIR/st/$name")" = "check_failed: invalid status from the check run" ]
   done
+}
+
+@test "clean_statuses: keeps a source_check of a version and the lines of _sources of their form" {
+  local c a
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  make_statuses check="source_check: 1.0.0" bad="source_check: 1.0 x" \
+    _sources=$'foo\t'"$c"$'\t'"$a"$'\t\nbar\t'"$c"$'\t\taccept\nbaz\t'"$c"$'\t'"$a"$'\tlater\nqux\t\t'"$a"$'\t\nFoo\t'"$c"$'\t\t\nquux\t'"${c^^}"$'\t\t\ncorge\t'"$c"$'\t'"$a"
+  run clean_statuses "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/st/check")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/st/bad")" = "check_failed: invalid status from the check run" ]
+  [ "$(cat "$TEST_TMPDIR/st/_sources")" = $'foo\t'"$c"$'\t'"$a"$'\t\nbar\t'"$c"$'\t\taccept' ]
+  make_statuses _sources=
+  run clean_statuses "$TEST_TMPDIR/st"
+  [ -f "$TEST_TMPDIR/st/_sources" ]
+  [ ! -s "$TEST_TMPDIR/st/_sources" ]
 }
 
 @test "clean_statuses: an _upstream of another form than newer or current and a version goes" {
