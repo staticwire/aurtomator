@@ -3394,13 +3394,16 @@ $2"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
   [ "$status" -eq 1 ]
   [[ "$output" == *"$names: '../demo' is no package name"* ]]
-  # Pushes that change no package download nothing
+  # Pushes that change no package download nothing, and their file of results is empty
   : >"$names"
   export CURL_ARGS_LOG="$BATS_TEST_TMPDIR/curl-args"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names"
+  rm -f "$BATS_TEST_TMPDIR/results"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$names" "$BATS_TEST_TMPDIR/results" --rules-later
   [ "$status" -eq 0 ]
   [[ "$output" == *"No package to check"* ]]
   [ ! -e "$CURL_ARGS_LOG" ]
+  [ -f "$BATS_TEST_TMPDIR/results" ]
+  [ ! -s "$BATS_TEST_TMPDIR/results" ]
 }
 
 # Online checks run eight at a time, and one directory keeps the pace of each host for all of them

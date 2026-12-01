@@ -1348,6 +1348,7 @@ if [[ "${1:-}" == --requirements ]]; then
   CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
   read_names "$2"
   if ((${#NAMES[@]} == 0)); then
+    [[ -z "${3:-}" ]] || : >"$3"
     log_ok "No package to check"
     exit 0
   fi
