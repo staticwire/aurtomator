@@ -19,11 +19,11 @@ Upstream also gives lower versions when it:
 `check-all.sh` logs the word `DOWNGRADE`. In the lines below, the first downgrade is skipped and the second is allowed, once no alert holds it, its cooldown is over and any asset value is found:
 
 ```text
-! myapp-bin: DOWNGRADE detected 1.2.1 → 1.2.0, skipped: allow_downgrade is not set
-! myapp-bin: DOWNGRADE detected 1.2.1 → 1.2.0 (mirroring upstream)
+⚠️  myapp-bin: DOWNGRADE detected 1.2.1 → 1.2.0, skipped: allow_downgrade is not set
+⚠️  myapp-bin: DOWNGRADE detected 1.2.1 → 1.2.0 (mirroring upstream)
 ```
 
-`check-update.sh` run alone logs `! myapp-bin: DOWNGRADE 1.2.1 → 1.2.0`, so `grep DOWNGRADE` on run logs finds every case.
+`check-update.sh` run alone logs `⚠️  myapp-bin: DOWNGRADE 1.2.1 → 1.2.0`, so `grep DOWNGRADE` on run logs finds every case.
 
 | Status | README | Meaning |
 |---|---|---|
@@ -38,7 +38,7 @@ None of the three is a failure, and the [statistics](/features/statistics/) card
 Versions whose first number has at least two digits more than the first number of `current`, such as `13 → 2026102100` or `4.4215 → 4215`, reach the AUR only with `allow_version_jump: true`. Such steps can come from another version scheme of the same upstream: GrapheneOS tags the standalone releases of `hardened_malloc` `1` to `14` and its GrapheneOS builds, such as `2026102100`, in one repository, and the default tag filter keeps both. Without the flag, `check-all.sh` writes `jump_skipped: <version>`, logs the line below and pushes nothing. The README shows `🔺 2026102100 skipped (version jump)`, and the skip opens no issue and is no failure.
 
 ```text
-! hardened_malloc: version jump 13 → 2026102100, skipped: allow_version_jump is not set
+⚠️  hardened_malloc: version jump 13 → 2026102100, skipped: allow_version_jump is not set
 ```
 
 Steps such as `9 → 10` or `99 → 100` add one digit and pass. Packages that move to another scheme on purpose, from `1.9` to `2026.1` for example, set the flag and remove it once `current` holds the new scheme. Where one repository carries two schemes, `tag_version_regex` picks one.

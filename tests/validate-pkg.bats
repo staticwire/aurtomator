@@ -721,7 +721,7 @@ alerts:
   create_test_package "mypkg" "archpkg" ""
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
-  [ "$output" = "✓ mypkg: valid" ]
+  [ "$output" = "✅ mypkg: valid" ]
 }
 
 @test "validate: archpkg with testing passes" {

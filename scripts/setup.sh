@@ -55,18 +55,16 @@ NON_INTERACTIVE=false
 STEPS=()
 
 if [[ -t 1 ]]; then
-  GREEN=$'\033[0;32m'
-  YELLOW=$'\033[0;33m'
-  RED=$'\033[0;31m'
   BOLD=$'\033[1m'
   RESET=$'\033[0m'
 else
-  GREEN="" YELLOW="" RED="" BOLD="" RESET=""
+  BOLD="" RESET=""
 fi
 
-ok() { printf "  %s✓%s %s\n" "$GREEN" "$RESET" "$*"; }
-warn() { printf "  %s!%s %s\n" "$YELLOW" "$RESET" "$*"; }
-fail() { printf "  %s✗%s %s\n" "$RED" "$RESET" "$*"; }
+# ⚠️ ends in U+FE0F, which terminals that ignore it draw one cell wide, so a second space follows it
+ok() { printf '  ✅ %s\n' "$*"; }
+warn() { printf '  ⚠️  %s\n' "$*"; }
+fail() { printf '  ❌ %s\n' "$*"; }
 header() { printf "\n%s[%s]%s %s\n\n" "$BOLD" "$1" "$RESET" "$2"; }
 
 ask() {
@@ -715,14 +713,14 @@ verify_all() {
   fi
 
   if [[ "$errors" -eq 0 ]]; then
-    printf "\n  %s%sReady.%s Add your first package:\n" "$GREEN" "$BOLD" "$RESET"
+    printf "\n  %s✅ Ready.%s Add your first package:\n" "$BOLD" "$RESET"
     if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
       printf "    %s draft <name>\n\n" "$AURTOMATOR_RUNNER"
     else
       printf "    AURTOMATOR_DATA_DIR=%s %s/scripts/draft.sh <name>\n\n" "$AURTOMATOR_DATA_DIR" "$AURTOMATOR_DIR"
     fi
   else
-    printf "\n  %s%s%d issue(s) found.%s Fix and re-run:\n" "$YELLOW" "$BOLD" "$errors" "$RESET"
+    printf "\n  %s❌ %d issue(s) found.%s Fix and re-run:\n" "$BOLD" "$errors" "$RESET"
     printf "    %s verify\n\n" "$SETUP_CMD"
     return 1
   fi

@@ -22,7 +22,7 @@ Every push waits: new versions, allowed downgrades and rebuilds for new asset va
 Waiting packages get status `cooldown: <date>` with the day of their push, and the README shows `💤 next update <date>`. The log names both versions:
 
 ```text
-→ my-package-git: r2378.06ea49d → r2391.1f3c2a7 waits until 2026-11-12
+ℹ️  my-package-git: r2378.06ea49d → r2391.1f3c2a7 waits until 2026-11-12
 ```
 
 Waiting is no failure and opens no issue. Open `❌ <package>: check failed` issues close, since the check passed. `❌ <package>: update failed` and `✋ <package>: update held` stay open until the version is in the AUR. The [Statistics](/features/statistics/) journal counts waits as `up_to_date`.

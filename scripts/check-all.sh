@@ -115,7 +115,7 @@ ERROR_MAX=3900
 script_error() {
   case "$1" in
     124 | 137) echo "${4:+$4: }timed out after $3 s" ;;
-    *) last_bytes "$2" | LC_ALL=C sed 's/^✗ //' ;;
+    *) last_bytes "$2" | LC_ALL=C sed 's/^❌ //' ;;
   esac
 }
 

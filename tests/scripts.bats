@@ -1921,30 +1921,16 @@ clone --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://a
   [ ! -e "$TEST_TMPDIR/git.log" ]
 }
 
-# script from util-linux runs the command on a terminal of its own
-@test "lib.sh: colors the log on a terminal" {
-  printf 'source "$1/scripts/lib.sh"\nlog_ok done\n' >"$TEST_TMPDIR/color.sh"
-  run script -qec "bash $TEST_TMPDIR/color.sh $TEST_TMPDIR" /dev/null
+# Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
+# the command, and in a file
+@test "lib.sh: marks each line of the log with an emoji" {
+  run bash -c 'source "$0/scripts/lib.sh"; log_ok done; log_warn slow; log_err failed; log_info read' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[0;32m✓\e[0m done'* ]]
-}
-
-@test "lib.sh: writes the log without colors elsewhere" {
-  run bash -c 'source "$0/scripts/lib.sh"; log_ok done' "$TEST_TMPDIR"
+  [ "$output" = $'✅ done\n⚠️  slow\n❌ failed\nℹ️  read' ]
+  printf 'source "$1/scripts/lib.sh"\nlog_ok done\n' >"$TEST_TMPDIR/term.sh"
+  run script -qec "bash $TEST_TMPDIR/term.sh $TEST_TMPDIR" /dev/null
   [ "$status" -eq 0 ]
-  [ "$output" = "✓ done" ]
-}
-
-# The log goes to stderr, so check-all.sh 2>run.log on a terminal writes a
-# log without color codes, and check-all.sh | less keeps them on the terminal
-@test "lib.sh: the colors of the log follow stderr, not stdout" {
-  printf 'source "$1/scripts/lib.sh"\nlog_ok done\n' >"$TEST_TMPDIR/color.sh"
-  run script -qec "bash $TEST_TMPDIR/color.sh $TEST_TMPDIR 2>$TEST_TMPDIR/err" /dev/null
-  [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/err")" = "✓ done" ]
-  run script -qec "bash $TEST_TMPDIR/color.sh $TEST_TMPDIR >/dev/null" /dev/null
-  [ "$status" -eq 0 ]
-  [[ "$output" == *$'\e[0;32m✓\e[0m done'* ]]
+  [[ "$output" == *"✅ done"* && "$output" != *$'\e'* ]]
 }
 
 # === validate_pkgver ===
@@ -8813,12 +8799,12 @@ current: '1.0.0'"
   project: owner/repo
 current: '1.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
-  printf '#!/usr/bin/env bash\necho "! namcap warnings: pkg-up W: Missing Maintainer" >&2\n' >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\necho "⚠️  namcap warnings: pkg-up W: Missing Maintainer" >&2\n' >"$TEST_TMPDIR/scripts/update-pkg.sh"
   chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
 
   run "$TEST_TMPDIR/scripts/check-all.sh" --update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! namcap warnings: pkg-up W: Missing Maintainer"* ]]
+  [[ "$output" == *"⚠️  namcap warnings: pkg-up W: Missing Maintainer"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "updated: 2.0.0" ]
 }
 
@@ -8828,12 +8814,12 @@ current: '1.0.0'"
   project: owner/repo
 current: '2.0.0'"
   rm -f "$TEST_TMPDIR/scripts/check-update.sh"
-  printf '#!/usr/bin/env bash\necho "! upstream lists no release notes" >&2\n' >"$TEST_TMPDIR/scripts/check-update.sh"
+  printf '#!/usr/bin/env bash\necho "⚠️  upstream lists no release notes" >&2\n' >"$TEST_TMPDIR/scripts/check-update.sh"
   chmod +x "$TEST_TMPDIR/scripts/check-update.sh"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! upstream lists no release notes"* ]]
+  [[ "$output" == *"⚠️  upstream lists no release notes"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "up_to_date" ]
 }
 

@@ -704,9 +704,9 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH: cannot connect to aur.archlinux.org"* ]]
-  [[ "$output" == *"✓ GPG: signing works with 600D000000000123"* ]]
-  [[ "$output" == *"✓ Secrets: 4/4 configured"* ]]
+  [[ "$output" == *"❌ SSH: cannot connect to aur.archlinux.org"* ]]
+  [[ "$output" == *"✅ GPG: signing works with 600D000000000123"* ]]
+  [[ "$output" == *"✅ Secrets: 4/4 configured"* ]]
   [[ "$output" == *"1 issue(s) found."* ]]
   [[ "$output" == *"$TEST_TMPDIR/scripts/setup.sh verify"* ]]
 }
@@ -724,7 +724,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH: cannot connect to aur.archlinux.org"$'\n'"    Host key verification failed."$'\n'* ]]
+  [[ "$output" == *"❌ SSH: cannot connect to aur.archlinux.org"$'\n'"    Host key verification failed."$'\n'* ]]
 }
 
 @test "setup verify: names draft.sh of the clone with AURTOMATOR_DATA_DIR" {
@@ -747,8 +747,8 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ Identity: git author name/email not configured"* ]]
-  [[ "$output" == *"✗ SSH: cannot connect to aur.archlinux.org"* ]]
+  [[ "$output" == *"❌ Identity: git author name/email not configured"* ]]
+  [[ "$output" == *"❌ SSH: cannot connect to aur.archlinux.org"* ]]
   [[ "$output" == *"2 issue(s) found."* ]]
 }
 
@@ -823,10 +823,10 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" != *"Set Actions secret"* ]]
-  [[ "$output" == *"  ✓ AUR_GIT_NAME"* ]]
-  [[ "$output" == *"  ✓ AUR_GIT_EMAIL"* ]]
-  [[ "$output" == *"  ✓ AUR_SSH_KEY"* ]]
-  [[ "$output" == *"  ✓ GPG_SIGNING_KEY"* ]]
+  [[ "$output" == *"  ✅ AUR_GIT_NAME"* ]]
+  [[ "$output" == *"  ✅ AUR_GIT_EMAIL"* ]]
+  [[ "$output" == *"  ✅ AUR_SSH_KEY"* ]]
+  [[ "$output" == *"  ✅ GPG_SIGNING_KEY"* ]]
 }
 
 @test "setup secrets: shows the error of a failed gh" {
@@ -845,7 +845,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *'failed to set secret "AUR_SSH_KEY": HTTP 403'* ]]
-  [[ "$output" == *"✗ AUR_SSH_KEY"* ]]
+  [[ "$output" == *"❌ AUR_SSH_KEY"* ]]
 }
 
 @test "setup secrets: shows manual instructions without gh" {
@@ -1025,7 +1025,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" gpg secrets <<<$'y\ny'
   [ "$status" -eq 0 ]
   [[ "$output" != *"Set Actions secret"* ]]
-  [[ "$output" == *"  ✓ GPG_SIGNING_KEY (passphrase-free copy)"* ]]
+  [[ "$output" == *"  ✅ GPG_SIGNING_KEY (passphrase-free copy)"* ]]
 }
 
 @test "setup gpg secrets: reports a failed upload of the passphrase-free copy" {
@@ -1045,8 +1045,8 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg secrets <<<$'y\ny'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ GPG_SIGNING_KEY"* ]]
-  [[ "$output" != *"✓ GPG_SIGNING_KEY"* ]]
+  [[ "$output" == *"❌ GPG_SIGNING_KEY"* ]]
+  [[ "$output" != *"✅ GPG_SIGNING_KEY"* ]]
 }
 
 # === ANSI colors ===
@@ -1177,7 +1177,7 @@ EOF
     --ssh-key "$TEST_TMPDIR/ssh-pass/key" \
     --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
+  [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
   [[ "$output" == *"cp $TEST_TMPDIR/ssh-pass/key $TEST_TMPDIR/ssh-pass/key-ci"* ]]
   [[ "$output" == *"ssh-keygen -p -N '' -f $TEST_TMPDIR/ssh-pass/key-ci"* ]]
   [[ "$output" == *"$TEST_TMPDIR/scripts/setup.sh ssh --ssh-key $TEST_TMPDIR/ssh-pass/key-ci"* ]]
@@ -1200,7 +1200,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --ssh-key "$TEST_TMPDIR/ssh-pass/key" --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
+  [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
   [[ "$output" == *"ssh-keygen -p -N '' -f $TEST_TMPDIR/ssh-pass/key-ci"* ]]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
@@ -1215,7 +1215,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
+  [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 
@@ -1225,7 +1225,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --ssh-key "$TEST_TMPDIR/ssh/missing.pem" --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH key not found: $TEST_TMPDIR/ssh/missing.pem"* ]]
+  [[ "$output" == *"❌ SSH key not found: $TEST_TMPDIR/ssh/missing.pem"* ]]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 
@@ -1237,7 +1237,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --ssh-key "$TEST_TMPDIR/ssh-pass/key" --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
+  [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
   [[ "$output" != *"Contents of: $TEST_TMPDIR/ssh-pass/key"* ]]
 }
 
@@ -1292,7 +1292,7 @@ log_gh_calls() {
   for answer in n N; do
     run "$TEST_TMPDIR/scripts/setup.sh" secrets <<<"$answer"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"✗ Secrets not set on test/repo"* ]]
+    [[ "$output" == *"❌ Secrets not set on test/repo"* ]]
   done
   run grep -c '^secret set' "$TEST_TMPDIR/gh.args"
   [ "$output" = "0" ]
@@ -1313,7 +1313,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ No default for: GitHub repo (owner/name) (--non-interactive mode)"* ]]
+  [[ "$output" == *"❌ No default for: GitHub repo (owner/name) (--non-interactive mode)"* ]]
 }
 
 @test "setup ssh: asks for the key path with a default" {
@@ -1329,7 +1329,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/notkey" --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ Not a valid private key: $TEST_TMPDIR/ssh/notkey"* ]]
+  [[ "$output" == *"❌ Not a valid private key: $TEST_TMPDIR/ssh/notkey"* ]]
 }
 
 @test "setup gpg: no to the question, or yes without a key ID, skips GPG" {
@@ -1337,13 +1337,13 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"n"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"✓ GPG signing skipped"* ]]
+  [[ "$output" == *"✅ GPG signing skipped"* ]]
   [[ "$output" != *"Recommended: use a dedicated signing subkey"* ]]
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg < <(printf 'y\n\n')
   [ "$status" -eq 0 ]
   [[ "$output" == *"Recommended: use a dedicated signing subkey"* ]]
-  [[ "$output" == *"✓ GPG signing skipped"* ]]
+  [[ "$output" == *"✅ GPG signing skipped"* ]]
 }
 
 # gpg lists the whole key for the ID of a subkey, and the primary key of this one can sign
@@ -1371,7 +1371,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ E0000001 cannot sign: gpg lists no signing flag [S] for this subkey"* ]]
+  [[ "$output" == *"❌ E0000001 cannot sign: gpg lists no signing flag [S] for this subkey"* ]]
   [[ "$output" != *"ready for CI"* ]]
 }
 
@@ -1414,7 +1414,7 @@ EOF
   for packets in two primary; do
     PACKETS=$packets run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
     [ "$status" -eq 1 ]
-    [[ "$output" == *"✗ GPG_SIGNING_KEY: the export is not the secret of subkey 600D000000000123 alone"* ]]
+    [[ "$output" == *"❌ GPG_SIGNING_KEY: the export is not the secret of subkey 600D000000000123 alone"* ]]
     [ -f "$TEST_TMPDIR/secret-AUR_SSH_KEY" ]
     [ ! -e "$TEST_TMPDIR/secret-GPG_SIGNING_KEY" ]
   done
@@ -1428,7 +1428,7 @@ EOF
 
   TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"n"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! GPG signing will fail in CI. Continuing without GPG."* ]]
+  [[ "$output" == *"⚠️  GPG signing will fail in CI. Continuing without GPG."* ]]
   grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
   [ -z "$(ls -A "$TEST_TMPDIR/tmp")" ]
 }
@@ -1502,7 +1502,7 @@ EOF
     write_full_config "9A55000000000003"
     STRIP_FAIL="$step" TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"y"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"✗ $expected"* ]]
+    [[ "$output" == *"❌ $expected"* ]]
     [ -z "$(ls -A "$TEST_TMPDIR/tmp")" ]
     grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
   done <<'EOF'
@@ -1525,7 +1525,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ GPG: cannot sign with E0000001"* ]]
+  [[ "$output" == *"❌ GPG: cannot sign with E0000001"* ]]
   [[ "$output" == *"1 issue(s) found."* ]]
 }
 
@@ -1535,7 +1535,7 @@ EOF
   GH_SECRETS=$'AUR_SSH_KEY_OLD\t2026-03-26\nAUR_GIT_NAME\t2026-03-26\nAUR_GIT_EMAIL\t2026-03-26' \
     run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"! Secrets: 2/3 configured"* ]]
+  [[ "$output" == *"⚠️  Secrets: 2/3 configured"* ]]
 }
 
 @test "setup verify: a missing secret is an issue" {
@@ -1544,7 +1544,7 @@ EOF
   GH_SECRETS=$'AUR_SSH_KEY    Updated 2026-03-26\nAUR_GIT_NAME   Updated 2026-03-26' \
     run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"! Secrets: 2/3 configured"* ]]
+  [[ "$output" == *"⚠️  Secrets: 2/3 configured"* ]]
   [[ "$output" == *"1 issue(s) found."* ]]
 }
 
@@ -1554,7 +1554,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! Secrets: cannot verify (gh not available)"* ]]
+  [[ "$output" == *"⚠️  Secrets: cannot verify (gh not available)"* ]]
   [[ "$output" == *"Ready."* ]]
 }
 
@@ -1613,9 +1613,9 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"✓ Issues: on"* ]]
-  [[ "$output" == *"✓ Workflow check-updates.yml: active"* ]]
-  [[ "$output" == *"✓ Workflow validate.yml: active"* ]]
+  [[ "$output" == *"✅ Issues: on"* ]]
+  [[ "$output" == *"✅ Workflow check-updates.yml: active"* ]]
+  [[ "$output" == *"✅ Workflow validate.yml: active"* ]]
   [[ "$output" != *"Run issue"* ]]
   grep -qx 'api repos/test/repo --jq .has_issues' "$TEST_TMPDIR/gh.args"
   grep -qxF 'api repos/test/repo/actions/workflows --jq .workflows[] | "\(.path) \(.state)"' "$TEST_TMPDIR/gh.args"
@@ -1627,7 +1627,7 @@ EOF
 
   GH_HAS_ISSUES=false run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ Issues: off, turn them on in Settings > General > Features"* ]]
+  [[ "$output" == *"❌ Issues: off, turn them on in Settings > General > Features"* ]]
   [[ "$output" == *"1 issue(s) found."* ]]
 }
 
@@ -1637,8 +1637,8 @@ EOF
   GH_WORKFLOWS=".github/workflows/check-updates.yml disabled_inactivity" \
     run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ Workflow check-updates.yml: disabled_inactivity, click Enable workflow on its page in the Actions tab"* ]]
-  [[ "$output" == *"✗ Workflow validate.yml: not in the repository"* ]]
+  [[ "$output" == *"❌ Workflow check-updates.yml: disabled_inactivity, click Enable workflow on its page in the Actions tab"* ]]
+  [[ "$output" == *"❌ Workflow validate.yml: not in the repository"* ]]
   [[ "$output" == *"2 issue(s) found."* ]]
 }
 
@@ -1647,9 +1647,9 @@ EOF
 
   GH_API_FAIL=1 run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ Issues: cannot read the settings of test/repo"* ]]
+  [[ "$output" == *"❌ Issues: cannot read the settings of test/repo"* ]]
   [[ "$output" != *"Issues: off"* ]]
-  [[ "$output" == *"✗ Workflows: cannot list the workflows of test/repo"* ]]
+  [[ "$output" == *"❌ Workflows: cannot list the workflows of test/repo"* ]]
   [[ "$output" == *"2 issue(s) found."* ]]
 }
 
@@ -1659,7 +1659,7 @@ EOF
 
   GH_RUN_ISSUE=$'12\n15' run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! Run issue #12 is open: a run without a failed job closes it"$'\n'* ]]
+  [[ "$output" == *"⚠️  Run issue #12 is open: a run without a failed job closes it"$'\n'* ]]
   [[ "$output" == *"Ready."* ]]
 }
 
@@ -1670,14 +1670,14 @@ EOF
 
   GH_LATEST=v0.8.3 run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"✓ aurtomator: 0.8.3, the latest release"* ]]
+  [[ "$output" == *"✅ aurtomator: 0.8.3, the latest release"* ]]
   grep -qx 'api repos/staticwire/aurtomator/releases/latest --jq .tag_name' "$TEST_TMPDIR/gh.args"
   GH_LATEST=v0.9.0 run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! aurtomator: 0.8.3, and the latest release is 0.9.0"* ]]
+  [[ "$output" == *"⚠️  aurtomator: 0.8.3, and the latest release is 0.9.0"* ]]
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"! aurtomator: cannot read the latest release"* ]]
+  [[ "$output" == *"⚠️  aurtomator: cannot read the latest release"* ]]
   rm "$TEST_TMPDIR/VERSION"
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [[ "$output" != *"aurtomator:"* ]]
@@ -1689,7 +1689,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ GitHub: the origin of $TEST_TMPDIR is not a github.com repository"* ]]
+  [[ "$output" == *"❌ GitHub: the origin of $TEST_TMPDIR is not a github.com repository"* ]]
   [[ "$output" != *"Secrets:"* ]]
   [[ "$output" == *"1 issue(s) found."* ]]
 }

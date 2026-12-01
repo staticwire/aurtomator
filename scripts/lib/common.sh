@@ -1130,19 +1130,8 @@ pcre_valid() {
 
 # === LOGGING ===
 
-# The log functions write to stderr, so stderr decides the colors
-if [[ -t 2 ]]; then
-  _GREEN='\033[0;32m'
-  _YELLOW='\033[0;33m'
-  _RED='\033[0;31m'
-  _BOLD='\033[1m'
-  _RESET='\033[0m'
-else
-  _GREEN="" _YELLOW="" _RED="" _BOLD="" _RESET=""
-fi
-
-log_ok() { printf "${_GREEN}✓${_RESET} %s\n" "$*" >&2; }
-log_warn() { printf "${_YELLOW}!${_RESET} %s\n" "$*" >&2; }
-log_alert() { printf "${_YELLOW}⚠️${_RESET}  %s\n" "$*" >&2; }
-log_err() { printf "${_RED}✗${_RESET} %s\n" "$*" >&2; }
-log_info() { printf "${_BOLD}→${_RESET} %s\n" "$*" >&2; }
+# ⚠️ and ℹ️ end in U+FE0F, which terminals that ignore it draw one cell wide, so a second space follows them
+log_ok() { printf '✅ %s\n' "$*" >&2; }
+log_warn() { printf '⚠️  %s\n' "$*" >&2; }
+log_err() { printf '❌ %s\n' "$*" >&2; }
+log_info() { printf 'ℹ️  %s\n' "$*" >&2; }

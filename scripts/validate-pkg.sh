@@ -1133,7 +1133,7 @@ rules_package() {
   out=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && requires_rules "$2"' _ "$AURTOMATOR_DIR" "$file" 2>"$err") || rc=$?
   tenths=$(((${EPOCHREALTIME/[.,]/} - start + 50000) / 100000))
   errors=$(<"$err")
-  message=$(LC_ALL=C sed 's/^✗ //' -- "$err")
+  message=$(LC_ALL=C sed 's/^❌ //' -- "$err")
   rm -rf -- "$err" "$AURTOMATOR_RUN_CACHE"
   case $rc in
     0) [[ -z "$errors" ]] || printf '%s\n' "$errors" >&2 ;;
@@ -1157,10 +1157,10 @@ rules_package() {
   fi
   [[ -n "$RULES_WARN" ]] || return 0
   if ((tenths * 2 > CHECK_TIMEOUT * 10)); then
-    log_alert "$shown: the 'requires' rules take $((tenths / 10)).$((tenths % 10)) s on this machine, more than half of the $CHECK_TIMEOUT s they get in CI. CI runners are slower than most machines, so this package can run out of time there$(skip_hint "$file")."
+    log_warn "$shown: the 'requires' rules take $((tenths / 10)).$((tenths % 10)) s on this machine, more than half of the $CHECK_TIMEOUT s they get in CI. CI runners are slower than most machines, so this package can run out of time there$(skip_hint "$file")."
   fi
   if [[ "$out" == *'imports: pacman has no files database, not read'* ]]; then
-    log_alert "$shown: pacman has no files database, so 'imports' reads nothing and its time says nothing; 'sudo pacman -Fy' downloads it."
+    log_warn "$shown: pacman has no files database, so 'imports' reads nothing and its time says nothing; 'sudo pacman -Fy' downloads it."
   fi
 }
 
