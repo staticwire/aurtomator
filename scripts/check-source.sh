@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#
+# check-source.sh - Print the commit of the tag of a version and the fingerprint of its release
+# assets, see https://aurtomator.dev/features/moved-sources/
+#
+# Usage: ./scripts/check-source.sh <package-name> <pkgver>
+# Exit codes: 0 commit<TAB>assets on stdout, assets empty for no fingerprint, 1 failed
+
+set -euo pipefail
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+require_cmd yq
+
+readonly PKG_NAME="${1:?Usage: check-source.sh <package-name> <pkgver>}"
+readonly PKGVER="${2:?Usage: check-source.sh <package-name> <pkgver>}"
+PKG_FILE="$(pkg_file "$PKG_NAME")"
+readonly PKG_FILE
+
+project=$(pkg_get "$PKG_FILE" '.upstream.project // ""')
+regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""')
+replace=$(pkg_get "$PKG_FILE" '.upstream.tag_version_replace // ""')
+dash=$(pkgver_dash "$PKG_FILE")
+format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
+MAX_ANSWER_MB=$(max_answer_mb "$PKG_FILE") || exit 1
+api="https://api.github.com/repos/${project}"
+tag="" commit="" release=""
+
+# github_prefetch keeps the latest release of github-release packages with the commit of its tag
+if [[ -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
+  cached=$(<"$(_github_cached "${api}/releases/latest")")
+  tag=$(yq -r '.tag_name // ""' <<<"$cached")
+  if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") &&
+    [[ -n "$version" && "$(to_pkgver "$version" "$dash" "$format")" == "$PKGVER" ]]; then
+    commit=$(yq -r '.tag_commit // ""' <<<"$cached")
+    [[ $(yq -r '.assets | tag' <<<"$cached") != "!!seq" ]] || release=$cached
+  fi
+fi
+
+if [[ -z "$commit" ]]; then
+  refs=$(github_tags "$project" commits) || {
+    log_err "Failed to fetch tags for ${project}"
+    exit 1
+  }
+  tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER") || exit 1
+  while IFS=$'\t' read -r sha name; do
+    [[ "$name" != "$tag" ]] || commit=$sha
+  done <<<"$refs"
+  release=""
+fi
+if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  log_err "Failed to read the commit of tag ${tag} of ${project}"
+  exit 1
+fi
+
+if [[ -z "$release" ]]; then
+  err_file=$(mktemp)
+  trap 'rm -f "$err_file"' EXIT
+  # GitHub answers 404 for a tag without a release and for a draft
+  if ! release=$(github_api "${api}/releases/tags/$(url_path "$tag")" 2>"$err_file"); then
+    if [[ "$(<"$err_file")" != *"returned error: 404" ]]; then
+      cat "$err_file" >&2
+      log_err "Failed to read the release of tag ${tag} of ${project}"
+      exit 1
+    fi
+    release='{"assets": []}'
+  fi
+fi
+
+fingerprint=$(yq -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release" | source_fingerprint) || {
+  log_err "Failed to read the assets of release ${tag} of ${project}"
+  exit 1
+}
+printf '%s\t%s\n' "$commit" "$fingerprint"

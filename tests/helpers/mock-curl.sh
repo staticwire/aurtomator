@@ -609,6 +609,17 @@ case "$url" in
   *api.github.com/repos/asset-owner/plus-repo/releases/tags/v1.0%2B1)
     echo '{"tag_name": "v1.0+1", "published_at": "2026-10-01T00:00:00Z", "assets": [{"name": "plus_1.0-build7.tar.gz"}]}'
     ;;
+  # Release v1.1.0 of source-owner/source-repo with assets b.tar.gz and a.tar.gz, or the JSON list
+  # MOCK_SOURCE_ASSETS; MOCK_SOURCE_STATUS fails it, and tag v1.0.0 has no release
+  *api.github.com/repos/source-owner/source-repo/releases/tags/v1.1.0)
+    [[ "${MOCK_SOURCE_STATUS:-200}" == 200 ]] || http_error "$MOCK_SOURCE_STATUS"
+    assets="[{\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"},"
+    assets+=" {\"name\": \"a.tar.gz\", \"digest\": \"sha256:$(printf 'a%.0s' {1..64})\"}]"
+    printf '{"tag_name": "v1.1.0", "assets": %s}\n' "${MOCK_SOURCE_ASSETS:-$assets}"
+    ;;
+  *api.github.com/repos/source-owner/source-repo/releases/tags/*)
+    http_error 404
+    ;;
 
   # The latest release of aurtomator itself: the tag in MOCK_UPSTREAM_TAG,
   # v0.6.0 by default, or a failed request for "fail"
