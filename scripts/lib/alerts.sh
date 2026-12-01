@@ -286,16 +286,11 @@ requires_check() {
 }
 
 _requires_check() {
-  local file=$1 latest name srcinfo rc=0
+  local file=$1 latest rc=0
   PY_STATE=""
-  latest=$(pkg_get "$file" '.current // ""') || return 1
-  if [[ -z "$latest" ]]; then
-    name=$(package_name "$file") || return 1
-    srcinfo=$(aur_srcinfo "$name") || rc=$?
-    ((rc != 3)) || return 0
-    ((rc == 0)) || return 1
-    latest=$(srcinfo_pkgver "$srcinfo")
-  fi
+  latest=$(requires_version "$file") || rc=$?
+  ((rc != 3)) || return 0
+  ((rc == 0)) || return 1
   _requires_state || return 1
   # python.pyproject reads the requirements in _requires_state
   if [[ "$PY_STATE" == ready && -z "$PY_HEADERS" ]]; then
@@ -304,6 +299,32 @@ _requires_check() {
   if [[ "$RB_STATE" == ready ]]; then
     gem_release "$RB_GEM" "$RB_VERSION" || return 1
   fi
+}
+
+# Print the version of package file $1 whose requirements requires_check reads: current, or pkgver of
+# its AUR .SRCINFO; exit 3 when the AUR lacks the package
+requires_version() {
+  local version name srcinfo rc=0
+  version=$(pkg_get "$1" '.current // ""') || return 1
+  if [[ -z "$version" ]]; then
+    name=$(package_name "$1") || return 1
+    srcinfo=$(aur_srcinfo "$name") || rc=$?
+    ((rc == 0 || rc == 3)) || rc=1
+    ((rc == 0)) || return "$rc"
+    version=$(srcinfo_pkgver "$srcinfo")
+  fi
+  printf '%s\n' "$version"
+}
+
+# Print the lines of the requires rules of package file $1 at the version that requires_check reads, as
+# fired_alerts prints them, in run cache AURTOMATOR_RUN_CACHE; exit 4 when no rule applies to the package
+requires_rules() {
+  local version rc=0
+  version=$(requires_version "$1") || rc=$?
+  ((rc != 3)) || return 4
+  ((rc == 0)) || return 1
+  fired_alerts "$1" "" "$version" requires || return 1
+  [[ "$PY_STATE" == ready || "${RB_STATE:-}" == ready ]] || return 4
 }
 
 # Succeed when key $2, python or ruby, of package file $1 is none

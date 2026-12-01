@@ -6,9 +6,13 @@
 # Usage: ./scripts/validate-pkg.sh <package-name>
 #        ./scripts/validate-pkg.sh --all [--online]
 #        ./scripts/validate-pkg.sh --changed <list>
+#        ./scripts/validate-pkg.sh --requirements <names> [<results> [--rules-later]]
+#        ./scripts/validate-pkg.sh --rules <names> [<results>]
 #
 # --all checks the syntax of every package alone, and with --online the requirements too.
 # --changed checks the syntax of the packages that <list> names, as git diff -z prints them.
+# --requirements checks the requirements of the packages that <names> names and times their requires
+# rules, which --rules-later leaves to --rules, the jobs of a matrix in validate.yml.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -1110,23 +1114,83 @@ requirements_ok() {
   return 1
 }
 
-# Check package file number $1 of CHECKED, and its requirements with a non-empty $2, into CHECK_OUT;
-# the exit code goes into a file beside it after the text
+# Run command $2 and its arguments under timeout $1, which ends its children as well
+bounded() {
+  timeout --kill-after=30 "$1" "${@:2}"
+}
+
+# Run the requires rules of package file $1 as the check runs them, within CHECK_TIMEOUT and with imports
+# ending 10 s before it, and print their time and notes; exit 3 when imports ends there
+rules_package() {
+  local file=$1 shown out err errors message start tenths rc=0 action note
+  local -x RULES_DEADLINE="" AURTOMATOR_RUN_CACHE=""
+  shown=$(shown_file "$file")
+  err=$(mktemp) || return 1
+  AURTOMATOR_RUN_CACHE=$(mktemp -d) || return 1
+  RULES_DEADLINE=$((EPOCHSECONDS + CHECK_TIMEOUT - 10))
+  start=${EPOCHREALTIME/[.,]/}
+  # shellcheck disable=SC2016
+  out=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && requires_rules "$2"' _ "$AURTOMATOR_DIR" "$file" 2>"$err") || rc=$?
+  tenths=$(((${EPOCHREALTIME/[.,]/} - start + 50000) / 100000))
+  errors=$(<"$err")
+  message=$(LC_ALL=C sed 's/^✗ //' -- "$err")
+  rm -rf -- "$err" "$AURTOMATOR_RUN_CACHE"
+  case $rc in
+    0) [[ -z "$errors" ]] || printf '%s\n' "$errors" >&2 ;;
+    4) return 0 ;;
+    124 | 137)
+      log_err "$shown: requires rules: timed out after $CHECK_TIMEOUT s"
+      return 1
+      ;;
+    *)
+      log_err "$shown: requires rules: ${message:-failed}"
+      return 1
+      ;;
+  esac
+  log_info "$shown: requires rules in $((tenths / 10)).$((tenths % 10)) s"
+  while IFS=$'\t' read -r action note; do
+    [[ -z "$action" ]] || log_info "$shown: $action: $note"
+  done <<<"$out"
+  if [[ "$out" == *'imports: not read within the time of the rules'* ]]; then
+    log_err "$shown: requires rules: imports not read within the $CHECK_TIMEOUT s of the rules$(skip_hint "$file")"
+    return 3
+  fi
+}
+
+# Print the hint on python.skip for package file $1 when it has a Python side
+skip_hint() {
+  if [[ "$(pkg_get "$1" .strategy)" == pypi || "$(pkg_get "$1" '.python | tag')" == '!!map' ]]; then
+    echo "; python.skip leaves out directories that the package does not install"
+  fi
+}
+
+# Check package file number $1 of CHECKED into CHECK_OUT: its syntax, its requirements too with $2 1, or
+# its requires rules with $2 rules; the exit code goes into a file beside it after the text
 check_package() {
   local rc=0
-  { validate_pkg "${CHECKED[$1]}" && { [[ -z "$2" ]] || requirements_ok "${CHECKED[$1]}"; }; } >"$CHECK_OUT/$1" 2>&1 || rc=$?
+  case $2 in
+    rules) rules_package "${CHECKED[$1]}" ;;
+    1) validate_pkg "${CHECKED[$1]}" && requirements_ok "${CHECKED[$1]}" ;;
+    *) validate_pkg "${CHECKED[$1]}" ;;
+  esac >"$CHECK_OUT/$1" 2>&1 || rc=$?
   printf '%s\n' "$rc" >"$CHECK_OUT/$1.rc.part"
   mv -- "$CHECK_OUT/$1.rc.part" "$CHECK_OUT/$1.rc"
 }
 
 # Print the text of each check that ended, from number NEXT on and in order, and count failed ones in
-# failed and FAILED_FILES
+# failed, and in LATE_FILES for exit code 3 of rules_package and FAILED_FILES for the others
 print_done() {
+  local rc
   while ((NEXT < ${#CHECKED[@]})) && [[ -f "$CHECK_OUT/$NEXT.rc" ]]; do
     cat -- "$CHECK_OUT/$NEXT" >&2
-    if [[ $(<"$CHECK_OUT/$NEXT.rc") != 0 ]]; then
+    rc=$(<"$CHECK_OUT/$NEXT.rc")
+    if [[ "$rc" != 0 ]]; then
       failed=$((failed + 1))
-      FAILED_FILES+=("${CHECKED[NEXT]}")
+      if [[ "$rc" == 3 ]]; then
+        LATE_FILES+=("${CHECKED[NEXT]}")
+      else
+        FAILED_FILES+=("${CHECKED[NEXT]}")
+      fi
     fi
     NEXT=$((NEXT + 1))
   done
@@ -1139,10 +1203,11 @@ ended_checks() {
   [[ ! -e "${codes[0]}" ]] || ENDED=${#codes[@]}
 }
 
-# Check the files of CHECKED, $1 at a time, and their requirements with a non-empty $2, and start no
-# check after second $3 of the script, when set; LAUNCHED counts the checks started
+# Check the files of CHECKED, $1 at a time, as check_package does with $2, and start no check after
+# second $3 of the script, when set; LAUNCHED counts the checks started
 check_files() {
   local i
+  [[ -z "${CHECK_OUT:-}" ]] || rm -rf -- "$CHECK_OUT"
   CHECK_OUT=$(mktemp -d)
   trap 'rm -rf -- "$CHECK_OUT"' EXIT
   if [[ -n "$2" ]]; then
@@ -1169,35 +1234,108 @@ check_files() {
   fi
 }
 
+# Set NAMES to the package names of file $1, one a line, or exit on a line that is no name
+read_names() {
+  local name
+  NAMES=()
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if [[ ! "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]; then
+      log_err "$1: ${name@Q} is no package name"
+      exit 1
+    fi
+    NAMES+=("$name")
+  done <"$1"
+}
+
+# Set PASSED to the files of CHECKED whose check started and passed
+passed_files() {
+  local file
+  local -A refused=()
+  for file in "${FAILED_FILES[@]}"; do
+    refused[$file]=1
+  done
+  PASSED=()
+  for file in "${CHECKED[@]:0:LAUNCHED}"; do
+    [[ -n "${refused[$file]:-}" ]] || PASSED+=("$file")
+  done
+}
+
+# Run the requires rules of the files of PASSED, as many at a time as the machine has cores
+check_rules() {
+  ((${#PASSED[@]} > 0)) || return 0
+  CHECKED=("${PASSED[@]}")
+  check_files "$(nproc)" rules ""
+}
+
+# Print a line of kind $1, a tab and the package name for each package file after it
+result_lines() {
+  local file
+  for file in "${@:2}"; do
+    file=${file##*/}
+    printf '%s\t%s\n' "$1" "${file%.yml}"
+  done
+}
+
 # === MAIN ===
 
-USAGE="Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results>]"
+USAGE="Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"
+rules_later=""
+if [[ "${1:-}" == --requirements && $# -eq 4 && "$4" == --rules-later ]]; then
+  rules_later=1
+  set -- "$1" "$2" "$3"
+fi
 if [[ "${1:-}" == --online || ("${1:-}" == --all && $# -gt 1 && "${2:-}" != --online) ||
-  ("${1:-}" == --changed && $# -ne 2) || ("${1:-}" == --requirements && ($# -lt 2 || $# -gt 3)) ||
-  ("${1:-}" != --requirements && $# -gt 2) ]]; then
+  ("${1:-}" == --changed && $# -ne 2) ||
+  ("${1:-}" =~ ^--(requirements|rules)$ && ($# -lt 2 || $# -gt 3 || "${3:-}" == --rules-later)) ||
+  (! "${1:-}" =~ ^--(requirements|rules)$ && $# -gt 2) ]]; then
   echo "$USAGE" >&2
   exit 1
+fi
+
+# The jobs of the matrix of validate.yml: the requires rules of the packages that file $2 names, one at a
+# time, since rules that share the cores of a runner take longer than in the check
+if [[ "${1:-}" == --rules ]]; then
+  CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
+  read_names "$2"
+  FAILED_FILES=() LATE_FILES=()
+  for name in "${NAMES[@]}"; do
+    file=$(pkg_file "$name") || exit 1
+    rc=0
+    rules_package "$file" || rc=$?
+    case $rc in
+      0) ;;
+      3) LATE_FILES+=("$file") ;;
+      *) FAILED_FILES+=("$file") ;;
+    esac
+  done
+  if [[ -n "${3:-}" ]]; then
+    {
+      result_lines failed "${FAILED_FILES[@]}"
+      result_lines late "${LATE_FILES[@]}"
+    } >"$3"
+  fi
+  failed=$((${#FAILED_FILES[@]} + ${#LATE_FILES[@]}))
+  if ((failed > 0)); then
+    log_err "Requires rules failed: $failed/${#NAMES[@]} packages have errors"
+    exit 1
+  fi
+  log_ok "Requires rules of ${#NAMES[@]} packages read"
+  exit 0
 fi
 
 # The online check of validate.yml: the packages that file $2 names, one a line, in order
 if [[ "${1:-}" == --requirements ]]; then
   budget=$(env_seconds AURTOMATOR_VALIDATE_BUDGET 1200) || exit 1
-  names=()
-  while IFS= read -r name; do
-    [[ -n "$name" ]] || continue
-    if [[ ! "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]; then
-      log_err "$2: ${name@Q} is no package name"
-      exit 1
-    fi
-    names+=("$name")
-  done <"$2"
-  if ((${#names[@]} == 0)); then
+  CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
+  read_names "$2"
+  if ((${#NAMES[@]} == 0)); then
     log_ok "No package to check"
     exit 0
   fi
   declare -A screened=()
   if needed=$(aur_screen "$2"); then
-    for name in "${names[@]}"; do
+    for name in "${NAMES[@]}"; do
       screened[$name]=1
     done
     while IFS= read -r name; do
@@ -1207,35 +1345,36 @@ if [[ "${1:-}" == --requirements ]]; then
     log_warn "https://aur.archlinux.org/packages-meta-ext-v1.json.gz could not be read, so every package gets the full check"
   fi
   CHECKED=()
-  for name in "${names[@]}"; do
+  for name in "${NAMES[@]}"; do
     [[ -z "${screened[$name]:-}" ]] || continue
     file=$(pkg_file "$name") || exit 1
     CHECKED+=("$file")
   done
+  screened_count=${#CHECKED[@]}
   failed=0
-  FAILED_FILES=()
+  FAILED_FILES=() LATE_FILES=()
   check_files 8 1 "$budget"
-  for name in "${CHECKED[@]:LAUNCHED}"; do
-    log_err "$(shown_file "$name"): not checked, as the check of requirements used its $budget s"
+  unchecked=("${CHECKED[@]:LAUNCHED}")
+  for file in "${unchecked[@]}"; do
+    log_err "$(shown_file "$file"): not checked, as the check of requirements used its $budget s"
   done
+  # The packages whose requirements were read get the requires rules
+  passed_files
+  [[ -n "$rules_later" ]] || check_rules
   # validate.yml reads the names of the file of results
   if [[ -n "${3:-}" ]]; then
     {
-      for file in "${FAILED_FILES[@]}"; do
-        file=${file##*/}
-        printf 'failed\t%s\n' "${file%.yml}"
-      done
-      for file in "${CHECKED[@]:LAUNCHED}"; do
-        file=${file##*/}
-        printf 'unchecked\t%s\n' "${file%.yml}"
-      done
+      result_lines failed "${FAILED_FILES[@]}"
+      result_lines late "${LATE_FILES[@]}"
+      result_lines unchecked "${unchecked[@]}"
+      [[ -z "$rules_later" ]] || result_lines rules "${PASSED[@]}"
     } >"$3"
   fi
-  if ((failed > 0 || LAUNCHED < ${#CHECKED[@]})); then
-    log_err "Requirements failed: $failed/${#names[@]} packages have errors, and $((${#CHECKED[@]} - LAUNCHED)) were not checked"
+  if ((failed > 0 || ${#unchecked[@]} > 0)); then
+    log_err "Requirements failed: $failed/${#NAMES[@]} packages have errors, and ${#unchecked[@]} were not checked"
     exit 1
   fi
-  log_ok "Requirements of ${#names[@]} packages read: ${#CHECKED[@]} with Python or Ruby in AUR depends"
+  log_ok "Requirements of ${#NAMES[@]} packages read: $screened_count with Python or Ruby in AUR depends"
   exit 0
 fi
 
@@ -1275,8 +1414,14 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   online=""
   if [[ "$1" == --all && "${2:-}" == --online ]]; then
     online=1
+    CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
   fi
+  FAILED_FILES=() LATE_FILES=()
   check_files "$(nproc)" "$online" ""
+  if [[ -n "$online" ]]; then
+    passed_files
+    check_rules
+  fi
   if [[ "$total" -eq 0 && "$strays" -eq 0 ]]; then
     if [[ "$1" == --changed ]]; then
       log_ok "No package changed"
@@ -1297,8 +1442,9 @@ fi
 readonly PKG_NAME="${1:?$USAGE}"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
+CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
 
-if validate_pkg "$PKG_FILE" && requirements_ok "$PKG_FILE"; then
+if validate_pkg "$PKG_FILE" && requirements_ok "$PKG_FILE" && rules_package "$PKG_FILE"; then
   log_ok "$PKG_NAME: valid"
 else
   exit 1

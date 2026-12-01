@@ -3252,6 +3252,11 @@ $2"
 }
 
 @test "validate: reads the requirements of the current release on PyPI and rubygems.org" {
+  # The requires rules run after the requirements, with no files database and no download of releases
+  use_mock_pacman
+  export MOCK_PACMAN_NO_FILES=1 MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync"
+  printf '%s\n' 'bash 5.3.9-1 core' 'python 3.14.10-1 core python3' 'python-yaml 6.0.4-1 extra python-pyyaml' \
+    'ruby 3.4.13-1 extra' 'ruby-simplecov 0.22.0-1 extra' >"$MOCK_PACMAN_SYNC"
   requires_package 1.1.0 $'python:\n  pypi: KubeDiagrams' bash python python-yaml
   pypi_fake KubeDiagrams 1.1.0 PyYAML
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
@@ -3291,9 +3296,10 @@ $2"
   [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results>]"* ]]
+  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
   local args
-  for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c"; do
+  for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
+    "--requirements a --rules-later" "--requirements a b --rules-later c" --rules "--rules a b c"; do
     # shellcheck disable=SC2086
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" $args
     [ "$status" -eq 1 ]
@@ -3427,4 +3433,108 @@ $2"
     }
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
+}
+
+# === Requires rules ===
+
+# Helper: package demo of KubeDiagrams 1.1.0 on PyPI, whose AUR depends miss graphviz2drawio, with the
+# mock pacman that knows python and python-yaml; the file names holds demo
+rules_env() {
+  use_mock_pacman
+  export MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync" MOCK_PACMAN_FILES="$TEST_TMPDIR/pacman-files"
+  printf '%s\n' 'bash 5.3.9-1 core' 'python 3.14.10-1 core python3' 'python-yaml 6.0.4-1 extra python-pyyaml' >"$MOCK_PACMAN_SYNC"
+  printf 'extra\tpython-yaml\t1-1\tusr/lib/python3.14/site-packages/PyYAML-6.0.2.dist-info/METADATA\n' >"$MOCK_PACMAN_FILES"
+  requires_package 1.1.0 $'python:\n  pypi: KubeDiagrams' bash python python-yaml
+  pypi_fake KubeDiagrams 1.1.0 PyYAML graphviz2drawio
+  aur_meta '{"Name":"demo","PackageBase":"demo","Depends":["python"]}'
+  echo demo >"$BATS_TEST_TMPDIR/names"
+}
+
+# Local runs of one package or of every package time the rules too
+@test "validate: runs the requires rules of one package, and --all --online of every package" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ requires\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [[ "$output" == *"demo: valid"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: requires rules: imports not read within the 10 s of the rules"* ]]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Validation failed: 1/1 packages have errors"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"requires rules"* ]]
+}
+
+# The rules job of validate.yml runs one batch, and the time of each package compares with the limit of the rules
+@test "validate --rules: runs the requires rules of each package and prints their time and notes" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ requires\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/results" ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+}
+
+# The check publishes such a package with a note, and a package that a pull request adds has to fit
+@test "validate --rules: fails a package whose imports rule runs to the deadline of the rules" {
+  rules_env
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  [[ "$output" == *"packages/demo.yml: notice: imports: not read within the time of the rules"* ]]
+  [[ "$output" == *"packages/demo.yml: requires rules: imports not read within the 10 s of the rules; python.skip leaves out directories that the package does not install"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+  # python.skip takes paths of a Python release, and gems have no such key
+  printf '%s\n' 'ruby 3.4.13-1 extra' 'ruby-simplecov 0.22.0-1 extra' >>"$MOCK_PACMAN_SYNC"
+  requires_package 4.0.3 $'ruby:\n  gem: bashcov' ruby ruby-simplecov
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: requires rules: imports not read within the 10 s of the rules"* ]]
+  [[ "$output" != *python.skip* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+}
+
+@test "validate --rules: fails a package whose requires rules run past their time limit" {
+  local slow="$BATS_TEST_TMPDIR/slow"
+  rules_env
+  mkdir -p "$slow"
+  printf '#!/usr/bin/env bash\nsleep 5\nexec "%s/pacman" "$@"\n' "$MOCK_DIR" >"$slow/pacman"
+  chmod +x "$slow/pacman"
+  PATH="$slow:$PATH" AURTOMATOR_CHECK_TIMEOUT=2 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: requires rules: timed out after 2 s"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
+}
+
+# validate.yml hands the rules to the jobs of its matrix, and local runs time them right after the requirements
+@test "validate --requirements: runs the requires rules of the packages whose requirements it read" {
+  rules_env
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ packages/demo\.yml:\ requires\ rules\ in\ [0-9]+\.[0-9]\ s ]]
+  [[ "$output" == *"packages/demo.yml: notice: graphviz2drawio: not in depends"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results" --rules-later
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"requires rules in"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'rules\tdemo' ]
+  AURTOMATOR_CHECK_TIMEOUT=10 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: requires rules: imports not read within the 10 s of the rules"* ]]
+  [[ "$output" == *"Requirements failed: 1/1 packages have errors"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'late\tdemo' ]
+  # Packages whose requirements cannot be read get no rules
+  requires_package 1.1.0 "" bash python python-yaml
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"requires rules in"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
 }
