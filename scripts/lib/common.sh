@@ -117,6 +117,24 @@ pkg_asset_var() {
   printf '%s\n' "$var"
 }
 
+# Succeed when key $2 of package file $1 is a map of commit (40 lowercase hex),
+# assets (64 lowercase hex) or both, and nothing else
+source_map_ok() {
+  local file="$1" key="$2" fields field value re LC_ALL=C
+  [[ $(pkg_get "$file" ".$key | tag") == "!!map" ]] || return 1
+  fields=$(pkg_get "$file" ".$key | keys | .[]") || return 1
+  [[ -n "$fields" ]] || return 1
+  while IFS= read -r field; do
+    case "$field" in
+      commit) re='^[0-9a-f]{40}$' ;;
+      assets) re='^[0-9a-f]{64}$' ;;
+      *) return 1 ;;
+    esac
+    value=$(pkg_get "$file" ".$key.$field") || return 1
+    [[ "$value" =~ $re ]] || return 1
+  done <<<"$fields"
+}
+
 # === PACKAGE HELPERS ===
 
 # Print the YAML path of a package, or fail when the file does not exist

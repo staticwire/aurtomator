@@ -29,7 +29,7 @@ done
 readonly VALID_STRATEGIES
 
 # The top-level keys that the scripts read
-readonly PACKAGE_KEYS="name strategy current last_updated current_asset pkgver_dash pkgver_format allow_downgrade allow_version_jump allow_missing_arch arch_wait arch_out cooldown_days alerts upstream python ruby"
+readonly PACKAGE_KEYS="name strategy current last_updated current_asset current_source accept_moved pkgver_dash pkgver_format allow_downgrade allow_version_jump allow_missing_arch arch_wait arch_out cooldown_days alerts upstream python ruby"
 
 # The upstream keys that each strategy reads, in the order of the strategy
 # table of README.md. One test compares them with the keys the scripts name.
@@ -791,6 +791,13 @@ validate_pkg() {
       ((errors++))
     fi
   fi
+  local source_key
+  for source_key in current_source accept_moved; do
+    if [[ $(pkg_get "$file" ".$source_key | tag") != "!!null" ]] && ! source_map_ok "$file" "$source_key"; then
+      log_err "$shown: '$source_key' must be a map of 'commit' (40 lowercase hex digits), 'assets' (64 lowercase hex digits) or both"
+      ((errors++))
+    fi
+  done
 
   local date_format version_source sample width_re='%[-_0^#+]*[1-9]'
   date_format=$(pkg_get "$file" '.upstream.date_format')
