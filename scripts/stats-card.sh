@@ -16,7 +16,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --journal | --packages | --name | --out)
       if [[ -z "${2:-}" ]]; then
-        log_err "$1 needs a value"
+        log_err "'$1' needs a value"
         exit 1
       fi
       ARG[${1#--}]="$2"
@@ -41,18 +41,18 @@ if [[ ! "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || "$(date -u -d "$DATE" +%F 2>/
   exit 1
 fi
 if [[ ! "${ARG[name]}" =~ ^[A-Za-z0-9._-]{1,100}$ ]]; then
-  log_err "--name is not the name of a GitHub repository: ${ARG[name]@Q}"
+  log_err "'--name' is not the name of a GitHub repository: ${ARG[name]@Q}"
   exit 1
 fi
 for key in packages out; do
   if [[ -L "${ARG[$key]}" || ! -d "${ARG[$key]}" ]]; then
-    log_err "--$key is a link or no directory: ${ARG[$key]}"
+    log_err "'--$key' is a link or no directory: ${ARG[$key]}"
     exit 1
   fi
 done
 stats_journal_ok "${ARG[journal]}" || exit 1
 if [[ ! -f "${ARG[journal]}" ]]; then
-  log_err "--journal is not a file: ${ARG[journal]}"
+  log_err "'--journal' is not a file: ${ARG[journal]}"
   exit 1
 fi
 

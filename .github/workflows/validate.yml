@@ -25,7 +25,7 @@ jobs:
           SHA: ${{ job.workflow_sha }}
         run: |
           if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::job.workflow_sha is not a commit SHA: '$SHA'"
+            echo "::error::'job.workflow_sha' is not a commit SHA: '$SHA'"
             exit 1
           fi
 
@@ -45,7 +45,7 @@ jobs:
           tag=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
             sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -V | tail -n 1)
           if [[ -z "$tag" ]]; then
-            echo "::error::$SHA is the commit of no release tag of $REPO; ./aurtomator.sh pin vX.Y.Z pins the commit of a release"
+            echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
           fi
           if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
@@ -70,7 +70,7 @@ jobs:
         run: |
           ref=$(sed -n 's/^FROM //p' ci-image/archlinux.Dockerfile)
           if [[ ! "$ref" =~ ^archlinux:base-devel-[0-9]{8}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::ci-image/archlinux.Dockerfile must pin a dated tag of archlinux:base-devel by digest"
+            echo "::error::'ci-image/archlinux.Dockerfile' must pin a dated tag of 'archlinux:base-devel' by digest"
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
@@ -176,7 +176,7 @@ jobs:
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
           if ! sudo -u builder test -x "$script"; then
-            echo "::error::builder cannot run $script"
+            echo "::error::'builder' cannot run $script"
             exit 1
           fi
           # Directories of an earlier step could hold files that builder chose
@@ -225,7 +225,7 @@ jobs:
             elif [[ "$MOVED" != true || -n "${changed[packages/$name.yml]:-}" ]]; then
               bad=1
             elif [[ "$kind" == failed ]]; then
-              echo "::warning file=packages/$name.yml::The requires rules of this aurtomator cannot read the requirements of $name, so the check of its next version fails; the log of this step says why"
+              echo "::warning file=packages/$name.yml::The 'requires' rules of this aurtomator cannot read the requirements of $name, so the check of its next version fails; the log of this step says why"
               warned=1
             elif [[ "$kind" == unchecked ]]; then
               echo "::warning file=packages/$name.yml::The check of requirements used its time before it reached $name"
@@ -282,7 +282,7 @@ jobs:
       - name: Sync the files databases
         run: |
           if ! pacman -Fy --noconfirm; then
-            echo "::warning::pacman -Fy failed, so the requires rules run without the files databases of the repositories"
+            echo "::warning::'pacman -Fy' failed, so the 'requires' rules run without the files databases of the repositories"
           fi
 
       - name: Checkout
@@ -314,7 +314,7 @@ jobs:
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
           if ! sudo -u builder test -x "$script"; then
-            echo "::error::builder cannot run $script"
+            echo "::error::'builder' cannot run $script"
             exit 1
           fi
           # Directories of an earlier step could hold files that builder chose

@@ -28,7 +28,7 @@ format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
 MAX_ANSWER_MB=$(max_answer_mb "$PKG_FILE") || exit 1
 
 if [[ -z "$asset_regex" ]]; then
-  log_err "$PKG_NAME has no upstream.asset_regex"
+  log_err "$PKG_NAME has no 'upstream.asset_regex'"
   exit 1
 fi
 
@@ -78,7 +78,7 @@ if ((${#found[@]} == 0)); then
   exit 1
 fi
 if ((${#found[@]} > 1)); then
-  log_err "Tags ${found[*]} of ${project} all give version ${PKGVER}; set upstream.tag_version_regex to match one of them"
+  log_err "Tags ${found[*]} of ${project} all give version ${PKGVER}; set 'upstream.tag_version_regex' to match one of them"
   exit 1
 fi
 tag="${found[0]}"
@@ -129,7 +129,7 @@ for name in "${names[@]}"; do
   fi
 done
 if ((${#matches[@]} > 1)); then
-  log_err "${#matches[@]} assets of release ${tag} match upstream.asset_regex, expected one: ${matches[*]}"
+  log_err "${#matches[@]} assets of release ${tag} match 'upstream.asset_regex', expected one: ${matches[*]}"
   exit 1
 fi
 if ((${#matches[@]} == 0)); then

@@ -37,7 +37,7 @@ jobs:
         run: |
           ref=$(sed -n 's/^FROM //p' ci-image/archlinux.Dockerfile)
           if [[ ! "$ref" =~ ^archlinux:base-devel-[0-9]{8}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::ci-image/archlinux.Dockerfile must pin a dated tag of archlinux:base-devel by digest"
+            echo "::error::'ci-image/archlinux.Dockerfile' must pin a dated tag of 'archlinux:base-devel' by digest"
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
@@ -58,7 +58,7 @@ jobs:
           for name in shellcheck shfmt actionlint; do
             ref=$(awk -v n="$name" 'NF == 4 && $1 == "FROM" && $3 == "AS" && $4 == n { print $2 }' ci-image/lint.Dockerfile)
             if [[ ! "$ref" =~ ^[a-z0-9]+(/[a-z0-9-]+)+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]; then
-              echo "::error::ci-image/lint.Dockerfile must pin the image of $name by tag and digest, as FROM <image>:<tag>@sha256:<digest> AS $name"
+              echo "::error::'ci-image/lint.Dockerfile' must pin the image of '$name' by tag and digest, as 'FROM <image>:<tag>@sha256:<digest> AS $name'"
               exit 1
             fi
             echo "$name=$ref" >>"$GITHUB_OUTPUT"
@@ -349,7 +349,7 @@ jobs:
           AUTO_MERGE: ${{ secrets.CI_IMAGE_AUTO_MERGE }}
         run: |
           if [[ "$AUTO_MERGE" != auto-merge-ci-image ]]; then
-            echo "::notice::The Dependabot secret CI_IMAGE_AUTO_MERGE does not hold auto-merge-ci-image, so #$PR stays open"
+            echo "::notice::The Dependabot secret 'CI_IMAGE_AUTO_MERGE' does not hold 'auto-merge-ci-image', so #$PR stays open"
             exit 0
           fi
           files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
@@ -386,5 +386,5 @@ jobs:
       - name: Fail when a needed job failed
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: |
-          echo "::error::A job that ci-ok needs failed or was canceled"
+          echo "::error::A job that 'ci-ok' needs failed or was canceled"
           exit 1

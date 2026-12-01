@@ -80,7 +80,7 @@ ask() {
       echo "$default"
       return
     fi
-    fail "No default for: $prompt (--non-interactive mode)" >&2
+    fail "No default for: $prompt ('--non-interactive' mode)" >&2
     exit 1
   fi
   local reply
@@ -118,12 +118,12 @@ save_config() {
   local name value
   for name in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GPG_KEY_ID AUR_SSH_KEY; do
     if [[ "${!name}" == *[[:cntrl:]]* ]]; then
-      fail "$name holds a control character, which .aurtomator.conf cannot keep"
+      fail "'$name' holds a control character, which '.aurtomator.conf' cannot keep"
       return 1
     fi
     # load_config reads no line with a byte that is no UTF-8 under a UTF-8 locale
     if ! printf '%s' "${!name}" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-      fail "$name holds a byte that is no UTF-8, which .aurtomator.conf cannot keep"
+      fail "'$name' holds a byte that is no UTF-8, which '.aurtomator.conf' cannot keep"
       return 1
     fi
   done
@@ -330,7 +330,7 @@ setup_gpg() {
   # Without a key from --gpg-key or the saved config, GPG signing is opt-in
   if [[ -z "$GPG_KEY_ID" ]]; then
     if [[ "$NON_INTERACTIVE" == "true" ]]; then
-      ok "GPG signing skipped (no --gpg-key provided)"
+      ok "GPG signing skipped (no '--gpg-key' provided)"
       return 0
     fi
     local enable_gpg
@@ -471,7 +471,7 @@ setup_secrets() {
     if [[ -n "$GPG_CLEAN_KEY" ]]; then
       gpg_source="copy"
     elif gpg_key_has_passphrase "$GPG_KEY_ID"; then
-      warn "GPG key $GPG_KEY_ID has a passphrase, GPG_SIGNING_KEY not set"
+      warn "GPG key $GPG_KEY_ID has a passphrase, 'GPG_SIGNING_KEY' not set"
       warn "Run $SETUP_CMD gpg secrets to make a passphrase-free copy"
     else
       gpg_source="key"
@@ -737,7 +737,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --git-name | --git-email | --gpg-key | --ssh-key)
       if [[ $# -lt 2 ]]; then
-        echo "$1 needs a value (see $SETUP_CMD --help)" >&2
+        echo "$1 needs a value (see '$SETUP_CMD --help')" >&2
         exit 1
       fi
       case "$1" in
@@ -757,7 +757,7 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "Unknown option: $1 (see $SETUP_CMD --help)" >&2
+      echo "Unknown option: $1 (see '$SETUP_CMD --help')" >&2
       exit 1
       ;;
   esac
@@ -782,5 +782,5 @@ for step in "${STEPS[@]}"; do
   esac
   save_config
 done
-ok "Config saved to .aurtomator.conf in $AURTOMATOR_DATA_DIR"
+ok "Config saved to '.aurtomator.conf' in $AURTOMATOR_DATA_DIR"
 exit "$EXIT_STATUS"

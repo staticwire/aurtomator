@@ -31,7 +31,7 @@ Repositories created from template [staticwire/aurtomator-seed](https://github.c
 2. Check Actions: the Actions tab lists `Check AUR Package Updates` and `Validate packages`. Workflows shown as disabled run again after "Enable workflow". GitHub disables the workflows of forks until they are enabled there, and the scheduled workflow of public repositories after 60 days without activity. Private repositories use the Actions minutes of your account: GitHub rounds each job up to whole minutes, four jobs for runs that change nothing and seven for runs with an update.
 3. Set the secrets: `./aurtomator.sh setup`, run in a clone of your repository, sets `AUR_SSH_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` and, with GPG, `GPG_SIGNING_KEY`, see [Quick setup](#quick-setup-with-gh-cli). The calling workflow passes them to aurtomator by name, since `secrets: inherit` works only between repositories of one organization or enterprise.
 
-The schedule runs from the start, before the secrets exist. Runs without a package to push need no key. Runs with one stop in `publish` with `The secret AUR_SSH_KEY is empty` and open the issue `❌ Check AUR Package Updates failed`, which the first run without failed jobs closes.
+The schedule runs from the start, before the secrets exist. Runs without a package to push need no key. Runs with one stop in `publish` with `The secret 'AUR_SSH_KEY' is empty` and open the issue `❌ Check AUR Package Updates failed`, which the first run without failed jobs closes.
 
 ### Recommended
 

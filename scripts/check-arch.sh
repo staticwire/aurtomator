@@ -45,7 +45,7 @@ mapfile -t out_keys < <(pkg_get "$PKG_FILE" '.arch_out // {} | keys | .[]')
 for arch in "${out_keys[@]}"; do
   commit=$(ARCH="$arch" yq -r '.arch_out[strenv(ARCH)]' "$PKG_FILE")
   if [[ ! "$arch" =~ ^[a-z0-9_]+$ || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-    log_err "$PKG_NAME: arch_out must map arch names to commit ids of 40 hex digits"
+    log_err "$PKG_NAME: 'arch_out' must map arch names to commit ids of 40 hex digits"
     exit 1
   fi
   out_commit[$arch]=$commit
@@ -68,22 +68,22 @@ aur_files_at() {
 }
 
 if ! aur_files_at HEAD "$work/HEAD"; then
-  log_warn "$PKG_NAME: the AUR repo has no PKGBUILD or .SRCINFO, so the arches out stay out"
+  log_warn "$PKG_NAME: the AUR repo has no 'PKGBUILD' or '.SRCINFO', so the arches out stay out"
   finish "${out_keys[*]}"
 fi
 for arch in "${out_keys[@]}"; do
   if ! aur_files_at "${out_commit[$arch]}" "$work/$arch"; then
-    log_err "$PKG_NAME: the commit ${out_commit[$arch]} of arch_out.$arch is not in the AUR repo"
+    log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' is not in the AUR repo"
     exit 1
   fi
   if ! srcinfo_arches "$work/$arch/.SRCINFO" | grep -qxF -e "$arch"; then
-    log_err "$PKG_NAME: the commit ${out_commit[$arch]} of arch_out.$arch does not build $arch"
+    log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' does not build $arch"
     exit 1
   fi
 done
 
 if ! arch_text=$(pkgbuild_arch_words "$work/HEAD/PKGBUILD"); then
-  log_info "$PKG_NAME: the AUR PKGBUILD has no arch=(...) line of plain names alone, so an update cannot leave an arch out"
+  log_info "$PKG_NAME: the AUR 'PKGBUILD' has no 'arch=(...)' line of plain names alone, so an update cannot leave an arch out"
   finish "${out_keys[*]}"
 fi
 mapfile -t arches <<<"$arch_text"
@@ -94,9 +94,9 @@ out_now=()
 dropped=()
 for arch in "${out_keys[@]}"; do
   if [[ " ${arches[*]} " == *" $arch "* ]]; then
-    log_info "$PKG_NAME: $arch of arch_out is in arch=() of the AUR again"
+    log_info "$PKG_NAME: $arch of 'arch_out' is in 'arch=()' of the AUR again"
   elif ! pkgbuild_assigns_source "$work/HEAD/PKGBUILD" "$arch"; then
-    log_info "$PKG_NAME: the AUR PKGBUILD has no source_$arch, so $arch stays out"
+    log_info "$PKG_NAME: the AUR 'PKGBUILD' has no 'source_$arch', so $arch stays out"
     dropped+=("$arch")
   else
     out_now+=("$arch")
@@ -130,7 +130,7 @@ for arch in "${ask[@]}"; do
   while IFS= read -r url; do
     # Co-maintainers write these URLs, and the messages bring them to the terminal
     if has_control "$url"; then
-      log_err "$PKG_NAME $VERSION: the AUR .SRCINFO has a source_$arch URL with a control character: $(_shown_line "$url")"
+      log_err "$PKG_NAME $VERSION: the AUR '.SRCINFO' has a source_$arch URL with a control character: $(_shown_line "$url")"
       exit 1
     fi
     rc=0
@@ -163,7 +163,7 @@ if ((${#leaving[@]} == 0)); then
   finish "${staying[*]}"
 fi
 if [[ " ${leaving[*]} " == *" x86_64 "* ]] || ((${#leaving[@]} == ${#arches[@]})); then
-  log_warn "$PKG_NAME $VERSION: without x86_64 or without every arch there is no update"
+  log_warn "$PKG_NAME $VERSION: without 'x86_64' or without every arch there is no update"
   finish "${dropped[*]}"
 fi
 

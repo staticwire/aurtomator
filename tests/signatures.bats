@@ -426,7 +426,7 @@ $(vks "$B_FPR")" ]
 @test "pgp: refuses to check a PKGBUILD without arches" {
   run verify_sources "$TEST_TMPDIR" "$RING"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The PKGBUILD lists no arch to check the signatures of"* ]]
+  [[ "$output" == *"The 'PKGBUILD' lists no arch to check the signatures of"* ]]
 }
 
 # Usage: signed_demo <arches> <fingerprints>; demo 1.0.0 on the AUR for the arches, with a source
@@ -756,7 +756,7 @@ https://example.com/h.tar.gz.sign" ]
   upstream_git
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"demo has signature files and SKIP checksums alone, which aurtomator checks only beside real checksums: run updpkgsums and push the PKGBUILD with its checksums to the AUR"* ]]
+  [[ "$output" == *"demo has signature files and 'SKIP' checksums alone, which aurtomator checks only beside real checksums: run 'updpkgsums' and push the 'PKGBUILD' with its checksums to the AUR"* ]]
   [ ! -e "$TEST_TMPDIR/tag-clones" ]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }

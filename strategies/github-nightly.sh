@@ -44,7 +44,7 @@ if [[ -n "$nightly_tag_regex" ]]; then
     if [[ "$(github_api "${api}/releases?per_page=1" | yq 'length')" == 0 ]]; then
       echo "The release list of ${owner_repo} is empty" >&2
     else
-      echo "No release among the newest 300 of ${owner_repo} has a tag that nightly_tag_regex '${nightly_tag_regex}' matches" >&2
+      echo "No release among the newest 300 of ${owner_repo} has a tag that 'nightly_tag_regex' '${nightly_tag_regex}' matches" >&2
     fi
     exit 1
   fi
@@ -89,13 +89,13 @@ case "$version_source" in
       if [[ "$tag_version_replace" == *'\p'* ]]; then
         published=$(format_date "$(echo "$release" | yq -r '.published_at')")
         if [[ -z "$published" ]]; then
-          echo "Release ${version} of ${owner_repo} has no published_at for \\p of tag_version_replace" >&2
+          echo "Release ${version} of ${owner_repo} has no 'published_at' for \\p of 'tag_version_replace'" >&2
           exit 1
         fi
       fi
       extracted=$(tag_versions "$tag_version_regex" "$tag_version_replace" "$published" <<<"$version")
       if [[ -z "$extracted" ]]; then
-        echo "tag_version_regex '${tag_version_regex}' did not match tag '${version}'" >&2
+        echo "'tag_version_regex' '${tag_version_regex}' did not match tag '${version}'" >&2
         exit 1
       fi
       version="$extracted"
@@ -107,14 +107,14 @@ case "$version_source" in
     tag=$(echo "$release" | yq -r '.tag_name')
     date=$(echo "$tag" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
     if [[ "$date" == *$'\n'* ]]; then
-      echo "Tag '${tag}' holds more than one date; version_source tag with tag_version_regex picks one" >&2
+      echo "Tag '${tag}' holds more than one date; 'version_source: tag' with 'tag_version_regex' picks one" >&2
       exit 1
     fi
     version=$(format_date "$date")
     ;;
   release_body)
     if [[ -z "$version_pattern" ]]; then
-      echo "version_pattern required for release_body source" >&2
+      echo "'version_pattern' required for 'version_source: release_body'" >&2
       exit 1
     fi
     body=$(echo "$release" | yq -r '.body')
@@ -126,7 +126,7 @@ case "$version_source" in
     version=$(format_date "$(echo "$release" | yq -r '.published_at')")
     ;;
   *)
-    echo "Unknown version_source: $version_source" >&2
+    echo "Unknown 'version_source': $version_source" >&2
     exit 1
     ;;
 esac

@@ -18,7 +18,7 @@ pattern=$(pkg_get "$pkg_file" '.upstream.pattern // ""')
 user_agent=$(pkg_get "$pkg_file" '.upstream.user_agent // ""')
 
 if [[ -z "$url" || -z "$pattern" ]]; then
-  echo "Missing upstream.url or upstream.pattern in package YAML" >&2
+  echo "Missing 'upstream.url' or 'upstream.pattern' in package YAML" >&2
   exit 1
 fi
 

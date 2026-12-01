@@ -304,7 +304,7 @@ EOF
   for option in --git-name --git-email --gpg-key --ssh-key; do
     run "$TEST_TMPDIR/scripts/setup.sh" identity "$option"
     [ "$status" -eq 1 ]
-    [ "$output" = "$option needs a value (see $TEST_TMPDIR/scripts/setup.sh --help)" ]
+    [ "$output" = "$option needs a value (see '$TEST_TMPDIR/scripts/setup.sh --help')" ]
   done
 }
 
@@ -352,7 +352,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" identity \
     --git-name $'Jane\tDoe' --git-email "jane@example.com" --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"GIT_AUTHOR_NAME holds a control character, which .aurtomator.conf cannot keep"* ]]
+  [[ "$output" == *"'GIT_AUTHOR_NAME' holds a control character, which '.aurtomator.conf' cannot keep"* ]]
   [ ! -e "$TEST_TMPDIR/.aurtomator.conf" ]
 }
 
@@ -363,7 +363,7 @@ EOF
     LC_ALL=$locale run "$TEST_TMPDIR/scripts/setup.sh" identity \
       --git-name $'Jos\xe9' --git-email "jane@example.com" --non-interactive
     [ "$status" -eq 1 ]
-    [[ "$output" == *"GIT_AUTHOR_NAME holds a byte that is no UTF-8, which .aurtomator.conf cannot keep"* ]]
+    [[ "$output" == *"'GIT_AUTHOR_NAME' holds a byte that is no UTF-8, which '.aurtomator.conf' cannot keep"* ]]
     [ ! -e "$TEST_TMPDIR/.aurtomator.conf" ]
   done
 }
@@ -567,7 +567,7 @@ EOF
 @test "setup: saves config file" {
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 600D000000000123 --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"Config saved to .aurtomator.conf"* ]]
+  [[ "$output" == *"Config saved to '.aurtomator.conf'"* ]]
   [ -f "$TEST_TMPDIR/.aurtomator.conf" ]
   grep -q "600D000000000123" "$TEST_TMPDIR/.aurtomator.conf"
 }
@@ -620,7 +620,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 1 ]
-  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf: line 2 is not NAME='value' for GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GPG_KEY_ID or AUR_SSH_KEY" ]
+  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf: line 2 is not NAME='value' for 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GPG_KEY_ID' or 'AUR_SSH_KEY'" ]
   [ ! -e "$TEST_TMPDIR/injected" ]
 }
 
@@ -800,7 +800,7 @@ EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$TEST_TMPDIR/.aurtomator.conf is tracked by git"* ]]
+  [[ "$output" == *"$TEST_TMPDIR/.aurtomator.conf is tracked by 'git'"* ]]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 
@@ -1071,7 +1071,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"GPG signing skipped"* ]]
-  [[ "$output" == *"no --gpg-key"* ]]
+  [[ "$output" == *"no '--gpg-key'"* ]]
 }
 
 # === GPG prompt format ===
@@ -1104,7 +1104,7 @@ EOF
 @test "setup: unknown option suggests --help" {
   run "$TEST_TMPDIR/scripts/setup.sh" --bogus-flag
   [ "$status" -eq 1 ]
-  [[ "$output" == *"(see $TEST_TMPDIR/scripts/setup.sh --help)"* ]]
+  [[ "$output" == *"(see '$TEST_TMPDIR/scripts/setup.sh --help')"* ]]
 }
 
 # === Commands printed through the aurtomator script ===
@@ -1115,7 +1115,7 @@ EOF
 @test "setup: through the aurtomator script, an unknown option names its --help" {
   AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/setup.sh" --bogus-flag
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Unknown option: --bogus-flag (see ./aurtomator.sh setup --help)"* ]]
+  [[ "$output" == *"Unknown option: --bogus-flag (see './aurtomator.sh setup --help')"* ]]
 }
 
 @test "setup verify: through the aurtomator script, names its draft command" {
@@ -1313,7 +1313,7 @@ log_gh_calls() {
 
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 1 ]
-  [[ "$output" == *"❌ No default for: GitHub repo (owner/name) (--non-interactive mode)"* ]]
+  [[ "$output" == *"❌ No default for: GitHub repo (owner/name) ('--non-interactive' mode)"* ]]
 }
 
 @test "setup ssh: asks for the key path with a default" {
@@ -1571,7 +1571,7 @@ EOF
   grep -qx "GIT_AUTHOR_NAME='Jane Doe'" "$data/.aurtomator.conf"
   [ ! -e "$TEST_TMPDIR/.aurtomator.conf" ]
   [[ "$output" == *"Who you are on AUR"$'\n\n'"  Data directory: $data"$'\n'* ]]
-  [[ "$output" == *"Config saved to .aurtomator.conf in $data"* ]]
+  [[ "$output" == *"Config saved to '.aurtomator.conf' in $data"* ]]
 }
 
 @test "setup: reads the repository from the origin of AURTOMATOR_DATA_DIR" {

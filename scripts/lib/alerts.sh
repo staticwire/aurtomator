@@ -43,11 +43,11 @@ alert_note() {
 alert_note_error() {
   local value
   if [[ "$(pkg_get "$1" ".alerts[$2].note | select(tag == \"!!str\")")" == *$'\t'* ]]; then
-    echo 'note must be one line of text without tabs'
+    echo 'must be one line of text without tabs'
     return
   fi
   value=$(pkg_get "$1" ".alerts[$2].note | select(tag == \"!!int\" or tag == \"!!float\" or tag == \"!!bool\" or tag == \"!!timestamp\")")
-  printf 'note must be one line of text%s\n' "${value:+: put $value in quotes}"
+  printf 'must be one line of text%s\n' "${value:+: put $value in quotes}"
 }
 
 # Print the alerts of package file $1 from current $2 to version $3 in file order, as hold or notice, a tab and
@@ -73,28 +73,28 @@ _fired_alerts() {
   for ((i = 0; i < count; i++)); do
     kind=$(pkg_get "$file" ".alerts[$i] | [keys[] | select(. == \"when\" or . == \"from\" or . == \"match\" or . == \"requires\")] | join(\" \")")
     if [[ ! "$kind" =~ ^(when|from|match|requires)$ ]]; then
-      log_err "alerts[$i] must hold exactly one of when, from, match, requires"
+      log_err "'alerts[$i]' must hold exactly one of 'when', 'from', 'match', 'requires'"
       return 1
     fi
     value=$(pkg_get "$file" ".alerts[$i].$kind")
     hold=$(pkg_bool "$file" ".alerts[$i].hold") || return 1
     if [[ "$kind" == when && "$value" != major ]]; then
-      log_err "alerts[$i].when must be major, got $value"
+      log_err "'alerts[$i].when' must be 'major', got '$value'"
       return 1
     fi
     if [[ "$kind" == requires ]]; then
       if [[ "$value" != changed && "$value" != unmet && "$value" != imports ]]; then
-        log_err "alerts[$i].requires must be changed, unmet or imports, got $value"
+        log_err "'alerts[$i].requires' must be 'changed', 'unmet' or 'imports', got '$value'"
         return 1
       fi
       if [[ ! $(pkg_get "$file" .strategy) =~ ^(pypi|rubygems)$ &&
       -z "$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""' 2>/dev/null)" ]]; then
-        log_err "alerts[$i].requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem"
+        log_err "'alerts[$i].requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"
         return 1
       fi
       note=""
       if [[ $(pkg_get "$file" ".alerts[$i] | has(\"note\")") == true ]] && ! note=$(alert_note "$file" "$i"); then
-        log_err "alerts[$i].$(alert_note_error "$file" "$i")"
+        log_err "'alerts[$i].note' $(alert_note_error "$file" "$i")"
         return 1
       fi
       listed[$value]=1
@@ -102,13 +102,13 @@ _fired_alerts() {
       continue
     fi
     if ! note=$(alert_note "$file" "$i"); then
-      log_err "alerts[$i].$(alert_note_error "$file" "$i")"
+      log_err "'alerts[$i].note' $(alert_note_error "$file" "$i")"
       return 1
     fi
     rc=0
     alert_fires "$kind" "$value" "$current" "$latest" || rc=$?
     if ((rc == 2)); then
-      log_err "alerts[$i].match must be a non-empty ERE that bash accepts: $value"
+      log_err "'alerts[$i].match' must be a non-empty ERE that bash accepts: $value"
       return 1
     fi
     ((rc == 0)) && [[ "$offline" != requires ]] || continue
@@ -353,7 +353,7 @@ _requires_state() {
   if [[ -n "$format" ]]; then
     version=$(_unformat_version "$latest" "$format")
     if [[ -z "$version" ]]; then
-      log_err "packages/${file##*/}: version $latest does not fit pkgver_format $format"
+      log_err "packages/${file##*/}: version $latest does not fit 'pkgver_format' '$format'"
       return 1
     fi
   fi

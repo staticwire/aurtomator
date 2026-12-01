@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --asset)
       if [[ -z "${2:-}" ]]; then
-        log_err "--asset needs a value"
+        log_err "'--asset' needs a value"
         exit 1
       fi
       ASSET="$2"
@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --arch-out)
       if [[ $# -lt 2 ]]; then
-        log_err "--arch-out needs a list of arches, which may be empty"
+        log_err "'--arch-out' needs a list of arches, which may be empty"
         exit 1
       fi
       ARCH_EDIT=1
@@ -52,7 +52,7 @@ done
 readonly DRY_RUN ASSET ARCH_EDIT ARCH_OUT
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
-  log_err "--arch-out must name arches other than x86_64, separated by single spaces: ${ARCH_OUT@Q}"
+  log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
   exit 1
 fi
 PKG_FILE="$(pkg_file "$PKG_NAME")"
@@ -123,7 +123,7 @@ fi
 
 prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1)
 if [[ "$prepared_ver" != "$VERSION" ]]; then
-  log_err "Prepared PKGBUILD has pkgver=${prepared_ver}, expected ${VERSION}"
+  log_err "Prepared 'PKGBUILD' has pkgver=${prepared_ver}, expected ${VERSION}"
   exit 1
 fi
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \

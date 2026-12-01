@@ -21,24 +21,24 @@ release=0.18.0 # x-release-please-version
 set -euo pipefail
 
 if ! command -v yq >/dev/null; then
-  echo "$0 needs yq: https://github.com/mikefarah/yq" >&2
+  echo "$0 needs 'yq': https://github.com/mikefarah/yq" >&2
   exit 1
 fi
 # extra/yq of Arch is a jq wrapper and reads jq expressions
 yq_version=$(yq --version 2>&1 || true)
 if [[ "$yq_version" != *mikefarah/yq* ]]; then
-  echo "$0 needs mikefarah/yq, go-yq on Arch, and this yq prints: ${yq_version%%$'\n'*}" >&2
+  echo "$0 needs 'mikefarah/yq', 'go-yq' on Arch, and this 'yq' prints: ${yq_version%%$'\n'*}" >&2
   exit 1
 fi
 # Releases of mikefarah/yq before 4.40.1 lack -r, document_index or kind
 if [[ $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
-  echo "$0 needs a newer mikefarah/yq, and this yq prints: ${yq_version%%$'\n'*}" >&2
+  echo "$0 needs a newer 'mikefarah/yq', and this 'yq' prints: ${yq_version%%$'\n'*}" >&2
   exit 1
 fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 workflow=.github/workflows/check-updates.yml
 if [[ ! -f "$root/$workflow" ]]; then
-  echo "No $workflow in $root" >&2
+  echo "No '$workflow' in $root" >&2
   exit 1
 fi
 # yq takes the last of two equal keys, lets a merge key override a key and
@@ -46,7 +46,7 @@ fi
 check_shape() {
   local file="$root/$1" out count
   if ! out=$(yq -N 'document_index' "$file" 2>&1); then
-    echo "yq cannot read $1:" >&2
+    echo "'yq' cannot read '$1':" >&2
     printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
     exit 1
   fi
@@ -56,7 +56,7 @@ check_shape() {
   fi
   count=$(yq -N '[.. | select(tag == "!!map") | keys | .[] | select(tag == "!!merge")] | length' "$file")
   if [[ "$count" != 0 ]]; then
-    echo "$1 holds a merge key (<<)" >&2
+    echo "$1 holds a merge key ('<<')" >&2
     exit 1
   fi
   count=$(yq -N '[.. | select(tag == "!!map") | select((keys | length) != (keys | unique | length))] | length' "$file")
@@ -70,7 +70,7 @@ check_tags() {
   local tags
   tags=$(yq -r 'explode(.) | [.jobs[] | (.uses, .steps[]?.uses) | select(. != null) | tag | select(. != "!!str")] | unique | join(" ")' "$root/$1")
   if [[ -n "$tags" ]]; then
-    echo "$1 holds a uses: value with the tag $tags; write every uses: value as plain text" >&2
+    echo "$1 holds a 'uses:' value with the tag '$tags'; write every 'uses:' value as plain text" >&2
     exit 1
   fi
 }
@@ -127,14 +127,14 @@ check_tags "$workflow"
 uses='^[[:space:]]*uses:[[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)/\.github/workflows/check-updates\.yml@([0-9a-f]{40})([[:space:]]|$)'
 mapfile -t pins < <(grep -E "$uses" "$root/$workflow" || true)
 if [[ ${#pins[@]} -gt 1 ]]; then
-  echo "More than one uses: line pins check-updates.yml in $workflow" >&2
+  echo "More than one 'uses:' line pins 'check-updates.yml' in '$workflow'" >&2
   exit 1
 fi
 # GitHub reads YAML, where a pin in quotes counts and a line in a text does
 # not, so yq has to read the same one pin
 read_out=$(yq -r 'explode(.) | .jobs[].uses | select(. != null) | select(test("/[.]github/workflows/check-updates[.]yml@"))' "$root/$workflow")
 if [[ ${#pins[@]} -eq 0 ]] && ! grep -qE '@[0-9a-f]{40}$' <<<"$read_out"; then
-  echo "No commit SHA pinned in $workflow" >&2
+  echo "No commit SHA pinned in '$workflow'" >&2
   exit 1
 fi
 pin_repo="" sha=""
@@ -144,12 +144,12 @@ if [[ ${#pins[@]} -eq 1 && "${pins[0]}" =~ $uses ]]; then
 fi
 mapfile -t read_pins <<<"$read_out"
 if [[ ${#read_pins[@]} -ne 1 || "${read_pins[0]}" != "$pin_repo/.github/workflows/check-updates.yml@$sha" ]]; then
-  echo "Write the pin of check-updates.yml in $workflow on one uses: line without quotes. GitHub reads:" >&2
+  echo "Write the pin of 'check-updates.yml' in '$workflow' on one 'uses:' line without quotes. GitHub reads:" >&2
   printf '  %s\n' "${read_pins[@]:-none}" >&2
   exit 1
 fi
 if ! names_repo "$pin_repo"; then
-  echo "$workflow pins $pin_repo, and this aurtomator.sh runs the pins of $repo only" >&2
+  echo "$workflow pins $pin_repo, and this 'aurtomator.sh' runs the pins of $repo only" >&2
   exit 1
 fi
 
@@ -198,7 +198,7 @@ check_published() {
 check_release() {
   local release_re="@${3}[[:space:]]+#[[:space:]]*(v[0-9]+[.][0-9]+[.][0-9]+)([[:space:]]|\$)" tag tagged
   if [[ ! "$2" =~ $release_re ]]; then
-    echo "Write the release after the pin in $1, as ./aurtomator.sh pin vX.Y.Z does: @$3 # vX.Y.Z" >&2
+    echo "Write the release after the pin in '$1', as './aurtomator.sh pin vX.Y.Z' does: '@$3 # vX.Y.Z'" >&2
     exit 1
   fi
   tag="${BASH_REMATCH[1]}"
@@ -207,7 +207,7 @@ check_release() {
     exit 1
   fi
   if [[ "$tagged" != "$3" ]]; then
-    echo "The pin $3 in $1 is not the commit of $tag of $repo; ./aurtomator.sh pin vX.Y.Z pins the commit of a release" >&2
+    echo "The pin $3 in '$1' is not the commit of $tag of $repo; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" >&2
     exit 1
   fi
   [[ "${4:-}" == tags ]] || check_published "$tag"
@@ -243,7 +243,7 @@ if [[ "${1:-}" == pin ]]; then
     read_out=$(yq -r 'explode(.) | .jobs[] | (.uses, .steps[]?.uses) | select(. != null)' "$file")
     mapfile -t read_pins < <(grep -iE "^${pinned}[0-9a-f]{40}\$" <<<"$read_out" | sort)
     if [[ "${on_lines[*]}" != "${read_pins[*]}" ]]; then
-      echo "Write each pin of $repo in $file on one uses: line without quotes. GitHub reads:" >&2
+      echo "Write each pin of $repo in '$file' on one 'uses:' line without quotes. GitHub reads:" >&2
       printf '  %s\n' "${read_pins[@]:-none}" >&2
       exit 1
     fi
@@ -270,7 +270,7 @@ if [[ "${1:-}" == check-pins ]]; then
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request* ]] && ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
     git fetch -q --no-tags --depth=2 origin "$(git rev-parse HEAD)" 2>/dev/null || true
     if ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
-      echo "The checkout holds no parent of the merge commit, and git could not fetch it, so check-pins cannot compare the pins with the base branch; add fetch-depth: 2 to the checkout of the job pins" >&2
+      echo "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" >&2
       exit 1
     fi
   fi
@@ -294,7 +294,7 @@ if [[ "${1:-}" == check-pins ]]; then
     job_uses=$(yq -r 'explode(.) | .jobs[].uses | select(. != null)' "$file")
     while IFS= read -r value; do
       if [[ -n "$value" && "$value" != ./* ]] && ! names_repo "$value"; then
-        echo "$file runs $value, a workflow of another repository than $repo" >&2
+        echo "$file runs '$value', a workflow of another repository than $repo" >&2
         exit 1
       fi
     done <<<"$job_uses"
@@ -305,7 +305,7 @@ if [[ "${1:-}" == check-pins ]]; then
       if names_repo "$value"; then
         read_pins+=("$value")
       elif names_workflow "$value"; then
-        echo "$file runs $value, a workflow of another repository than $repo" >&2
+        echo "$file runs '$value', a workflow of another repository than $repo" >&2
         exit 1
       fi
     done < <(sort <<<"$read_out")
@@ -316,17 +316,17 @@ if [[ "${1:-}" == check-pins ]]; then
       fi
     done < <(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' "$file" || true)
     if [[ "$(printf '%s\n' "${values[@]}" | sort)" != "$(printf '%s\n' "${read_pins[@]}")" ]]; then
-      echo "Write each pin of $repo in $file on one uses: line without quotes. GitHub reads:" >&2
+      echo "Write each pin of $repo in '$file' on one 'uses:' line without quotes. GitHub reads:" >&2
       printf '  %s\n' "${read_pins[@]:-none}" >&2
       exit 1
     fi
     for i in "${!lines[@]}"; do
       if ! plain_uses "${values[i]}"; then
-        echo "$file writes the pin ${values[i]} of $repo with an extra slash or a backslash; write it as $repo/<path>@<sha>" >&2
+        echo "$file writes the pin '${values[i]}' of $repo with an extra slash or a backslash; write it as '$repo/<path>@<sha>'" >&2
         exit 1
       fi
       if [[ ! "${values[i]}" =~ @([0-9a-f]{40})$ ]]; then
-        echo "$file runs ${values[i]}, which names no commit SHA" >&2
+        echo "$file runs '${values[i]}', which names no commit SHA" >&2
         exit 1
       fi
       check_release "$file" "${lines[i]}" "${BASH_REMATCH[1]}" "$scope"
@@ -392,11 +392,11 @@ check_cache_dirs() {
   local dir kind=shared
   for dir in "$cache" "${copy%/*}"; do
     if [[ -L "$dir" ]]; then
-      echo "$dir is a link, which its owner could point elsewhere before the copy of aurtomator in it runs; make it a directory, or set XDG_CACHE_HOME to another directory" >&2
+      echo "$dir is a link, which its owner could point elsewhere before the copy of aurtomator in it runs; make it a directory, or set 'XDG_CACHE_HOME' to another directory" >&2
       exit 1
     fi
     if ! private_dir "$dir" "$kind"; then
-      echo "$dir belongs to another account or lets group or others write it, and they could swap the copy of aurtomator in it before it runs; make it yours with no write access for group and others, or set XDG_CACHE_HOME to another directory" >&2
+      echo "$dir belongs to another account or lets group or others write it, and they could swap the copy of aurtomator in it before it runs; make it yours with no write access for group and others, or set 'XDG_CACHE_HOME' to another directory" >&2
       exit 1
     fi
     kind=""
@@ -408,10 +408,10 @@ check_cache_dirs() {
     private_dir "${dir:-/}" shared && continue
     if unmapped_dir "${dir:-/}"; then
       above_home "${dir:-/}" && continue
-      echo "${dir:-/} shows the owner $overflow_uid, which a user namespace gives the accounts it does not map, so the script cannot tell whether another account could swap the copy of aurtomator below it; set XDG_CACHE_HOME to a directory below your home directory, or run the script outside the namespace" >&2
+      echo "${dir:-/} shows the owner $overflow_uid, which a user namespace gives the accounts it does not map, so the script cannot tell whether another account could swap the copy of aurtomator below it; set 'XDG_CACHE_HOME' to a directory below your home directory, or run the script outside the namespace" >&2
       exit 1
     fi
-    echo "${dir:-/} belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set XDG_CACHE_HOME to a directory with no such directory above it" >&2
+    echo "${dir:-/} belongs to another account or lets group or others write it, and they could swap the copy of aurtomator below it before it runs; set 'XDG_CACHE_HOME' to a directory with no such directory above it" >&2
     exit 1
   done
 }
@@ -496,7 +496,7 @@ if [[ ! "$cmd" =~ ^[a-z]+(-[a-z]+)*$ || ! -x "$copy/scripts/$cmd.sh" ]]; then
   exit 1
 fi
 if [[ " ${commands[*]} " != *" $cmd "* ]]; then
-  echo "Warning: $cmd is a step of the CI jobs, not a documented command" >&2
+  echo "Warning: '$cmd' is a step of the CI jobs, not a documented command" >&2
 fi
 shift
 AURTOMATOR_DATA_DIR="$root" AURTOMATOR_RUNNER="$0" "$copy/scripts/$cmd.sh" "$@"

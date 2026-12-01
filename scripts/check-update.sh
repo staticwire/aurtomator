@@ -55,7 +55,7 @@ latest=$(to_pkgver "$latest" "$dash" "$format")
 if ! validate_pkgver "$latest"; then
   # to_pkgver leaves a dash only without pkgver_dash
   if [[ "$latest" == *-* ]]; then
-    log_err "The version holds a dash: set pkgver_dash, or tag_version_regex to leave such tags out"
+    log_err "The version holds a dash: set 'pkgver_dash', or 'tag_version_regex' to leave such tags out"
   fi
   exit 1
 fi

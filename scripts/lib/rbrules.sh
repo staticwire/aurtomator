@@ -84,7 +84,7 @@ gem_release() {
   fi
   rm -f "$err"
   if [[ "$(yq -r '.platform // ""' <<<"$json")" != ruby ]]; then
-    log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: the answer is not the release for the platform ruby"
+    log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: the answer is not the release for the platform 'ruby'"
     return 1
   fi
   while IFS=$'\t' read -r name req; do
@@ -101,7 +101,7 @@ gem_release() {
   GEM_URI=$(yq -r '.gem_uri // ""' <<<"$json")
   if [[ ! "$GEM_RUBY" =~ ^[=!\<\>~\ 0-9A-Za-z.,-]*$ || ! "$GEM_SHA" =~ ^[0-9a-f]{64}$ ||
     "$GEM_URI" != "https://rubygems.org/gems/$1-$2.gem" ]]; then
-    log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: ruby_version, sha or gem_uri is not what RubyGems writes"
+    log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"
     return 1
   fi
 }
@@ -127,7 +127,7 @@ ruby_source() {
       fi
       ;;
   esac
-  log_err "packages/${1##*/}: its depends hold Ruby packages, so set ruby.gem or ruby: none"
+  log_err "packages/${1##*/}: its depends hold Ruby packages, so set 'ruby.gem' or 'ruby: none'"
   return 1
 }
 
@@ -172,7 +172,7 @@ ruby_match() {
   [[ -z "$mapped" ]] || candidates+=("$mapped")
   while IFS= read -r dep; do
     if ! arch_package "$dep"; then
-      log_warn "$3: depends entry $dep is in neither the repositories nor the AUR"
+      log_warn "$3: 'depends' entry $dep is in neither the repositories nor the AUR"
       continue
     fi
     # shellcheck disable=SC2153 # arch_package of archdb.sh sets them

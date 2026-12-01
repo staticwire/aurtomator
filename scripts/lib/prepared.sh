@@ -192,7 +192,7 @@ _sum_parts_ok() {
 # Succeeds when the parts $1 of a PKGBUILD hold no NOEDIT line; $2 names the file in the message
 _edit_parts_ok() {
   grep -q $'^NOEDIT\t' <<<"$1" || return 0
-  log_err "$2 has lines the update cannot rewrite: pkgver=, pkgrel=, arch= and asset_var lines inside a quote or an array or below a line that holds more than assignments and comments, or pkgver= and pkgrel= lines with more than one value and a comment:"
+  log_err "$2 has lines the update cannot rewrite: 'pkgver=', 'pkgrel=', 'arch=' and 'asset_var' lines inside a quote or an array or below a line that holds more than assignments and comments, or 'pkgver=' and 'pkgrel=' lines with more than one value and a comment:"
   grep $'^NOEDIT\t' <<<"$1" | cut -f2- >&2
   return 1
 }
@@ -326,7 +326,7 @@ aur_srcinfo_current() {
   [[ "$ver$rel" != *[\$\`\'\"\\\;\&\|\(\)\<\>~]* ]] || return 0
   srcinfo_rel=$(srcinfo_value "$1/.SRCINFO" pkgrel)
   [[ "$ver-$rel" != "$srcinfo_ver-$srcinfo_rel" ]] || return 0
-  log_err "The AUR PKGBUILD has $(_shown_line "$ver-$rel") and its .SRCINFO $(_shown_line "$srcinfo_ver-$srcinfo_rel"), which the AUR shows; run makepkg --printsrcinfo > .SRCINFO in the AUR repo and push it"
+  log_err "The AUR 'PKGBUILD' has $(_shown_line "$ver-$rel") and its '.SRCINFO' $(_shown_line "$srcinfo_ver-$srcinfo_rel"), which the AUR shows; run 'makepkg --printsrcinfo > .SRCINFO' in the AUR repo and push it"
   return 1
 }
 
@@ -372,24 +372,24 @@ check_prepared_pkgbuild() {
   local old_parts new_parts value old_arch new_arch
   local -a assets notes
   if ! old_parts=$(_pkgbuild_parts "$1" "$asset_var") || ! new_parts=$(_pkgbuild_parts "$2" "$asset_var"); then
-    log_err "Could not read the PKGBUILD to compare"
+    log_err "Could not read the 'PKGBUILD' to compare"
     return 1
   fi
   if _has_nul "$2"; then
-    log_err "Prepared PKGBUILD holds a NUL byte"
+    log_err "Prepared 'PKGBUILD' holds a NUL byte"
     return 1
   fi
 
   # Code after an array or in a function of the AUR copy can turn dead code into live code
   # once the prepared copy writes the array without it
-  _sum_parts_ok "$old_parts" "AUR PKGBUILD" && _sum_parts_ok "$new_parts" "Prepared PKGBUILD" || return 1
-  _edit_parts_ok "$old_parts" "AUR PKGBUILD" && _edit_parts_ok "$new_parts" "Prepared PKGBUILD" || return 1
+  _sum_parts_ok "$old_parts" "AUR 'PKGBUILD'" && _sum_parts_ok "$new_parts" "Prepared 'PKGBUILD'" || return 1
+  _edit_parts_ok "$old_parts" "AUR 'PKGBUILD'" && _edit_parts_ok "$new_parts" "Prepared 'PKGBUILD'" || return 1
   # updpkgsums writes no comment, so any comment or empty line in an array
   # must be one the AUR copy has, as often as it has it
   mapfile -t notes < <(LC_ALL=C comm -23 <(grep $'^NOTE\t' <<<"$new_parts" | LC_ALL=C sort) \
     <(grep $'^NOTE\t' <<<"$old_parts" | LC_ALL=C sort) | cut -f2-)
   if ((${#notes[@]} > 0)); then
-    log_err "Prepared PKGBUILD adds comments or empty lines to the checksum arrays:"
+    log_err "Prepared 'PKGBUILD' adds comments or empty lines to the checksum arrays:"
     printf '  %s\n' "${notes[@]@Q}" >&2
     return 1
   fi
@@ -397,43 +397,43 @@ check_prepared_pkgbuild() {
   # without it leaves them where they stand, but for those of the arches that go and come back
   if [[ "$(_arch_skel "$old_parts" "${8:-}")" != "$(_arch_skel "$new_parts" "${9:-}")" ]] &&
     [[ "$(_merged_skel all "$old_parts")" != "$(_merged_skel runs "$new_parts")" ]]; then
-    log_err "Prepared PKGBUILD changes lines outside pkgver, pkgrel and checksums"
+    log_err "Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"
     return 1
   fi
   old_arch=$(grep $'^ARCH\t' <<<"$old_parts" || true)
   new_arch=$(grep $'^ARCH\t' <<<"$new_parts" || true)
   if [[ -z "$want_arch" && "$new_arch" != "$old_arch" ]]; then
-    log_err "Prepared PKGBUILD changes lines outside pkgver, pkgrel and checksums"
+    log_err "Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"
     return 1
   fi
   if [[ -n "$want_arch" && "$new_arch" != "ARCH"$'\t'"${want_arch#arch=}" ]]; then
-    log_err "Prepared PKGBUILD has arch=${new_arch#ARCH$'\t'}, expected ${want_arch}"
+    log_err "Prepared 'PKGBUILD' has arch=${new_arch#ARCH$'\t'}, expected ${want_arch}"
     return 1
   fi
   if [[ "$(_arch_sum_arrays "$old_parts" "${8:-}" drop)" != "$(_arch_sum_arrays "$new_parts" "${9:-}" drop)" ]]; then
-    log_err "Prepared PKGBUILD changes the checksum arrays: their names, lengths or SKIP entries differ from the AUR"
+    log_err "Prepared 'PKGBUILD' changes the checksum arrays: their names, lengths or SKIP entries differ from the AUR"
     return 1
   fi
   while IFS=$'\t' read -r _ value; do
     if [[ "$value" != "$version" ]]; then
-      log_err "Prepared PKGBUILD has pkgver=${value}, expected ${version}"
+      log_err "Prepared 'PKGBUILD' has pkgver=${value}, expected ${version}"
       return 1
     fi
   done < <(grep $'^PKGVER\t' <<<"$new_parts")
   while IFS=$'\t' read -r _ value; do
     if [[ "$value" != "$rel" ]]; then
-      log_err "Prepared PKGBUILD has pkgrel=${value}, expected ${rel}"
+      log_err "Prepared 'PKGBUILD' has pkgrel=${value}, expected ${rel}"
       return 1
     fi
   done < <(grep $'^PKGREL\t' <<<"$new_parts")
   [[ -n "$asset_var" ]] || return 0
   mapfile -t assets < <(grep $'^ASSET\t' <<<"$new_parts" | cut -f2-)
   if ((${#assets[@]} != 1)); then
-    log_err "Prepared PKGBUILD needs one ${asset_var}= line, it has ${#assets[@]}"
+    log_err "Prepared 'PKGBUILD' needs one ${asset_var}= line, it has ${#assets[@]}"
     return 1
   fi
   if [[ "${assets[0]}" != "$asset" ]]; then
-    log_err "Prepared PKGBUILD has ${asset_var}=${assets[0]}, expected ${asset}"
+    log_err "Prepared 'PKGBUILD' has ${asset_var}=${assets[0]}, expected ${asset}"
     return 1
   fi
 }
@@ -444,7 +444,7 @@ _asset_line_value() {
   local -a values
   mapfile -t values < <(sed -n "s/^$2=//p" "$1")
   if ((${#values[@]} != 1)); then
-    log_err "$3 needs one $2= line, it has ${#values[@]}"
+    log_err "$3 needs one '$2=' line, it has ${#values[@]}"
     return 1
   fi
   validate_asset_value "${values[0]}" || return 1
@@ -480,7 +480,7 @@ _update_pkgrel() {
 _asset_pkgrel() {
   local -x LC_ALL=C
   local old_asset old_rel
-  old_asset=$(_asset_line_value "$1" "$2" "AUR PKGBUILD") || return 1
+  old_asset=$(_asset_line_value "$1" "$2" "AUR 'PKGBUILD'") || return 1
   if [[ "$3" != "$(_plain_value "$1" pkgver)" ]]; then
     echo 1
     return 0
@@ -491,7 +491,7 @@ _asset_pkgrel() {
     return 0
   fi
   if [[ ! "$old_rel" =~ ^[0-9]+$ ]]; then
-    log_err "Rebuilds need an integer pkgrel in the AUR PKGBUILD, it has ${old_rel}"
+    log_err "Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has ${old_rel}"
     return 1
   fi
   echo "$((10#$old_rel + 1))"
@@ -731,11 +731,11 @@ check_prepared_srcinfo() {
   shift
   local version="$3" dash="${4:-}" format="${5:-}" rel="${6:-1}" old_asset="${7:-}" new_asset="${8:-}"
   if [[ ! -r "$1" || ! -r "$2" ]]; then
-    log_err "Could not read the .SRCINFO to compare"
+    log_err "Could not read the '.SRCINFO' to compare"
     return 1
   fi
   if _has_nul "$2"; then
-    log_err "Prepared .SRCINFO holds a NUL byte"
+    log_err "Prepared '.SRCINFO' holds a NUL byte"
     return 1
   fi
   local -a old_lines new_lines
@@ -744,7 +744,7 @@ check_prepared_srcinfo() {
   _drop_trailing_blank old_lines
   _drop_trailing_blank new_lines
   if [[ "${#old_lines[@]}" -ne "${#new_lines[@]}" ]]; then
-    log_err "Prepared .SRCINFO adds or removes lines"
+    log_err "Prepared '.SRCINFO' adds or removes lines"
     return 1
   fi
 
@@ -753,7 +753,7 @@ check_prepared_srcinfo() {
   aur_pkgver_ok "$old_ver" || return 1
   old_rel=$(srcinfo_value "$1" pkgrel)
   if [[ -n "$old_rel" && ! "$old_rel" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-    log_err "The AUR .SRCINFO has pkgrel = $(_shown_line "$old_rel"), which makepkg does not write"
+    log_err "The AUR '.SRCINFO' has pkgrel = $(_shown_line "$old_rel"), which 'makepkg' does not write"
     return 1
   fi
   # Lines hold the pkgrel of the update only where the PKGBUILD expands pkgrel
@@ -796,19 +796,19 @@ check_prepared_srcinfo() {
       kind=other
     fi
     if [[ "$kind" != "other" && "${old%% = *}" != "${new%% = *}" ]]; then
-      log_err "Prepared .SRCINFO line $((i + 1)) has another key than the AUR copy: $(_shown_line "$new")"
+      log_err "Prepared '.SRCINFO' line $((i + 1)) has another key than the AUR copy: $(_shown_line "$new")"
       return 1
     fi
     case "$kind" in
       pkgver)
         [[ "$new_val" == "$version" ]] || {
-          log_err "Prepared .SRCINFO has pkgver = $(_shown_line "$new_val"), expected ${version}"
+          log_err "Prepared '.SRCINFO' has pkgver = $(_shown_line "$new_val"), expected ${version}"
           return 1
         }
         ;;
       pkgrel)
         [[ "$new_val" == "$rel" ]] || {
-          log_err "Prepared .SRCINFO has pkgrel = $(_shown_line "$new_val"), expected ${rel}"
+          log_err "Prepared '.SRCINFO' has pkgrel = $(_shown_line "$new_val"), expected ${rel}"
           return 1
         }
         ;;
@@ -816,7 +816,7 @@ check_prepared_srcinfo() {
         if [[ ! "$new_val" =~ ^([0-9a-fA-F]+|SKIP)$ ]] ||
           [[ "$new_val" == "SKIP" && "$old_val" != "SKIP" ]] ||
           [[ "$new_val" != "SKIP" && "$old_val" == "SKIP" ]]; then
-          log_err "Prepared .SRCINFO line $((i + 1)) is not a checksum matching the AUR copy: $(_shown_line "$new")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) is not a checksum matching the AUR copy: $(_shown_line "$new")"
           return 1
         fi
         group="${key#*sums}"
@@ -837,7 +837,7 @@ check_prepared_srcinfo() {
         if ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
           ! { [[ -n "${skip_sources["${key#source}:$n"]:-}" ]] &&
             _name_differs_in_digits "$expected" "$new"; }; then
-          log_err "Prepared .SRCINFO line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected")"
           return 1
         fi
         group="${key#source}"
@@ -861,12 +861,12 @@ check_prepared_srcinfo() {
         [[ "$key" != arch || "$in_pkgbase" == false ]] || arches["$new_val"]=1
         if [[ "$text" == *"$old_val"* ]]; then
           if [[ "$new" != "$old" ]]; then
-            log_err "Prepared .SRCINFO line $((i + 1)) changes a value the PKGBUILD holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"
+            log_err "Prepared '.SRCINFO' line $((i + 1)) changes a value the 'PKGBUILD' holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"
             return 1
           fi
         elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words"; then
           expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
-          log_err "Prepared .SRCINFO line $((i + 1)) does not follow the version as the PKGBUILD does: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected")"
           return 1
         fi
         ;;
@@ -877,13 +877,13 @@ check_prepared_srcinfo() {
   done
   if [[ "$version" != "$old_ver" && "$has_arch" == false ]]; then
     if [[ -n "${pinned_in[_]:-}" && -z "${changed_in[_]:-}" ]]; then
-      log_err "Prepared .SRCINFO changes no source URL and no checksum, so the new version would hold the files of the old one"
+      log_err "Prepared '.SRCINFO' changes no source URL and no checksum, so the new version would hold the files of the old one"
       return 1
     fi
   elif [[ "$version" != "$old_ver" ]]; then
     # Every arch builds the commit of a common VCS pin, whatever its own downloads do
     if [[ -n "${vcs_in[_]:-}" && -z "${changed_in[_]:-}" ]]; then
-      log_err "Prepared .SRCINFO changes no common source URL and no common checksum beside a VCS pin, so the new version would hold the files of the old one"
+      log_err "Prepared '.SRCINFO' changes no common source URL and no common checksum beside a VCS pin, so the new version would hold the files of the old one"
       return 1
     fi
     # The arch lines of pkgbase name an architecture that builds from the common sources
@@ -902,17 +902,17 @@ check_prepared_srcinfo() {
       elif [[ -z "${pinned_in[_]:-}${pinned_in[_$arch]:-}" || -n "${changed_in[_]:-}${changed_in[_$arch]:-}" ]]; then
         continue
       fi
-      log_err "Prepared .SRCINFO changes no source URL and no checksum for $arch, so the new version would hold the files of the old one"
+      log_err "Prepared '.SRCINFO' changes no source URL and no checksum for $arch, so the new version would hold the files of the old one"
       return 1
     done
   fi
   if [[ "$changed" == false && "$new_asset" != "$old_asset" ]]; then
-    log_err "Prepared .SRCINFO changes no source URL and no checksum, so the new asset value reaches no source"
+    log_err "Prepared '.SRCINFO' changes no source URL and no checksum, so the new asset value reaches no source"
     return 1
   fi
   for key in "${!renamed[@]}"; do
     if [[ -z "${sum_moved[$key]:-}" ]]; then
-      log_err "Prepared .SRCINFO ${renamed[$key]}"
+      log_err "Prepared '.SRCINFO' ${renamed[$key]}"
       return 1
     fi
   done
@@ -986,7 +986,7 @@ check_prepared_files() {
   rel=$(_update_pkgrel "$1/PKGBUILD" "$3")
   if [[ -n "${6:-}" ]]; then
     rel=$(_asset_pkgrel "$1/PKGBUILD" "$6" "$3" "$7") || return 1
-    old_asset=$(_asset_line_value "$1/PKGBUILD" "$6" "AUR PKGBUILD")
+    old_asset=$(_asset_line_value "$1/PKGBUILD" "$6" "AUR 'PKGBUILD'")
   fi
   # The arches the update takes out and those it puts back
   if [[ -n "${8:-}" ]]; then

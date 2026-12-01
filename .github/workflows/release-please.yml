@@ -95,7 +95,7 @@ jobs:
             draft=$(gh release view "v$version" -R "$REPO" --json isDraft --jq .isDraft)
             if [[ "$draft" == true ]]; then
               run=$(gh run list -R "$REPO" --workflow release-please.yml --commit "$tag_sha" --json url --jq '.[0].url // ""')
-              echo "::error::v$version is a draft of the commit $tag_sha; rerun all jobs of ${run:-the run of release-please.yml on that commit} to sign and publish it"
+              echo "::error::v$version is a draft of the commit $tag_sha; rerun all jobs of ${run:-the run of 'release-please.yml' on that commit} to sign and publish it"
               exit 1
             fi
             echo "v$version is no release of this commit"
@@ -147,7 +147,7 @@ jobs:
             case "$name" in
               "" | "$archive" | "$archive.sigstore.json" | "$archive.intoto.jsonl") ;;
               *)
-                echo "::error::The draft of v$VERSION holds $name, which sign does not attach"
+                echo "::error::The draft of v$VERSION holds $name, which 'sign' does not attach"
                 exit 1
                 ;;
             esac

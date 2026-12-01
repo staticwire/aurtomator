@@ -106,7 +106,7 @@ teardown() {
 
   run "$TEST_TMPDIR/strategies/github-release.sh" "test-nomatch"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"No release of custom-suffix/repo outside pre-releases among the newest 1000 has a tag that tag_version_regex 'docker-v(.*)' matches"* ]]
+  [[ "$output" == *"No release of custom-suffix/repo outside pre-releases among the newest 1000 has a tag that 'tag_version_regex' 'docker-v(.*)' matches"* ]]
 }
 
 # tutao/tutanota releases a web, a desktop and mobile apps
@@ -194,7 +194,7 @@ teardown() {
 
   run "$TEST_TMPDIR/strategies/github-release.sh" "test-pages"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"github-nightly with nightly_tag_regex reads pre-releases"* ]]
+  [[ "$output" == *"'github-nightly' with 'nightly_tag_regex' reads pre-releases"* ]]
   [ "$(nightly_pages)" = "1 2 3 4 5 6 7 8 9 10 " ]
 }
 
@@ -244,7 +244,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-release.sh" "test-pre"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"prerelease-only/repo has no release outside pre-releases, which /releases/latest leaves out; github-nightly with nightly_tag_regex reads pre-releases"* ]]
+  [[ "$output" == *"prerelease-only/repo has no release outside pre-releases, which /releases/latest leaves out; 'github-nightly' with 'nightly_tag_regex' reads pre-releases"* ]]
 }
 
 @test "github-release: names github-tag for a project without releases" {
@@ -285,7 +285,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-release.sh" "test-replace"
   [ "$status" -eq 1 ]
-  [[ "$output" == *'tag_version_replace names \4, a group tag_version_regex does not have'* ]]
+  [[ "$output" == *"'tag_version_replace' names \4, a group 'tag_version_regex' does not have"* ]]
   [[ "$output" != *"did not match"* ]]
   [[ "$output" != *"No release of"* ]]
 }
@@ -369,7 +369,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set upstream.tag_version_regex"* ]]
+  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set 'upstream.tag_version_regex'"* ]]
 }
 
 @test "github-tag: reads every tag with git ls-remote" {
@@ -659,7 +659,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/gitlab-tag.sh" "test-gl-tag"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set upstream.tag_version_regex"* ]]
+  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set 'upstream.tag_version_regex'"* ]]
 }
 
 # === gitea-tag ===
@@ -715,7 +715,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/gitea-tag.sh" "test-gitea"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set upstream.tag_version_regex"* ]]
+  [[ "$output" == *"No tag of the form v1.2.3 or 1.2.3; set 'upstream.tag_version_regex'"* ]]
 }
 
 # === gitea-release ===
@@ -843,7 +843,7 @@ run_pin() {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_pin demo sdist-only
   [ "$status" -eq 1 ]
-  [[ "$output" == *"sdist-only 3.2.1: PyPI holds no wheel with metadata, which pin_from reads"* ]]
+  [[ "$output" == *"sdist-only 3.2.1: PyPI holds no wheel with metadata, which 'pin_from' reads"* ]]
   run grep -c -F '.tar.gz' "$CURL_ARGS_LOG"
   [ "$output" = 0 ]
 }
@@ -1057,7 +1057,7 @@ run_gem() {
 @test "rubygems: refuses a registry outside the name rule of gems and reads within max_answer_mb" {
   run_gem "../x"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"upstream.registry must be a gem name of A-Za-z0-9._- that starts with a letter or digit: '../x'"* ]]
+  [[ "$output" == *"'upstream.registry' must be a gem name of A-Za-z0-9._- that starts with a letter or digit: '../x'"* ]]
   # check-update.sh exports the max_answer_mb of the package
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args" MAX_ANSWER_MB=7
   run_gem bashcov
@@ -1741,7 +1741,7 @@ current: '1.2.0.r1.g0000000000'"
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-two"
   [ "$status" -eq 1 ]
-  [ "$output" = "Tag 'build-2026-11-04-from-2026-11-01' holds more than one date; version_source tag with tag_version_regex picks one" ]
+  [ "$output" = "Tag 'build-2026-11-04-from-2026-11-01' holds more than one date; 'version_source: tag' with 'tag_version_regex' picks one" ]
 }
 
 # Helper: the pages of the releases list that curl fetched
@@ -1799,7 +1799,7 @@ nightly_pages() {
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nightly-regex"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No release among the newest 300 of no-nightly/repo has a tag that nightly_tag_regex '^[0-9]{4}-[0-9]{2}-[0-9]{2}\$' matches"* ]]
+  [[ "$output" == *"No release among the newest 300 of no-nightly/repo has a tag that 'nightly_tag_regex' '^[0-9]{4}-[0-9]{2}-[0-9]{2}\$' matches"* ]]
   [ "$(nightly_pages)" = "1 2 3 " ]
 }
 
@@ -1837,7 +1837,7 @@ nightly_pages() {
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nightly-regex"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No release among the newest 300 of short-nightly/repo has a tag that nightly_tag_regex"* ]]
+  [[ "$output" == *"No release among the newest 300 of short-nightly/repo has a tag that 'nightly_tag_regex'"* ]]
   [ "$(nightly_pages)" = "1 " ]
 }
 
@@ -2003,7 +2003,7 @@ nightly_pages() {
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nightly-dev"
   [ "$status" -eq 1 ]
-  [ "$output" = 'Release v2.0.0 of owner/repo has no published_at for \p of tag_version_replace' ]
+  [ "$output" = "Release v2.0.0 of owner/repo has no 'published_at' for \p of 'tag_version_replace'" ]
 }
 
 @test "github-nightly: date_format with tag_date" {
@@ -2208,7 +2208,7 @@ nightly_pages() {
 
   run "$TEST_TMPDIR/strategies/github-asset.sh" "test-asset-baddate"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"Unexpected updated_at"* ]]
+  [[ "$output" == *"Unexpected 'updated_at'"* ]]
   [[ "$output" == *"voice-d.tar.bz2"* ]]
 }
 
@@ -2541,7 +2541,7 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
 
   run "$TEST_TMPDIR/strategies/webpage-scrape.sh" "test-nourl"
   [ "$status" -eq 1 ]
-  [ "$output" = "Missing upstream.url or upstream.pattern in package YAML" ]
+  [ "$output" = "Missing 'upstream.url' or 'upstream.pattern' in package YAML" ]
 }
 
 @test "webpage-scrape: fails on missing pattern" {
@@ -2550,7 +2550,7 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
 
   run "$TEST_TMPDIR/strategies/webpage-scrape.sh" "test-nopat"
   [ "$status" -eq 1 ]
-  [ "$output" = "Missing upstream.url or upstream.pattern in package YAML" ]
+  [ "$output" = "Missing 'upstream.url' or 'upstream.pattern' in package YAML" ]
 }
 
 @test "webpage-scrape: fails on non-HTTPS url" {
@@ -2721,7 +2721,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nopattern"
   [ "$status" -eq 1 ]
-  [ "$output" = "version_pattern required for release_body source" ]
+  [ "$output" = "'version_pattern' required for 'version_source: release_body'" ]
 }
 
 @test "github-nightly: fails on an unknown version_source" {
@@ -2731,7 +2731,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-badsource"
   [ "$status" -eq 1 ]
-  [ "$output" = "Unknown version_source: bogus" ]
+  [ "$output" = "Unknown 'version_source': bogus" ]
 }
 
 @test "webpage-scrape: fails on curl network error" {
@@ -2807,7 +2807,7 @@ EOF
   # The mock returns v2.0.0, v1.9.0 and v1.0.0, and none matches ^release-
   run "$TEST_TMPDIR/strategies/github-tag.sh" "test-filter"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag gives a version with upstream.tag_version_regex '^release-(.+)\$', tags read: 3"* ]]
+  [[ "$output" == *"No tag gives a version with 'upstream.tag_version_regex' '^release-(.+)\$', tags read: 3"* ]]
 }
 
 @test "gitlab-tag: tag_version_regex filters out all tags" {
@@ -2818,7 +2818,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/gitlab-tag.sh" "test-filter"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag gives a version with upstream.tag_version_regex '^release-(.+)\$', tags read: 3"* ]]
+  [[ "$output" == *"No tag gives a version with 'upstream.tag_version_regex' '^release-(.+)\$', tags read: 3"* ]]
 }
 
 @test "gitea-tag: tag_version_regex filters out all tags" {
@@ -2829,7 +2829,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/gitea-tag.sh" "test-filter"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"No tag gives a version with upstream.tag_version_regex '^release-(.+)\$', tags read: 2"* ]]
+  [[ "$output" == *"No tag gives a version with 'upstream.tag_version_regex' '^release-(.+)\$', tags read: 2"* ]]
 }
 
 # Pins to one release line leave out v2.0.0 and the v2.1.0 rc tags

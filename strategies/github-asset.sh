@@ -17,12 +17,12 @@ tag=$(pkg_get "$pkg_file" '.upstream.tag // ""')
 mapfile -t assets < <(pkg_get "$pkg_file" '.upstream.assets // [] | .[]')
 
 if [[ -z "$tag" || "$tag" == "null" ]]; then
-  echo "Missing upstream.tag in package YAML" >&2
+  echo "Missing 'upstream.tag' in package YAML" >&2
   exit 1
 fi
 
 if [[ ${#assets[@]} -eq 0 ]]; then
-  echo "Missing or empty upstream.assets in package YAML" >&2
+  echo "Missing or empty 'upstream.assets' in package YAML" >&2
   exit 1
 fi
 
@@ -49,7 +49,7 @@ for asset in "${assets[@]}"; do
   day="${updated%%T*}"
   day="${day//-/}"
   if [[ ! "$day" =~ ^[0-9]{8}$ ]]; then
-    echo "Unexpected updated_at '${updated}' for asset '${asset}'" >&2
+    echo "Unexpected 'updated_at' '${updated}' for asset '${asset}'" >&2
     exit 1
   fi
   if ((day > newest)); then

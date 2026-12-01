@@ -275,7 +275,7 @@ teardown() {
     printf 'flag: %s\n' "$entry" >"$TEST_TMPDIR/flag.yml"
     run pkg_bool "$TEST_TMPDIR/flag.yml" .flag
     [ "$status" -eq 1 ]
-    [[ "$output" == *"packages/flag.yml: flag must be true or false" ]] || {
+    [[ "$output" == *"packages/flag.yml: 'flag' must be 'true' or 'false'" ]] || {
       echo "${entry} read as $output"
       return 1
     }
@@ -291,7 +291,7 @@ teardown() {
 $flag: \"false\""
     run "$TEST_TMPDIR/scripts/check-update.sh" mypkg
     [ "$status" -eq 1 ]
-    [[ "$output" == *"packages/mypkg.yml: $flag must be true or false" ]]
+    [[ "$output" == *"packages/mypkg.yml: '$flag' must be 'true' or 'false'" ]]
   done
 }
 
@@ -563,7 +563,7 @@ b2sums=('SKIP'
 EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "git-latest"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+  [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
 }
 
 @test "audit_pkgbuild: allows SKIP + real checksums for local files (nightly pattern)" {
@@ -644,7 +644,7 @@ sha256sums_x86_64=('SKIP'
 EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "git-latest"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+  [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
 }
 
 @test "audit_pkgbuild: blocks a real remote hash listed before SKIP" {
@@ -664,7 +664,7 @@ sha256sums=('abc123'
 EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "git-latest"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+  [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
 }
 
 # The tarball and signature pair of lib32-gettext
@@ -728,7 +728,7 @@ sha512sums=('abc123'
 EOF
     run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-release"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+    [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
   done
 }
 
@@ -778,7 +778,7 @@ sha256sums=('abc123'
 EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-release"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+  [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
 }
 
 # makepkg -g hashes a VCS source at a commit, a tag or a revision
@@ -806,7 +806,7 @@ EOF
       echo "allowed: $vcs"
       return 1
     }
-    [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+    [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
   done
 }
 
@@ -836,9 +836,9 @@ EOF
   write_vcs_data_pkgbuild 'git+https://example.org/foo.git#tag=v${pkgver}'
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-release"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"updpkgsums runs for the real hashes and would turn the SKIP of these sources into a hash, which the check of the prepared files refuses:"* ]]
+  [[ "$output" == *"'updpkgsums' runs for the real hashes and would turn the 'SKIP' of these sources into a hash, which the check of the prepared files refuses:"* ]]
   [[ "$output" == *"    git+https://example.org/foo.git#tag=v1.0.0"* ]]
-  [[ "$output" == *"Run updpkgsums once and push the PKGBUILD with these hashes to the AUR"* ]]
+  [[ "$output" == *"Run 'updpkgsums' once and push the 'PKGBUILD' with these hashes to the AUR"* ]]
   [[ "$output" != *"data-1.0.0.tar.gz"* ]]
 }
 
@@ -861,7 +861,7 @@ EOF
       echo "allowed: $vcs"
       return 1
     }
-    [[ "$output" == *"SKIP checksums mixed with real hashes for remote"* ]]
+    [[ "$output" == *"'SKIP' checksums mixed with real hashes for remote"* ]]
   done
 }
 
@@ -1041,7 +1041,7 @@ current: '1.0.0'"
 current: '1.0.0'"
     run "$TEST_TMPDIR/scripts/check-update.sh" release
     [ "$status" -eq 1 ]
-    [[ "$output" == *"upstream.max_answer_mb must be a whole number from 1 to 500"* ]]
+    [[ "$output" == *"'upstream.max_answer_mb' must be a whole number from 1 to 500"* ]]
   done
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
@@ -1771,7 +1771,7 @@ arch_out:
   aarch64: abc123"
   run "$TEST_TMPDIR/scripts/check-arch.sh" mypkg 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"mypkg: arch_out must map arch names to commit ids of 40 hex digits"* ]]
+  [[ "$output" == *"mypkg: 'arch_out' must map arch names to commit ids of 40 hex digits"* ]]
 }
 
 # Under a UTF-8 locale other than C.UTF-8, [a-z] in [[ =~ ]] takes letters such as é
@@ -1793,7 +1793,7 @@ arch_out:
   é: $(printf 'a%.0s' {1..40})"
   LC_ALL=en_US.UTF-8 run "$TEST_TMPDIR/scripts/check-arch.sh" mypkg 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"arch_out must map arch names to commit ids of 40 hex digits"* ]]
+  [[ "$output" == *"'arch_out' must map arch names to commit ids of 40 hex digits"* ]]
   LC_ALL=en_US.UTF-8 run "$TEST_TMPDIR/scripts/draft.sh" 'é'
   [ "$status" -eq 1 ]
   [[ "$output" == *"Usage"* ]]
@@ -2131,14 +2131,14 @@ run_alert_fires() {
     note: First release"
   run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" "" 1.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/new.yml"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"alerts[0].match must be a non-empty ERE that bash accepts"* ]]
+  [[ "$output" == *"'alerts[0].match' must be a non-empty ERE that bash accepts"* ]]
 }
 
 @test "lib.sh: fired_alerts fails on a rule it cannot evaluate" {
   local rule message
-  for rule in "hold: true|alerts[0] must hold exactly one of when, from, match, requires" \
-    "when: minor|alerts[0].when must be major, got minor" \
-    "match: '(?:29)'|alerts[0].match must be a non-empty ERE that bash accepts"; do
+  for rule in "hold: true|'alerts[0]' must hold exactly one of 'when', 'from', 'match', 'requires'" \
+    "when: minor|'alerts[0].when' must be 'major', got 'minor'" \
+    "match: '(?:29)'|'alerts[0].match' must be a non-empty ERE that bash accepts"; do
     create_test_package "pkg" "github-release" "alerts:
   - ${rule%%|*}
     note: Something"
@@ -2167,7 +2167,7 @@ run_alert_fires() {
     [ -z "$output" ]
     run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" "" 29+1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"alerts[0].note must be one line of text"* ]]
+    [[ "$output" == *"'alerts[0].note' must be one line of text"* ]]
   done
 }
 
@@ -2249,14 +2249,14 @@ alerts:
   - requires: always"
   run_requires 'fired_alerts "$1" 0.0.74 0.1.3' "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"alerts[0].requires must be changed, unmet or imports, got always"* ]]
+  [[ "$output" == *"'alerts[0].requires' must be 'changed', 'unmet' or 'imports', got 'always'"* ]]
   create_test_package "pkg" "npm" "upstream:
   registry: express
 alerts:
   - requires: changed"
   run_requires 'fired_alerts "$1" 4.0.0 5.0.0' "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"alerts[0].requires needs strategy pypi or rubygems, python.pypi, python.pyproject or ruby.gem"* ]]
+  [[ "$output" == *"'alerts[0].requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"* ]]
 }
 
 @test "lib.sh: fired_alerts asks for quotes around a note that YAML reads as a number" {
@@ -2265,7 +2265,7 @@ alerts:
     note: 2024"
   run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" 0.3 29+1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"alerts[0].note must be one line of text: put 2024 in quotes"* ]]
+  [[ "$output" == *"'alerts[0].note' must be one line of text: put 2024 in quotes"* ]]
 }
 
 # === pep440.sh ===
@@ -2745,7 +2745,7 @@ run_split() {
 
 @test "requires.sh: requires_names fails on a requirement it cannot read" {
   local -a cases=(
-    $'Requires-Dist: click\nRequires-Dist: jinja2\x01x|demo 1.0: Requires-Dist holds a control character: $'"'"'jinja2\001x'"'"
+    $'Requires-Dist: click\nRequires-Dist: jinja2\x01x|demo 1.0: \'Requires-Dist\' holds a control character: $'"'"'jinja2\001x'"'"
     $'Requires-Dist: click\nRequires-Dist: foo bar|demo 1.0: cannot read the requirement '"'"'foo bar'"'"
     $'Requires-Dist: click\nRequires-Dist:|demo 1.0: cannot read the requirement '"''"
   )
@@ -2836,7 +2836,7 @@ run_split() {
   pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\x1b[31m\n'
   run_requires 'pypi_metadata demo 1.0'
   [ "$status" -eq 1 ]
-  [[ "$output" == *"demo-1.0-py3-none-any.whl.metadata holds a control character in Name"* ]]
+  [[ "$output" == *"demo-1.0-py3-none-any.whl.metadata holds a control character in 'Name'"* ]]
 }
 
 # Build backends copy license files into License, and the license texts of the FSF hold form feeds
@@ -2851,7 +2851,7 @@ run_split() {
     pypi_fake_metadata demo 2.$n $'Metadata-Version: 2.4\nName: demo\n'"$header"$': x\n        \x0c\n'
     run_requires 'pypi_metadata demo 2.'$n
     [ "$status" -eq 1 ]
-    [[ "$output" == *"demo-2.$n-py3-none-any.whl.metadata holds a control character in $header"* ]]
+    [[ "$output" == *"demo-2.$n-py3-none-any.whl.metadata holds a control character in '$header'"* ]]
   done
 }
 
@@ -3963,7 +3963,7 @@ EOF
   mock_bsdtar
   BSDTAR_LIST_BIG=1 run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: bsdtar cannot list demo-2.0.tar.gz, not read' ]
+  [ "$output" = $'notice\timports: 'bsdtar' cannot list demo-2.0.tar.gz, not read' ]
   BSDTAR_EXTRACT_FAIL=1 run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timports: bsdtar cannot extract demo-2.0.tar.gz, not read' ]
@@ -4229,7 +4229,7 @@ toml_reads() {
     run_source "python:
   pyproject: '$path'"
     [ "$status" -eq 1 ]
-    [[ "$stderr" == *"packages/demo.yml: python.pyproject must be a relative path to a .toml file without ..: "* ]]
+    [[ "$stderr" == *"packages/demo.yml: 'python.pyproject' must be a relative path to a .toml file without ..: "* ]]
   done
   [ ! -e "$CURL_ARGS_LOG" ]
 }
@@ -4319,7 +4319,7 @@ python:
   [ "$output" = "none  " ]
   run_source ''
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"packages/demo.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"* ]]
+  [[ "$stderr" == *"packages/demo.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"* ]]
   create_test_package "demo" "pypi" "upstream:
   registry: zensical"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 0.1.3 "$2" && echo "$PY_SOURCE $PY_PROJECT $PY_VERSION"' \
@@ -4373,7 +4373,7 @@ $1"
   python_package "" bash python python-yaml
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/kube-diagrams")" = "check_failed: packages/kube-diagrams.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none" ]
+  [ "$(cat "$TEST_TMPDIR/.status/kube-diagrams")" = "check_failed: packages/kube-diagrams.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'" ]
 }
 
 # The check job of CI holds the token and writes every status, so the rules that download and
@@ -4673,7 +4673,7 @@ current: '1.0.0'"
   [ -z "$(ls -A "$TEST_TMPDIR/answers")" ]
   run bash -c 'source "$0/scripts/lib.sh" && GITLAB_TOKEN_GITLAB_COM=glpat-test GITLAB_PREFETCH_BUDGET=1.5 gitlab_prefetch "$0/answers" "$0"/packages/*.yml' "$TEST_TMPDIR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"GITLAB_PREFETCH_BUDGET must be a whole number of seconds from 0 to 999999: '1.5'"* ]]
+  [[ "$output" == *"'GITLAB_PREFETCH_BUDGET' must be a whole number of seconds from 0 to 999999: '1.5'"* ]]
   [ ! -e "$CURL_ARGS_LOG" ]
 }
 
@@ -4872,7 +4872,7 @@ current: '1.0.0'"
   for value in "BASH_VERSINFO[\$(touch $TEST_TMPDIR/pwned)]" 0 1.5 010; do
     AURTOMATOR_REPOLOGY_BUDGET=$value run "$TEST_TMPDIR/scripts/check-all.sh"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"AURTOMATOR_REPOLOGY_BUDGET must be a number of checks from 1: "* ]] || {
+    [[ "$output" == *"'AURTOMATOR_REPOLOGY_BUDGET' must be a number of checks from 1: "* ]] || {
       echo "taken: $value"
       return 1
     }
@@ -4962,7 +4962,7 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
   [ "$status" -eq 0 ]
   [ "$(head -n 1 "$TEST_TMPDIR/rules/kube-diagrams")" = error ]
-  grep -qF "packages/kube-diagrams.yml: its depends hold Python packages, so set python.pypi, python.pyproject or python: none" \
+  grep -qF "packages/kube-diagrams.yml: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'" \
     "$TEST_TMPDIR/rules/kube-diagrams"
   echo "up_to_date" >"$TEST_TMPDIR/.status/kube-diagrams"
   run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
@@ -5056,7 +5056,7 @@ current: 0.0.41"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" 4.1.0.0 1.1.0' "$TEST_TMPDIR" \
     "$TEST_TMPDIR/packages/kube-diagrams.yml"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"packages/kube-diagrams.yml: version 1.1.0 does not fit pkgver_format 4.%s"* ]]
+  [[ "$stderr" == *"packages/kube-diagrams.yml: version 1.1.0 does not fit 'pkgver_format' '4.%s'"* ]]
 }
 
 @test "check-all: holds the update that a listed rule with hold fires on" {
@@ -5287,7 +5287,7 @@ ${4:-}"
     run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; gem_release demo 1.0' "$TEST_TMPDIR"
     [ "$status" -eq 1 ]
   done
-  [[ "$stderr" == *"demo/versions/1.0.json?platform=ruby: ruby_version, sha or gem_uri is not what RubyGems writes"* ]]
+  [[ "$stderr" == *"demo/versions/1.0.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"* ]]
 }
 
 @test "rbrules.sh: ruby_unmet holds a requirement that the version of the gem fails, and gives nothing once it holds" {
@@ -5688,7 +5688,7 @@ $1"
   ruby_package "" ruby ruby-simplecov
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [[ "$(cat "$TEST_TMPDIR/.status/ruby-simplecov-cobertura")" == "check_failed: "*"packages/ruby-simplecov-cobertura.yml: its depends hold Ruby packages, so set ruby.gem or ruby: none"* ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/ruby-simplecov-cobertura")" == "check_failed: "*"packages/ruby-simplecov-cobertura.yml: its depends hold Ruby packages, so set 'ruby.gem' or 'ruby: none'"* ]]
 }
 
 @test "check-all: runs no requires rule for ruby: none or without Ruby in depends" {
@@ -6129,7 +6129,7 @@ EOF
   run bash -c 'source "$0/scripts/lib.sh"; tag_versions "$1" "$2" <<<"$3"' "$TEST_TMPDIR" \
     '^v([0-9.]+)$' '\1.\p' 'v1.2'
   [ "$status" -eq 1 ]
-  [ "$output" = 'tag_version_replace holds \p, which only github-nightly fills' ]
+  [ "$output" = "'tag_version_replace' holds \p, which only 'github-nightly' fills" ]
 }
 
 @test "check-update: rejects an injected version from the strategy" {
@@ -6173,7 +6173,7 @@ EOF
   run "$TEST_TMPDIR/scripts/check-update.sh" "mypkg"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Version string rejected, only A-Za-z0-9 . _ + are allowed: '1.0.0-beta-24'"* ]]
-  [[ "$output" == *"The version holds a dash: set pkgver_dash, or tag_version_regex to leave such tags out"* ]]
+  [[ "$output" == *"The version holds a dash: set 'pkgver_dash', or 'tag_version_regex' to leave such tags out"* ]]
 }
 
 @test "check-update: pkgver_dash replaces every dash in the version" {
@@ -6680,7 +6680,7 @@ EOF
   git -C "$TEST_TMPDIR" add -f .aurtomator.conf
   run load_config_values
   [ "$status" -eq 1 ]
-  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is tracked by git, so a commit can set its values. Check them, then take the file out of the repository: git rm --cached .aurtomator.conf" ]
+  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is tracked by 'git', so a commit can set its values. Check them, then take the file out of the repository: 'git rm --cached .aurtomator.conf'" ]
 }
 
 # setup.sh writes the file, so a link that a pull request adds would point it outside
@@ -6690,7 +6690,7 @@ EOF
   git -C "$TEST_TMPDIR" add -f .aurtomator.conf
   run load_config_values
   [ "$status" -eq 1 ]
-  [[ "$output" == "$TEST_TMPDIR/.aurtomator.conf is tracked by git"* ]]
+  [[ "$output" == "$TEST_TMPDIR/.aurtomator.conf is tracked by 'git'"* ]]
 }
 
 @test "lib.sh: load_config refuses a link" {
@@ -6698,7 +6698,7 @@ EOF
   ln -s conf "$TEST_TMPDIR/.aurtomator.conf"
   run load_config_values
   [ "$status" -eq 1 ]
-  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is a symbolic link, so setup.sh would write the file it points to. Remove the link: rm .aurtomator.conf" ]
+  [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is a symbolic link, so 'setup.sh' would write the file it points to. Remove the link: 'rm .aurtomator.conf'" ]
 }
 
 # A .aurtomator.conf that a pull request adds runs nothing
@@ -6726,7 +6726,7 @@ EOF
     run load_config_values
     echo "$line: $output"
     [ "$status" -eq 1 ]
-    [ "$output" = "$TEST_TMPDIR/.aurtomator.conf: line 2 is not NAME='value' for GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GPG_KEY_ID or AUR_SSH_KEY" ]
+    [ "$output" = "$TEST_TMPDIR/.aurtomator.conf: line 2 is not NAME='value' for 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GPG_KEY_ID' or 'AUR_SSH_KEY'" ]
   done
   [ ! -e "$pwned" ]
 }
@@ -7675,7 +7675,7 @@ EOF
   # namcap warnings do not stop the update
   run "$TEST_TMPDIR/scripts/update-pkg.sh" "test-namcap-warn" "2.0.0"
   [[ "$output" == *"namcap warnings"* ]]
-  [[ "$output" == *"Generating .SRCINFO"* ]]
+  [[ "$output" == *"Generating '.SRCINFO'"* ]]
 }
 
 @test "update-pkg: re-anchors on origin/master when HEAD is detached after clone" {
@@ -7803,7 +7803,7 @@ MOCKGIT
   [[ "$output" == *"Detached HEAD after clone"* ]]
   [[ "$output" == *"Re-basing on origin/master"* ]]
   [[ "$output" != *"Updating pkgver"* ]]
-  [[ "$output" != *"Generating .SRCINFO"* ]]
+  [[ "$output" != *"Generating '.SRCINFO'"* ]]
 }
 
 # === validate-pkg.sh ===
@@ -8104,7 +8104,7 @@ current: '3.0.0'"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"DOWNGRADE detected 3.0.0 → 2.0.0, skipped: allow_downgrade is not set"* ]]
+  [[ "$output" == *"DOWNGRADE detected 3.0.0 → 2.0.0, skipped: 'allow_downgrade' is not set"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-down")" = "downgrade_skipped: 2.0.0" ]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
 }
@@ -8238,7 +8238,7 @@ stand_in_strategy() {
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"version jump 13 → 2026102100, skipped: allow_version_jump is not set"* ]]
+  [[ "$output" == *"version jump 13 → 2026102100, skipped: 'allow_version_jump' is not set"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-jump")" = "jump_skipped: 2026102100" ]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
 }
@@ -8506,7 +8506,7 @@ allow_missing_arch: false"
     }
   done <<EOF
 current: 0.0.74;cooldown_days: 7;last_updated: $(date -u +%F)|cooldown:
-current: 0.0.74;cooldown_days: soon|check_failed: cooldown_days
+current: 0.0.74;cooldown_days: soon|check_failed: 'cooldown_days'
 current: 9.0.0|downgrade_skipped: 0.1.3
 EOF
 }
@@ -8657,7 +8657,7 @@ alerts:
     note: New major"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"alerts[0].match must be a non-empty ERE that bash accepts: (?:29)" ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"'alerts[0].match' must be a non-empty ERE that bash accepts: (?:29)" ]]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "1" ]
 }
 
@@ -8707,7 +8707,7 @@ alerts:
       hold"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$(cat "$TEST_TMPDIR/.status/pkg-note")" == "check_failed: "*"alerts[0].note must be one line of text" ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg-note")" == "check_failed: "*"'alerts[0].note' must be one line of text" ]]
   [ ! -e "$TEST_TMPDIR/.status/_alerts" ]
 }
 
@@ -8898,7 +8898,7 @@ pkgver_dash: ''"
   liquidsoap_package '^liquidsoap_([0-9.]+-debian-forky-ocaml[0-9.]+-[0-9]+)_amd64\.deb$'
   run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.4.6
   [ "$status" -eq 1 ]
-  [[ "$output" == *"2 assets of release v2.4.6 match upstream.asset_regex, expected one: liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"* ]]
+  [[ "$output" == *"2 assets of release v2.4.6 match 'upstream.asset_regex', expected one: liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"* ]]
 }
 
 @test "check-asset: waits for the asset of a release younger than a day" {
@@ -8987,7 +8987,7 @@ pkgver_dash: ''"
   asset_var: _twin"
   run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-repo all give version 1.0.0; set upstream.tag_version_regex to match one of them"* ]]
+  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-repo all give version 1.0.0; set 'upstream.tag_version_regex' to match one of them"* ]]
 }
 
 @test "check-asset: fails when the release cannot be read" {
@@ -9067,7 +9067,7 @@ pkgver_dash: ''"
   project: asset-owner/asset-repo"
   run "$TEST_TMPDIR/scripts/check-asset.sh" plain 2.4.6
   [ "$status" -eq 1 ]
-  [[ "$output" == *"plain has no upstream.asset_regex"* ]]
+  [[ "$output" == *"plain has no 'upstream.asset_regex'"* ]]
 }
 
 # === check-arch.sh ===
@@ -9115,7 +9115,7 @@ current: 28+22"
   mock_heads
   run "$TEST_TMPDIR/scripts/check-arch.sh" jdk-temurin-ea-bin 28+23
   [ "$status" -eq 1 ]
-  [[ "$output" == *"jdk-temurin-ea-bin 28+23: the AUR .SRCINFO has a source_aarch64 URL with a control character: "* ]]
+  [[ "$output" == *"jdk-temurin-ea-bin 28+23: the AUR '.SRCINFO' has a source_aarch64 URL with a control character: "* ]]
   [[ "$output" != *"$esc"* ]]
 }
 
@@ -9131,7 +9131,7 @@ current: 28+22"
   mock_heads
   run timeout 20 "$TEST_TMPDIR/scripts/check-arch.sh" jdk-temurin-ea-bin 28+23
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The AUR .SRCINFO has pkgver = +1, which aurtomator does not take"* ]]
+  [[ "$output" == *"The AUR '.SRCINFO' has pkgver = +1, which aurtomator does not take"* ]]
 }
 
 # Redirects to http or ftp would decide whether an arch counts as missing
@@ -9354,7 +9354,7 @@ arch_wait:
   check_arch 28+24
   [ "$ARCH_RC" -eq 0 ]
   [ "$ARCH_OUT" = $'aarch64|\n|' ]
-  grep -q "the AUR PKGBUILD has no source_aarch64, so aarch64 stays out" "$TEST_TMPDIR/arch.err"
+  grep -q "the AUR 'PKGBUILD' has no 'source_aarch64', so aarch64 stays out" "$TEST_TMPDIR/arch.err"
 }
 
 # Maintainers who drop an arch for good drop its source_<arch>, and the arch can never come back
@@ -9371,7 +9371,7 @@ arch_wait:
   [ "$ARCH_RC" -eq 0 ]
   [ "$ARCH_OUT" = $'aarch64|\n|' ]
   run ! grep -q "$(arch_source_url aarch64 28+24)" "$TEST_TMPDIR/heads.log"
-  grep -q "the AUR PKGBUILD has no source_aarch64, so aarch64 stays out" "$TEST_TMPDIR/arch.err"
+  grep -q "the AUR 'PKGBUILD' has no 'source_aarch64', so aarch64 stays out" "$TEST_TMPDIR/arch.err"
 
   # Versions without x86_64 keep it out as well
   archive_missing x86_64 28+24
@@ -9434,14 +9434,14 @@ arch_out:
   aarch64: '0123456789012345678901234567890123456789'"
   check_arch 28+23
   [ "$ARCH_RC" -eq 1 ]
-  grep -q "the commit 0123456789012345678901234567890123456789 of arch_out.aarch64 is not in the AUR repo" "$TEST_TMPDIR/arch.err"
+  grep -q "the commit 0123456789012345678901234567890123456789 of 'arch_out.aarch64' is not in the AUR repo" "$TEST_TMPDIR/arch.err"
 
   local head
   head=$(aur_arch_commit 28+23 x86_64 powerpc64le riscv64)
   yq -i ".arch_out.aarch64 = \"$head\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
   check_arch 28+24
   [ "$ARCH_RC" -eq 1 ]
-  grep -q "the commit $head of arch_out.aarch64 does not build aarch64" "$TEST_TMPDIR/arch.err"
+  grep -q "the commit $head of 'arch_out.aarch64' does not build aarch64" "$TEST_TMPDIR/arch.err"
 }
 
 @test "check-arch: after 24 h line 1 names the arches that leave and those that stay out" {
@@ -10016,13 +10016,13 @@ cooldown_days: 0"
 cooldown_days: $value"
     run --separate-stderr cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
     [ "$status" -eq 1 ]
-    [[ "$stderr" == "cooldown_days must be a whole number from 0 to 365: "* ]]
+    [[ "$stderr" == "'cooldown_days' must be a whole number from 0 to 365: "* ]]
   done
   [ ! -e "$TEST_TMPDIR/ran" ]
   create_test_package "pkg-git" "git-latest" "last_updated: '2026-02-30'"
   run --separate-stderr cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
   [ "$status" -eq 1 ]
-  [ "$stderr" = "last_updated must be a date YYYY-MM-DD: 2026-02-30" ]
+  [ "$stderr" = "'last_updated' must be a date YYYY-MM-DD: 2026-02-30" ]
 }
 
 # validate-pkg.sh refuses the same values, and a date after today would hold every push until then
@@ -10034,12 +10034,12 @@ cooldown_days: $value"
 cooldown_days: $days"
     run --separate-stderr cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
     [ "$status" -eq 1 ]
-    [ "$stderr" = "last_updated is later than today: $(utc_day 1)" ]
+    [ "$stderr" = "'last_updated' is later than today: $(utc_day 1)" ]
     create_test_package "pkg-git" "git-latest" "last_updated: 'not-a-date'
 cooldown_days: $days"
     run --separate-stderr cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
     [ "$status" -eq 1 ]
-    [ "$stderr" = "last_updated must be a date YYYY-MM-DD: not-a-date" ]
+    [ "$stderr" = "'last_updated' must be a date YYYY-MM-DD: not-a-date" ]
   done
   create_test_package "pkg-git" "git-latest" "last_updated: '$(utc_day 0)'"
   run cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
@@ -10158,7 +10158,7 @@ cooldown_days: 7"
 last_updated: '2026-02-30'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-git")" = "check_failed: last_updated must be a date YYYY-MM-DD: 2026-02-30" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg-git")" = "check_failed: 'last_updated' must be a date YYYY-MM-DD: 2026-02-30" ]
 }
 
 @test "update-readme: renders an update in its cooldown" {

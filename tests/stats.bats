@@ -325,10 +325,10 @@ added_rows() {
   [[ "$stderr" == *"Unknown option: --extra"* ]]
   run --separate-stderr timeout 10 "$TEST_TMPDIR/scripts/record-events.sh" "${args[@]:0:8}" --out
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--out needs a value"* ]]
+  [[ "$stderr" == *"'--out' needs a value"* ]]
   run --separate-stderr timeout 10 "$TEST_TMPDIR/scripts/record-events.sh" "${args[@]:0:8}" --out ""
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--out needs a value"* ]]
+  [[ "$stderr" == *"'--out' needs a value"* ]]
   run --separate-stderr timeout 10 "$TEST_TMPDIR/scripts/record-events.sh" "${args[@]:0:8}"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"Usage: record-events.sh"* ]]
@@ -343,7 +343,7 @@ added_rows() {
   for before in "$TEST_TMPDIR/none" "$TEST_TMPDIR/packages/a.yml"; do
     run --separate-stderr "$TEST_TMPDIR/scripts/record-events.sh" "${args[@]/#"$TEST_TMPDIR/packages"/"$before"}"
     [ "$status" -eq 1 ]
-    [[ "$stderr" == *"--before is a link or no directory"* ]]
+    [[ "$stderr" == *"'--before' is a link or no directory"* ]]
   done
   [ ! -e "$TEST_TMPDIR/out.csv" ]
 }
@@ -628,14 +628,14 @@ added_rows() {
   ln -s real-packages "$TEST_TMPDIR/packages"
   record
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--before is a link or no directory: $TEST_TMPDIR/packages"* ]]
+  [[ "$stderr" == *"'--before' is a link or no directory: $TEST_TMPDIR/packages"* ]]
   rm "$TEST_TMPDIR/packages"
   mv "$TEST_TMPDIR/real-packages" "$TEST_TMPDIR/packages"
   mv "$TEST_TMPDIR/after" "$TEST_TMPDIR/real-after"
   ln -s real-after "$TEST_TMPDIR/after"
   record
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--after is a link or no directory: $TEST_TMPDIR/after"* ]]
+  [[ "$stderr" == *"'--after' is a link or no directory: $TEST_TMPDIR/after"* ]]
   [ ! -e "$TEST_TMPDIR/out.csv" ]
 }
 
@@ -922,7 +922,7 @@ pushes() {
   ln -s real-packages "$TEST_TMPDIR/packages"
   card 2026-11-08
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--packages is a link or no directory: $TEST_TMPDIR/packages"* ]]
+  [[ "$stderr" == *"'--packages' is a link or no directory: $TEST_TMPDIR/packages"* ]]
   [ -z "$(ls -A "$TEST_TMPDIR/card")" ]
   rm "$TEST_TMPDIR/packages"
   mv "$TEST_TMPDIR/real-packages" "$TEST_TMPDIR/packages"
@@ -931,7 +931,7 @@ pushes() {
   ln -s real-card "$TEST_TMPDIR/card"
   card 2026-11-08
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--out is a link or no directory: $TEST_TMPDIR/card"* ]]
+  [[ "$stderr" == *"'--out' is a link or no directory: $TEST_TMPDIR/card"* ]]
   [ -z "$(ls -A "$TEST_TMPDIR/real-card")" ]
 }
 
@@ -945,10 +945,10 @@ pushes() {
   [[ "$stderr" == *"Unknown option: --extra"* ]]
   run --separate-stderr timeout 10 "$script" "${args[@]:0:6}" --out
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--out needs a value"* ]]
+  [[ "$stderr" == *"'--out' needs a value"* ]]
   run --separate-stderr timeout 10 "$script" "${args[@]:0:6}" --out ""
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--out needs a value"* ]]
+  [[ "$stderr" == *"'--out' needs a value"* ]]
   run --separate-stderr "$script" "${args[@]:0:6}"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"Usage: stats-card.sh"* ]]
@@ -960,7 +960,7 @@ pushes() {
   [[ "$stderr" == *"--name"* ]]
   run --separate-stderr "$script" "${args[@]/aur-packages/$(printf 'a%.0s' {1..101})}"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--name is not the name of a GitHub repository"* ]]
+  [[ "$stderr" == *"'--name' is not the name of a GitHub repository"* ]]
   for day in 2026-11-8 2026-13-01 2026-02-30 tomorrow 12345-01-01; do
     AURTOMATOR_STATS_DATE="$day" run --separate-stderr "$script" "${args[@]}"
     [ "$status" -eq 1 ]
@@ -968,7 +968,7 @@ pushes() {
   done
   run --separate-stderr "$script" "${args[@]/#"$J"/"$TEST_TMPDIR/none.csv"}"
   [ "$status" -eq 1 ]
-  [[ "$stderr" == *"--journal is not a file"* ]]
+  [[ "$stderr" == *"'--journal' is not a file"* ]]
   local key value
   for key in packages card; do
     for value in "$TEST_TMPDIR/none" "$J"; do

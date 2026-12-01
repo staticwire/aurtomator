@@ -30,7 +30,7 @@ if [[ -n "$tag_version_regex" ]]; then
     if [[ "$(github_api "${api}/releases?per_page=1" | yq 'length')" == 0 ]]; then
       echo "The release list of ${owner_repo} is empty" >&2
     else
-      echo "No release of ${owner_repo} outside pre-releases among the newest 1000 has a tag that tag_version_regex '${tag_version_regex}' matches; github-nightly with nightly_tag_regex reads pre-releases" >&2
+      echo "No release of ${owner_repo} outside pre-releases among the newest 1000 has a tag that 'tag_version_regex' '${tag_version_regex}' matches; 'github-nightly' with 'nightly_tag_regex' reads pre-releases" >&2
     fi
     exit 1
   fi
@@ -43,7 +43,7 @@ else
     if [[ -n "$releases" && "$(yq 'length' <<<"$releases")" == 0 ]]; then
       echo "${owner_repo} has no releases; github-tag reads its tags" >&2
     elif [[ -n "$releases" && "$(yq '[.[] | select(.prerelease != true)] | length' <<<"$releases")" == 0 ]]; then
-      echo "${owner_repo} has no release outside pre-releases, which /releases/latest leaves out; github-nightly with nightly_tag_regex reads pre-releases" >&2
+      echo "${owner_repo} has no release outside pre-releases, which /releases/latest leaves out; 'github-nightly' with 'nightly_tag_regex' reads pre-releases" >&2
     else
       echo "Failed to fetch latest release for ${owner_repo}" >&2
     fi
@@ -59,7 +59,7 @@ fi
 if [[ -n "$tag_version_regex" ]]; then
   extracted=$(tag_versions "$tag_version_regex" "$tag_version_replace" <<<"$version")
   if [[ -z "$extracted" ]]; then
-    echo "tag_version_regex '${tag_version_regex}' did not match tag '${version}'" >&2
+    echo "'tag_version_regex' '${tag_version_regex}' did not match tag '${version}'" >&2
     exit 1
   fi
   echo "$extracted"

@@ -46,7 +46,7 @@ python_match() {
   [[ -z "$mapped" ]] || candidates+=("$mapped")
   while IFS= read -r dep; do
     if ! arch_package "$dep"; then
-      log_warn "$3: depends entry $dep is in neither the repositories nor the AUR"
+      log_warn "$3: 'depends' entry $dep is in neither the repositories nor the AUR"
       continue
     fi
     pkg=$PKG_NAME pkg_version=$PKG_VERSION pkg_repo=$PKG_REPO
@@ -706,7 +706,7 @@ python_source() {
       return
     fi
   fi
-  log_err "packages/${1##*/}: its depends hold Python packages, so set python.pypi, python.pyproject or python: none"
+  log_err "packages/${1##*/}: its depends hold Python packages, so set 'python.pypi', 'python.pyproject' or 'python: none'"
   return 1
 }
 
@@ -718,7 +718,7 @@ _python_pyproject() {
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
-    log_err "packages/${1##*/}: python.pyproject must be a relative path to a .toml file without ..: ${path@Q}"
+    log_err "packages/${1##*/}: 'python.pyproject' must be a relative path to a .toml file without ..: ${path@Q}"
     return 1
   fi
   while IFS= read -r line; do
@@ -729,7 +729,7 @@ _python_pyproject() {
     fi
   done < <(awk '/^\t(source|source_x86_64) = / { sub(/^\t[a-z0-9_]+ = /, ""); print }' "$3")
   if [[ -z "$url" ]]; then
-    log_err "$fail: the .SRCINFO has no https archive among its sources"
+    log_err "$fail: the '.SRCINFO' has no https archive among its sources"
     return 1
   fi
   old=$(srcinfo_pkgver "$3")
@@ -745,7 +745,7 @@ _python_pyproject() {
   # The listing takes at most 16 MiB, and an ignored SIGXFSZ makes a write past it fail
   if ! (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$dir/archive" >"$dir/list" 2>/dev/null) ||
     ! IFS= read -r top <"$dir/list"; then
-    log_err "$fail: bsdtar cannot list $url"
+    log_err "$fail: 'bsdtar' cannot list $url"
     return 1
   fi
   top=${top%%/*}

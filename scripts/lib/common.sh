@@ -61,7 +61,7 @@ pkg_bool() {
   case "${value,,}" in
     true | false) printf '%s\n' "${value,,}" ;;
     *)
-      log_err "packages/${1##*/}: ${2#.} must be true or false"
+      log_err "packages/${1##*/}: '${2#.}' must be 'true' or 'false'"
       return 1
       ;;
   esac
@@ -111,7 +111,7 @@ pkg_asset_var() {
   local var LC_ALL=C
   var=$(pkg_get "$1" '.upstream.asset_var // ""')
   if [[ -n "$var" && ! "$var" =~ ^_[A-Za-z0-9_]+$ ]]; then
-    log_err "$1: upstream.asset_var must be a name that starts with _: ${var@Q}"
+    log_err "$1: 'upstream.asset_var' must be a name that starts with _: ${var@Q}"
     return 1
   fi
   printf '%s\n' "$var"
@@ -183,7 +183,7 @@ max_answer_mb() {
   mb=$(pkg_get "$1" '.upstream.max_answer_mb // ""') || return 1
   [[ -n "$mb" ]] || return 0
   if [[ ! "$mb" =~ ^[1-9][0-9]{0,2}$ ]] || ((mb > 500)); then
-    log_err "upstream.max_answer_mb must be a whole number from 1 to 500: $mb"
+    log_err "'upstream.max_answer_mb' must be a whole number from 1 to 500: $mb"
     return 1
   fi
   printf '%s\n' "$mb"
@@ -780,11 +780,11 @@ validate_asset_value() {
 # and any other package must not get it
 check_asset_option() {
   if [[ -n "$1" && -z "$2" ]]; then
-    log_err "upstream.asset_var is set, so --asset is needed"
+    log_err "'upstream.asset_var' is set, so '--asset' is needed"
     return 1
   fi
   if [[ -z "$1" && -n "$2" ]]; then
-    log_err "--asset needs upstream.asset_var"
+    log_err "'--asset' needs 'upstream.asset_var'"
     return 1
   fi
   [[ -z "$2" ]] || validate_asset_value "$2"
@@ -817,7 +817,7 @@ env_seconds() {
   local -x LC_ALL=C
   local value="${!1:-$2}"
   if [[ ! "$value" =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
-    log_err "$1 must be a whole number of seconds from 0 to 999999: ${value@Q}"
+    log_err "'$1' must be a whole number of seconds from 0 to 999999: ${value@Q}"
     return 1
   fi
   printf '%s\n' "$value"
@@ -834,18 +834,18 @@ cooldown_until() {
   fi
   # Only digits reach (( )): bash runs $(...) in an array subscript there
   if [[ ! "$days" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((days > 365)); then
-    echo "cooldown_days must be a whole number from 0 to 365: $days" >&2
+    echo "'cooldown_days' must be a whole number from 0 to 365: $days" >&2
     return 1
   fi
   last=$(pkg_get "$file" '.last_updated // ""')
   [[ -n "$last" ]] || return 0
   if ! valid_date "$last"; then
-    echo "last_updated must be a date YYYY-MM-DD: $last" >&2
+    echo "'last_updated' must be a date YYYY-MM-DD: $last" >&2
     return 1
   fi
   # validate-pkg.sh refuses this date too, which would hold every push until that day
   if [[ "$last" > "$(date -u +%F)" ]]; then
-    echo "last_updated is later than today: $last" >&2
+    echo "'last_updated' is later than today: $last" >&2
     return 1
   fi
   ((days != 0)) || return 0
@@ -922,14 +922,14 @@ tag_version_fill() {
     n=${template:i+1:1}
     if [[ "${template:i:1}" == "\\" && "$n" == [1-9] ]]; then
       if ((n >= ${#BASH_REMATCH[@]})); then
-        echo "tag_version_replace names \\$n, a group tag_version_regex does not have" >&2
+        echo "'tag_version_replace' names \\$n, a group 'tag_version_regex' does not have" >&2
         return 1
       fi
       version+=${BASH_REMATCH[n]}
       i=$((i + 1))
     elif [[ "${template:i:1}" == "\\" && "$n" == p ]]; then
       if [[ -z "$time" ]]; then
-        echo "tag_version_replace holds \\p, which only github-nightly fills" >&2
+        echo "'tag_version_replace' holds \\p, which only 'github-nightly' fills" >&2
         return 1
       fi
       version+=$time
@@ -964,13 +964,13 @@ latest_tag_version() {
   if [[ -z "$regex" ]]; then
     tags=$(release_tags "$tags")
     if [[ -z "$tags" ]]; then
-      echo "No tag of the form v1.2.3 or 1.2.3; set upstream.tag_version_regex" >&2
+      echo "No tag of the form v1.2.3 or 1.2.3; set 'upstream.tag_version_regex'" >&2
       return 1
     fi
   fi
   version=$(tag_versions "$regex" "$replace" <<<"$tags" | newest_version)
   if [[ -z "$version" ]]; then
-    echo "No tag gives a version with upstream.tag_version_regex '$regex', tags read: $(grep -c . <<<"$1")" >&2
+    echo "No tag gives a version with 'upstream.tag_version_regex' '$regex', tags read: $(grep -c . <<<"$1")" >&2
     return 1
   fi
   echo "$version"
