@@ -595,7 +595,7 @@ rules_handed() {
   fi
   if [[ "$(head -n 1 -- "$file")" == error ]]; then
     message=$(tail -n +2 -- "$file" | shown_text)
-    echo "${message:-the rules job failed}"
+    echo "${message:+requires rules: }${message:-the rules job failed}"
     return 1
   fi
   # Attempts of a run hand over the rules of the version of their check run

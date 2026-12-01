@@ -4007,7 +4007,10 @@ alerts:
   rules_package $'error\nzensical 0.1.3: PyPI holds no metadata that lists the requirements without running code\n'
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/zensical-bin")" = "check_failed: zensical 0.1.3: PyPI holds no metadata that lists the requirements without running code" ]
+  [ "$(cat "$TEST_TMPDIR/.status/zensical-bin")" = "check_failed: requires rules: zensical 0.1.3: PyPI holds no metadata that lists the requirements without running code" ]
+  rules_package $'error\n'
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/zensical-bin")" = "check_failed: the rules job failed" ]
   # Each case starts from the statuses of the check run, since publish keeps a check_failed of them
   rules_package ""
   rm "$TEST_TMPDIR/out/rules/zensical-bin"
