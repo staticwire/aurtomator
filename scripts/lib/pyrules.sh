@@ -245,13 +245,13 @@ python_imports() {
 # python_imports for package file $1, .SRCINFO $2, project $3, release $4, work directory $5 and
 # the pkgnames after it: reads the files of the release and prints the notes of each pkgname
 _python_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname
+  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml=""
   local -a pkgnames=("${@:6}") files skip
   local -a include=(--include '*.py' --include '*/scripts/*' --include 'scripts/*' --include '*/bin/*' --include 'bin/*'
     --include '*entry_points.txt')
   # python.pyproject reads the tree of the source archive that python_source fetched
   if [[ "${PY_SOURCE:-}" == pyproject ]]; then
-    name=${PY_TREE_ARCHIVE##*/} kind=tree
+    name=${PY_TREE_ARCHIVE##*/} kind=tree toml=$PY_TREE_TOML
     cp "$PY_TREE_ARCHIVE" "$work/archive" || return 1
   else
     _python_imports_archive "$3" "$4" || return 1
@@ -265,7 +265,13 @@ _python_imports_read() {
       log_err "$name does not match its sha256"
       return 1
     fi
+    if [[ "$kind" == sdist ]]; then
+      toml=${name%.tar.gz}
+      toml="${toml%.zip}/pyproject.toml"
+    fi
   fi
+  # pyproject.toml names entry points in [project.scripts] and [project.gui-scripts]
+  [[ -z "$toml" ]] || include+=(--include "$toml")
   # The listing takes the members that the extraction takes, within 16 MiB, where an ignored SIGXFSZ
   # makes a write past it fail; numeric owners keep names with spaces from shifting the size column
   (trap '' XFSZ && ulimit -f 16384 && bsdtar -tvf "$work/archive" --numeric-owner "${include[@]}" >"$work/list" 2>"$work/errors")
@@ -336,7 +342,7 @@ _python_imports_read() {
       return 0
       ;;
   esac
-  _python_imports_classify "$top" "$root" "$work/imports" "$work/stdlib" || return 1
+  _python_imports_classify "$top" "$root" "$work/imports" "$work/stdlib" "${toml:+$work/tree/$toml}" || return 1
   for pkgname in "${pkgnames[@]}"; do
     pkgname_has_python "$srcinfo" "$pkgname" || continue
     _python_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" || return
@@ -400,8 +406,8 @@ _python_imports_files() {
   )
 }
 
-# Sort the imports of py_imports.py output $3 for the modules under $2 of tree $1, $4 listing the standard
-# modules: PY_ERRORS gets the files that do not parse, PY_REQUIRED and PY_OPTIONAL the modules of other projects
+# Sort the imports of py_imports.py output $3 for the modules under $2 of tree $1, $4 listing the standard modules
+# and $5 the pyproject.toml if any: PY_ERRORS gets the files that do not parse, PY_REQUIRED and PY_OPTIONAL the rest
 _python_imports_classify() {
   local LC_ALL=C top=$1 root=$2 kind path module scope line name entry rel
   local -A own=() reached=() mods=() required=() optional=() stdlib=()
@@ -441,8 +447,13 @@ _python_imports_classify() {
     while IFS= read -r rel; do
       queue+=("$rel")
     done < <(_python_module_files "$root" "${BASH_REMATCH[1]}")
-  done < <(find "$top" -maxdepth 3 -type f -name entry_points.txt -path '*.*-info/*' -exec awk '
-    /^\[/ { keep = ($0 ~ /^\[(console|gui)_scripts\][[:blank:]]*$/); next } keep' {} +)
+  done < <(
+    find "$top" -maxdepth 3 -type f -name entry_points.txt -path '*.*-info/*' -exec awk '
+      /^\[/ { keep = ($0 ~ /^\[(console|gui)_scripts\][[:blank:]]*$/); next } keep' {} +
+    if [[ -n "${5:-}" && -f "$5" ]]; then
+      _toml_project "$5" | awk -F'\t' '$1 == "script" { print "script = " $2 }'
+    fi
+  )
   while ((${#queue[@]} > 0)); do
     path=${queue[0]}
     queue=("${queue[@]:1}")
@@ -662,7 +673,7 @@ _python_join() {
 # PY_SOURCE (pypi, pyproject or none), PY_PROJECT, PY_VERSION, and PY_HEADERS for pyproject
 python_source() {
   local tag value json
-  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_TOP=""
+  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_TOP="" PY_TREE_TOML=""
   tag=$(pkg_get "$1" '.python | tag')
   if [[ "$tag" == "!!str" && "$(pkg_get "$1" .python)" == none ]]; then
     PY_SOURCE=none
@@ -751,6 +762,8 @@ _python_pyproject() {
     return 1
   fi
   while IFS=$'\t' read -r kind value; do
+    # The rule imports reads the scripts from its own copy of the file
+    [[ "$kind" != script ]] || continue
     if [[ "$value" == *\\* ]] || has_control "$value"; then
       log_err "$fail: a value holds an escape or a control character: ${value@Q}"
       return 1
@@ -778,12 +791,13 @@ _python_pyproject() {
     PY_HEADERS+=$'\n'"Requires-Dist: $value"
   done
   PY_TREE_ARCHIVE="$dir/archive"
+  PY_TREE_TOML="$top/$path"
   PY_TREE_TOP=$top
   [[ "$path" != */* ]] || PY_TREE_TOP+="/${path%/*}"
 }
 
-# Print the values of the [project] table of TOML file $1 that the rules read, lines of name,
-# python, dep and dynamic, a tab and the value, has for a dependencies key, or error and the reason.
+# Print the values of the [project] table of TOML file $1 that the rules read, lines of name, python,
+# dep, dynamic and script, a tab and the value, has for a dependencies key, or error and the reason.
 # The whole file is parsed, since strings and arrays can hold lines that look like a table header.
 _toml_project() {
   LC_ALL=C awk '
@@ -828,11 +842,13 @@ _toml_project() {
       return k
     }
     # The name that the caller reads for key path k, or nothing
-    function field(k) {
+    function field(k,  parts) {
       if (k == "project" S "dependencies") return "dep"
       if (k == "project" S "dynamic") return "dynamic"
       if (k == "project" S "name") return "name"
       if (k == "project" S "requires-python") return "python"
+      if ((index(k, "project" S "scripts" S) == 1 || index(k, "project" S "gui-scripts" S) == 1) && split(k, parts, S) == 3)
+        return "script"
       return ""
     }
     function assign(k, depth) {

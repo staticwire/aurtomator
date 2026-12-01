@@ -3819,6 +3819,29 @@ ${4:-}"
   [ "$output" = $'notice\timport numba: python-numba not in depends' ]
 }
 
+# Sdists without *.egg-info/entry_points.txt name their entry points in pyproject.toml alone
+@test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of an sdist as entry points" {
+  imports_env
+  local s="$TEST_TMPDIR/sdist" stem=demo-2.0
+  mkdir -p "$s/$stem/demo"
+  : >"$s/$stem/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$s/$stem/demo/cli.py"
+  printf '%s\n' 'import numba' >"$s/$stem/demo/gui.py"
+  printf '%s\n' 'import pandas' >"$s/$stem/demo/plugin.py"
+  printf '%s\n' '[project]' 'name = "demo"' '[project.scripts]' 'demo = "demo.cli:main"' '[project.gui-scripts]' \
+    'demo-gui = "demo.gui:run"' '[project.entry-points.demo_plugins]' 'x = "demo.plugin"' >"$s/$stem/pyproject.toml"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$s/$stem/PKG-INFO"
+  bsdtar -czf "$MOCK_FILES_DIR/$stem.tar.gz" -C "$s" "$stem"
+  pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = notice$'\t'"import numba: python-numba not in depends" ]
+  [ "${lines[1]}" = notice$'\t'"import pandas (optional): python-pandas in neither depends nor optdepends" ]
+  [ "${lines[2]}" = notice$'\t'"import tqdm: python-tqdm not in depends" ]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
 # Builds and test runners read these files of an sdist, and the build installs none of them
 @test "pyrules.sh: python_imports reads no build and test files at the root of an sdist" {
   imports_env
@@ -4160,6 +4183,15 @@ toml_reads() {
   toml_reads $'[project.urls]\nhome = "https://x"\n[project]\nname = "demo"\nurls.docs = "https://y"\ndependencies = ["a"]\n' "$demo"
 }
 
+# Entry points of other groups, such as plugins, run only in the program that loads them
+@test "pyrules.sh: _toml_project reads the entries of [project.scripts] and [project.gui-scripts] alone" {
+  toml_reads $'[project]\nname = "demo"\n[project.scripts]\ndemo = "demo.cli:main"\n[project.gui-scripts]\ndemo-gui = "demo.gui:run"\n[project.entry-points.demo_plugins]\nx = "demo.plugin"\n' \
+    $'name\tdemo\nscript\tdemo.cli:main\nscript\tdemo.gui:run'
+  toml_reads $'project.name = "demo"\nproject.scripts.demo = "demo.cli:main"\n' $'name\tdemo\nscript\tdemo.cli:main'
+  toml_reads $'[project]\nname = "demo"\nscripts = { demo = "demo.cli:main", "other" = "demo.o:m" }\n' \
+    $'name\tdemo\nscript\tdemo.cli:main\nscript\tdemo.o:m'
+}
+
 # The rules write these values into headers, where an escape or a control character changes their meaning
 @test "pyrules.sh: python_source refuses escapes and control characters in pyproject.toml values" {
   local value
@@ -4191,6 +4223,24 @@ toml_reads() {
   pyproject: pyproject.toml"
   [ "$status" -eq 0 ]
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of python.pyproject as entry points" {
+  local dir="$TEST_TMPDIR/src/demo-1.1.0"
+  pyproject_env $'[project]\nname = "demo"\ndependencies = ["click"]\n[project.scripts]\ndemo = "demo.cli:main"\n' pyproject.toml
+  mkdir -p "$dir/demo"
+  : >"$dir/demo/__init__.py"
+  printf '%s\n' 'import tqdm' >"$dir/demo/cli.py"
+  bsdtar -czf "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" -C "$TEST_TMPDIR/src" demo-1.1.0
+  printf 'extra\tpython-tqdm\t1-1\tusr/lib/python3.14/site-packages/tqdm/__init__.py\n' >>"$MOCK_PACMAN_FILES"
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0 "$2" &&
+    python_imports "$1" "$2" "$PY_PROJECT" "$PY_VERSION"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
 }
 
 @test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_format" {
