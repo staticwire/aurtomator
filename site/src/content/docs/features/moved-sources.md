@@ -41,7 +41,7 @@ accept_moved:
   commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
 ```
 
-`accept_moved` counts when each of its fields and each field of `current_source` equals what upstream gives, so an `accept_moved` without `assets` accepts no change of the assets. The run then rebuilds `current` from the new sources: `prepare` downloads them and writes their checksums with the `pkgrel` of the AUR plus one, and `publish` pushes `<version>-<pkgrel> release from <strategy>`. The run writes `current_source` with the push, removes `accept_moved` and closes the issue. [Cooldown](/features/cooldown/) holds this push as any rebuild.
+`accept_moved` counts when each of its fields and each field of `current_source` equals what upstream gives, so an `accept_moved` without `assets` accepts no change of the assets. The run then rebuilds `current` from the new sources: `prepare` downloads them and writes their checksums with the `pkgrel` of the AUR plus one, `verify` reads the tag and the release again after its downloads and fails the update when upstream moved them once more, and `publish` pushes `<version>-<pkgrel> release from <strategy>`. The run writes `current_source` with the push, removes `accept_moved` and closes the issue. [Cooldown](/features/cooldown/) holds this push as any rebuild.
 
 When upstream moves the sources once more, the run publishes nothing and logs `<package>: 'accept_moved' names commit <value>, and upstream gives <value> for <version>`. It compares the sources again, and the issue gets the new lines.
 

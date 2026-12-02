@@ -3,9 +3,9 @@
 # verify-pkg.sh - Check the checksums of an update that update-pkg.sh --prepare made against its
 # sources, after the checks of publish-pkg.sh; it never sources the PKGBUILD or runs makepkg
 #
-# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]
-# Exit codes: 0 verified, 1 failed, 3 the AUR moved since the prepare, 4 the AUR has the version, and
-# a source of it has another checksum, which <prepared-dir>/moved names
+# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]
+# Exit codes: 0 verified, 1 failed or upstream gives other sources than --source, 3 the AUR moved since the
+# prepare, 4 the AUR has the version, and a source of it has another checksum, which <prepared-dir>/moved names
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -13,20 +13,33 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 require_cmd curl
 
-readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
-readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
-readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
+readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
+readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
+readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
 shift 3
 ASSET=""
 ARCH_EDIT=""
 ARCH_OUT=""
 SOURCES=""
+SOURCE=""
+SOURCE_COMMIT=""
+SOURCE_ASSETS=""
 REBUILD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sources)
       SOURCES=1
       shift
+      ;;
+    --source)
+      if [[ $# -lt 3 || ! "$2" =~ ^[0-9a-f]{40}$ || ! "$3" =~ ^([0-9a-f]{64})?$ ]]; then
+        log_err "'--source' needs a commit of 40 lowercase hex digits and assets of 64 or none"
+        exit 1
+      fi
+      SOURCE=1
+      SOURCE_COMMIT="$2"
+      SOURCE_ASSETS="$3"
+      shift 3
       ;;
     --rebuild)
       REBUILD=1
@@ -55,7 +68,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly ASSET ARCH_EDIT ARCH_OUT SOURCES REBUILD
+readonly ASSET ARCH_EDIT ARCH_OUT SOURCES SOURCE SOURCE_COMMIT SOURCE_ASSETS REBUILD
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -120,4 +133,14 @@ check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FI
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
+# Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones
+if [[ -n "$SOURCE" ]]; then
+  now=$("$(dirname "${BASH_SOURCE[0]}")/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
+  IFS=$'\t' read -r now_commit now_assets _ <<<"$now"
+  release_assets_used "${PREPARED}/.SRCINFO" "$(pkg_get "$PKG_FILE" '.upstream.project // ""')" || now_assets=$SOURCE_ASSETS
+  if [[ "$now_commit" != "$SOURCE_COMMIT" || "$now_assets" != "$SOURCE_ASSETS" ]]; then
+    log_err "Upstream gives commit $now_commit and assets ${now_assets:-none} for $PKG_NAME $VERSION, and the check run took commit $SOURCE_COMMIT and assets ${SOURCE_ASSETS:-none}"
+    exit 1
+  fi
+fi
 log_ok "Checksums of $PKG_NAME $VERSION match the sources"

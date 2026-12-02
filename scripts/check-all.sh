@@ -317,12 +317,13 @@ if [[ "$MODE" == "verify" ]]; then
     esac
     sources_flag=""
     [[ "$found" != "source_check: "* ]] || sources_flag=--sources
-    # accept in _sources rebuilds the version with the sources that accept_moved names
-    rebuild_flag=""
-    if [[ "$found" != "source_check: "* &&
-      "$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = $4 } END { print l }' <<<"${CHECKED[_sources]:-}")" == accept ]]; then
-      rebuild_flag=--rebuild
+    # accept in _sources rebuilds the version with the sources that accept_moved names, and verify reads them again
+    rebuild_flag="" accepted=""
+    if [[ "$found" != "source_check: "* ]]; then
+      accepted=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = ($4 == "accept") ? $2 "\t" $3 : "" } END { print l }' \
+        <<<"${CHECKED[_sources]:-}")
     fi
+    [[ -z "$accepted" ]] || rebuild_flag=--rebuild
     asset_regex=$(pkg_get "$pkg_file" '.upstream.asset_regex // ""')
     asset=""
     [[ -z "$asset_regex" ]] || asset=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { v = $2 } END { print v }' <<<"${CHECKED[_assets]:-}")
@@ -342,7 +343,8 @@ if [[ "$MODE" == "verify" ]]; then
       err_file=$(mktemp)
       bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" "$pkg_name" "$version" "$prepared" \
         ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
-        ${sources_flag:+"$sources_flag"} 2>"$err_file" || verify_rc=$?
+        ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
+        2>"$err_file" || verify_rc=$?
       verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT")
       rm -f "$err_file"
     fi

@@ -692,13 +692,16 @@ jobs:
 
       # git and curl read the AUR repo and the sources as builder, who cannot reach the
       # Docker socket that root has in a job container. The run number moves the start of the loop.
+      # verify runs no PKGBUILD, so builder gets the read-only token to read accepted sources again
       - name: Verify checksums
         uses: ./aurtomator/.github/actions/run-as-builder # zizmor: ignore[self-repository] run-as-builder runs the scripts of the aurtomator/ checkout
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           args: --verify handoff
           statuses: /data/status
           handoff: /data/handoff
-          keep-env: GITHUB_RUN_NUMBER
+          keep-env: GITHUB_TOKEN,GITHUB_RUN_NUMBER
 
       - name: Stop builder
         id: stop

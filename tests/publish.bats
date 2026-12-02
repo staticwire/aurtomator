@@ -5535,7 +5535,7 @@ current: '1.0.0'"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/verify-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild" ]
+  [ "$(cat "$TEST_TMPDIR/verify-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]
@@ -9009,6 +9009,18 @@ pkgver_dash: ''"
   [[ "$output" == *"The AUR has 2.4.6 with _deb=$V246_3 already, so the prepared files must be those of the AUR"* ]]
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild
   [ "$status" -eq 0 ]
+  # Sources that upstream moves once more after the check fail verify. The scripts are links to the project
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\nprintf "%%s\\t\\tv2.4.6\\n" "${SOURCE_NOW:?}"\n' "$TEST_TMPDIR/check-source.args" \
+    >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+  SOURCE_NOW=$(printf 'c%.0s' {1..40}) run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" \
+    --asset "$V246_3" --rebuild --source "$(printf 'c%.0s' {1..40})" ""
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "demo 2.4.6" ]
+  SOURCE_NOW=$(printf 'd%.0s' {1..40}) run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" \
+    --asset "$V246_3" --rebuild --source "$(printf 'c%.0s' {1..40})" ""
+  [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild \
     --source "$(printf 'c%.0s' {1..40})" ""
   [ "$status" -eq 0 ]
