@@ -9795,6 +9795,19 @@ accept_moved:
   [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40), and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
 }
 
+@test "check-all: holds the rebuild of an accepted moved source for the cooldown" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char c 40)
+cooldown_days: 30
+last_updated: '$(date -u +%F)'"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "cooldown: $(date -u -d '+30 days' +%F)" ]
+}
+
 # The assets of current_source take part in the comparison, so a block without them accepts no moved asset
 @test "check-all: compares accept_moved in the fields of current_source too" {
   moved_package "current_source:

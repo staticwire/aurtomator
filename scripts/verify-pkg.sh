@@ -3,7 +3,7 @@
 # verify-pkg.sh - Check the checksums of an update that update-pkg.sh --prepare made against its
 # sources, after the checks of publish-pkg.sh; it never sources the PKGBUILD or runs makepkg
 #
-# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--sources]
+# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]
 # Exit codes: 0 verified, 1 failed, 3 the AUR moved since the prepare, 4 the AUR has the version, and
 # a source of it has another checksum, which <prepared-dir>/moved names
 
@@ -13,18 +13,23 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 require_cmd curl
 
-readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--sources]}"
-readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--sources]}"
-readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--sources]}"
+readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
+readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
+readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources]}"
 shift 3
 ASSET=""
 ARCH_EDIT=""
 ARCH_OUT=""
 SOURCES=""
+REBUILD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sources)
       SOURCES=1
+      shift
+      ;;
+    --rebuild)
+      REBUILD=1
       shift
       ;;
     --asset)
@@ -50,7 +55,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly ASSET ARCH_EDIT ARCH_OUT SOURCES
+readonly ASSET ARCH_EDIT ARCH_OUT SOURCES REBUILD
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -89,7 +94,7 @@ if [[ -n "$ARCH_EDIT" ]]; then
 fi
 
 handed_rc=0
-check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" || handed_rc=$?
+check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$REBUILD" || handed_rc=$?
 if ((handed_rc == 0)); then
   # Versions pushed by hand reach the AUR without verify, so their checksums are checked here
   mkdir "${tmp_dir}/downloads"
@@ -110,7 +115,7 @@ if [[ -n "$SOURCES" ]]; then
 fi
 
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" || exit 1
+  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 log_ok "Checksums of $PKG_NAME $VERSION match the sources"

@@ -3,7 +3,7 @@
 # publish-pkg.sh - Push an update that update-pkg.sh --prepare made, after checking the prepared
 # files against the AUR copy; it never sources the PKGBUILD or runs makepkg
 #
-# Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]
+# Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
 # 4 an earlier attempt of the run pushed the prepared files
 
@@ -12,9 +12,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
-readonly VERSION="${2:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
-readonly PREPARED="${3:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
+readonly PKG_NAME="${1:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]}"
+readonly VERSION="${2:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]}"
+readonly PREPARED="${3:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]}"
 shift 3
 DRY_RUN=""
 ASSET=""
@@ -23,8 +23,13 @@ ARCH_OUT=""
 SOURCE=""
 SOURCE_COMMIT=""
 SOURCE_ASSETS=""
+REBUILD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --rebuild)
+      REBUILD=1
+      shift
+      ;;
     --source)
       if [[ $# -lt 3 || ! "$2" =~ ^[0-9a-f]{40}$ || ! "$3" =~ ^([0-9a-f]{64})?$ ]]; then
         log_err "'--source' needs a commit of 40 lowercase hex digits and assets of 64 or none"
@@ -62,7 +67,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly DRY_RUN ASSET ARCH_EDIT ARCH_OUT SOURCE SOURCE_COMMIT SOURCE_ASSETS
+readonly DRY_RUN ASSET ARCH_EDIT ARCH_OUT SOURCE SOURCE_COMMIT SOURCE_ASSETS REBUILD
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -109,7 +114,7 @@ if [[ -n "$ARCH_EDIT" ]]; then
 fi
 
 handed_rc=0
-check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" || handed_rc=$?
+check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$REBUILD" || handed_rc=$?
 # The arches of the update, when arch=() is a line of plain names
 final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final_words=""
 if ((handed_rc == 0)); then
@@ -142,7 +147,7 @@ if [[ "$prepared_ver" != "$VERSION" ]]; then
   exit 1
 fi
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" || exit 1
+  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 
 # The index takes the tree of HEAD, and the prepared files enter it byte for byte: git add would pass
 # them through the attributes of the AUR repo or the git config, where UTF-7 turns a comment into code

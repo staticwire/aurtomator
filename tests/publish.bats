@@ -5428,11 +5428,11 @@ current: '1.0.0'"
     [ "$(cat "$TEST_TMPDIR/out/status/_moved")" = "pkg"$'\t'"$line" ]
     [ "$(failed_statuses "$TEST_TMPDIR/out/status")" = "0" ]
   done
-  # The line of verify-pkg.sh goes out only in its form
+  # The issue needs the line of verify-pkg.sh in its form
   printf '#!/usr/bin/env bash\nprintf "x\\tsource\\t1\\t2\\n" >"$3/moved"\nexit 4\n' >"$TEST_TMPDIR/scripts/verify-pkg.sh"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
-  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "moved: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: verify-pkg.sh named no source that moved" ]
   [ ! -s "$TEST_TMPDIR/out/status/_moved" ]
 }
 
@@ -5478,6 +5478,33 @@ last_updated: '$(date -u +%F)'"
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg" ]
 }
 
+@test "check-all --prepare, --verify and --publish: rebuild a version whose sources accept_moved names" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_build: 1.0.0"
+  printf 'pkg\t%s\t\taccept\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  stub_script check-update.sh 1 "strategy ran"
+  stub_script update-pkg.sh 0
+  stub_script verify-pkg.sh 0
+  stub_script publish-pkg.sh 0
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/update-pkg.sh.args")" = "pkg 1.0.0 --rebuild --prepare $TEST_TMPDIR/out/prepared" ]
+  checked_status pkg "new_build: 1.0.0"
+  printf 'pkg\t%s\t\taccept\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/verify-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild" ]
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "rebuilt: 1.0.0" ]
+}
+
 @test "check-all --publish: keeps moved of verify and its line of _moved" {
   local line=$'pkg\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222'
   create_test_package "pkg" "github-release" "upstream:
@@ -5495,12 +5522,19 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
   [ "$(cat "$TEST_TMPDIR/.status/_moved")" = "$line" ]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
-  # A verify without moved sources leaves an empty _moved
+  # Prepare runs PKGBUILD code, which can write a status, and only verify writes _moved; without a line
+  # of verify or at another version than that of the check run, moved is no status of a run
   checked_status pkg "source_check: 1.0.0"
   rm "$TEST_TMPDIR/out/status/_moved"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "update_failed: prepare and verify handed over no update" ]
   [ -f "$TEST_TMPDIR/.status/_moved" ]
   [ ! -s "$TEST_TMPDIR/.status/_moved" ]
+  checked_status pkg "source_check: 1.0.0"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/status/_moved"
+  echo "moved: 0.9.0" >"$TEST_TMPDIR/out/status/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "update_failed: prepare and verify handed over no update" ]
 }
 
 @test "check-all --verify: verifies only prepared packages from packages/" {
@@ -8731,6 +8765,60 @@ pkgver_dash: ''"
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-2 release from github-tag" ]
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
+}
+
+# accept_moved turns the version the AUR has into a rebuild of the sources that upstream gives
+@test "an accepted moved source goes through prepare, verify and publish with --rebuild" {
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  yq -i ".accept_moved.commit = \"$(printf 'e%.0s' {1..40})\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  rm -rf "$TEST_TMPDIR/out"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx "pkgrel=3" "$TEST_TMPDIR/out/demo/PKGBUILD"
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The AUR has 2.4.6 with _deb=$V246_3 already, so the prepared files must be those of the AUR"* ]]
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild \
+    --source "$(printf 'c%.0s' {1..40})" ""
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
+  [ "$(yq -r .current "$TEST_TMPDIR/packages/demo.yml")" = "2.4.6" ]
+  [ "$(yq -r .last_updated "$TEST_TMPDIR/packages/demo.yml")" = "$(date -u +%Y-%m-%d)" ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+}
+
+@test "update-pkg --rebuild: takes pkgrel 1 for a version the AUR lacks, and refuses a pkgrel that is no integer" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo"
+  write_pkgbuild "$OLD" 1.0.0 2.1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2.1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has 2.1"* ]]
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=1' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+@test "publish-pkg --rebuild: refuses the files of the AUR" {
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  PREPARED="$TEST_TMPDIR/out/demo"
+  mkdir -p "$PREPARED"
+  cp "$OLD" "$PREPARED/PKGBUILD"
+  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
+  echo "$AUR_BASE" >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$PREPARED" --asset "$V246_3" --rebuild
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared files are those of the AUR, without the rebuild of 2.4.6"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {

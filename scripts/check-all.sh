@@ -317,6 +317,12 @@ if [[ "$MODE" == "verify" ]]; then
     esac
     sources_flag=""
     [[ "$found" != "source_check: "* ]] || sources_flag=--sources
+    # accept in _sources rebuilds the version with the sources that accept_moved names
+    rebuild_flag=""
+    if [[ "$found" != "source_check: "* &&
+      "$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = $4 } END { print l }' <<<"${CHECKED[_sources]:-}")" == accept ]]; then
+      rebuild_flag=--rebuild
+    fi
     asset_regex=$(pkg_get "$pkg_file" '.upstream.asset_regex // ""')
     asset=""
     [[ -z "$asset_regex" ]] || asset=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { v = $2 } END { print v }' <<<"${CHECKED[_assets]:-}")
@@ -335,8 +341,8 @@ if [[ "$MODE" == "verify" ]]; then
     else
       err_file=$(mktemp)
       bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" "$pkg_name" "$version" "$prepared" \
-        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${sources_flag:+"$sources_flag"} \
-        2>"$err_file" || verify_rc=$?
+        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
+        ${sources_flag:+"$sources_flag"} 2>"$err_file" || verify_rc=$?
       verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT")
       rm -f "$err_file"
     fi
@@ -346,16 +352,20 @@ if [[ "$MODE" == "verify" ]]; then
       0) ;;
       # The AUR keeps its files, and the issue of the moved source names the checksums
       4)
-        log_warn "$pkg_name: a source of $version has other checksums than those of the AUR"
         moved_line=""
         if [[ -f "$prepared/moved" && ! -L "$prepared/moved" ]]; then
           moved_line=$(head -n 1 -- "$prepared/moved")
         fi
         rm -rf "$prepared"
         rm -f "${WORK_DIR}/status/${pkg_name}"
-        echo "moved: ${version}" >"${WORK_DIR}/status/${pkg_name}"
-        printf '%s\t%s\n' "$pkg_name" "$moved_line" >>"${WORK_DIR}/status/_moved"
-        _clean_moved "${WORK_DIR}/status/_moved"
+        if moved_line_ok "$pkg_name"$'\t'"$moved_line"; then
+          log_warn "$pkg_name: a source of $version has other checksums than those of the AUR"
+          echo "moved: ${version}" >"${WORK_DIR}/status/${pkg_name}"
+          printf '%s\t%s\n' "$pkg_name" "$moved_line" >>"${WORK_DIR}/status/_moved"
+        else
+          log_err "Failed to verify $pkg_name"
+          echo "update_failed: verify-pkg.sh named no source that moved" >"${WORK_DIR}/status/${pkg_name}"
+        fi
         ;;
       *)
         log_err "Failed to verify $pkg_name"
@@ -448,9 +458,10 @@ handed_failure() {
   if [[ -d "$status_dir" && ! -L "$status_dir" && -f "$file" && ! -L "$file" ]] &&
     ! _has_nul "$file"; then
     local handed head moved
-    # PKGBUILD code of prepare can write this file
+    # PKGBUILD code of prepare can write this file, and only verify writes _moved, at the version of the check run
     moved=$(head -c 300 -- "$file")
-    if [[ "$moved" == "moved: "* ]] && validate_pkgver "${moved#moved: }" 2>/dev/null; then
+    if [[ "$moved" == "moved: "* && "${moved#moved: }" == "$(checked_version "$1" 2>/dev/null)" ]] &&
+      awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "${STATUS_DIR}/_moved"; then
       printf '%s\n' "$moved"
       return
     fi
@@ -1229,13 +1240,13 @@ run_package() {
     prepare)
       log_info "Preparing $pkg_name $latest"
       cmd=("${AURTOMATOR_DIR}/scripts/update-pkg.sh" "$pkg_name" "$latest" ${ASSET_VALUE:+--asset} ${ASSET_VALUE:+"$ASSET_VALUE"}
-        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} --prepare "${WORK_DIR}/prepared")
+        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} ${SOURCE_FLAG:+--rebuild} --prepare "${WORK_DIR}/prepared")
       ;;
     publish)
       log_info "Publishing $pkg_name $latest"
       cmd=("${AURTOMATOR_DIR}/scripts/publish-pkg.sh" "$pkg_name" "$latest" "${WORK_DIR}/prepared/${pkg_name}" ${ASSET_VALUE:+--asset} ${ASSET_VALUE:+"$ASSET_VALUE"}
-        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} ${SOURCE_COMMIT:+--source} ${SOURCE_COMMIT:+"$SOURCE_COMMIT"}
-        ${SOURCE_COMMIT:+"$SOURCE_ASSETS"} ${DRY_RUN:+"$DRY_RUN"})
+        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} ${SOURCE_FLAG:+--rebuild} ${SOURCE_COMMIT:+--source}
+        ${SOURCE_COMMIT:+"$SOURCE_COMMIT"} ${SOURCE_COMMIT:+"$SOURCE_ASSETS"} ${DRY_RUN:+"$DRY_RUN"})
       ;;
   esac
 

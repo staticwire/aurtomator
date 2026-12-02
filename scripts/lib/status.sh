@@ -111,13 +111,19 @@ _clean_sources() {
   printf '%s' "$kept" >"$1"
 }
 
-# Keep the lines of _moved file $1 that name a package, a key of checksums, a source and the checksums of
-# the AUR and of the source, split by tabs, as check-all.sh writes them
-_clean_moved() {
-  local line kept="" LC_ALL=C
+# Succeed for a line of _moved that names a package, a key of checksums, a source and the checksums of
+# the AUR and of the source, split by tabs, as check-all.sh writes it
+moved_line_ok() {
+  local LC_ALL=C
   local re=$'^[a-z0-9][a-z0-9.+_-]*\t(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?\t[^\t]+\t[0-9A-Fa-f]+\t[0-9a-f]+$'
+  [[ "$1" =~ $re ]] && ! has_control "$1"
+}
+
+# Keep the lines of _moved file $1 that moved_line_ok takes
+_clean_moved() {
+  local line kept=""
   while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ ! "$line" =~ $re ]] || has_control "$line" || kept+="$line"$'\n'
+    ! moved_line_ok "$line" || kept+="$line"$'\n'
   done <"$1"
   printf '%s' "$kept" >"$1"
 }
