@@ -36,6 +36,25 @@ version_tag() {
   printf '%s\n' "${found[0]}"
 }
 
+# Succeed when .SRCINFO $1 downloads assets of the releases of GitHub project $2
+release_assets_used() {
+  local project="${2,,}" url
+  while IFS= read -r url; do
+    url=${url#*::}
+    [[ "${url,,}" != "https://github.com/$project/releases/download/"* ]] || return 0
+  done < <(sed -n 's/^[[:space:]]*source\(_[A-Za-z0-9_]*\)\{0,1\} = //p' "$1")
+  return 1
+}
+
+# Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
+# assets of the releases of GitHub project $5
+source_record_write() {
+  local assets=""
+  ! release_assets_used "$4" "$5" || assets=$3
+  C=$2 A=$assets yq -i '.current_source = ({"commit": strenv(C), "assets": strenv(A)} |
+    with_entries(select(.value != "")))' "$1"
+}
+
 # Print the sha256 of the lines name<TAB>digest on stdin in byte order, or nothing for no line
 # or a line without digest
 source_fingerprint() {

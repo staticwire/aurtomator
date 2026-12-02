@@ -290,6 +290,9 @@ if [[ "$MODE" == "verify" ]]; then
   fi
   # Packages on this list keep the status of the check run in publish, so only this loop writes it
   rm -f "${WORK_DIR}/status/_unverified"
+  # The sources whose checksums differ from those of the AUR, for their issues
+  mkdir -p "${WORK_DIR}/status"
+  : >"${WORK_DIR}/status/_moved"
   for pkg_file in "${verify_files[@]:verify_start}" "${verify_files[@]:0:verify_start}"; do
     pkg_name=$(package_name "$pkg_file") || continue
     prepared="${WORK_DIR}/prepared/${pkg_name}"
@@ -309,9 +312,11 @@ if [[ "$MODE" == "verify" ]]; then
     found="${CHECKED[$pkg_name]:-}"
     version=""
     case "$found" in
-      "new_version: "* | "available_downgrade: "* | "new_build: "*) version="${found#*: }" ;;
+      "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "*) version="${found#*: }" ;;
       "arch_back: "*) version=$(arch_status_version "${found#arch_back: }") || version="" ;;
     esac
+    sources_flag=""
+    [[ "$found" != "source_check: "* ]] || sources_flag=--sources
     asset_regex=$(pkg_get "$pkg_file" '.upstream.asset_regex // ""')
     asset=""
     [[ -z "$asset_regex" ]] || asset=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { v = $2 } END { print v }' <<<"${CHECKED[_assets]:-}")
@@ -330,7 +335,8 @@ if [[ "$MODE" == "verify" ]]; then
     else
       err_file=$(mktemp)
       bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" "$pkg_name" "$version" "$prepared" \
-        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} 2>"$err_file" || verify_rc=$?
+        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${sources_flag:+"$sources_flag"} \
+        2>"$err_file" || verify_rc=$?
       verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT")
       rm -f "$err_file"
     fi
@@ -338,6 +344,19 @@ if [[ "$MODE" == "verify" ]]; then
 
     case "$verify_rc" in
       0) ;;
+      # The AUR keeps its files, and the issue of the moved source names the checksums
+      4)
+        log_warn "$pkg_name: a source of $version has other checksums than those of the AUR"
+        moved_line=""
+        if [[ -f "$prepared/moved" && ! -L "$prepared/moved" ]]; then
+          moved_line=$(head -n 1 -- "$prepared/moved")
+        fi
+        rm -rf "$prepared"
+        rm -f "${WORK_DIR}/status/${pkg_name}"
+        echo "moved: ${version}" >"${WORK_DIR}/status/${pkg_name}"
+        printf '%s\t%s\n' "$pkg_name" "$moved_line" >>"${WORK_DIR}/status/_moved"
+        _clean_moved "${WORK_DIR}/status/_moved"
+        ;;
       *)
         log_err "Failed to verify $pkg_name"
         rm -rf "$prepared"
@@ -388,8 +407,18 @@ fi
 
 rm -rf "$STATUS_DIR"
 mkdir -p "$STATUS_DIR"
-# The issues job reads the sources of the packages from it
+# The issues job reads the sources of the packages and the sources that moved from them
 : >"${STATUS_DIR}/_sources"
+: >"${STATUS_DIR}/_moved"
+if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
+  printf '%s' "${CHECKED[_sources]:+${CHECKED[_sources]}$'\n'}" >"${STATUS_DIR}/_sources"
+  _clean_sources "${STATUS_DIR}/_sources"
+fi
+if [[ "$MODE" == "publish" && -d "${WORK_DIR}/status" && ! -L "${WORK_DIR}/status" && -f "${WORK_DIR}/status/_moved" &&
+  ! -L "${WORK_DIR}/status/_moved" ]]; then
+  cat -- "${WORK_DIR}/status/_moved" >"${STATUS_DIR}/_moved"
+  _clean_moved "${STATUS_DIR}/_moved"
+fi
 
 # Failed requests for the latest release record nothing, so they close no
 # issue; --prepare and --publish carry the record of the check run
@@ -412,14 +441,19 @@ elif [[ -n "$AURTOMATOR_VERSION" ]]; then
 fi
 
 # Prints the update_failed status that prepare or verify wrote for package $1, with the reason of
-# a check_failed of prepare, or one of its own when there is none; it ignores any other status
+# a check_failed of prepare, or one of its own when there is none, or the moved status of verify
 handed_failure() {
   local status_dir="${WORK_DIR}/status"
   local file="${status_dir}/$1"
   if [[ -d "$status_dir" && ! -L "$status_dir" && -f "$file" && ! -L "$file" ]] &&
     ! _has_nul "$file"; then
-    local handed head
+    local handed head moved
     # PKGBUILD code of prepare can write this file
+    moved=$(head -c 300 -- "$file")
+    if [[ "$moved" == "moved: "* ]] && validate_pkgver "${moved#moved: }" 2>/dev/null; then
+      printf '%s\n' "$moved"
+      return
+    fi
     head=$(head -c 14 -- "$file")
     if [[ "$head" == update_failed: || "$head" == "check_failed: " ]]; then
       handed=$(last_bytes "$file")
@@ -450,7 +484,7 @@ checked=0
 checked_version() {
   local status="${CHECKED[$1]:-}"
   case "$status" in
-    "new_version: "* | "available_downgrade: "* | "new_build: "* | "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "*)
+    "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "* | "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "*)
       if ! validate_pkgver "${status#*: }" 2>/dev/null; then
         echo "invalid status from the check run" >&2
         return 1
@@ -522,7 +556,7 @@ in_recheck() {
 # push, when its version in the AUR is the newest release of the project or goes there in this run
 project_at_newest() {
   case "$1" in
-    up_to_date | "updated: "* | "downgrade: "* | "rebuilt: "* | "arch_added: "* | "new_build: "* | "arch_back: "*) return 0 ;;
+    up_to_date | "updated: "* | "downgrade: "* | "rebuilt: "* | "arch_added: "* | "new_build: "* | "arch_back: "* | "source_check: "* | "moved: "*) return 0 ;;
     "new_version: "* | "available_downgrade: "*) [[ "$MODE" == check || -n "$DRY_RUN" ]] ;;
     *) return 1 ;;
   esac
@@ -703,22 +737,25 @@ observe_source() {
   log_warn "$1: the sources of $2 stay unchecked in this run: $(status_text "$err")"
 }
 
-# Print field<TAB>value for each field of map $2 of package file $1 whose value is not what
-# upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
+# Print field<TAB>value for each field of map $2 of package file $1, or of map $3, whose value in $2 is
+# not what upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
 source_map_diff() {
   local field value observed
   for field in commit assets; do
     value=$(pkg_get "$1" ".$2.$field // \"\"")
+    if [[ -z "$value" ]] && [[ -z "${3:-}" || -z "$(pkg_get "$1" ".$3.$field // \"\"")" ]]; then
+      continue
+    fi
     observed=$SOURCE_COMMIT
     [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
-    [[ -z "$value" || "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
+    [[ "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
   done
 }
 
 # Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream
 # gives, check for a current_source of other sources or none in the first checks of the run, else nothing
 source_current() {
-  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value
+  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed
   SOURCE_FLAG=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
@@ -728,14 +765,15 @@ source_current() {
   observe_source "$pkg" "$version"
   [[ -n "$SOURCE_COMMIT" ]] || return 0
   if [[ "$accept" == true ]]; then
-    diff=$(source_map_diff "$file" accept_moved)
+    diff=$(source_map_diff "$file" accept_moved current_source)
     if [[ -z "$diff" ]]; then
       SOURCE_FLAG=accept
       return 0
     fi
     while IFS=$'\t' read -r field value; do
-      [[ "$field" == commit ]] && log_warn "$pkg: 'accept_moved' names commit $value, and upstream gives $SOURCE_COMMIT for $version"
-      [[ "$field" == assets ]] && log_warn "$pkg: 'accept_moved' names assets $value, and upstream gives ${SOURCE_ASSETS:-none} for $version"
+      observed=$SOURCE_COMMIT
+      [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
+      log_warn "$pkg: 'accept_moved' names $field ${value:-none}, and upstream gives ${observed:-none} for $version"
     done <<<"$diff"
   fi
   if [[ "$record" == true ]]; then
@@ -744,6 +782,14 @@ source_current() {
     SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
     SOURCE_FLAG=check
   fi
+}
+
+# Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
+handed_source() {
+  local line re=$'^[^\t]+\t([0-9a-f]{40})\t([0-9a-f]{64})?\t(accept)?$'
+  line=$(awk -F'\t' -v p="$1" '$1 "" == p "" { l = $0 } END { print l }' "${STATUS_DIR}/_sources")
+  [[ "$line" =~ $re ]] || return 0
+  SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
 # Appends SOURCE_COMMIT, SOURCE_ASSETS and accept for SOURCE_FLAG accept to _sources for package $1
@@ -876,7 +922,7 @@ run_package() {
   if [[ "$MODE" == "publish" ]]; then
     found="${CHECKED[$pkg_name]:-}"
     case "$found" in
-      "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "*)
+      "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "* | "arch_back: "*)
         if ! checked_version "$pkg_name" >/dev/null 2>&1; then
           echo "check_failed: invalid status from the check run" >"${STATUS_DIR}/${pkg_name}"
           return
@@ -1104,8 +1150,8 @@ run_package() {
     status_text "check_failed: ${check_err}" >"${STATUS_DIR}/${pkg_name}"
     return
   fi
-  # Arches that come back give no new version, so they do not wait
-  if [[ -n "$push_day" && "$TODAY" < "$push_day" && -z "$ARCH_BACK" ]]; then
+  # Arches that come back give no new version, so they do not wait, and checks of the sources push nothing
+  if [[ -n "$push_day" && "$TODAY" < "$push_day" && -z "$ARCH_BACK" && "${CHECKED[$pkg_name]:-}" != "source_check: "* ]]; then
     log_info "$pkg_name: ${current:-none} → $latest waits until $push_day"
     echo "cooldown: ${push_day}" >"${STATUS_DIR}/${pkg_name}"
     return
@@ -1123,12 +1169,18 @@ run_package() {
   if [[ "$MODE" == check && -z "$SOURCE_SEEN" ]] && source_strategy "$pkg_file" && check_time_left; then
     observe_source "$pkg_name" "$latest"
     if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved &&
-      [[ -z "$(source_map_diff "$pkg_file" accept_moved)" ]]; then
+      [[ -z "$(source_map_diff "$pkg_file" accept_moved current_source)" ]]; then
       SOURCE_FLAG=accept
     fi
+  elif [[ "$MODE" == prepare || "$MODE" == publish ]]; then
+    handed_source "$pkg_name"
   fi
 
-  if [[ -n "$ARCH_BACK" ]]; then
+  # Checks of the sources push nothing, because verify takes the files of the AUR alone
+  if [[ "${CHECKED[$pkg_name]:-}" == "source_check: "* ]]; then
+    available="source_check: ${latest}"
+    pushed="rebuilt: ${latest}"
+  elif [[ -n "$ARCH_BACK" ]]; then
     available="arch_back: ${latest} ${ARCH_BACK}"
     pushed="arch_added: ${latest} ${ARCH_BACK}"
   elif [[ "$latest" == "$current" || "$SOURCE_FLAG" == accept ]]; then
@@ -1182,7 +1234,8 @@ run_package() {
     publish)
       log_info "Publishing $pkg_name $latest"
       cmd=("${AURTOMATOR_DIR}/scripts/publish-pkg.sh" "$pkg_name" "$latest" "${WORK_DIR}/prepared/${pkg_name}" ${ASSET_VALUE:+--asset} ${ASSET_VALUE:+"$ASSET_VALUE"}
-        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} ${DRY_RUN:+"$DRY_RUN"})
+        ${ARCH_RECORD:+--arch-out} ${ARCH_RECORD:+"$ARCH_OUT"} ${SOURCE_COMMIT:+--source} ${SOURCE_COMMIT:+"$SOURCE_COMMIT"}
+        ${SOURCE_COMMIT:+"$SOURCE_ASSETS"} ${DRY_RUN:+"$DRY_RUN"})
       ;;
   esac
 

@@ -1580,7 +1580,7 @@ run_decide_step() {
   for pair in "$@"; do
     printf '%s\n' "${pair#*=}" >"$data/statuses/${pair%%=*}"
     # Outdated packages have their YAML, except those named in $NO_YAML
-    if [[ "${pair#*=}" =~ ^(new_version|available_downgrade|new_build|arch_back): && " ${NO_YAML:-} " != *" ${pair%%=*} "* ]]; then
+    if [[ "${pair#*=}" =~ ^(new_version|available_downgrade|new_build|arch_back|source_check): && " ${NO_YAML:-} " != *" ${pair%%=*} "* ]]; then
       mkdir -p "$ws/packages"
       printf 'name: %s\n' "${pair%%=*}" >"$ws/packages/${pair%%=*}.yml"
     fi
@@ -1609,6 +1609,8 @@ run_decide_step() {
   run run_decide_step pkg="new_build: 1.0.0" _assets=$'pkg\t1.0.0-b'
   [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="arch_back: 1.0.0 aarch64" _arches=$'pkg\t1.0.0\t\t'
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  run run_decide_step pkg="source_check: 1.0.0"
   [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
 }
 
@@ -2583,6 +2585,7 @@ make_builder_inputs() {
   ln -s "$BATS_TEST_TMPDIR/secret" "$ho/prepared/foo/link"
   echo "update_failed: boom" >"$ho/status/foo"
   echo foo >"$ho/status/_unverified"
+  printf 'foo\tsha256sums\tx\t1\t2\n' >"$ho/status/_moved"
   echo x >"$ho/status/_other"
   mkdir -p "$ho/status/sub" "$ho/prepared/foo/status" "$ho/prepared/xstatus"
   echo x >"$ho/status/sub/x"
@@ -2600,7 +2603,8 @@ make_builder_inputs() {
   run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status ./.status/_upstream ./.status/foo ./README.md ./handoff ./handoff/prepared \
     ./handoff/prepared/foo ./handoff/prepared/foo/.SRCINFO ./handoff/prepared/foo/PKGBUILD ./handoff/prepared/foo/base \
-    ./handoff/status ./handoff/status/_unverified ./handoff/status/foo ./packages ./packages/foo.yml ./packages/link.yml)" ]
+    ./handoff/status ./handoff/status/_moved ./handoff/status/_unverified ./handoff/status/foo ./packages ./packages/foo.yml \
+    ./packages/link.yml)" ]
   [ "$(cat "$work/packages/foo.yml")" = "name: foo" ]
   [ "$(cat "$work/handoff/status/foo")" = "update_failed: boom" ]
   [ "$(stat -c %a "$work/handoff/prepared/foo/PKGBUILD")" = "644" ]
@@ -2634,7 +2638,7 @@ make_builder_inputs() {
   [[ "$output" == *"::warning::.status/foo is larger than 16777216 bytes"* ]]
   run bash -c 'cd "$1" && find . -type f | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status/_upstream ./README.md ./handoff/prepared/foo/.SRCINFO \
-    ./handoff/status/_unverified ./packages/foo.yml)" ]
+    ./handoff/status/_moved ./handoff/status/_unverified ./packages/foo.yml)" ]
 }
 
 @test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
@@ -3224,8 +3228,9 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   mkdir -p "$work/handoff/prepared/bar"
   echo pkgbuild >"$work/handoff/prepared/bar/PKGBUILD"
   echo "update_failed: forged" >"$work/handoff/status/bar"
-  # The list of the packages that verify did not reach goes out of verify alone
+  # The lists of the packages that verify did not reach and of the sources that moved go out of verify alone
   echo foo >"$work/handoff/status/_unverified"
+  printf 'foo\tsha256sums\tx\t1\t2\n' >"$work/handoff/status/_moved"
   HAND_OVER_PACKAGE=foo run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
@@ -3234,7 +3239,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
-  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_unverified\n./status/bar\n./status/foo' ]
+  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_moved\n./status/_unverified\n./status/bar\n./status/foo' ]
 }
 
 # Links would put a file that root can read into an artifact anyone with

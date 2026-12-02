@@ -9196,6 +9196,34 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
+@test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
+  local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  create_test_package "pkg" "github-release" "upstream:
+  project: Owner/Repo
+current: '1.0.0'"
+  record() {
+    run bash -c 'source "$0/scripts/lib.sh" && source_record_write "$0/packages/pkg.yml" "$1" "$2" "$3" Owner/Repo' \
+      "$TEST_TMPDIR" "$c" "$1" "$srcinfo"
+    [ "$status" -eq 0 ]
+  }
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = pkg-1.0.0.tar.gz::https://github.com/owner/repo/archive/refs/tags/v1.0.0.tar.gz' >"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+  printf '\tsource_x86_64 = https://github.com/owner/repo/releases/download/v1.0.0/app-x86_64.tar.gz\n' >>"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\",\"assets\":\"$a\"}" ]
+  # Release assets without a fingerprint leave their field out
+  record ""
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+  # Sources of another project, of git and of other hosts keep the commit, so the first check of a package is its last
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/other/repo/releases/download/v1.0.0/x.tar.gz' \
+    $'\tsource = git+https://github.com/owner/repo.git#tag=v1.0.0' $'\tsource = https://example.com/owner/repo/archive/x' >"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+}
+
 # === check-arch.sh ===
 
 # Helper: jdk-temurin-ea-bin at 28+22 on the AUR, its YAML with the given
@@ -9765,6 +9793,23 @@ accept_moved:
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
   [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40), and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
+}
+
+# The assets of current_source take part in the comparison, so a block without them accepts no moved asset
+@test "check-all: compares accept_moved in the fields of current_source too" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+  assets: $(repeat_char b 64)
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names assets none, and upstream gives $(repeat_char a 64) for 1.0.0"* ]]
+  yq -i ".accept_moved.assets = \"$(repeat_char a 64)\"" "$TEST_TMPDIR/packages/pkg.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
 }
 
 @test "check-all: reads the sources of a new version without a comparison" {

@@ -3,7 +3,7 @@
 # publish-pkg.sh - Push an update that update-pkg.sh --prepare made, after checking the prepared
 # files against the AUR copy; it never sources the PKGBUILD or runs makepkg
 #
-# Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--dry-run]
+# Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
 # 4 an earlier attempt of the run pushed the prepared files
 
@@ -12,16 +12,29 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--dry-run]}"
-readonly VERSION="${2:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--dry-run]}"
-readonly PREPARED="${3:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--dry-run]}"
+readonly PKG_NAME="${1:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
+readonly VERSION="${2:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
+readonly PREPARED="${3:?Usage: publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--source <commit> <assets>] [--dry-run]}"
 shift 3
 DRY_RUN=""
 ASSET=""
 ARCH_EDIT=""
 ARCH_OUT=""
+SOURCE=""
+SOURCE_COMMIT=""
+SOURCE_ASSETS=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --source)
+      if [[ $# -lt 3 || ! "$2" =~ ^[0-9a-f]{40}$ || ! "$3" =~ ^([0-9a-f]{64})?$ ]]; then
+        log_err "'--source' needs a commit of 40 lowercase hex digits and assets of 64 or none"
+        exit 1
+      fi
+      SOURCE=1
+      SOURCE_COMMIT="$2"
+      SOURCE_ASSETS="$3"
+      shift 3
+      ;;
     --dry-run)
       DRY_RUN="--dry-run"
       shift
@@ -49,7 +62,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly DRY_RUN ASSET ARCH_EDIT ARCH_OUT
+readonly DRY_RUN ASSET ARCH_EDIT ARCH_OUT SOURCE SOURCE_COMMIT SOURCE_ASSETS
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -108,6 +121,8 @@ if ((handed_rc == 0)); then
     pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
+  [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()
@@ -194,6 +209,14 @@ aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$(sed -n 's/^pkgrel=//p' "${P
 log_ok "Pushed $PKG_NAME $VERSION to AUR"
 
 pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
+# A push of other sources ends the record of the old ones, and the accept of a moved source with it
+if [[ -n "$SOURCE" ]]; then
+  source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+else
+  yq -i 'del(.current_source)' "$PKG_FILE"
+fi
+yq -i 'del(.accept_moved)' "$PKG_FILE"
 [[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
 arch_state_after "$PKG_FILE" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
 log_ok "Updated $PKG_FILE with current: $VERSION"

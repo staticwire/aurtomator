@@ -202,12 +202,13 @@ _source_sum() {
 
 # Check each checksum of the prepared update against its source, since prepare computed them
 # where PKGBUILD code runs; check_prepared_files ties the sources to the AUR copy first
-# Args: $1=AUR repo, $2=prepared dir, $3=empty directory for the downloads
+# Args: $1=AUR repo, $2=prepared dir, $3=empty directory for the downloads, $4=file for the
+#       key, the source and both checksums of a mismatch, split by tabs
 # Returns: 0 when every checksum matches, 1 otherwise (reason on stderr)
 verify_prepared_sums() {
   # The checks before it read the prepared files in the C locale, where U+2003 is no space
   local -x LC_ALL=C
-  local aur_dir="$1" prepared="$2" downloads="$3"
+  local aur_dir="$1" prepared="$2" downloads="$3" moved="${4:-}"
   local -A srcinfo=() pkgbuild=()
   local -a lines=() keys=() sums=() sources=()
   local line key value algo i actual
@@ -254,6 +255,7 @@ verify_prepared_sums() {
       actual=$(_source_sum "${sources[$i]}" "$algo" "$aur_dir" "$downloads") || return 1
       if [[ "${sums[$i],,}" != "$actual" ]]; then
         log_err "${key} of ${sources[$i]} is ${sums[$i]}, the source has ${actual}"
+        [[ -z "$moved" ]] || printf '%s\t%s\t%s\t%s\n' "$key" "${sources[$i]}" "${sums[$i]}" "$actual" >"$moved"
         return 1
       fi
     done

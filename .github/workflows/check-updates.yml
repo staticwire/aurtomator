@@ -234,9 +234,9 @@ jobs:
             # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
             (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
-                # status/_unverified lists the packages that verify did not reach
+                # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
                 if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
-                  [[ "$f" =~ ^status/(${name_re}|_unverified)$ ]]; then
+                  [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
                   # Jobs of one package hand over that package alone
                   [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
                   [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
@@ -295,7 +295,7 @@ jobs:
             [[ -f "$f" && "$name" =~ $name_re ]] || continue
             # Errors of failed checks hold lines of upstream, so the start of a status decides
             case "$(<"$f")" in
-              "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "*) ;;
+              "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | "source_check: "*) ;;
               *) continue ;;
             esac
             # builder writes the statuses, so a name takes a prepare job only with its YAML
