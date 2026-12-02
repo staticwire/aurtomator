@@ -115,7 +115,10 @@ if [[ -n "$ARCH_EDIT" ]]; then
 fi
 
 handed_rc=0
-check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$REBUILD" || handed_rc=$?
+# Heads past base hold the rebuild that an earlier attempt pushed
+rebuild_at_base=$REBUILD
+[[ "$head" == "$base" ]] || rebuild_at_base=""
+check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$rebuild_at_base" || handed_rc=$?
 # The arches of the update, when arch=() is a line of plain names
 final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final_words=""
 if ((handed_rc == 0)); then
@@ -136,9 +139,13 @@ if ((handed_rc == 0)); then
     mapfile -t lost_out < <(wait_out "$PKG_FILE" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD")
   fi
   arch_state_after "$PKG_FILE" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
-  # Heads past base hold the push of an earlier attempt, whose status job may not have run
-  [[ "$head" == "$base" ]] || exit 4
-  exit 2
+  [[ "$head" != "$base" ]] || exit 2
+  # Heads past base hold the push of an earlier attempt, whose status job may not have run, so the
+  # YAML takes what the push writes
+  [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
+  yq -i 'del(.accept_moved)' "$PKG_FILE"
+  [[ -z "$REBUILD" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+  exit 4
 fi
 ((handed_rc == 2)) || exit 1
 

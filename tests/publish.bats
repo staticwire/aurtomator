@@ -8993,6 +8993,27 @@ pkgver_dash: ''"
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
 }
 
+# An attempt that pushed the rebuild and lost the commit of the YAML leaves the AUR one commit past base
+@test "an accepted rebuild that an earlier attempt pushed passes verify and publish again" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  yq -i ".accept_moved.commit = \"$c\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 0 ]
+  yq -i ".accept_moved.commit = \"$c\" | .last_updated = \"2020-01-01\" | del(.current_source)" "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 4 ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+  [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+  [ "$(yq -r .last_updated "$TEST_TMPDIR/packages/demo.yml")" = "$(date -u +%Y-%m-%d)" ]
+}
+
 # accept_moved turns the version the AUR has into a rebuild of the sources that upstream gives
 @test "an accepted moved source goes through prepare, verify and publish with --rebuild" {
   setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3

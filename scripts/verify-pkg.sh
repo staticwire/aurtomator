@@ -107,7 +107,10 @@ if [[ -n "$ARCH_EDIT" ]]; then
 fi
 
 handed_rc=0
-check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$REBUILD" || handed_rc=$?
+# Heads past base hold the rebuild that an earlier attempt pushed
+rebuild_at_base=$REBUILD
+[[ "$head" == "$base" ]] || rebuild_at_base=""
+check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$rebuild_at_base" || handed_rc=$?
 if ((handed_rc == 0)); then
   # Versions pushed by hand reach the AUR without verify, so their checksums are checked here
   mkdir "${tmp_dir}/downloads"
