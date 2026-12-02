@@ -1347,8 +1347,9 @@ fi
 # The REST requests of the hour that a check run with GITHUB_TOKEN leaves to publish and the issues job,
 # and the package files whose check asks REST: GitHub releases outside the answers of GraphQL, and assets
 readonly REST_RESERVE=400
-# The most REST requests of one check: 11 of github-release with tag_version_regex, 4 of check-asset.sh
-readonly REST_PER_CHECK=15
+# The most REST requests of one check: 11 of github-release with tag_version_regex, 4 of check-asset.sh,
+# 1 of check-source.sh
+readonly REST_PER_CHECK=16
 REST_LEFT="" REST_SINCE=10
 declare -A REST_FILES=()
 # Checks of a run for the packages of a strategy whose host caps the requests of a day: repology.org
@@ -1373,7 +1374,8 @@ if [[ "$MODE" == check ]]; then
         fi
         ;;
       github-nightly | github-asset) REST_FILES[$pkg_file]=1 ;;
-      github-tag) [[ -z "$asset" ]] || REST_FILES[$pkg_file]=1 ;;
+      # check-source.sh reads the release of the tag over REST
+      github-tag) REST_FILES[$pkg_file]=1 ;;
       repology) repology_files+=("$pkg_file") ;;
     esac
   done < <(package_rows '[filename, .strategy // "", .upstream.asset_regex // "", .upstream.project // "", .upstream.tag_version_regex // ""] |
