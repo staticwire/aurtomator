@@ -4,7 +4,7 @@
 # assets, see https://aurtomator.dev/features/moved-sources/
 #
 # Usage: ./scripts/check-source.sh <package-name> <pkgver>
-# Exit codes: 0 commit<TAB>assets on stdout, assets empty for no fingerprint, 1 failed
+# Exit codes: 0 commit<TAB>assets<TAB>tag on stdout, assets empty for no fingerprint, 1 failed
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -70,4 +70,4 @@ fingerprint=$(yq -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release" | 
   log_err "Failed to read the assets of release ${tag} of ${project}"
   exit 1
 }
-printf '%s\t%s\n' "$commit" "$fingerprint"
+printf '%s\t%s\t%s\n' "$commit" "$fingerprint" "$tag"

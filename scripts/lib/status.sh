@@ -101,21 +101,24 @@ _clean_without() {
   printf '%s' "$kept" >"$1"
 }
 
-# Keep the lines of _sources file $1 that name a package, a commit, assets or nothing, and accept or
-# nothing, split by tabs, as check-all.sh writes them
+# Keep the lines of _sources file $1 that name a package, a commit, assets or nothing, accept or nothing, a
+# tag, a GitHub project and the commit and assets of current_source, split by tabs, as check-all.sh writes them
 _clean_sources() {
-  local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9a-f]{40}\t([0-9a-f]{64})?\t(accept)?$'
+  local line kept="" LC_ALL=C
+  local re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9a-f]{40}\t([0-9a-f]{64})?\t(accept)?\t[^\t]+\t[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\t'
+  re+=$'([0-9a-f]{40})?\t([0-9a-f]{64})?$'
   while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ ! "$line" =~ $re ]] || kept+="$line"$'\n'
+    [[ ! "$line" =~ $re ]] || has_control "$line" || kept+="$line"$'\n'
   done <"$1"
   printf '%s' "$kept" >"$1"
 }
 
-# Succeed for a line of _moved that names a package, a key of checksums, a source and the checksums of
-# the AUR and of the source, split by tabs, as check-all.sh writes it
+# Succeed for a line of _moved that names a package, the pkgrel of the AUR, a key of checksums, a source and
+# the checksums of the AUR and of the source, split by tabs, as check-all.sh writes it
 moved_line_ok() {
   local LC_ALL=C
-  local re=$'^[a-z0-9][a-z0-9.+_-]*\t(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?\t[^\t]+\t[0-9A-Fa-f]+\t[0-9a-f]+$'
+  local re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9]+([.][0-9]+)?\t(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?\t[^\t]+\t'
+  re+=$'[0-9A-Fa-f]+\t[0-9a-f]+$'
   [[ "$1" =~ $re ]] && ! has_control "$1"
 }
 

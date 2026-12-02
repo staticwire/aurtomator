@@ -731,17 +731,17 @@ source_strategy() {
   return 1
 }
 
-# Sets SOURCE_COMMIT and SOURCE_ASSETS to what check-source.sh reads for version $2 of package $1.
-# Failures leave both empty with a warning, and the status stays as it is.
+# Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_TAG to what check-source.sh reads for version $2 of package $1.
+# Failures leave them empty with a warning, and the status stays as it is.
 observe_source() {
-  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?$'
-  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_SEEN=1
+  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?\t([^\t]+)$'
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_SEEN=1
   err_file=$(mktemp)
   line=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-source.sh" "$1" "$2" 2>"$err_file") || rc=$?
   err=$(script_error "$rc" "$err_file" "$CHECK_TIMEOUT" "$(request_done "$rc")")
   rm -f "$err_file"
-  if ((rc == 0)) && [[ "$line" =~ $re ]]; then
-    SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]}
+  if ((rc == 0)) && [[ "$line" =~ $re ]] && ! has_control "$line"; then
+    SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_TAG=${BASH_REMATCH[3]}
     return 0
   fi
   ((rc != 0)) || err="check-source.sh printed ${line@Q}"
@@ -797,17 +797,24 @@ source_current() {
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
 handed_source() {
-  local line re=$'^[^\t]+\t([0-9a-f]{40})\t([0-9a-f]{64})?\t(accept)?$'
+  local line re=$'^[^\t]+\t([0-9a-f]{40})\t([0-9a-f]{64})?\t(accept)?\t'
   line=$(awk -F'\t' -v p="$1" '$1 "" == p "" { l = $0 } END { print l }' "${STATUS_DIR}/_sources")
   [[ "$line" =~ $re ]] || return 0
   SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
-# Appends SOURCE_COMMIT, SOURCE_ASSETS and accept for SOURCE_FLAG accept to _sources for package $1
+# Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG, and
+# the project and current_source of package file $2, which the issue of a moved source names
 record_source() {
-  local flag=""
+  local flag="" commit="" assets=""
+  [[ -n "$SOURCE_COMMIT" ]] || return 0
   [[ "$SOURCE_FLAG" != accept ]] || flag=accept
-  [[ -z "$SOURCE_COMMIT" ]] || printf '%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" >>"${STATUS_DIR}/_sources"
+  if source_map_ok "$2" current_source; then
+    commit=$(pkg_get "$2" '.current_source.commit // ""')
+    assets=$(pkg_get "$2" '.current_source.assets // ""')
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" "$SOURCE_TAG" \
+    "$(pkg_get "$2" '.upstream.project // ""')" "$commit" "$assets" >>"${STATUS_DIR}/_sources"
 }
 
 # Print the line of package $1 in _arches of the check run. awk compares two fields that look
@@ -1058,12 +1065,12 @@ run_package() {
   fi
 
   # Up-to-date packages of the GitHub strategies compare the sources of current with current_source
-  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_FLAG="" SOURCE_SEEN=""
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_FLAG="" SOURCE_SEEN=""
   if [[ -z "$latest" && "$MODE" == check ]] && source_strategy "$pkg_file" && check_time_left; then
     source_current "$pkg_file" "$pkg_name" "$current"
     if [[ "$SOURCE_FLAG" == check ]]; then
       echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
-      record_source "$pkg_name"
+      record_source "$pkg_name" "$pkg_file"
       return
     fi
     [[ "$SOURCE_FLAG" != accept ]] || latest="$current"
@@ -1229,7 +1236,7 @@ run_package() {
         rm -f "$err_file"
         [[ "$needed" != yes ]] || printf '%s\n' "$pkg_name" >>"${STATUS_DIR}/_rules"
       fi
-      record_source "$pkg_name"
+      record_source "$pkg_name" "$pkg_file"
       echo "$available" >"${STATUS_DIR}/${pkg_name}"
       return
       ;;

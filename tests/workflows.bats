@@ -2585,7 +2585,7 @@ make_builder_inputs() {
   ln -s "$BATS_TEST_TMPDIR/secret" "$ho/prepared/foo/link"
   echo "update_failed: boom" >"$ho/status/foo"
   echo foo >"$ho/status/_unverified"
-  printf 'foo\tsha256sums\tx\t1\t2\n' >"$ho/status/_moved"
+  printf 'foo\t1\tsha256sums\tx\t1\t2\n' >"$ho/status/_moved"
   echo x >"$ho/status/_other"
   mkdir -p "$ho/status/sub" "$ho/prepared/foo/status" "$ho/prepared/xstatus"
   echo x >"$ho/status/sub/x"
@@ -3230,7 +3230,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   echo "update_failed: forged" >"$work/handoff/status/bar"
   # The lists of the packages that verify did not reach and of the sources that moved go out of verify alone
   echo foo >"$work/handoff/status/_unverified"
-  printf 'foo\tsha256sums\tx\t1\t2\n' >"$work/handoff/status/_moved"
+  printf 'foo\t1\tsha256sums\tx\t1\t2\n' >"$work/handoff/status/_moved"
   HAND_OVER_PACKAGE=foo run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
@@ -3531,6 +3531,9 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
+# MOVED_BLOCK is the accept_moved block of the body of a moved source
+moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
+moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -3550,6 +3553,10 @@ fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   [[ -z "${GH_API_FAIL:-}" ]] || exit 1
   echo "${GH_HAS_ISSUES:-true}"
+  exit 0
+fi
+if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .default_branch" ]]; then
+  echo trunk
   exit 0
 fi
 if [[ "$*" == "api rate_limit --jq .resources.graphql.remaining" ]]; then
@@ -3623,7 +3630,7 @@ EOF
     GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" \
-    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" RUN_URL=https://example.invalid/run \
+    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4635,14 +4642,50 @@ run_bare_issues_step() {
   [ "$output" = $'alert_issue_body .status/bar https://example.invalid/run\nfailure_issue_body .status/foo https://example.invalid/run\nupstream_issue_body .status/_upstream https://example.invalid/run' ]
 }
 
+@test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
+  run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue create --title ✋ pkg: source moved --label update-held --body-file -' "$GH_LOG"
+  [ "$(grep -c 'default_branch' "$GH_LOG")" = 1 ]
+  run cat "$BODY_LOG"
+  [ "$output" = $'moved_compare_counts .status/pkg\nmoved_issue_body .status/pkg https://example.invalid/run trunk 1 file, +1 -1' ]
+}
+
+# Sources that moved again give another accept_moved block, and the issue gets it
+@test "check-updates: the issue step writes the body of an open issue of a moved source anew for another block" {
+  MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
+  run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+}
+
+@test "check-updates: the close step closes the issue of a moved source once the package is up to date or rebuilt" {
+  GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved' \
+    run_close_step foo=up_to_date bar="moved: 1.0" baz="rebuilt: 1.0" qux="source_check: 1.0"
+  [ "$status" -eq 0 ]
+  grep -q '^issue close 12 ' "$GH_LOG"
+  grep -q '^issue close 14 ' "$GH_LOG"
+  run grep -c -E '^issue close (13|15) ' "$GH_LOG"
+  [ "$output" = 0 ]
+}
+
 # Packages without a YAML get no check, so no status of a later run closes their issues
 @test "check-updates: the close step closes the issues of a package whose YAML is gone" {
-  GH_OPEN=$'1 ❌ gone: update failed\n2 ✋ gone: update held\n3 ⚠️ gone: 1.2 without aarch64\n4 ❌ kept: check failed' \
+  GH_OPEN=$'1 ❌ gone: update failed\n2 ✋ gone: update held\n3 ⚠️ gone: 1.2 without aarch64\n4 ❌ kept: check failed\n5 ✋ gone: source moved' \
     run_close_step kept="check_failed: boom" _packages=kept
   [ "$status" -eq 0 ]
   grep -qxF 'issue close 1 --comment `packages/gone.yml` is gone as of https://example.invalid/run.' "$GH_LOG"
   grep -q '^issue close 2 ' "$GH_LOG"
   grep -q '^issue close 3 ' "$GH_LOG"
+  grep -q '^issue close 5 ' "$GH_LOG"
   run grep -c '^issue close 4 ' "$GH_LOG"
   [ "$output" = "0" ]
 }

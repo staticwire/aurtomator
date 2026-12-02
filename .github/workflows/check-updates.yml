@@ -1277,13 +1277,13 @@ jobs:
             [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ && -n "${statuses[$pkg_name]+set}" ]] || continue
             status=${statuses[$pkg_name]}
             status_file="$STATUS_DIR/$pkg_name"
-            # Check issues close when the check passes, and update or held issues when the
-            # version is in the AUR
+            # Check issues close when the check passes, and update, held and moved source issues when
+            # the AUR has the version from the sources that upstream gives
             case "$title" in
               "❌ $pkg_name: check failed")
                 [[ "$status" != check_failed:* && "$status" != unchecked:* ]] || continue
                 ;;
-              "❌ $pkg_name: update failed" | "✋ $pkg_name: update held")
+              "❌ $pkg_name: update failed" | "✋ $pkg_name: update held" | "✋ $pkg_name: source moved")
                 case "$status" in
                   up_to_date | "updated: "* | "downgrade: "* | "rebuilt: "* | "arch_added: "*) ;;
                   *) continue ;;
@@ -1341,7 +1341,7 @@ jobs:
             arched=$(lib open_issues arch-missing)
             name_re='[a-z0-9][a-z0-9.+_-]*'
             failed_re="^❌ (${name_re}): (check|update) failed\$"
-            held_re="^✋ (${name_re}): update held\$"
+            held_re="^✋ (${name_re}): (update held|source moved)\$"
             arch_re="^⚠️ (${name_re}): .+ without .+\$"
             while read -r number title; do
               [[ -n "$number" ]] || continue
@@ -1447,7 +1447,7 @@ jobs:
             first=""
             IFS= read -r first <"$f" || true
             case "$first" in
-              check_failed:* | update_failed:* | held:* | newer:*) kinds=true ;;
+              check_failed:* | update_failed:* | held:* | moved:* | newer:*) kinds=true ;;
             esac
           done
           if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" ]] || grep -qs . "$STATUS_DIR/_without"; then
@@ -1504,6 +1504,31 @@ jobs:
             fi
             body=$(lib "$5" "$6" "$RUN_URL")
             create_issue "$1" "$4" "$body"
+          }
+
+          # Opens the issue of the moved source of package $1 with status file $2, or writes the body of the open
+          # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
+          default_branch=""
+          moved_issue() {
+            local title="✋ $1: source moved" counts body block listed number old
+            use_label update-held fbca04 "Update waits for a hand edit"
+            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            counts=$(lib moved_compare_counts "$2")
+            body=$(lib moved_issue_body "$2" "$RUN_URL" "$default_branch" "$counts")
+            if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
+              create_issue update-held "$title" "$body"
+              return 0
+            fi
+            block=${body#*'```yaml'}
+            block=${block%%'```'*}
+            listed=$(lib open_issues update-held)
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            old=$(gh issue view "$number" --json body --jq .body)
+            if [[ "$old" == *"$block"* ]]; then
+              echo "Issue already open: $title"
+              return 0
+            fi
+            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
@@ -1564,6 +1589,9 @@ jobs:
                   continue
                 fi
                 open_issue update-held fbca04 "Update waits for a hand edit" "✋ $pkg_name: update held" alert_issue_body "$status_file"
+                ;;
+              "moved: "*)
+                moved_issue "$pkg_name" "$status_file"
                 ;;
               "updated: "* | "downgrade: "*)
                 # The alerts of a published update are notices, since a hold stops the update

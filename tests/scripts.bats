@@ -9128,26 +9128,26 @@ source_assets() {
   source_package
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)" ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
   # The order of the assets in the answer changes nothing
   assets="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$(printf 'a%.0s' {1..64})\"},"
   assets+=" {\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"}]"
   MOCK_SOURCE_ASSETS="$assets" run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)" ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
 }
 
 @test "check-source: leaves assets empty for a release without assets or with one without digest, and for a tag without release" {
   source_package
   MOCK_SOURCE_ASSETS='[]' run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
   MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": "sha256:'"$(printf 'a%.0s' {1..64})"'"}, {"name": "b.tar.gz", "digest": null}]' \
     run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.0.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\t' ]
+  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
 }
 
 @test "check-source: reads the latest release of the run cache when its tag gives the version" {
@@ -9162,8 +9162,8 @@ source_assets() {
     "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null
     "$0/scripts/check-source.sh" src 1.0.0 2>/dev/null' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "$(printf 'd%.0s' {1..40})"$'\t' ]
-  [ "${lines[1]}" = "$(printf 'a%.0s' {1..40})"$'\t' ]
+  [ "${lines[0]}" = "$(printf 'd%.0s' {1..40})"$'\t\tv1.1.0' ]
+  [ "${lines[1]}" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
   # 1.0.0 is no tag of the cache and asks git and REST, 1.1.0 asks neither
   [ "$(grep -c 'releases/tags/' "$CURL_ARGS_LOG")" = 1 ]
   [ "$(grep -c . "$TEST_TMPDIR/ls-remote.args")" = 1 ]
@@ -9179,7 +9179,7 @@ source_assets() {
       >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
     "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'd%.0s' {1..40})"$'\t'"$(source_assets)" ]
+  [ "$output" = "$(printf 'd%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
 }
 
 @test "check-source: fails with the reason when the tags or the release cannot be read" {
@@ -9691,16 +9691,22 @@ repeat_char() {
 }
 
 # Helper: a check-source.sh that logs its arguments to check-source.args and prints commit $1 and assets $2,
-# cccc... and aaaa... by default, or fails with fail
+# cccc... and aaaa... by default, and tag v1.0.0, or fails with fail
 # Usage: stand_in_source [commit|fail] [assets]
 stand_in_source() {
   local body='echo "tags unreadable" >&2; exit 1'
   if [[ "${1:-}" != fail ]]; then
-    body=$(printf 'printf "%%s\\t%%s\\n" %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}")
+    body=$(printf 'printf "%%s\\t%%s\\tv1.0.0\\n" %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}")
   fi
   rm -f "$TEST_TMPDIR/scripts/check-source.sh"
   printf '#!/usr/bin/env bash\necho "$*" >>%q\n%s\n' "$TEST_TMPDIR/check-source.args" "$body" >"$TEST_TMPDIR/scripts/check-source.sh"
   chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+}
+
+# Print the line of _sources of package $1 with commit $2, assets $3, flag $4, tag v1.0.0, project owner/repo
+# and the commit $5 and assets $6 of current_source
+source_line() {
+  printf '%s\t%s\t%s\t%s\tv1.0.0\towner/repo\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}"
 }
 
 # Helper: pkg of strategy github-tag at current 1.0.0, whose strategy gives version $2, 1.0.0 by default,
@@ -9735,7 +9741,7 @@ ${1:-}"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)" "$(repeat_char a 64)")" ]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
   # Other assets of the commit of the record
   yq -i ".current_source.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/pkg.yml"
@@ -9746,7 +9752,7 @@ ${1:-}"
   stand_in_source "$(repeat_char c 40)" ""
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "" "" "$(repeat_char c 40)" "$(repeat_char a 64)")" ]
 }
 
 @test "check-all: checks the sources of 20 packages without current_source a run, from the run number on" {
@@ -9779,7 +9785,7 @@ accept_moved:
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\taccept' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" accept "$(repeat_char d 40)")" ]
   [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
 }
 
@@ -9833,7 +9839,7 @@ accept_moved:
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
   [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 2.0.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)")" ]
 }
 
 # The AUR of a package without current can hold the version of the check, whose prepare hands it over
@@ -9845,11 +9851,11 @@ accept_moved:
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_version: 0.16.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "nomm"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" "")" ]
   yq -i ".accept_moved.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/nomm.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_build: 0.16.0" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "nomm"$'\t'"$(repeat_char c 40)"$'\t'"$(repeat_char a 64)"$'\taccept' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
 }
 
 @test "check-all: reads no sources of strategies other than github-release and github-tag" {
