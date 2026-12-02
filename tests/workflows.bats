@@ -2790,19 +2790,21 @@ make_builder_inputs() {
 }
 
 # PKGBUILD code of the package runs as builder in prepare
-@test "run-as-builder: gives builder only the lines of its package in _arches, _assets and _alerts" {
+@test "run-as-builder: gives builder only the lines of its package in _arches, _assets, _alerts and _sources" {
   local work="$BATS_TEST_TMPDIR/work"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   make_builder_inputs
   printf 'foo\t2.0-x\nbar\t3.0-x\nfoo2\t4.0-x\n' >"$BATS_TEST_TMPDIR/data/status/_assets"
   printf 'bar\t3.0\t\t\nfoo\t2.0\taarch64\t\n' >"$BATS_TEST_TMPDIR/data/status/_arches"
   printf 'bar\thold\tSplit package\nfoo\tnotice\tRead the notes\nfoo2\tnotice\tOther\n' >"$BATS_TEST_TMPDIR/data/status/_alerts"
+  printf 'bar\tb\t\t\tv3\to/r\t\t\nfoo\tf\t\taccept\tv2\to/r\t\t\n' >"$BATS_TEST_TMPDIR/data/status/_sources"
   PACKAGE_INPUT=foo SUDO_OUT=ok run_builder_step prepare "Prepare updates"
   [ "$status" -eq 0 ]
   [ "$(cat "$work/.status/_assets")" = $'foo\t2.0-x' ]
   [ "$(cat "$work/.status/_arches")" = $'foo\t2.0\taarch64\t' ]
   [ "$(cat "$work/.status/_alerts")" = $'foo\tnotice\tRead the notes' ]
-  [ "$(stat -c %a "$work/.status/_assets" "$work/.status/_arches" "$work/.status/_alerts")" = $'644\n644\n644' ]
+  [ "$(cat "$work/.status/_sources")" = $'foo\tf\t\taccept\tv2\to/r\t\t' ]
+  [ "$(stat -c %a "$work/.status/_assets" "$work/.status/_arches" "$work/.status/_alerts" "$work/.status/_sources")" = $'644\n644\n644\n644' ]
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100
