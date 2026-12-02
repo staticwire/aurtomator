@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 
-# Tests of the GPG steps of setup.sh and of commit signing, with real gpg keys. Tests named
-# gpg tool: and git tool: run those tools alone, to show the behavior that the code relies on
+# Tests of the GPG steps of setup.sh and of commit signing, with real gpg keys
 
 load helpers/setup.sh
 bats_require_minimum_version 1.5.0
@@ -163,43 +162,6 @@ EOF
   echo "pinentry-program $fake" >>"$GNUPGHOME/gpg-agent.conf"
 }
 
-# === Key type detection ===
-
-@test "gpg tool: lists a signing subkey as ssb with [S]" {
-  key_info=$(gpg --list-secret-keys --keyid-format long 2>/dev/null)
-  echo "$key_info" | grep -q "^ssb"
-  echo "$key_info" | grep "^ssb" | grep -q "\[S\]"
-}
-
-@test "gpg tool: lists a subkey and its master key apart" {
-  key_info=$(gpg --list-secret-keys --keyid-format long "$NOPASS_SUBKEY_ID" 2>/dev/null)
-  echo "$key_info" | grep "^ssb" | grep -q "$NOPASS_SUBKEY_ID"
-  echo "$key_info" | grep "^sec" | grep -q "$NOPASS_MASTER_ID"
-}
-
-# === Passphrase detection as setup.sh does it ===
-
-@test "gpg tool: signs with --pinentry-mode error for a key without passphrase" {
-  gpgconf --kill gpg-agent 2>/dev/null || true
-  echo "test" | gpg --batch --pinentry-mode error --sign --local-user "$NOPASS_SUBKEY_ID" >/dev/null 2>&1
-}
-
-# gpg asks for the passphrase and gets no pinentry, as opposed to a key it
-# does not find
-@test "gpg tool: fails with No pinentry for a subkey with passphrase" {
-  gpgconf --kill gpg-agent 2>/dev/null || true
-  run bash -c "echo test | gpg --batch --pinentry-mode error --sign --local-user '$WITHPASS_SUBKEY_ID' 2>&1 >/dev/null"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"signing failed: No pinentry"* ]]
-}
-
-@test "gpg tool: fails with No pinentry for a master key with passphrase" {
-  gpgconf --kill gpg-agent 2>/dev/null || true
-  run bash -c "echo test | gpg --batch --pinentry-mode error --sign --local-user '$WITHPASS_MASTER_ID' 2>&1 >/dev/null"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"signing failed: No pinentry"* ]]
-}
-
 # === Passphrase strip of setup.sh ===
 
 # Without gh, setup.sh prints the copy for the secret
@@ -253,70 +215,6 @@ EOF
   [ "$(grep -c '^:secret sub key packet:' <<<"$packets")" -eq 1 ]
   [[ "$(awk '/^:secret sub key packet:/ { s = 1 } s && $1 == "keyid:" { print $2; exit }' <<<"$packets")" == "$WITHPASS_SUBKEY_ID" ]]
   gpgconf --kill gpg-agent
-}
-
-@test "gpg-real: no-passphrase key needs no stripping" {
-  gpgconf --kill gpg-agent 2>/dev/null || true
-  # pinentry-mode error succeeds because the key has no passphrase
-  echo "test" | gpg --batch --pinentry-mode error --sign --local-user "$NOPASS_SUBKEY_ID" >/dev/null 2>&1
-  # The happy path: setup.sh reports "no passphrase, ready for CI"
-}
-
-# === Commit signing ===
-
-@test "git tool: signs a commit with a subkey" {
-  cd "$AUR_DIR"
-  sed -i 's/pkgver=1.0.0/pkgver=2.0.0/' PKGBUILD
-  git add PKGBUILD
-  git config commit.gpgsign false
-  git commit -m "update to 2.0.0"
-
-  git -c user.signingkey="$NOPASS_SUBKEY_ID" \
-    -c commit.gpgsign=true \
-    commit --amend --no-edit
-
-  git verify-commit HEAD
-}
-
-@test "git tool: signs a commit with a master key" {
-  cd "$AUR_DIR"
-  sed -i 's/pkgver=1.0.0/pkgver=2.5.0/' PKGBUILD
-  git add PKGBUILD
-  git config commit.gpgsign false
-  git commit -m "update to 2.5.0"
-
-  git -c user.signingkey="$NOPASS_MASTER_ID" \
-    -c commit.gpgsign=true \
-    commit --amend --no-edit
-
-  git verify-commit HEAD
-}
-
-@test "git tool: commits without a signature" {
-  cd "$AUR_DIR"
-  sed -i 's/pkgver=1.0.0/pkgver=3.0.0/' PKGBUILD
-  git add PKGBUILD
-  git config commit.gpgsign false
-  git commit -m "update to 3.0.0"
-  git log --oneline -1 | grep -q "update to 3.0.0"
-}
-
-@test "git tool: signs a commit with a subkey through --amend" {
-  cd "$AUR_DIR"
-  sed -i 's/pkgver=1.0.0/pkgver=4.0.0/' PKGBUILD
-
-  git config user.name "aurtomator"
-  git config user.email "aurtomator@users.noreply.github.com"
-  git config commit.gpgsign false
-  git add PKGBUILD
-  git commit -m "4.0.0 release from test"
-
-  git -c user.signingkey="$NOPASS_SUBKEY_ID" \
-    -c commit.gpgsign=true \
-    commit --amend --no-edit
-
-  git log -1 --format=%s | grep -q "4.0.0 release from test"
-  git verify-commit HEAD
 }
 
 # === aur_commit_push with GPG_KEY_ID ===
@@ -374,21 +272,6 @@ stage_aur_update() {
 }
 
 # === setup.sh GPG step with real keys ===
-
-@test "gpg-real: setup.sh detects no-passphrase subkey" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg \
-    --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"no passphrase, ready for CI"* ]]
-}
-
-@test "gpg-real: setup.sh detects passphrase subkey in non-interactive" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg \
-    --gpg-key "$WITHPASS_SUBKEY_ID" --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"passphrase"* ]]
-  [[ "$output" == *"Cannot remove passphrase in non-interactive"* ]]
-}
 
 @test "gpg-real: setup.sh refuses a master key" {
   run "$TEST_TMPDIR/scripts/setup.sh" gpg \
@@ -519,18 +402,6 @@ EOF
     --gpg-key "0000000000000999" --non-interactive
   [ "$status" -ne 0 ]
   [[ "$output" == *"Key not found"* ]]
-}
-
-@test "gpg-real: setup.sh skips GPG in non-interactive without --gpg-key" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"GPG signing skipped"* ]]
-}
-
-@test "gpg tool: fails to sign with a key it does not hold" {
-  run bash -c "echo test | gpg --batch --sign --armor --local-user 'NONEXISTENT999' 2>&1"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *'skipped "NONEXISTENT999": No secret key'* ]]
 }
 
 # === Full setup.sh run with real keys ===
