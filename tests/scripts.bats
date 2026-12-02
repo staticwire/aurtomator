@@ -1592,6 +1592,9 @@ arch_out:
   source "$TEST_TMPDIR/scripts/lib.sh"
   LC_ALL=en_US.UTF-8 run url_host 'https://é.example/x'
   [ "$status" -eq 1 ]
+  create_test_package "é" "github-tag" ""
+  LC_ALL=en_US.UTF-8 run package_name "$TEST_TMPDIR/packages/é.yml"
+  [ "$status" -eq 1 ]
   create_test_package "mypkg" "github-asset" "upstream:
   project: owner/repo
   asset_var: _aé

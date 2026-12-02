@@ -149,6 +149,13 @@ pkg_file() {
   echo "$file"
 }
 
+# Succeeds when $1 starts with a-z or 0-9 and holds only a-z, 0-9 and . _ + -
+is_package_name() {
+  # UTF-8 locales other than C.UTF-8 let [a-z] take letters such as é
+  local LC_ALL=C
+  [[ "$1" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]
+}
+
 # Print the name of package file $1, or fail for a name other than the file name, which
 # validate-pkg.sh refuses too: the name reaches the paths of statuses and prepared files
 package_name() {
@@ -160,7 +167,7 @@ package_name() {
     return 1
   fi
   # Names of the AUR form, one a line in _packages, start with no _ as the records in .status do
-  if ! (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]); then
+  if ! is_package_name "$name"; then
     log_err "packages/${stem@Q}.yml: the name must start with a-z or 0-9 and hold only a-z, 0-9 and . _ + -"
     return 1
   fi

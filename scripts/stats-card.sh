@@ -79,7 +79,7 @@ readonly ARCH="M11.39.605C10.376 3.092 9.764 4.72 8.635 7.132c.693.734 1.543 1.5
 readonly CARD='
 function month(t) { return strftime("%m", t, 1) + 0 }
 function plural(n, one, many) { return n == 1 ? one : many }
-function level(c) { return c == 0 ? 0 : c == 1 ? 1 : c <= 3 ? 2 : c <= 5 ? 3 : 4 }
+function level(c) { return c == 0 ? 0 : (flat || c <= q1) ? 1 : c <= q2 ? 2 : c <= q3 ? 3 : 4 }
 BEGIN {
   split(palette, P, " ")
   bg = P[1]; bd = P[2]; tx = P[3]; mu = P[4]; fa = P[5]; red = P[11]; grn = P[12]
@@ -91,9 +91,17 @@ BEGIN {
 $1 ~ /^(pushes|packages|added|failed)$/ { n[$1, 1] = $2; n[$1, 2] = $3; n[$1, 3] = $4 }
 $1 == "failing" { failing = $2 }
 $1 == "first" { first = $2 }
-$1 == "day" { on[$2] = $3 }
+$1 == "day" { on[$2] = $3 / $4 }
 END {
   if (first == "") first = 0
+  # Levels 1 to 4 split the shown days with pushes at the quartiles of their pushes per package
+  k = 0
+  for (a in on) if (a + 0 < days) share[++k] = on[a]
+  if (k > 0) {
+    asort(share)
+    q1 = share[int((k - 1) * 0.25) + 1]; q2 = share[int((k - 1) * 0.5) + 1]; q3 = share[int((k - 1) * 0.75) + 1]
+    flat = q1 == q3
+  }
   H = 356
   printf "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"680\" height=\"%d\" viewBox=\"0 0 680 %d\" font-family=\"-apple-system,BlinkMacSystemFont,%sSegoe UI%s,Helvetica,Arial,sans-serif\">\n", H, H, "\047", "\047"
   printf "<rect x=\"0.5\" y=\"0.5\" width=\"679\" height=\"%d\" rx=\"6\" fill=\"%s\" stroke=\"%s\"/>\n", H - 1, bg, bd
@@ -102,7 +110,7 @@ END {
   if (length(name) > 32) name = substr(name, 1, 30) "..."
   printf "<text x=\"54\" y=\"35\" font-size=\"18\" font-weight=\"600\" fill=\"%s\">%s</text>\n", tx, name
   printf "<text x=\"656\" y=\"35\" font-size=\"14\" text-anchor=\"end\" fill=\"%s\"><tspan font-weight=\"600\" fill=\"%s\">%d</tspan> %s", mu, tx, packages, plural(packages, "package", "packages")
-  printf " <tspan fill=\"%s\">\302\267 %d failing</tspan>", (failing > 0 ? red : grn), failing
+  printf " \302\267 <tspan fill=\"%s\">%d failing</tspan>", (failing > 0 ? red : grn), failing
   print "</text>"
   printf "<text x=\"54\" y=\"54\" font-size=\"12\" fill=\"%s\">AUR packages maintained with aurtomator</text>\n", mu
   # The day of the card, so a card no run has drawn again shows its age

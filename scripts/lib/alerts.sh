@@ -237,7 +237,7 @@ requirements_missing() {
   while IFS=$'\t' read -r file name; do
     stem=${file##*/}
     [[ "$name" == "${stem%.yml}" ]] || continue
-    (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
+    is_package_name "$name" || continue
     files[$name]=$file
     printf '%s\n' "$name"
   done < <(package_rows '[filename, .name // ""] | map(tostring) | join("\t")' "${regular[@]}") >"$list"
