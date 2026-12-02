@@ -2,25 +2,30 @@
 #
 # update-pkg.sh - Update an existing AUR package to a new version
 #
-# Usage: ./scripts/update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--dry-run] [--prepare <dir>]
+# Usage: ./scripts/update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]
 
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--dry-run] [--prepare <dir>]}"
-readonly NEW_VERSION="${2:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--dry-run] [--prepare <dir>]}"
+readonly PKG_NAME="${1:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
+readonly NEW_VERSION="${2:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
 shift 2
 DRY_RUN=""
 PREPARE_DIR=""
 ASSET=""
 ARCH_EDIT=""
 ARCH_OUT=""
+REBUILD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run)
       DRY_RUN="--dry-run"
+      shift
+      ;;
+    --rebuild)
+      REBUILD=1
       shift
       ;;
     --prepare)
@@ -54,7 +59,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly DRY_RUN PREPARE_DIR ASSET ARCH_EDIT ARCH_OUT
+readonly DRY_RUN PREPARE_DIR ASSET ARCH_EDIT ARCH_OUT REBUILD
 validate_pkgver "$NEW_VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -173,6 +178,10 @@ log_info "Updating pkgver to $NEW_VERSION"
 pkgrel=$(_update_pkgrel "${aur_dir}/PKGBUILD" "$NEW_VERSION")
 if [[ -n "$ASSET_VAR" ]]; then
   pkgrel=$(_asset_pkgrel "${aur_dir}/PKGBUILD" "$ASSET_VAR" "$NEW_VERSION" "$ASSET") || exit 1
+fi
+# Accepted moved sources rebuild the version the AUR has from the sources upstream gives
+if [[ -n "$REBUILD" ]]; then
+  pkgrel=$(_rebuild_pkgrel "${aur_dir}/PKGBUILD" "$NEW_VERSION") || exit 1
 fi
 
 # --arch-out takes its arches out of arch=() and puts back each arch of arch_out
@@ -363,7 +372,7 @@ fi
 aur_files="${tmp_dir}/aur-files"
 aur_export "$aur_dir" "$aur_files" || exit 1
 check_prepared_files "$aur_files" "$aur_dir" "$NEW_VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" || exit 1
+  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "" "" "$REBUILD" || exit 1
 
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
   log_warn "[DRY RUN] Would push $PKG_NAME $NEW_VERSION to AUR"

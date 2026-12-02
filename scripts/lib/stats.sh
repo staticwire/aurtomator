@@ -62,7 +62,7 @@ stats_event() {
   local LC_ALL=C
   [[ "$current" =~ ^[A-Za-z0-9._+]{1,$PKGVER_MAX}$ ]] || current=""
   case "$status" in
-    up_to_date | "cooldown: "*) event=up_to_date version="$current" ;;
+    up_to_date | "cooldown: "* | "moved: "*) event=up_to_date version="$current" ;;
     check_failed:* | update_failed:*) event="${status%%:*}" version="$current" ;;
     "updated: "* | "downgrade: "* | "rebuilt: "* | "held: "* | "jump_skipped: "* | "downgrade_skipped: "* | "pending: "*)
       event="${status%%: *}" version="${status#*: }"
@@ -72,7 +72,7 @@ stats_event() {
       event=arch_added
       version=$(arch_status_version "${status#arch_added: }") || return 1
       ;;
-    "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | unchecked:*) return 0 ;;
+    "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "* | "arch_back: "* | unchecked:*) return 0 ;;
     *) return 1 ;;
   esac
   printf '%s,%s\n' "$event" "$version"

@@ -66,6 +66,23 @@ aur_export() {
   done < <(git -C "$1" ls-tree -z HEAD)
 }
 
+# Print the commits of others from commit $2 (HEAD by default) down to the newest commit of the author of
+# aur_commit_push in clone $1, one a line: the commit, the author name and the subject split by tabs
+aur_others() {
+  local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  git -C "$1" log -z --format='%H%x00%an%x00%ae%x00%s' "${2:-HEAD}" |
+    NAME="$name" EMAIL="$email" LC_ALL=C awk -v RS='\0' '
+      own { next }
+      { field[NR % 4] = $0 }
+      NR % 4 == 0 {
+        if (field[2] "" == ENVIRON["NAME"] "" && field[3] "" == ENVIRON["EMAIL"] "") { own = 1; next }
+        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[2])
+        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
+        list = list field[1] "\t" field[2] "\t" field[0] "\n"
+      }
+      END { if (own) printf "%s", list }'
+}
+
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY
 # seconds apart; the caller stages PKGBUILD and .SRCINFO
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),

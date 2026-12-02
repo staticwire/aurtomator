@@ -59,6 +59,125 @@ _code_block() {
   printf '%s\n%s\n%s\n' "$fence" "$text" "$fence"
 }
 
+# Print text $1 as a code span, whose fence is longer than any run of backticks in the text
+_code_span() {
+  local fence='`' pad=""
+  while [[ "$1" == *"$fence"* ]]; do
+    fence+='`'
+  done
+  [[ "$1" != '`'* && "$1" != *'`' ]] || pad=" "
+  printf '%s%s%s%s%s' "$fence" "$pad" "$1" "$pad" "$fence"
+}
+
+# Print field $3 of the line of package $2 in file $1, whose fields tabs split
+_line_field() {
+  awk -F'\t' -v p="$2" -v n="$3" '$1 "" == p "" { v = $n } END { print v }' "$1" 2>/dev/null
+}
+
+# Body of the issue of the moved source of status file $1, moved: <version>, from the lines of its package in
+# _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
+moved_issue_body() {
+  local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other
+  local cause from next block close
+  version=$(<"$1")
+  version=${version#moved: }
+  rel=$(_line_field "$dir/_moved" "$pkg" 2)
+  key=$(_line_field "$dir/_moved" "$pkg" 3)
+  src=$(_line_field "$dir/_moved" "$pkg" 4)
+  commit=$(_line_field "$dir/_sources" "$pkg" 2)
+  assets=$(_line_field "$dir/_sources" "$pkg" 3)
+  tag=$(_line_field "$dir/_sources" "$pkg" 5)
+  project=$(_line_field "$dir/_sources" "$pkg" 6)
+  old=$(_line_field "$dir/_sources" "$pkg" 7)
+  url=${src#*::}
+  name=${src%%::*}
+  [[ "$src" == *::* ]] || name=${url##*/}
+  if [[ -n "$commit" ]]; then
+    case "${url,,}" in
+      "https://github.com/${project,,}/releases/download/"*) kind=assets ;;
+      "https://github.com/${project,,}/archive/"* | "https://codeload.github.com/${project,,}/"* | \
+        "https://raw.githubusercontent.com/${project,,}/"* | "https://github.com/${project,,}/raw/"*) kind=commit ;;
+    esac
+  fi
+  # The backticks are Markdown code
+  # shellcheck disable=SC2016
+  case "$kind:$old" in
+    "commit:")
+      cause="The ${key%%sums*} of $(_code_span "$name") in the AUR does not match its source: tag $(_code_span "$tag") of $project points at https://github.com/$project/commit/$commit, and no commit of the published version is recorded."
+      from="this commit"
+      ;;
+    "commit:$commit")
+      cause="The ${key%%sums*} of $(_code_span "$name") in the AUR does not match its source, and tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, the commit of the published version."
+      from="this commit"
+      ;;
+    commit:*)
+      cause="Tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, and the AUR has the sources of \`${old:0:8}\`: https://github.com/$project/compare/${old:0:8}...${commit:0:8}${4:+ ($4)}."
+      from="this commit"
+      ;;
+    assets:*)
+      cause="The ${key%%sums*} of $(_code_span "$name") in the AUR does not match the asset $(_code_span "${url##*/}") of release $(_code_span "$tag") of $project."
+      from="these assets"
+      ;;
+    *)
+      cause="The ${key%%sums*} of $(_code_span "$name") in the AUR does not match its source."
+      from="these sources"
+      ;;
+  esac
+  next=$version
+  [[ ! "$rel" =~ ^[0-9]+$ ]] || next="$version-$((10#$rel + 1))"
+  block="accept_moved:"$'\n'"  commit: $commit"
+  if [[ -n "$assets" && ("$kind" == assets || -n "$(_line_field "$dir/_sources" "$pkg" 8)") ]]; then
+    block+=$'\n'"  assets: $assets"
+  fi
+  # shellcheck disable=SC2016
+  close=$(printf 'To publish `%s` from %s, add the lines to [`packages/%s.yml`](https://github.com/%s/edit/%s/packages/%s.yml):\n\n```yaml\n%s\n```' \
+    "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
+  [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
+  # shellcheck disable=SC2016
+  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n' \
+    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close"
+}
+
+# Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
+# status file $1 in _sources beside it, as 1 file, +1 -1, or nothing without both commits or without an answer
+moved_compare_counts() {
+  local dir="${1%/*}" pkg="${1##*/}" commit project old counts files plus minus
+  commit=$(_line_field "$dir/_sources" "$pkg" 2)
+  project=$(_line_field "$dir/_sources" "$pkg" 6)
+  old=$(_line_field "$dir/_sources" "$pkg" 7)
+  [[ -n "$commit" && -n "$old" && "$commit" != "$old" ]] || return 0
+  counts=$(gh api "repos/$project/compare/$old...$commit" \
+    --jq '[(.files | length), ([.files[].additions] | add // 0), ([.files[].deletions] | add // 0)] | @tsv' 2>/dev/null) ||
+    return 0
+  IFS=$'\t' read -r files plus minus <<<"$counts"
+  [[ "$files" =~ ^[0-9]+$ && "$plus" =~ ^[0-9]+$ && "$minus" =~ ^[0-9]+$ ]] || return 0
+  if ((files == 1)); then
+    printf '1 file, +%s -%s\n' "$plus" "$minus"
+  else
+    printf '%s files, +%s -%s\n' "$files" "$plus" "$minus"
+  fi
+}
+
+# Body of the issue of the commits by others under the push of status file $1, from the lines of its package in
+# _others beside it, for run URL $2; names and subjects come from other people, so they go into a code block
+others_issue_body() {
+  local dir="${1%/*}" pkg="${1##*/}" release list
+  release=$(_line_field "$dir/_others" "$pkg" 2)
+  list=$(awk -F'\t' -v p="$pkg" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s\n", substr($3, 1, 8), $4, $5 }
+    END { if (n > 20) printf "and %d more\n", n - 20 }' "$dir/_others")
+  # The backticks are Markdown code
+  # shellcheck disable=SC2016
+  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n' \
+    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$pkg"
+}
+
+# Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
+others_close_comment() {
+  # The backticks are Markdown code around the package
+  # shellcheck disable=SC2016
+  printf 'No push of `%s` in %s builds on commits by others in the AUR.\n' "$1" "$2"
+}
+
 # Body of the issue of a failed package; the error holds text from upstream, so it goes into a
 # code block. Args: $1=status file in .status/, named after the package, $2=URL of the run
 failure_issue_body() {

@@ -4600,6 +4600,28 @@ current: '1.0.0'"
   [ "$output" = $'0\n0' ]
 }
 
+# Releases of more than 100 assets keep no list of them
+@test "github_prefetch: keeps the commit of the tag and the asset digests of the latest release" {
+  local commit node
+  graphql_packages
+  commit=$(printf 'c%.0s' {1..40})
+  node='{"tagName":"v3.0.0","name":"x","isDraft":false,"isPrerelease":false,"publishedAt":"2026-01-02T00:00:00Z","createdAt":"2026-01-01T00:00:00Z","description":"notes"'
+  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":$node,\"tagCommit\":{\"oid\":\"$commit\"},\"releaseAssets\":{\"totalCount\":2,\"nodes\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":$node,\"tagCommit\":null,\"releaseAssets\":{\"totalCount\":101,\"nodes\":[]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
+    >"$MOCK_FILES_DIR/graphql.json"
+  run bash -c 'source "$0/scripts/lib.sh"
+    export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
+    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    github_prefetch "$0"/packages/*.yml
+    for repo in a b; do
+      yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
+        "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")"
+    done' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}" ]
+  [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
+  grep -qF 'tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } }' "$MOCK_FILES_DIR/graphql.log"
+}
+
 # The workflow runs it as root, which parses no answer, so builder parses them without the tokens.
 # Each host of the table gets the token of its own variable, and other hosts get none.
 @test "gitlab_prefetch: asks each GitLab host of the table with its own token" {
@@ -4694,21 +4716,15 @@ current: '1.0.0'"
   MOCK_REST_LEFT=399 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "$reason" ]
-  [[ "$(cat "$TEST_TMPDIR/.status/t")" != unchecked:* ]]
+  # github-tag reads tags with git, and the release of its sources over REST
+  [ "$(cat "$TEST_TMPDIR/.status/t")" = "$reason" ]
   [[ "$(cat "$TEST_TMPDIR/.status/s")" != unchecked:* ]]
   [[ "$output" == *"a: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check"* ]]
   run ! grep -q repos/owner/a/releases "$CURL_ARGS_LOG"
-  # github-tag reads tags with git, and its asset over REST
-  create_test_package t github-tag "upstream:
-  project: owner/t
-  asset_regex: 't-.*'
-current: '1.0.0'"
-  MOCK_REST_LEFT=399 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
-  [ "$(cat "$TEST_TMPDIR/.status/t")" = "$reason" ]
-  # A check asks at most 15 requests, and the reserve stays after them
-  MOCK_REST_LEFT=414 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
-  [ "$(cat "$TEST_TMPDIR/.status/a")" = "$reason" ]
+  # A check asks at most 16 requests, and the reserve stays after them
   MOCK_REST_LEFT=415 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/a")" = "$reason" ]
+  MOCK_REST_LEFT=416 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "new_version: 2.0.0" ]
   # The limit of local runs without a token is theirs to watch, and an unread limit stops nothing
   rm "$CURL_ARGS_LOG"
@@ -4772,15 +4788,15 @@ current: '1.0.0'"
   [ "$(grep -c api.github.com/rate_limit "$CURL_ARGS_LOG")" = 3 ]
 }
 
-# Between two reads each check counts as the 15 requests it can ask at most
+# Between two reads each check counts as the 16 requests it can ask at most
 @test "check-all: keeps the REST reserve between two reads of the limit" {
   local i
   for i in $(seq 10 30); do
     create_test_package "p$i" github-release "upstream:
   project: owner/p$i"
   done
-  # 430 left: two checks after each read, at 415 and at 400
-  MOCK_REST_LEFT=430 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  # 432 left: two checks after each read, at 416 and at 400
+  MOCK_REST_LEFT=432 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   run grep -lx 'unchecked: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check' \
     "$TEST_TMPDIR"/.status/p*
@@ -9075,6 +9091,133 @@ pkgver_dash: ''"
   [[ "$output" == *"plain has no 'upstream.asset_regex'"* ]]
 }
 
+# === check-source.sh ===
+
+# Helper: package src of strategy $1, github-tag by default, at 1.1.0 on the mock of source-owner/source-repo
+source_package() {
+  mock_tags
+  create_test_package "src" "${1:-github-tag}" "upstream:
+  project: source-owner/source-repo
+current: '1.1.0'"
+}
+
+# The sha256 of the lines name<TAB>digest of the assets of release v1.1.0 of the mock, in name order
+source_assets() {
+  local sum
+  sum=$(printf 'a.tar.gz\tsha256:%s\nb.tar.gz\tsha256:%s\n' "$(printf 'a%.0s' {1..64})" "$(printf 'b%.0s' {1..64})" | sha256sum)
+  printf '%s\n' "${sum%% *}"
+}
+
+@test "github_tags: prints the commit of each tag with commits, of annotated tags too" {
+  mock_tags
+  run bash -c 'source "$0/scripts/lib.sh" && github_tags source-owner/source-repo commits' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\tv1.0.0\n'"$(printf 'c%.0s' {1..40})"$'\tv1.1.0' ]
+  run bash -c 'source "$0/scripts/lib.sh" && github_tags source-owner/source-repo' "$TEST_TMPDIR"
+  [ "$output" = $'v1.0.0\nv1.1.0' ]
+}
+
+@test "check-source: prints the commit of the tag and the sha256 of the asset digests" {
+  local assets
+  source_package
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+  # The order of the assets in the answer changes nothing
+  assets="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$(printf 'a%.0s' {1..64})\"},"
+  assets+=" {\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"}]"
+  MOCK_SOURCE_ASSETS="$assets" run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+}
+
+@test "check-source: leaves assets empty for a release without assets or with one without digest, and for a tag without release" {
+  source_package
+  MOCK_SOURCE_ASSETS='[]' run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
+  MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": "sha256:'"$(printf 'a%.0s' {1..64})"'"}, {"name": "b.tar.gz", "digest": null}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
+}
+
+@test "check-source: reads the latest release of the run cache when its tag gives the version" {
+  source_package github-release
+  export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  run bash -c 'source "$0/scripts/lib.sh"
+    export AURTOMATOR_RUN_CACHE
+    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    mkdir "$AURTOMATOR_RUN_CACHE/github"
+    printf "{\"tag_name\": \"v1.1.0\", \"tag_commit\": \"%s\", \"assets\": []}\n" "$(printf "d%.0s" {1..40})" \
+      >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
+    "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null
+    "$0/scripts/check-source.sh" src 1.0.0 2>/dev/null' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$(printf 'd%.0s' {1..40})"$'\t\tv1.1.0' ]
+  [ "${lines[1]}" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
+  # 1.0.0 is no tag of the cache and asks git and REST, 1.1.0 asks neither
+  [ "$(grep -c 'releases/tags/' "$CURL_ARGS_LOG")" = 1 ]
+  [ "$(grep -c . "$TEST_TMPDIR/ls-remote.args")" = 1 ]
+}
+
+@test "check-source: reads the assets over REST when the run cache has none of them" {
+  source_package github-release
+  run bash -c 'source "$0/scripts/lib.sh"
+    export AURTOMATOR_RUN_CACHE
+    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    mkdir "$AURTOMATOR_RUN_CACHE/github"
+    printf "{\"tag_name\": \"v1.1.0\", \"tag_commit\": \"%s\", \"assets\": null}\n" "$(printf "d%.0s" {1..40})" \
+      >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
+    "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'd%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+}
+
+@test "check-source: fails with the reason when the tags or the release cannot be read" {
+  source_package
+  MOCK_SOURCE_STATUS=500 run "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to read the release of tag v1.1.0 of source-owner/source-repo"* ]]
+  run "$TEST_TMPDIR/scripts/check-source.sh" src 9.9.9
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No tag of source-owner/source-repo gives version 9.9.9"* ]]
+  yq -i '.upstream.project = "missing-owner/missing-repo"' "$TEST_TMPDIR/packages/src.yml"
+  run "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
+}
+
+@test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
+  local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  create_test_package "pkg" "github-release" "upstream:
+  project: Owner/Repo
+current: '1.0.0'"
+  record() {
+    run bash -c 'source "$0/scripts/lib.sh" && source_record_write "$0/packages/pkg.yml" "$1" "$2" "$3" Owner/Repo' \
+      "$TEST_TMPDIR" "$c" "$1" "$srcinfo"
+    [ "$status" -eq 0 ]
+  }
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = pkg-1.0.0.tar.gz::https://github.com/owner/repo/archive/refs/tags/v1.0.0.tar.gz' >"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+  printf '\tsource_x86_64 = https://github.com/owner/repo/releases/download/v1.0.0/app-x86_64.tar.gz\n' >>"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\",\"assets\":\"$a\"}" ]
+  # Release assets without a fingerprint leave their field out
+  record ""
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+  # Sources of another project, of git and of other hosts keep the commit, so the first check of a package is its last
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/other/repo/releases/download/v1.0.0/x.tar.gz' \
+    $'\tsource = git+https://github.com/owner/repo.git#tag=v1.0.0' $'\tsource = https://example.com/owner/repo/archive/x' >"$srcinfo"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+}
+
 # === check-arch.sh ===
 
 # Helper: jdk-temurin-ea-bin at 28+22 on the AUR, its YAML with the given
@@ -9530,6 +9673,204 @@ current_asset: '7'"
   run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" arch-demo 1.0.0 --asset 8
   [ "$status" -eq 0 ]
   [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/demo-1.0.0-8-aarch64.tar.gz\nhttps://example.com/demo-1.0.0-8-x86_64.tar.gz' ]
+}
+
+# === check-all.sh: moved sources ===
+
+# Print character $1 $2 times: a commit takes 40, the assets of a source 64
+repeat_char() {
+  local s
+  s=$(printf '%*s' "$2" '')
+  printf '%s\n' "${s// /$1}"
+}
+
+# Helper: a check-source.sh that logs its arguments to check-source.args and prints commit $1 and assets $2,
+# cccc... and aaaa... by default, and tag v1.0.0, or fails with fail
+# Usage: stand_in_source [commit|fail] [assets]
+stand_in_source() {
+  local body='echo "tags unreadable" >&2; exit 1'
+  if [[ "${1:-}" != fail ]]; then
+    body=$(printf 'printf "%%s\\t%%s\\tv1.0.0\\n" %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}")
+  fi
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\n%s\n' "$TEST_TMPDIR/check-source.args" "$body" >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+}
+
+# Print the line of _sources of package $1 with commit $2, assets $3, flag $4, tag v1.0.0, project owner/repo
+# and the commit $5 and assets $6 of current_source
+source_line() {
+  printf '%s\t%s\t%s\t%s\tv1.0.0\towner/repo\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}"
+}
+
+# Helper: pkg of strategy github-tag at current 1.0.0, whose strategy gives version $2, 1.0.0 by default,
+# with the YAML lines $1
+# Usage: moved_package [lines] [version]
+moved_package() {
+  stand_in_strategy github-tag "${2:-1.0.0}"
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'
+${1:-}"
+}
+
+@test "check-all: keeps a package up to date while upstream gives the sources of current_source" {
+  moved_package "current_source:
+  commit: $(repeat_char c 40)"
+  # The assets of the release are no part of a record without them
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
+  [ -f "$TEST_TMPDIR/.status/_sources" ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+}
+
+@test "check-all: checks the sources of current when upstream gives others than current_source" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+  assets: $(repeat_char a 64)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)" "$(repeat_char a 64)")" ]
+  [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
+  # Other assets of the commit of the record
+  yq -i ".current_source.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/pkg.yml"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # A release without fingerprint, as one with an asset without digest
+  stand_in_source "$(repeat_char c 40)" ""
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "" "" "$(repeat_char c 40)" "$(repeat_char a 64)")" ]
+}
+
+@test "check-all: checks the sources of 20 packages without current_source a run, from the run number on" {
+  local i first second
+  stand_in_strategy github-tag 1.0.0
+  stand_in_source
+  for i in $(seq -w 1 22); do
+    create_test_package "pkg$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  GITHUB_RUN_NUMBER=1 run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -lx 'source_check: 1.0.0' "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 20 ]
+  [ "$(grep -c . "$TEST_TMPDIR/.status/_sources")" = 20 ]
+  first=$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg*)
+  [ "$(wc -l <<<"$first")" = 2 ]
+  GITHUB_RUN_NUMBER=2 run "$TEST_TMPDIR/scripts/check-all.sh"
+  second=$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg*)
+  [ "$(wc -l <<<"$second")" = 2 ]
+  [ "$first" != "$second" ]
+}
+
+@test "check-all: gives a rebuild of current when accept_moved names the sources that upstream gives" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" accept "$(repeat_char d 40)")" ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
+}
+
+@test "check-all: checks the sources and names both when accept_moved names others than upstream gives" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char e 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40), and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
+}
+
+@test "check-all: holds the rebuild of an accepted moved source for the cooldown" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+accept_moved:
+  commit: $(repeat_char c 40)
+cooldown_days: 30
+last_updated: '$(date -u +%F)'"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "cooldown: $(date -u -d '+30 days' +%F)" ]
+}
+
+# The assets of current_source take part in the comparison, so a block without them accepts no moved asset
+@test "check-all: compares accept_moved in the fields of current_source too" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+  assets: $(repeat_char b 64)
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names assets none, and upstream gives $(repeat_char a 64) for 1.0.0"* ]]
+  yq -i ".accept_moved.assets = \"$(repeat_char a 64)\"" "$TEST_TMPDIR/packages/pkg.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+}
+
+@test "check-all: reads the sources of a new version without a comparison" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)" 2.0.0
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)")" ]
+}
+
+# The AUR of a package without current can hold the version of the check, whose prepare hands it over
+@test "check-all: reads the sources of a package without current, and accept_moved gives a rebuild" {
+  stand_in_strategy github-tag 0.16.0
+  create_test_package "nomm" "github-tag" "upstream:
+  project: owner/repo"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_version: 0.16.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" "")" ]
+  yq -i ".accept_moved.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/nomm.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_build: 0.16.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
+}
+
+@test "check-all: reads no sources of strategies other than github-release and github-tag" {
+  stand_in_strategy step 1.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -e "$TEST_TMPDIR/check-source.args" ]
+}
+
+@test "check-all: keeps the status of a package whose sources cannot be read" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source fail
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [[ "$output" == *"pkg: the sources of 1.0.0 stay unchecked in this run: tags unreadable"* ]]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
 }
 
 # === check-all.sh: values from release asset names ===

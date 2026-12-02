@@ -117,6 +117,24 @@ pkg_asset_var() {
   printf '%s\n' "$var"
 }
 
+# Succeed when key $2 of package file $1 is a map of commit (40 lowercase hex),
+# assets (64 lowercase hex) or both, and nothing else
+source_map_ok() {
+  local file="$1" key="$2" fields field value re LC_ALL=C
+  [[ $(pkg_get "$file" ".$key | tag") == "!!map" ]] || return 1
+  fields=$(pkg_get "$file" ".$key | keys | .[]") || return 1
+  [[ -n "$fields" ]] || return 1
+  while IFS= read -r field; do
+    case "$field" in
+      commit) re='^[0-9a-f]{40}$' ;;
+      assets) re='^[0-9a-f]{64}$' ;;
+      *) return 1 ;;
+    esac
+    value=$(pkg_get "$file" ".$key.$field") || return 1
+    [[ "$value" =~ $re ]] || return 1
+  done <<<"$fields"
+}
+
 # === PACKAGE HELPERS ===
 
 # Print the YAML path of a package, or fail when the file does not exist
@@ -591,7 +609,8 @@ github_prefetch() {
     query="query {"
     for ((n = 0; n < ${#batch[@]}; n++)); do
       repo=${batch[n]}
-      query+=" r$n: repository(owner: \"${repo%%/*}\", name: \"${repo#*/}\") { latestRelease { ...R description }"
+      query+=" r$n: repository(owner: \"${repo%%/*}\", name: \"${repo#*/}\") { latestRelease { ...R description"
+      query+=" tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } } }"
       query+=" releases(first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes { ...R } } }"
     done
     query+=" } fragment R on Release { tagName name isDraft isPrerelease publishedAt createdAt }"
@@ -610,7 +629,9 @@ github_prefetch() {
     lines=$(yq -r -p json '.data // {} | to_entries | .[] | select(.value != null) |
       ((select(.value.latestRelease != null) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
         "name": .name, "draft": .isDraft, "prerelease": .isPrerelease, "published_at": .publishedAt,
-        "created_at": .createdAt, "body": .description} | to_json(0))),
+        "created_at": .createdAt, "body": .description, "tag_commit": (.tagCommit.oid // null),
+        "assets": (if (.releaseAssets.totalCount // 101) <= 100 then
+          [.releaseAssets.nodes[] | {"name": .name, "digest": .digest}] else null end)} | to_json(0))),
       (select(.value.releases.totalCount != null and .value.releases.totalCount <= 100) | .key + "\tlist\t" +
         ([.value.releases.nodes[] | {"tag_name": .tagName, "name": .name, "draft": .isDraft, "prerelease": .isPrerelease,
           "published_at": .publishedAt, "created_at": .createdAt}] | to_json(0))),
@@ -623,7 +644,8 @@ github_prefetch() {
         continue
       fi
       repo=${batch[n]}
-      if [[ "$kind" == latest && -n "${latest[$repo]:-}" ]]; then
+      # check-source.sh reads the latest release of packages with tag_version_regex as well
+      if [[ "$kind" == latest ]]; then
         printf '%s\n' "$json" >"$(_github_cached "https://api.github.com/repos/$repo/releases/latest")"
       elif [[ "$kind" == list && -n "${list[$repo]:-}" ]]; then
         printf '%s\n' "$json" >"$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=100&page=1")"
@@ -852,10 +874,11 @@ cooldown_until() {
   date -u -d "$last + $days days" +%F
 }
 
-# Print the tag names of the git repository at HTTPS URL $1, one per line. Runs with --update
-# have no time limit, so a stall ends the listing as it ends a fetch in verify.
+# Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
+# Runs with --update have no time limit, so a stall ends the listing as it ends a fetch in verify.
 remote_tags() {
-  local rc=0 refs
+  local rc=0 refs only=(--refs)
+  [[ "${2:-}" != commits ]] || only=()
   refs=$(download_temp) || return 1
   if ! git_request_begin "$1"; then
     rm -f -- "$refs"
@@ -864,17 +887,27 @@ remote_tags() {
   # The refs take at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
     GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 exec git -c http.lowSpeedLimit=102400 \
-      -c http.lowSpeedTime=60 ls-remote --tags --refs "$1" >"$refs") || rc=$?
+      -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
   request_end "$rc"
-  if ((rc == 0)); then
+  if ((rc == 0)) && ((${#only[@]} == 0)); then
+    # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object
+    LC_ALL=C awk -F '\t' '{
+        name = $2
+        sub(/^refs\/tags\//, "", name)
+        peeled = sub(/\^\{\}$/, "", name)
+        if (!(name in commit)) order[++n] = name
+        if (peeled || !(name in commit)) commit[name] = $1
+      }
+      END { for (i = 1; i <= n; i++) print commit[order[i]] "\t" order[i] }' "$refs" || rc=$?
+  elif ((rc == 0)); then
     cut -f2 <"$refs" | sed 's|^refs/tags/||' || rc=$?
   fi
   rm -f -- "$refs"
   return "$rc"
 }
 
-# Print the tag names of GitHub repository $1, owner/repo, with GITHUB_TOKEN when
-# it is set. git reads the token from the environment, since ps shows arguments.
+# Print the tag names of GitHub repository $1, owner/repo, as remote_tags with its $2, with GITHUB_TOKEN
+# when it is set. git reads the token from the environment, because ps shows arguments.
 github_tags() {
   (
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
@@ -882,7 +915,7 @@ github_tags() {
       GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
       export GIT_CONFIG_VALUE_0
     fi
-    remote_tags "https://github.com/$1.git"
+    remote_tags "https://github.com/$1.git" "${2:-}"
   )
 }
 

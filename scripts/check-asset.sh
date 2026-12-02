@@ -20,11 +20,7 @@ readonly PKG_FILE
 readonly ASSET_WAIT=$((24 * 3600))
 
 project=$(pkg_get "$PKG_FILE" '.upstream.project // ""')
-regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""')
-replace=$(pkg_get "$PKG_FILE" '.upstream.tag_version_replace // ""')
 asset_regex=$(pkg_get "$PKG_FILE" '.upstream.asset_regex // ""')
-dash=$(pkgver_dash "$PKG_FILE")
-format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
 MAX_ANSWER_MB=$(max_answer_mb "$PKG_FILE") || exit 1
 
 if [[ -z "$asset_regex" ]]; then
@@ -54,34 +50,11 @@ wait_or_fail() {
   exit 1
 }
 
-# The tag of the version: the tags that the strategy reads, turned into a
-# pkgver as check-update.sh turns the version of the strategy
 tags=$(github_tags "$project") || {
   log_err "Failed to fetch tags for ${project}"
   exit 1
 }
-mapfile -t all_tags <<<"$tags"
-taken=()
-for tag in "${all_tags[@]}"; do
-  [[ -n "$regex" && ! "$tag" =~ $regex ]] || taken+=("$tag")
-done
-# tag_versions prints one line for each tag that the regex takes, so one call reads them all
-pkgvers=$(printf '%s\n' "${taken[@]}" | tag_versions "$regex" "$replace" |
-  while IFS= read -r version; do to_pkgver "$version" "$dash" "$format"; done)
-mapfile -t all_pkgvers <<<"$pkgvers"
-found=()
-for i in "${!taken[@]}"; do
-  [[ "${all_pkgvers[i]:-}" != "$PKGVER" ]] || found+=("${taken[i]}")
-done
-if ((${#found[@]} == 0)); then
-  log_err "No tag of ${project} gives version ${PKGVER}"
-  exit 1
-fi
-if ((${#found[@]} > 1)); then
-  log_err "Tags ${found[*]} of ${project} all give version ${PKGVER}; set 'upstream.tag_version_regex' to match one of them"
-  exit 1
-fi
-tag="${found[0]}"
+tag=$(version_tag "$PKG_FILE" "$PKGVER" <<<"$tags") || exit 1
 
 api="https://api.github.com/repos/${project}"
 err_file=$(mktemp)

@@ -333,7 +333,8 @@ aur_srcinfo_current() {
 # update-pkg.sh hands over the files of the AUR when the AUR has the version,
 # the asset value and the arches of the update, and only then
 # Args: $1=AUR copy, $2=prepared directory, $3=version, $4=asset_var, if any,
-#       $5=asset value, $6=arch words of an update that changes arch=()
+#       $5=asset value, $6=arch words of an update that changes arch=(),
+#       $7=non-empty for a rebuild of an accepted moved source
 # Returns: 0 for the files of the AUR at its version, 2 for files to check
 #          as an update, 1 otherwise (reason on stderr)
 check_handed_aur_files() {
@@ -345,6 +346,11 @@ check_handed_aur_files() {
   [[ -z "${4:-}" ]] || aur_asset=$(_plain_value "$1/PKGBUILD" "$4")
   if cmp -s "$1/PKGBUILD" "$2/PKGBUILD" && cmp -s "$1/.SRCINFO" "$2/.SRCINFO"; then
     same=true
+  fi
+  if [[ -n "${7:-}" ]]; then
+    [[ "$same" == true ]] || return 2
+    log_err "The prepared files are those of the AUR, without the rebuild of ${3}"
+    return 1
   fi
   if [[ "$aur_ver" == "$3" && "$aur_asset" == "${5:-}" && -z "${6:-}" ]]; then
     [[ "$same" == false ]] || return 0
@@ -490,6 +496,19 @@ _asset_pkgrel() {
     printf '%s\n' "$old_rel"
     return 0
   fi
+  _rebuild_pkgrel "$1" "$3"
+}
+
+# Print the pkgrel of a rebuild of version $2 against AUR PKGBUILD $1: the AUR pkgrel plus one, or 1
+# for a version the AUR lacks; fails for a rebuild of a pkgrel that is no integer
+_rebuild_pkgrel() {
+  local -x LC_ALL=C
+  local old_rel
+  if [[ "$2" != "$(_plain_value "$1" pkgver)" ]]; then
+    echo 1
+    return 0
+  fi
+  old_rel=$(_plain_value "$1" pkgrel)
   if [[ ! "$old_rel" =~ ^[0-9]+$ ]]; then
     log_err "Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has ${old_rel}"
     return 1
@@ -969,7 +988,8 @@ head_holds_prepared() {
 # Args: $1=AUR repo, $2=prepared dir, $3=version, $4=pkgver_dash character
 #       or drop, $5=pkgver_format, $6=asset_var, $7=asset value, each if any,
 #       $8=arch words of an update that changes arch=(), $9=directory of the
-#       commits of the arches that come back, see arch_refs
+#       commits of the arches that come back, see arch_refs, $10=non-empty
+#       for a rebuild of an accepted moved source
 # Returns: 0 when both files pass, 1 otherwise (reason on stderr)
 check_prepared_files() {
   # Under a UTF-8 locale grep leaves out a line with a byte that is no UTF-8
@@ -987,6 +1007,9 @@ check_prepared_files() {
   if [[ -n "${6:-}" ]]; then
     rel=$(_asset_pkgrel "$1/PKGBUILD" "$6" "$3" "$7") || return 1
     old_asset=$(_asset_line_value "$1/PKGBUILD" "$6" "AUR 'PKGBUILD'")
+  fi
+  if [[ -n "${10:-}" ]]; then
+    rel=$(_rebuild_pkgrel "$1/PKGBUILD" "$3") || return 1
   fi
   # The arches the update takes out and those it puts back
   if [[ -n "${8:-}" ]]; then

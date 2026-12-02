@@ -1,0 +1,60 @@
+---
+title: Moved sources
+---
+
+Upstreams can point a tag at another commit, or upload another release asset under the same name, once the AUR has the package of that version. The checksums of the AUR then differ from the sources, and makepkg refuses to build the package. aurtomator watches the sources of `current` for the `github-release` and `github-tag` packages, confirms a move with a download, and opens an issue. The maintainer accepts the new sources with one key in the package YAML, and the next run publishes them with the next `pkgrel`.
+
+## What a run compares
+
+`current_source` in the package YAML holds the sources of `current` that the AUR has: `commit`, the commit of the tag of `current`, and `assets`, a sha256 over the names and digests of the assets of its release, for packages whose PKGBUILD downloads release assets of the project. Runs write it with each push and with each check that confirms the sources, and nobody edits it by hand.
+
+```yaml
+current: 0.16.0
+current_source:
+  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
+```
+
+Each check of a package at the latest version reads the commit of the tag of `current` and the digests of its release assets. `github-release` packages get them with the GraphQL answers that the run reads for their versions, see [Strategies](/strategies/), and the rest come from `git ls-remote` and GitHub REST. Sources equal to `current_source` end the check. Other sources make the status `source_check: <version>`: `prepare` takes the files of the AUR, and `verify` downloads their sources and compares them with the checksums of the AUR.
+
+| Checksums of the download | Then |
+|---|---|
+| equal to those of the AUR | the run writes the new `current_source` and closes the issue of the package, if one is open |
+| other than those of the AUR | status `moved: <version>` and the issue `✋ <package>: source moved` |
+| download failed | `update_failed` with the error and its issue, and the next run compares again |
+
+Upstreams add assets to a release, and tags of packages with files on other hosts move without a change to those files, so the digests or the commit change while the files of the AUR stay right. Such cases cost one download and open no issue.
+
+Packages without `current_source` get the same comparison once, at most 20 of them a run, and the others in later runs. Pushes of a new version write the `current_source` of that version. When the run could not read the sources of the new version, the push removes `current_source`, and the version gets its first comparison in a later run.
+
+Runs that cannot read the tag or the release log `<package>: the sources of <version> stay unchecked in this run: <reason>` and leave the status as it is. Tags that upstream deletes give this warning in each run.
+
+## The issue
+
+The issue names the source whose checksum differs, the checksum of the AUR and that of the download, the tag and its commit, and for release assets the asset. With a commit in `current_source`, it links the comparison of the two commits on GitHub with the count of changed files and lines. Its last lines are the `accept_moved` lines for the package YAML, with a link that opens the YAML in the GitHub editor of the default branch. Runs that find other sources write the body anew.
+
+## Accepting the new sources
+
+Read what changed upstream, then add the lines of the issue to the package YAML:
+
+```yaml
+accept_moved:
+  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
+```
+
+`accept_moved` counts when each of its fields and each field of `current_source` equals what upstream gives, so an `accept_moved` without `assets` accepts no change of the assets. The run then rebuilds `current` from the new sources: `prepare` downloads them and writes their checksums with the `pkgrel` of the AUR plus one, `verify` reads the tag and the release again after its downloads and fails the update when upstream moved them once more, and `publish` pushes `<version>-<pkgrel> release from <strategy>`. The run writes `current_source` with the push, removes `accept_moved` and closes the issue. [Cooldown](/features/cooldown/) holds this push as any rebuild.
+
+When upstream moves the sources once more, the run publishes nothing and logs `<package>: 'accept_moved' names commit <value>, and upstream gives <value> for <version>`. It compares the sources again, and the issue gets the new lines.
+
+## Statuses and README
+
+| Moment | Status | README |
+|---|---|---|
+| sources other than `current_source` | `source_check: 0.16.0` | `🔎 0.16.0 sources checked` |
+| checksums other than those of the AUR | `moved: 0.16.0` | `✋ 0.16.0 source moved` |
+| push of the accepted sources | `rebuilt: 0.16.0` | `🔨 0.16.0 rebuilt` |
+
+## Sources the comparison leaves out
+
+- Release assets without a digest from GitHub: `current_source` of such a release holds the commit alone.
+- Files on other hosts: the commit of the tag stands for them, so a moved tag starts the download, and a file replaced on the other host goes unseen.
+- Packages of other strategies. PyPI, npm, crates.io and RubyGems refuse a second upload of a version.

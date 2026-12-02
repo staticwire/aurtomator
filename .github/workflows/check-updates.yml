@@ -234,9 +234,9 @@ jobs:
             # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
             (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
               while IFS= read -r -d '' f; do
-                # status/_unverified lists the packages that verify did not reach
+                # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
                 if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
-                  [[ "$f" =~ ^status/(${name_re}|_unverified)$ ]]; then
+                  [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
                   # Jobs of one package hand over that package alone
                   [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
                   [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
@@ -295,7 +295,7 @@ jobs:
             [[ -f "$f" && "$name" =~ $name_re ]] || continue
             # Errors of failed checks hold lines of upstream, so the start of a status decides
             case "$(<"$f")" in
-              "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "*) ;;
+              "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | "source_check: "*) ;;
               *) continue ;;
             esac
             # builder writes the statuses, so a name takes a prepare job only with its YAML
@@ -692,13 +692,16 @@ jobs:
 
       # git and curl read the AUR repo and the sources as builder, who cannot reach the
       # Docker socket that root has in a job container. The run number moves the start of the loop.
+      # verify runs no PKGBUILD, so builder gets the read-only token to read accepted sources again
       - name: Verify checksums
         uses: ./aurtomator/.github/actions/run-as-builder # zizmor: ignore[self-repository] run-as-builder runs the scripts of the aurtomator/ checkout
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         with:
           args: --verify handoff
           statuses: /data/status
           handoff: /data/handoff
-          keep-env: GITHUB_RUN_NUMBER
+          keep-env: GITHUB_TOKEN,GITHUB_RUN_NUMBER
 
       - name: Stop builder
         id: stop
@@ -1277,8 +1280,8 @@ jobs:
             [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ && -n "${statuses[$pkg_name]+set}" ]] || continue
             status=${statuses[$pkg_name]}
             status_file="$STATUS_DIR/$pkg_name"
-            # Check issues close when the check passes, and update or held issues when the
-            # version is in the AUR
+            # Check issues close when the check passes, and update, held and moved source issues when
+            # the AUR has the version from the sources that upstream gives
             case "$title" in
               "❌ $pkg_name: check failed")
                 [[ "$status" != check_failed:* && "$status" != unchecked:* ]] || continue
@@ -1286,6 +1289,17 @@ jobs:
               "❌ $pkg_name: update failed" | "✋ $pkg_name: update held")
                 case "$status" in
                   up_to_date | "updated: "* | "downgrade: "* | "rebuilt: "* | "arch_added: "*) ;;
+                  *) continue ;;
+                esac
+                ;;
+              # Up to date closes a moved source only after the run compared the sources, which _sources lists
+              "✋ $pkg_name: source moved")
+                case "$status" in
+                  "updated: "* | "downgrade: "* | "rebuilt: "*) ;;
+                  up_to_date)
+                    awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_sources" 2>/dev/null ||
+                      continue
+                    ;;
                   *) continue ;;
                 esac
                 ;;
@@ -1341,7 +1355,7 @@ jobs:
             arched=$(lib open_issues arch-missing)
             name_re='[a-z0-9][a-z0-9.+_-]*'
             failed_re="^❌ (${name_re}): (check|update) failed\$"
-            held_re="^✋ (${name_re}): update held\$"
+            held_re="^✋ (${name_re}): (update held|source moved)\$"
             arch_re="^⚠️ (${name_re}): .+ without .+\$"
             while read -r number title; do
               [[ -n "$number" ]] || continue
@@ -1375,6 +1389,20 @@ jobs:
               comment=$(lib arch_close_comment "$pkg_name" "$RUN_URL")
               close_issue "$number" "$comment"
             done <<<"$arched"
+          fi
+
+          # Notices of commits by others under a push close in the next run, whose _others lists the package
+          # no more; runs without _others close none
+          if [[ -f "$STATUS_DIR/_others" ]]; then
+            noticed=$(lib open_issues update-notice)
+            others_re='^🔔 ([a-z0-9][a-z0-9.+_-]*): commits by others in the AUR$'
+            while read -r number title; do
+              [[ -n "$number" && "$title" =~ $others_re ]] || continue
+              pkg_name=${BASH_REMATCH[1]}
+              awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_others" && continue
+              comment=$(lib others_close_comment "$pkg_name" "$RUN_URL")
+              close_issue "$number" "$comment"
+            done <<<"$noticed"
           fi
 
           # Release issues close when VERSION holds the release or a newer one is out. Runs that
@@ -1447,10 +1475,11 @@ jobs:
             first=""
             IFS= read -r first <"$f" || true
             case "$first" in
-              check_failed:* | update_failed:* | held:* | newer:*) kinds=true ;;
+              check_failed:* | update_failed:* | held:* | moved:* | newer:*) kinds=true ;;
             esac
           done
-          if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" ]] || grep -qs . "$STATUS_DIR/_without"; then
+          if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" || -s "$STATUS_DIR/_others" ]] ||
+            grep -qs . "$STATUS_DIR/_without"; then
             has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
             if [[ "$has_issues" == "false" ]]; then
               echo "::notice::Issues are disabled in $GITHUB_REPOSITORY, so the run opens no issue"
@@ -1504,6 +1533,31 @@ jobs:
             fi
             body=$(lib "$5" "$6" "$RUN_URL")
             create_issue "$1" "$4" "$body"
+          }
+
+          # Opens the issue of the moved source of package $1 with status file $2, or writes the body of the open
+          # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
+          default_branch=""
+          moved_issue() {
+            local title="✋ $1: source moved" counts body block listed number old
+            use_label update-held fbca04 "Update waits for a hand edit"
+            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            counts=$(lib moved_compare_counts "$2")
+            body=$(lib moved_issue_body "$2" "$RUN_URL" "$default_branch" "$counts")
+            if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
+              create_issue update-held "$title" "$body"
+              return 0
+            fi
+            block=${body#*'```yaml'}
+            block=${block%%'```'*}
+            listed=$(lib open_issues update-held)
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            old=$(gh issue view "$number" --json body --jq .body)
+            if [[ "$old" == *"$block"* ]]; then
+              echo "Issue already open: $title"
+              return 0
+            fi
+            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
@@ -1565,6 +1619,9 @@ jobs:
                 fi
                 open_issue update-held fbca04 "Update waits for a hand edit" "✋ $pkg_name: update held" alert_issue_body "$status_file"
                 ;;
+              "moved: "*)
+                moved_issue "$pkg_name" "$status_file"
+                ;;
               "updated: "* | "downgrade: "*)
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
@@ -1586,6 +1643,16 @@ jobs:
               body=$(lib arch_issue_body "$pkg_name" "$version" "$arches" "$RUN_URL")
               create_issue arch-missing "⚠️ $pkg_name: $version without $arches" "$body"
             done <"$STATUS_DIR/_without"
+          fi
+
+          # Pushes over commits of others in the AUR give one notice a package, which the next run closes
+          if [[ -s "$STATUS_DIR/_others" ]]; then
+            others=$(cut -f 1 "$STATUS_DIR/_others" | sort -u)
+            while read -r pkg_name; do
+              [[ -n "$pkg_name" ]] || continue
+              open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: commits by others in the AUR" \
+                others_issue_body "$STATUS_DIR/$pkg_name"
+            done <<<"$others"
           fi
 
           upstream=$(cat "$STATUS_DIR/_upstream" 2>/dev/null || true)

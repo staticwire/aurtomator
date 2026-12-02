@@ -3215,6 +3215,55 @@ current_asset: 1.0-build7"
   [[ "$output" == *"'current_asset' needs 'upstream.asset_var'"* ]]
 }
 
+# === recorded and accepted sources ===
+
+@test "validate: current_source and accept_moved with commit, assets or both pass" {
+  local key map commit=03009a88dd1a8dc55604bc82506e16f8032d01a8
+  local assets=9f2c41d07a5e8b3c6f1d2a4e5b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8
+  for key in current_source accept_moved; do
+    for map in "  commit: $commit" "  assets: $assets" "  commit: $commit
+  assets: $assets"; do
+      create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+$key:
+$map"
+      run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+      [ "$status" -eq 0 ]
+    done
+  done
+}
+
+@test "validate: current_source and accept_moved of another form rejected" {
+  local key value commit=03009a88dd1a8dc55604bc82506e16f8032d01a8
+  local values=(
+    "
+  commit: $commit
+  tag: v1"
+    "
+  commit: ${commit:1}"
+    "
+  commit: ${commit^^}"
+    "
+  assets: $commit"
+    "
+  commit:"
+    " $commit"
+    "
+  - $commit"
+    " {}"
+  )
+  for key in current_source accept_moved; do
+    for value in "${values[@]}"; do
+      create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+$key:$value"
+      run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+      [ "$status" -ne 0 ]
+      [[ "$output" == *"'$key' must be a map of 'commit' (40 lowercase hex digits), 'assets' (64 lowercase hex digits) or both"* ]]
+    done
+  done
+}
+
 # === Requirements that the requires rules read ===
 
 # Helper: package demo of strategy github-release at current $1 with the YAML lines $2, whose AUR .SRCINFO

@@ -33,6 +33,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/pyrules.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/rbrules.sh"
 # shellcheck source=lib/sums.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/sums.sh"
+# shellcheck source=lib/source.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/source.sh"
 # shellcheck source=lib/pgp.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/pgp.sh"
 # shellcheck source=lib/issue.sh

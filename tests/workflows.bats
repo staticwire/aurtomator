@@ -1580,7 +1580,7 @@ run_decide_step() {
   for pair in "$@"; do
     printf '%s\n' "${pair#*=}" >"$data/statuses/${pair%%=*}"
     # Outdated packages have their YAML, except those named in $NO_YAML
-    if [[ "${pair#*=}" =~ ^(new_version|available_downgrade|new_build|arch_back): && " ${NO_YAML:-} " != *" ${pair%%=*} "* ]]; then
+    if [[ "${pair#*=}" =~ ^(new_version|available_downgrade|new_build|arch_back|source_check): && " ${NO_YAML:-} " != *" ${pair%%=*} "* ]]; then
       mkdir -p "$ws/packages"
       printf 'name: %s\n' "${pair%%=*}" >"$ws/packages/${pair%%=*}.yml"
     fi
@@ -1609,6 +1609,8 @@ run_decide_step() {
   run run_decide_step pkg="new_build: 1.0.0" _assets=$'pkg\t1.0.0-b'
   [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="arch_back: 1.0.0 aarch64" _arches=$'pkg\t1.0.0\t\t'
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  run run_decide_step pkg="source_check: 1.0.0"
   [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
 }
 
@@ -2480,7 +2482,7 @@ sudo_commands() {
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
     "prepare${tab}Prepare updates${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --prepare handoff cwd=$work${tab}"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
-    "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
+    "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
     "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
   )
   for entry in "${expected[@]}"; do
@@ -2583,6 +2585,7 @@ make_builder_inputs() {
   ln -s "$BATS_TEST_TMPDIR/secret" "$ho/prepared/foo/link"
   echo "update_failed: boom" >"$ho/status/foo"
   echo foo >"$ho/status/_unverified"
+  printf 'foo\t1\tsha256sums\tx\t1\t2\n' >"$ho/status/_moved"
   echo x >"$ho/status/_other"
   mkdir -p "$ho/status/sub" "$ho/prepared/foo/status" "$ho/prepared/xstatus"
   echo x >"$ho/status/sub/x"
@@ -2600,7 +2603,8 @@ make_builder_inputs() {
   run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status ./.status/_upstream ./.status/foo ./README.md ./handoff ./handoff/prepared \
     ./handoff/prepared/foo ./handoff/prepared/foo/.SRCINFO ./handoff/prepared/foo/PKGBUILD ./handoff/prepared/foo/base \
-    ./handoff/status ./handoff/status/_unverified ./handoff/status/foo ./packages ./packages/foo.yml ./packages/link.yml)" ]
+    ./handoff/status ./handoff/status/_moved ./handoff/status/_unverified ./handoff/status/foo ./packages ./packages/foo.yml \
+    ./packages/link.yml)" ]
   [ "$(cat "$work/packages/foo.yml")" = "name: foo" ]
   [ "$(cat "$work/handoff/status/foo")" = "update_failed: boom" ]
   [ "$(stat -c %a "$work/handoff/prepared/foo/PKGBUILD")" = "644" ]
@@ -2634,7 +2638,7 @@ make_builder_inputs() {
   [[ "$output" == *"::warning::.status/foo is larger than 16777216 bytes"* ]]
   run bash -c 'cd "$1" && find . -type f | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status/_upstream ./README.md ./handoff/prepared/foo/.SRCINFO \
-    ./handoff/status/_unverified ./packages/foo.yml)" ]
+    ./handoff/status/_moved ./handoff/status/_unverified ./packages/foo.yml)" ]
 }
 
 @test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
@@ -2786,19 +2790,21 @@ make_builder_inputs() {
 }
 
 # PKGBUILD code of the package runs as builder in prepare
-@test "run-as-builder: gives builder only the lines of its package in _arches, _assets and _alerts" {
+@test "run-as-builder: gives builder only the lines of its package in _arches, _assets, _alerts and _sources" {
   local work="$BATS_TEST_TMPDIR/work"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   make_builder_inputs
   printf 'foo\t2.0-x\nbar\t3.0-x\nfoo2\t4.0-x\n' >"$BATS_TEST_TMPDIR/data/status/_assets"
   printf 'bar\t3.0\t\t\nfoo\t2.0\taarch64\t\n' >"$BATS_TEST_TMPDIR/data/status/_arches"
   printf 'bar\thold\tSplit package\nfoo\tnotice\tRead the notes\nfoo2\tnotice\tOther\n' >"$BATS_TEST_TMPDIR/data/status/_alerts"
+  printf 'bar\tb\t\t\tv3\to/r\t\t\nfoo\tf\t\taccept\tv2\to/r\t\t\n' >"$BATS_TEST_TMPDIR/data/status/_sources"
   PACKAGE_INPUT=foo SUDO_OUT=ok run_builder_step prepare "Prepare updates"
   [ "$status" -eq 0 ]
   [ "$(cat "$work/.status/_assets")" = $'foo\t2.0-x' ]
   [ "$(cat "$work/.status/_arches")" = $'foo\t2.0\taarch64\t' ]
   [ "$(cat "$work/.status/_alerts")" = $'foo\tnotice\tRead the notes' ]
-  [ "$(stat -c %a "$work/.status/_assets" "$work/.status/_arches" "$work/.status/_alerts")" = $'644\n644\n644' ]
+  [ "$(cat "$work/.status/_sources")" = $'foo\tf\t\taccept\tv2\to/r\t\t' ]
+  [ "$(stat -c %a "$work/.status/_assets" "$work/.status/_arches" "$work/.status/_alerts" "$work/.status/_sources")" = $'644\n644\n644\n644' ]
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100
@@ -3224,8 +3230,9 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   mkdir -p "$work/handoff/prepared/bar"
   echo pkgbuild >"$work/handoff/prepared/bar/PKGBUILD"
   echo "update_failed: forged" >"$work/handoff/status/bar"
-  # The list of the packages that verify did not reach goes out of verify alone
+  # The lists of the packages that verify did not reach and of the sources that moved go out of verify alone
   echo foo >"$work/handoff/status/_unverified"
+  printf 'foo\t1\tsha256sums\tx\t1\t2\n' >"$work/handoff/status/_moved"
   HAND_OVER_PACKAGE=foo run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
@@ -3234,7 +3241,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
-  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_unverified\n./status/bar\n./status/foo' ]
+  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_moved\n./status/_unverified\n./status/bar\n./status/foo' ]
 }
 
 # Links would put a file that root can read into an artifact anyone with
@@ -3526,6 +3533,10 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
+# MOVED_BLOCK is the accept_moved block of the body of a moved source
+moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
+moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
+others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -3545,6 +3556,10 @@ fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   [[ -z "${GH_API_FAIL:-}" ]] || exit 1
   echo "${GH_HAS_ISSUES:-true}"
+  exit 0
+fi
+if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .default_branch" ]]; then
+  echo trunk
   exit 0
 fi
 if [[ "$*" == "api rate_limit --jq .resources.graphql.remaining" ]]; then
@@ -3618,7 +3633,7 @@ EOF
     GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" \
-    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" RUN_URL=https://example.invalid/run \
+    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -3767,6 +3782,22 @@ EOF
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: the issue step opens one notice for each package with commits of others under its push" {
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' run_issue_step foo="updated: 1.1" bar="updated: 2.0" \
+    _others=$'foo\t1.1-1\tc1\tJane\tFix\nfoo\t1.1-1\tc2\tJane\tAdd\nbar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "1" ]
+  grep -qx 'issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -' "$GH_LOG"
+  [ "$(cat "$BODY_LOG")" = "others_issue_body .status/foo https://example.invalid/run" ]
+}
+
+@test "check-updates: the issue step gives a notice for commits of others when Issues are disabled" {
+  GH_HAS_ISSUES=false GH_FAIL=1 run_issue_step foo="updated: 1.1" _others=$'foo\t1.1-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::Issues are disabled in owner/fork"* ]]
 }
 
 @test "check-updates: the issue step opens no notice for an update that was not published or has no notice" {
@@ -4036,6 +4067,7 @@ case "$cmd" in
       update-held) emoji="✋" ;;
       aurtomator-update) emoji="🚀" ;;
       arch-missing) emoji="⚠️" ;;
+      update-notice) emoji="🔔" ;;
       *) exit 2 ;;
     esac
     per_page=30
@@ -4630,14 +4662,52 @@ run_bare_issues_step() {
   [ "$output" = $'alert_issue_body .status/bar https://example.invalid/run\nfailure_issue_body .status/foo https://example.invalid/run\nupstream_issue_body .status/_upstream https://example.invalid/run' ]
 }
 
+@test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
+  run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue create --title ✋ pkg: source moved --label update-held --body-file -' "$GH_LOG"
+  [ "$(grep -c 'default_branch' "$GH_LOG")" = 1 ]
+  run cat "$BODY_LOG"
+  [ "$output" = $'moved_compare_counts .status/pkg\nmoved_issue_body .status/pkg https://example.invalid/run trunk 1 file, +1 -1' ]
+}
+
+# Sources that moved again give another accept_moved block, and the issue gets it
+@test "check-updates: the issue step writes the body of an open issue of a moved source anew for another block" {
+  MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
+  run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+}
+
+# Up to date without a comparison of the sources in the run tells nothing of them
+@test "check-updates: the close step closes the issue of a moved source after a push or a comparison of its sources" {
+  GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved\n16 ✋ quux: source moved\n17 ✋ arch: source moved' \
+    run_close_step foo=up_to_date bar="moved: 1.0" baz="rebuilt: 1.0" qux="source_check: 1.0" quux=up_to_date \
+    arch="arch_added: 1.0 aarch64" _sources=$'foo\tc\t\t\tv1.0\to/r\t\t'
+  [ "$status" -eq 0 ]
+  grep -q '^issue close 12 ' "$GH_LOG"
+  grep -q '^issue close 14 ' "$GH_LOG"
+  run grep -c -E '^issue close (13|15|16|17) ' "$GH_LOG"
+  [ "$output" = 0 ]
+}
+
 # Packages without a YAML get no check, so no status of a later run closes their issues
 @test "check-updates: the close step closes the issues of a package whose YAML is gone" {
-  GH_OPEN=$'1 ❌ gone: update failed\n2 ✋ gone: update held\n3 ⚠️ gone: 1.2 without aarch64\n4 ❌ kept: check failed' \
+  GH_OPEN=$'1 ❌ gone: update failed\n2 ✋ gone: update held\n3 ⚠️ gone: 1.2 without aarch64\n4 ❌ kept: check failed\n5 ✋ gone: source moved' \
     run_close_step kept="check_failed: boom" _packages=kept
   [ "$status" -eq 0 ]
   grep -qxF 'issue close 1 --comment `packages/gone.yml` is gone as of https://example.invalid/run.' "$GH_LOG"
   grep -q '^issue close 2 ' "$GH_LOG"
   grep -q '^issue close 3 ' "$GH_LOG"
+  grep -q '^issue close 5 ' "$GH_LOG"
   run grep -c '^issue close 4 ' "$GH_LOG"
   [ "$output" = "0" ]
 }
@@ -4990,6 +5060,19 @@ run_bare_issues_step() {
   GH_OPEN=$'12 ⚠️ 1e2: 2.0 without aarch64' run_close_step 1e2=up_to_date 100=up_to_date _without=$'100\t1.0\taarch64'
   [ "$status" -eq 0 ]
   grep -qx 'issue close 12 --comment comment' "$GH_LOG"
+}
+
+@test "check-updates: closes the notice of commits by others of a package that _others lists no more" {
+  GH_OPEN=$'14 🔔 foo: commits by others in the AUR\n15 🔔 bar: commits by others in the AUR\n16 🔔 foo: 1.0 notice' \
+    run_close_step foo=up_to_date bar="updated: 2.0" _others=$'bar\t2.0-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  run grep -c '^issue close' "$GH_LOG"
+  [ "$output" = "1" ]
+  grep -q '^issue close 14 --comment ' "$GH_LOG"
+  # Runs without _others close none
+  GH_OPEN=$'14 🔔 foo: commits by others in the AUR' run_close_step foo=up_to_date
+  run grep -c '^issue close' "$GH_LOG"
+  [ "$output" = "0" ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {
