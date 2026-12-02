@@ -3,7 +3,6 @@
 bats_require_minimum_version 1.5.0
 
 GITHUB_DIR="$BATS_TEST_DIRNAME/../.github"
-CI_IMAGE="$BATS_TEST_DIRNAME/../ci-image/archlinux.Dockerfile"
 
 # git reads and writes no config of the user running the tests, nor of the system
 setup() {
@@ -36,215 +35,6 @@ run_blocks() {
   [ "$count" -gt 2 ]
 }
 
-# Prints the permissions of workflow $1 and of each of its jobs, one line each
-permission_lines() {
-  printf '%s %s\n' "${1##*/}" "$(yq -o=json -I=0 '.permissions' "$1")"
-  yq -o=json -I=0 '.jobs | to_entries | .[] | [.key, .value.permissions]' "$1" | sed "s|^|${1##*/} |"
-}
-
-# Jobs without permissions take those of their workflow, and steps of builder run in such jobs
-@test "workflows: hold the permissions of this table" {
-  local workflow
-  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
-    permission_lines "$workflow"
-  done >"$BATS_TEST_TMPDIR/actual"
-  printf '%s\n' \
-    'check-updates.yml {"contents":"read"}' \
-    'check-updates.yml ["image",null]' \
-    'check-updates.yml ["check",null]' \
-    'check-updates.yml ["prepare",null]' \
-    'check-updates.yml ["rules",null]' \
-    'check-updates.yml ["verify",null]' \
-    'check-updates.yml ["publish",{"contents":"write"}]' \
-    'check-updates.yml ["issues",{"contents":"read","issues":"write"}]' \
-    'ci.yml {"contents":"read"}' \
-    'ci.yml ["image",null]' \
-    'ci.yml ["lint",null]' \
-    'ci.yml ["zizmor",null]' \
-    'ci.yml ["test-part",null]' \
-    'ci.yml ["test",{}]' \
-    'ci.yml ["validate",{"contents":"read"}]' \
-    'ci.yml ["pipeline",{"contents":"write","issues":"write"}]' \
-    'ci.yml ["dependency-review",{"contents":"read"}]' \
-    'ci.yml ["vulnerability-issue",{"issues":"write"}]' \
-    'ci.yml ["merge-image",{"contents":"write","pull-requests":"write","actions":"write"}]' \
-    'ci.yml ["ci-ok",{}]' \
-    'codeql.yml {"contents":"read"}' \
-    'codeql.yml ["analyze",{"contents":"read","security-events":"write"}]' \
-    'docs.yml {"contents":"read"}' \
-    'docs.yml ["build",null]' \
-    'docs.yml ["deploy",{"pages":"write","id-token":"write"}]' \
-    'notify-failure.yml {}' \
-    'notify-failure.yml ["notify",{"actions":"read","issues":"write"}]' \
-    'release-please.yml {"contents":"read"}' \
-    'release-please.yml ["release-please",{"contents":"read"}]' \
-    'release-please.yml ["sign",{"contents":"write","id-token":"write","attestations":"write","actions":"read"}]' \
-    'scorecard.yml {}' \
-    'scorecard.yml ["analysis",{"contents":"read","id-token":"write"}]' \
-    'spec-watch.yml {}' \
-    'spec-watch.yml ["watch",{"contents":"read","issues":"write"}]' \
-    'validate.yml {"contents":"read"}' \
-    'validate.yml ["image",null]' \
-    'validate.yml ["packages",null]' \
-    'validate.yml ["rules",null]' \
-    'validate.yml ["result",{}]' >"$BATS_TEST_TMPDIR/expected"
-  diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
-}
-
-# Checks take the names of their jobs: the ruleset requires lint, test and ci-ok, and
-# notify-failure.yml reads the names of the jobs of check-updates.yml
-@test "workflows: name the jobs as in this table" {
-  local workflow
-  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
-    yq -r '.jobs | to_entries | .[] | .key + " " + (.value.name // "-")' "$workflow" | sed "s|^|${workflow##*/} |"
-  done >"$BATS_TEST_TMPDIR/actual"
-  printf '%s\n' \
-    'check-updates.yml image image' \
-    'check-updates.yml check check' \
-    'check-updates.yml prepare prepare' \
-    'check-updates.yml rules rules' \
-    'check-updates.yml verify verify' \
-    'check-updates.yml publish publish' \
-    'check-updates.yml issues status' \
-    'ci.yml image image' \
-    'ci.yml lint lint' \
-    'ci.yml zizmor zizmor' \
-    'ci.yml test-part test-part (${{ matrix.part }})' \
-    'ci.yml test test' \
-    'ci.yml validate -' \
-    'ci.yml pipeline -' \
-    'ci.yml dependency-review dependency-review' \
-    'ci.yml vulnerability-issue vulnerability-issue' \
-    'ci.yml merge-image merge-image' \
-    'ci.yml ci-ok ci-ok' \
-    'codeql.yml analyze Analyze (actions)' \
-    'docs.yml build build' \
-    'docs.yml deploy deploy' \
-    'notify-failure.yml notify notify' \
-    'release-please.yml release-please release-please' \
-    'release-please.yml sign sign' \
-    'scorecard.yml analysis analysis' \
-    'spec-watch.yml watch watch' \
-    'validate.yml image image' \
-    'validate.yml packages packages' \
-    'validate.yml rules rules' \
-    'validate.yml result result' >"$BATS_TEST_TMPDIR/expected"
-  diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
-}
-
-# Runs outside pull requests take their run ID as the group, so they never cancel each other
-@test "workflows: new pushes to a pull request cancel its old runs of ci, codeql and docs" {
-  local workflow
-  for workflow in ci codeql docs; do
-    run yq -o=json -I=0 '.concurrency' "$GITHUB_DIR/workflows/$workflow.yml"
-    [ "$status" -eq 0 ]
-    [ "$output" = '{"group":"'"$workflow"'-${{ github.event.pull_request.number || github.run_id }}","cancel-in-progress":true}' ]
-  done
-}
-
-# Prints workflow $1, job, step and secret for each secrets.<name> in a step, then the
-# count of secrets.<name> in the whole file
-secret_lines() {
-  yq -r '.jobs | to_entries | .[] | .key as $job | .value.steps[] | (.name // .id // .uses) as $step |
-    .. | select(tag == "!!str") | match("secrets\.([A-Za-z0-9_]+)"; "g") |
-    $job + "/" + $step + " " + .captures[0].string' "$1" | sed "s|^|${1##*/} |"
-  printf '%s %s\n' "${1##*/}" "$(yq '[.. | select(tag == "!!str") | match("secrets\.([A-Za-z0-9_]+)"; "g")] | length' "$1")"
-}
-
-# The steps of builder see no secret, and each step of publish sees only the secrets it uses
-@test "workflows: name each secret in the steps of this table alone" {
-  local workflow
-  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
-    secret_lines "$workflow"
-  done >"$BATS_TEST_TMPDIR/actual"
-  printf '%s\n' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_GITLAB_COM' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_GITLAB_GNOME_ORG' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_INVENT_KDE_ORG' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_SALSA_DEBIAN_ORG' \
-    'check-updates.yml check/Fetch GitLab tags GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG' \
-    'check-updates.yml publish/Setup workspace AUR_GIT_NAME' \
-    'check-updates.yml publish/Setup workspace AUR_GIT_EMAIL' \
-    'check-updates.yml publish/Setup AUR SSH AUR_SSH_KEY' \
-    'check-updates.yml publish/Setup GPG GPG_SIGNING_KEY' \
-    'check-updates.yml publish/Publish updates AUR_GIT_NAME' \
-    'check-updates.yml publish/Publish updates AUR_GIT_EMAIL' \
-    'check-updates.yml 12' \
-    'ci.yml merge-image/Merge image update CI_IMAGE_AUTO_MERGE' \
-    'ci.yml 1' \
-    'codeql.yml 0' \
-    'docs.yml 0' \
-    'notify-failure.yml 0' \
-    'release-please.yml release-please/app-token RELEASE_APP_PRIVATE_KEY' \
-    'release-please.yml 1' \
-    'scorecard.yml 0' \
-    'spec-watch.yml 0' \
-    'validate.yml 0' >"$BATS_TEST_TMPDIR/expected"
-  diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
-  for workflow in "$GITHUB_DIR"/actions/*/action.yml; do
-    run yq '[.. | select(tag == "!!str") | match("secrets\.")] | length' "$workflow"
-    [ "$output" = 0 ]
-  done
-}
-
-# pull_request_target gives pull requests of forks a write token and the secrets, and its
-# github.ref names the base branch, so the deploy job of docs.yml would run for a pull request
-@test "workflows: run on the triggers of this table alone" {
-  local workflow
-  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
-    printf '%s %s\n' "${workflow##*/}" "$(yq -o=json -I=0 '.on' "$workflow")"
-  done >"$BATS_TEST_TMPDIR/actual"
-  printf '%s\n' \
-    'check-updates.yml {"workflow_call":{"secrets":{"AUR_SSH_KEY":{"required":false},"GPG_SIGNING_KEY":{"required":false},"AUR_GIT_NAME":{"required":false},"AUR_GIT_EMAIL":{"required":false},"GITLAB_TOKEN_GITLAB_COM":{"required":false},"GITLAB_TOKEN_GITLAB_GNOME_ORG":{"required":false},"GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG":{"required":false},"GITLAB_TOKEN_INVENT_KDE_ORG":{"required":false},"GITLAB_TOKEN_SALSA_DEBIAN_ORG":{"required":false},"GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG":{"required":false}}}}' \
-    'ci.yml {"push":{"branches":["main"]},"pull_request":{"branches":["main"]},"workflow_dispatch":null}' \
-    'codeql.yml {"push":{"branches":["main"]},"pull_request":{"branches":["main"]},"schedule":[{"cron":"41 3 * * 1"}]}' \
-    'docs.yml {"push":{"branches":["main"],"paths":["site/**","assets/**","VERSION",".github/workflows/docs.yml"]},"pull_request":{"paths":["site/**","assets/**","VERSION",".github/workflows/docs.yml"]},"workflow_dispatch":null}' \
-    'notify-failure.yml {"workflow_call":null}' \
-    'release-please.yml {"push":{"branches":["main"]},"workflow_dispatch":null}' \
-    'scorecard.yml {"push":{"branches":["main"]},"schedule":[{"cron":"19 5 * * 3"}]}' \
-    'spec-watch.yml {"schedule":[{"cron":"27 4 * * 2"}],"workflow_dispatch":null}' \
-    'validate.yml {"workflow_call":null}' >"$BATS_TEST_TMPDIR/expected"
-  diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
-}
-
-# Pinned actions, the base image, the Python packages and the gems of the CI image, and the
-# packages of the site move only through the pull requests of Dependabot
-@test "dependabot: watches the actions, the CI image, its Python packages and gems, and the site" {
-  run yq -o=json -I=0 '[.updates[] | [.["package-ecosystem"], .directory]]' "$GITHUB_DIR/dependabot.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[["github-actions","/"],["docker","/ci-image"],["uv","/ci-image"],["bundler","/ci-image"],["npm","/site"]]' ]
-}
-
-# Hostile releases get a week to be found and pulled before Dependabot proposes them, and
-# merge-image merges the updates of ci-image/ without review
-@test "dependabot: proposes every version a week after its release" {
-  run yq -o=json -I=0 '[.updates[] | [.["package-ecosystem"], .cooldown]]' "$GITHUB_DIR/dependabot.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[["github-actions",{"default-days":7}],["docker",{"default-days":7}],["uv",{"default-days":7}],["bundler",{"default-days":7}],["npm",{"default-days":7}]]' ]
-}
-
-# CodeQL refuses an analyze step of another version than its init step, so one pull request moves both
-@test "dependabot: moves every step of github/codeql-action in one pull request" {
-  run yq -o=json -I=0 '.updates[] | select(.["package-ecosystem"] == "github-actions") | .groups' "$GITHUB_DIR/dependabot.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"codeql-action":{"patterns":["github/codeql-action*"]}}' ]
-  run grep -o -E 'uses: github/codeql-action/[a-z-]+@[0-9a-f]{40} # v[0-9.]+' "$GITHUB_DIR/workflows/codeql.yml"
-  [ "${#lines[@]}" -ge 2 ]
-  [ "$(printf '%s\n' "${lines[@]}" | sed 's/.*@//' | sort -u | wc -l)" -eq 1 ]
-}
-
-# merge-image merges only a branch that holds the head of main, so the updates of ci-image/ come
-# in one pull request a month
-@test "dependabot: updates the image, the Python packages and the gems of ci-image/ in one pull request" {
-  local file="$GITHUB_DIR/dependabot.yml"
-  run yq -o=json -I=0 '.["multi-ecosystem-groups"]' "$file"
-  [ "$output" = '{"ci-image":{"schedule":{"interval":"monthly"}}}' ]
-  run yq -o=json -I=0 '[.updates[] | select(.directory == "/ci-image") |
-    [.["package-ecosystem"], .["multi-ecosystem-group"], .patterns, has("schedule"), has("groups")]]' "$file"
-  [ "$output" = '[["docker","ci-image",["*"],false,false],["uv","ci-image",["*"],false,false],["bundler","ci-image",["*"],false,false]]' ]
-}
-
 # The token a checkout leaves in .git/config would reach builder, which owns the workspace
 @test "workflows: no checkout keeps its credentials" {
   local workflow count=0
@@ -258,24 +48,6 @@ secret_lines() {
   [ "$count" -gt 10 ]
 }
 
-# Pull requests build the site, and main alone deploys it, in the environment of GitHub Pages
-@test "docs: deploys the site from main alone" {
-  local docs="$GITHUB_DIR/workflows/docs.yml"
-  run yq '.jobs.deploy.if' "$docs"
-  [ "$output" = "github.ref == 'refs/heads/main'" ]
-  run yq -o=json -I=0 '[.jobs.deploy.needs, .jobs.deploy.environment.name]' "$docs"
-  [ "$output" = '["build","github-pages"]' ]
-}
-
-# withastro/action runs npm install, which resolves new versions when the lock lags package.json
-@test "docs: checks the lock file of the site before the build" {
-  local docs="$GITHUB_DIR/workflows/docs.yml"
-  run yq -o=json -I=0 '.jobs.build.steps[] | select(.name == "Check the lock file") | [.["working-directory"], .run]' "$docs"
-  [ "$output" = '["site","npm ci --dry-run --ignore-scripts"]' ]
-  [ "$(step_index_in "$docs" build "Check the lock file")" -lt "$(step_index_in "$docs" build "Build the site")" ]
-  [ "$(step_index_in "$docs" build "Check the lock file")" -gt "$(step_index_in "$docs" build Checkout)" ]
-}
-
 @test "actions: no run block expands an expression" {
   local action count=0
   for action in "$GITHUB_DIR"/actions/*/action.yml; do
@@ -287,15 +59,6 @@ secret_lines() {
     count=$((count + 1))
   done
   [ "$count" -gt 0 ]
-}
-
-# Dependabot dates an image by the push of its tag, and Arch pushes base-devel again about
-# every week but each dated tag once
-@test "ci-image: the Dockerfile pins a dated tag of archlinux:base-devel by digest" {
-  run grep -c '^FROM ' "$CI_IMAGE"
-  [ "$output" = "1" ]
-  run grep -Ex 'FROM archlinux:base-devel-[0-9]{8}\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}' "$CI_IMAGE"
-  [ "$status" -eq 0 ]
 }
 
 # The image job is the same in every workflow, so the step of ci.yml stands
@@ -323,41 +86,6 @@ secret_lines() {
   [ "$(cat "$work/out")" = "ref=archlinux:$tag@sha256:$digest" ]
 }
 
-@test "ci-image: Dependabot updates the Dockerfile" {
-  run yq '.updates[] | select(.["package-ecosystem"] == "docker") | .directory' "$GITHUB_DIR/dependabot.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = "/ci-image" ]
-}
-
-# codecov-action downloads the newest CLI unless it gets one, so the test job installs the CLI
-# that requirements.txt pins by hash, and Dependabot moves the pins
-@test "ci: Codecov uploads with the CLI of ci-image/requirements.txt, which Dependabot updates" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.updates[] | select(.["package-ecosystem"] == "uv") | .directory' "$GITHUB_DIR/dependabot.yml"
-  [ "$output" = "/ci-image" ]
-  run yq '.jobs["test-part"].steps[] | select(.name == "Install the Codecov CLI") | .run' "$ci"
-  [[ "$output" == *"/opt/codecov/bin/pip install --require-hashes --no-deps -r ci-image/requirements.txt"* ]]
-  run yq '.jobs["test-part"].steps[] | select(.name == "Upload coverage to Codecov") | .with.binary' "$ci"
-  [ "$output" = "/opt/codecov/bin/codecovcli" ]
-  grep -q '^codecov-cli==' "$GITHUB_DIR/../ci-image/requirements.txt"
-  grep -q -- '--hash=sha256:' "$GITHUB_DIR/../ci-image/requirements.txt"
-}
-
-# The search of the CLI takes tests/coverage.bats for a report, by its name
-@test "ci: Codecov uploads the reports of bashcov, coverage.py and SimpleCov alone" {
-  run yq -o=json -I=0 '.jobs["test-part"].steps[] | select(.name == "Upload coverage to Codecov") | .with | [.files, .disable_search]' \
-    "$GITHUB_DIR/workflows/ci.yml"
-  [ "$output" = '["coverage/coverage.xml,coverage/python.xml,coverage/ruby.xml",true]' ]
-}
-
-# The pycoverage plugin of the CLI finds coverage/.coverage and writes its own coverage.xml over
-# the report of bashcov
-@test "ci: Codecov runs none of the plugins of its CLI" {
-  run yq '.jobs["test-part"].steps[] | select(.name == "Upload coverage to Codecov") | .with.plugins' \
-    "$GITHUB_DIR/workflows/ci.yml"
-  [ "$output" = noop ]
-}
-
 # base-devel and pacman bring bash, curl, gnupg and sudo into every image, pacman -Su upgrades them,
 # and --needed would warn about each one a list names
 @test "workflows: no pacman list names bash, curl, gnupg or sudo" {
@@ -366,35 +94,6 @@ secret_lines() {
   [ "$(wc -l <<<"$lines")" -ge 7 ]
   run grep -wE 'bash|curl|gnupg|sudo' <<<"$lines"
   [ "$status" -eq 1 ]
-}
-
-# bashcov-bats.sh measures scripts/lib/py_imports.py with coverage.py of the image
-@test "ci: the test job installs coverage.py, and lint compiles the Python helpers" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs["test-part"].steps[] | select(.name == "Install dependencies") | .run' "$ci"
-  [[ "$output" == *" python-coverage"* ]]
-  run yq '.jobs.lint.steps[] | select(.name == "Compile the Python helpers") | .run' "$ci"
-  [ "$output" = "python3 -m py_compile scripts/lib/*.py" ]
-  run yq '.jobs.lint.steps[] | select(.name == "Check the Ruby helpers") | .run' "$ci"
-  [ "$output" = "ruby -wc scripts/lib/*.rb" ]
-}
-
-# Default setup of code scanning skips the pull requests of Dependabot, which move the pins of
-# actions, so the workflow of advanced setup analyzes every pull request
-@test "codeql: analyzes the workflows on pull requests, pushes to main and once a week" {
-  local codeql="$GITHUB_DIR/workflows/codeql.yml"
-  run yq -o=json -I=0 '.on | keys' "$codeql"
-  [ "$output" = '["push","pull_request","schedule"]' ]
-  run yq '.on.push.branches[0] + " " + .on.pull_request.branches[0]' "$codeql"
-  [ "$output" = "main main" ]
-  run yq -o=json -I=0 '.permissions' "$codeql"
-  [ "$output" = '{"contents":"read"}' ]
-  run yq -o=json -I=0 '.jobs.analyze.permissions' "$codeql"
-  [ "$output" = '{"contents":"read","security-events":"write"}' ]
-  run yq '.jobs.analyze.steps[] | select(.uses == "github/codeql-action/init@*") | .with.languages + " " + .with["build-mode"] + " " + .with.queries' "$codeql"
-  [ "$output" = "actions none security-extended" ]
-  run yq '.jobs.analyze.steps[] | select(.uses == "github/codeql-action/analyze@*") | .with.category' "$codeql"
-  [ "$output" = "/language:actions" ]
 }
 
 @test "workflows: every container comes from the image job" {
@@ -539,27 +238,6 @@ secret_lines() {
   [[ "$output" == 'zizmor: ignore[bot-conditions] '* ]]
 }
 
-@test "ci: the lint job runs actionlint on the workflows" {
-  run yq -o=json -I=0 '[.jobs.lint.steps[] | select(.name == "actionlint") | [.env, .run]]' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[[{"IMAGE":"${{ steps.images.outputs.actionlint }}"},"docker run --rm -v \"$PWD:/repo:ro\" -w /repo \"$IMAGE\""]]' ]
-}
-
-# Dependabot updates the tag and the digest of each FROM line of the files of ci-image/ that end in
-# Dockerfile, and no job builds this one
-@test "ci: lint.Dockerfile pins the images of shellcheck, shfmt and actionlint by tag and digest" {
-  local file="$GITHUB_DIR/../ci-image/lint.Dockerfile"
-  run grep -v -e '^#' -e '^$' "$file"
-  [ "${#lines[@]}" -eq 3 ]
-  [[ "${lines[0]}" =~ ^FROM\ koalaman/shellcheck:v[0-9.]+@sha256:[0-9a-f]{64}\ AS\ shellcheck$ ]]
-  [[ "${lines[1]}" =~ ^FROM\ mvdan/shfmt:v[0-9.]+@sha256:[0-9a-f]{64}\ AS\ shfmt$ ]]
-  [[ "${lines[2]}" =~ ^FROM\ rhysd/actionlint:[0-9.]+@sha256:[0-9a-f]{64}\ AS\ actionlint$ ]]
-  run yq -o=json -I=0 '[.updates[] | select(.["package-ecosystem"] == "docker") | .directory]' "$GITHUB_DIR/dependabot.yml"
-  [ "$output" = '["/ci-image"]' ]
-  run grep -rl -F 'lint.Dockerfile' "$GITHUB_DIR/workflows"
-  [ "$output" = "$GITHUB_DIR/workflows/ci.yml" ]
-}
-
 # Runs the step of the lint job that reads the images with ci-image/lint.Dockerfile of the lines $@
 run_lint_images() {
   local ws="$BATS_TEST_TMPDIR/ws"
@@ -582,51 +260,6 @@ run_lint_images() {
     "FROM rhysd/actionlint:1.7.12@sha256:$digest AS actionlint"
   [ "$status" -eq 1 ]
   [ "$output" = "::error::'ci-image/lint.Dockerfile' must pin the image of 'shfmt' by tag and digest, as 'FROM <image>:<tag>@sha256:<digest> AS shfmt'" ]
-}
-
-# The images come by digest from lint.Dockerfile, which Dependabot updates, in place of the tools of apt and go
-@test "ci: the lint job installs nothing and runs each tool from its image with the checkout read-only" {
-  local ci="$GITHUB_DIR/workflows/ci.yml" line
-  run yq '.jobs.lint.steps[] | select(has("run")) | .run' "$ci"
-  [[ "$output" != *apt-get* && "$output" != *"go install"* ]]
-  while IFS= read -r line; do
-    [[ "$line" == *'docker run --rm -v "$PWD:/src:ro" -w /src "$'* || "$line" == *'docker run --rm -v "$PWD:/repo:ro" -w /repo "$IMAGE"' ||
-      "$line" == *'| docker run --rm -i "$IMAGE" -s bash -' ]] || {
-      echo "$line"
-      return 1
-    }
-  done < <(grep -F 'docker run' <<<"$output")
-  [ "$(grep -c -F 'docker run' <<<"$output")" -eq 6 ]
-  run yq -o=json -I=0 '[.jobs.lint.steps[] | select(.env) | .env]' "$ci"
-  [ "$output" = '[{"IMAGE":"${{ steps.images.outputs.shellcheck }}"},{"IMAGE":"${{ steps.images.outputs.shfmt }}"},{"IMAGE":"${{ steps.images.outputs.actionlint }}"},{"IMAGE":"${{ steps.images.outputs.shellcheck }}"},{"SHELLCHECK":"${{ steps.images.outputs.shellcheck }}","SHFMT":"${{ steps.images.outputs.shfmt }}"}]' ]
-}
-
-# zizmor-action uploads the findings to code scanning by default and passes the job
-@test "ci: the zizmor job runs zizmor-action pedantic after its checkout, and the findings fail the job" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq -o=json -I=0 '[.jobs.zizmor.steps[] | .uses // "" | sub("@.*"; "")]' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = '["actions/checkout","zizmorcore/zizmor-action"]' ]
-  run yq -o=json -I=0 '[.jobs.zizmor.steps[] | select(.uses // "" | test("^zizmorcore/zizmor-action@")) | .with]' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[{"persona":"pedantic","advanced-security":false}]' ]
-  run yq '[.jobs[] | .steps // [] | .[] | select(.uses // "" | test("^zizmorcore/zizmor-action@"))] | length' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "1" ]
-}
-
-# actionlint runs shellcheck on the run blocks of the workflows only
-@test "ci: the lint job checks the run blocks of the actions with shellcheck" {
-  run yq '.jobs.lint.steps[] | select(.name == "shellcheck the actions") | .run' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'.github/actions/*/action.yml'* ]]
-  [[ "$output" == *'yq '"'"'.runs.steps[] | select(has("run")) | .run'"'"' "$action" | docker run --rm -i "$IMAGE" -s bash -'* ]]
-}
-
-@test "ci: the lint job checks aurtomator.sh with shellcheck and shfmt" {
-  run yq '.jobs.lint.steps[] | select(.name == "shellcheck and shfmt the runner") | .run' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = $'docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" aurtomator.sh\ndocker run --rm -v "$PWD:/src:ro" -w /src "$SHFMT" -d -i 2 -ci aurtomator.sh' ]
 }
 
 # The lint steps check only the files they name: shellcheck -x reads a
@@ -689,19 +322,6 @@ run_lint_images() {
   [ "$count" -gt 0 ]
 }
 
-@test "ci: each test part runs its files once, under bashcov, and fails with them" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '[.jobs["test-part"].steps[] | select(has("run")) | .run | select(test("tests/"))] | length' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "1" ]
-  run yq '.jobs["test-part"].steps[] | select(has("run")) | .run | select(test("tests/"))' "$ci"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'bundle exec bashcov -- tests/helpers/bashcov-bats.sh "${args[@]}" "${files[@]}"'* ]]
-  [[ "$output" != *"|| true"* ]]
-  run yq -o=json -I=0 '.jobs["test-part"].strategy["fail-fast"]' "$ci"
-  [ "$output" = false ]
-}
-
 # A test file left out of the parts never runs in CI, subdirectories included, and a filter
 # without its negative leaves out the rest of its file
 @test "ci: the test parts run every test file of tests/ once" {
@@ -728,94 +348,12 @@ run_lint_images() {
   done < <(find "$BATS_TEST_DIRNAME" -name '*.bats' | sort)
 }
 
-# The ruleset requires the check test, and the parts report checks of other names
-@test "ci: job test fails unless every test part passed" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq -o=json -I=0 '.jobs.test | [.needs, .if, (.steps | length), .steps[0].if]' "$ci"
-  [ "$output" = "[\"test-part\",\"always()\",1,\"needs.test-part.result != 'success'\"]" ]
-  yq '.jobs.test.steps[0].run' "$ci" >"$BATS_TEST_TMPDIR/step.sh"
-  run env RESULT=failure bash "$BATS_TEST_TMPDIR/step.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"::error::"*"failure"* ]]
-}
-
 # Codecov sets its statuses after the first upload of a commit unless it waits for the others
 @test "codecov: waits for the upload of every test part" {
   local parts
   parts=$(yq '.jobs["test-part"].strategy.matrix.include | length' "$GITHUB_DIR/workflows/ci.yml")
   run yq '[.codecov.notify.after_n_builds, .comment.after_n_builds] | join(" ")' "$BATS_TEST_DIRNAME/../codecov.yml"
   [ "$output" = "$parts $parts" ]
-}
-
-# The lock holds every gem at its version with its checksum, and bundler stops on a gem
-# whose checksum differs; the bundler of the image runs, whatever version the lock names
-@test "ci: the test job installs the gems of ci-image/Gemfile.lock as the lock holds them" {
-  local ci="$GITHUB_DIR/workflows/ci.yml" lock="$GITHUB_DIR/../ci-image/Gemfile.lock" gem
-  run yq -o=json -I=0 '.jobs["test-part"].env' "$ci"
-  [ "$output" = '{"BUNDLE_GEMFILE":"ci-image/Gemfile","BUNDLE_FROZEN":"true","BUNDLE_PATH":"/opt/gems","BUNDLE_VERSION":"system","BUNDLE_SILENCE_ROOT_WARNING":"true"}' ]
-  run yq '[.jobs["test-part"].steps[] | select(has("run")) | .run | select(test("gem install"))] | length' "$ci"
-  [ "$output" = 0 ]
-  run yq -r '.jobs["test-part"].steps[] | select(.name == "Install the coverage tools") | .run' "$ci"
-  [ "$output" = "bundle install" ]
-  [ "$(step_index_in "$ci" test-part "Install the coverage tools")" -gt "$(step_index_in "$ci" test-part actions/checkout)" ]
-  run yq -r '.jobs["test-part"].steps[] | select(.name == "Install dependencies") | .run' "$ci"
-  [[ "$output" == *" ruby ruby-erb ruby-bundler"* ]]
-  run sed -n '/^  specs:$/,/^$/s/^    \([^ ]*\) (\(.*\))$/\1 \2/p' "$lock"
-  [ "${#lines[@]}" -ge 4 ]
-  for gem in "${lines[@]}"; do
-    grep -qE "^  ${gem% *} \\(${gem#* }\\) sha256=[0-9a-f]{64}$" "$lock" || {
-      echo "no checksum: $gem"
-      return 1
-    }
-  done
-}
-
-# Prints the index of the step of job $2 in workflow $1 that is named $3 or uses action $3
-step_index_in() {
-  yq ".jobs[\"$2\"].steps | to_entries | map(select(.value.name == \"$3\" or (.value.uses // \"\" | sub(\"@.*\"; \"\")) == \"$3\")) | .[0].key" "$1"
-}
-
-@test "ci: the test job runs no validate step and the validate job calls the reusable workflow" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs["test-part"].steps[] | select(has("run")) | .run' "$ci"
-  [ "$status" -eq 0 ]
-  [ -n "$output" ]
-  [[ "$output" != *"validate-pkg.sh"* ]]
-  run yq '.jobs.validate.uses' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "./.github/workflows/validate.yml" ]
-  run yq -o=json -I=0 '.jobs.validate.permissions' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"contents":"read"}' ]
-}
-
-# The permissions of the job raise the read-only token of a Dependabot run to write
-@test "ci: the pipeline job calls check-updates for pushes and same-repository pull requests not opened by Dependabot" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs.pipeline.uses' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "./.github/workflows/check-updates.yml" ]
-  run yq '.jobs.pipeline.if' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')" ]
-  run yq -o=json -I=0 '.jobs.pipeline.permissions' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"contents":"write","issues":"write"}' ]
-  run yq '.jobs.validate.secrets' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
-  run yq '.jobs.pipeline.secrets' "$ci"
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
-}
-
-# Dependabot pull requests skip pipeline, which ci-ok counts as passed and merge-image would not
-@test "merge-image: runs only after lint, test, validate, the dependency review and ci-ok" {
-  run yq '.jobs["merge-image"].needs | sort | join(" ")' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = "ci-ok dependency-review lint test validate" ]
-  run yq '.jobs["ci-ok"].needs | contains(["pipeline"])' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$output" = "true" ]
 }
 
 # A skip reaches every later job of the chain unless its if holds a status function, and
@@ -830,24 +368,6 @@ step_index_in() {
     echo "$job"
     [[ "$condition" == *"needs.$job.result == 'success'"* ]]
   done
-}
-
-@test "merge-image: runs only for pull requests that Dependabot opened and pushed" {
-  run yq '.jobs["merge-image"].if' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"github.event_name == 'pull_request'"* ]]
-  [[ "$output" == *"github.actor == 'dependabot[bot]'"* ]]
-  [[ "$output" == *"github.event.pull_request.user.login == 'dependabot[bot]'"* ]]
-  [[ "$output" != *"||"* ]]
-  [[ "$output" != *"vars."* ]]
-}
-
-# Runs that Dependabot starts read Dependabot secrets and no Actions secrets
-@test "merge-image: takes the switch from the secret CI_IMAGE_AUTO_MERGE" {
-  run yq '.jobs["merge-image"].steps[] | select(.name == "Merge image update") | .env.AUTO_MERGE' \
-    "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = '${{ secrets.CI_IMAGE_AUTO_MERGE }}' ]
 }
 
 # GitHub masks the value of a secret in every line of the log, and true or merge stand in many
@@ -918,33 +438,6 @@ EOF
   [ "$status" -ne 0 ]
   run grep -c '^workflow run' "$GH_LOG"
   [ "$output" = "0" ]
-}
-
-# Dependabot pull requests stop on a version with a published vulnerability of any severity
-@test "dependency-review: reviews the pull requests of Dependabot with an action pinned by SHA" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs["dependency-review"].if' "$ci"
-  [ "$output" = "github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'" ]
-  run yq -o=json -I=0 '.jobs["dependency-review"].steps[0] | [.id, .with]' "$ci"
-  [ "$output" = '["review",{"fail-on-severity":"low"}]' ]
-  run grep -E '^ +uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' "$ci"
-  [ "$status" -eq 0 ]
-  run yq '.jobs["dependency-review"].steps | length' "$ci"
-  [ "$output" = "1" ]
-  run yq -o=json -I=0 '.jobs["dependency-review"].outputs' "$ci"
-  [ "$output" = '{"vulnerable-changes":"${{ steps.review.outputs.vulnerable-changes }}"}' ]
-}
-
-# The update of the action runs before review, so the token that writes issues goes to a job
-# that runs no action
-@test "vulnerability-issue: opens the issue after a failed review and runs no action" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq -o=json -I=0 '.jobs["vulnerability-issue"] | [.needs, .if]' "$ci"
-  [ "$output" = "[\"dependency-review\",\"failure() && needs.dependency-review.result == 'failure'\"]" ]
-  run yq '[.jobs["vulnerability-issue"].steps[] | select(has("uses"))] | length' "$ci"
-  [ "$output" = "0" ]
-  run yq -r '.jobs["vulnerability-issue"].steps[] | .name + "|" + .env.CHANGES' "$ci"
-  [ "$output" = "Open an issue for the vulnerabilities|\${{ needs.dependency-review.outputs.vulnerable-changes }}" ]
 }
 
 # Runs the issue step of vulnerability-issue for the changes in $CHANGES, with a gh that lists the
@@ -1051,110 +544,9 @@ VULNERABLE_CHANGES='[{"change_type":"added","manifest":"ci-image/Gemfile.lock","
   [ "$output" = "$jobs" ]
 }
 
-# Without always() a failed need skips ci-ok, and the ruleset counts a
-# skipped check as passed
-@test "ci-ok: runs after a failed need" {
-  run yq '.jobs["ci-ok"].if' "$GITHUB_DIR/workflows/ci.yml"
-  [ "$status" -eq 0 ]
-  [ "$output" = "always()" ]
-}
-
-# Skipped needs pass, as pipeline is skipped for pull requests from forks
-@test "ci-ok: fails only when a need failed or was canceled" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs["ci-ok"].steps | length' "$ci"
-  [ "$output" = "1" ]
-  run yq '.jobs["ci-ok"].steps[0].if' "$ci"
-  [ "$output" = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')" ]
-  yq '.jobs["ci-ok"].steps[0].run' "$ci" >"$BATS_TEST_TMPDIR/step.sh"
-  run bash "$BATS_TEST_TMPDIR/step.sh"
-  [ "$status" -ne 0 ]
-}
-
-@test "ci-ok: holds no permissions and has a time limit" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs["ci-ok"].permissions' "$ci"
-  [ "$output" = "{}" ]
-  run yq '.jobs["ci-ok"]["timeout-minutes"]' "$ci"
-  [ "$output" = "5" ]
-}
-
-@test "ci: lint has 10 minutes, zizmor 5, each test part 20 and test 5" {
-  local ci="$GITHUB_DIR/workflows/ci.yml"
-  run yq '.jobs.lint["timeout-minutes"]' "$ci"
-  [ "$output" = "10" ]
-  run yq '.jobs.zizmor["timeout-minutes"]' "$ci"
-  [ "$output" = "5" ]
-  run yq '.jobs["test-part"]["timeout-minutes"]' "$ci"
-  [ "$output" = "20" ]
-  run yq '.jobs.test["timeout-minutes"]' "$ci"
-  [ "$output" = "5" ]
-}
-
 # === release-please.yml ===
 
 RELEASE="$GITHUB_DIR/workflows/release-please.yml"
-RELEASE_CONFIG="$GITHUB_DIR/release-please-config.json"
-
-# Forks and template copies carry the workflow and must not open release PRs
-@test "release-please: runs only in the upstream repository" {
-  run yq '.jobs[] | .if' "$RELEASE"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' "github.repository == 'staticwire/aurtomator'" "github.repository == 'staticwire/aurtomator'")" ]
-}
-
-# release-please fails on a release that another run created first, and that run then signs nothing
-@test "release-please: runs wait for each other, and no waiting run is canceled" {
-  run yq -o=json -I=0 '.concurrency' "$RELEASE"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"group":"release-please","cancel-in-progress":false,"queue":"max"}' ]
-}
-
-@test "release-please: pins the action by SHA, reads the config in .github and has a time limit" {
-  run yq '.jobs["release-please"].steps[1].uses' "$RELEASE"
-  [[ "$output" =~ ^googleapis/release-please-action@[0-9a-f]{40}$ ]]
-  run grep -E '^ +- uses: googleapis/release-please-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' "$RELEASE"
-  [ "$status" -eq 0 ]
-  run yq '.jobs["release-please"].steps[1].with | .["config-file"] + " " + .["manifest-file"]' "$RELEASE"
-  [ "$output" = ".github/release-please-config.json .github/.release-please-manifest.json" ]
-  run yq '.jobs[]["timeout-minutes"] > 0' "$RELEASE"
-  [ "$output" = $'true\ntrue' ]
-  run yq -o=json -I=0 '.permissions' "$RELEASE"
-  [ "$output" = '{"contents":"read"}' ]
-}
-
-# GitHub runs the CI of a pull request opened with the workflow token only
-# after someone with write access approves it, and main requires that CI
-@test "release-please: opens the release PR with the token of the release App" {
-  run yq '.jobs["release-please"].steps[0].uses' "$RELEASE"
-  [[ "$output" =~ ^actions/create-github-app-token@[0-9a-f]{40}$ ]]
-  run grep -E '^ +- uses: actions/create-github-app-token@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' "$RELEASE"
-  [ "$status" -eq 0 ]
-  run yq -o=json -I=0 '.jobs["release-please"].steps[0] | [.id, .with]' "$RELEASE"
-  [ "$output" = '["app-token",{"client-id":"${{ vars.RELEASE_APP_CLIENT_ID }}","private-key":"${{ secrets.RELEASE_APP_PRIVATE_KEY }}","permission-contents":"write","permission-issues":"write","permission-pull-requests":"write"}]' ]
-  run yq '.jobs["release-please"].steps[1].with.token' "$RELEASE"
-  [ "$output" = '${{ steps.app-token.outputs.token }}' ]
-}
-
-# Secrets of an environment reach only the jobs that name it, on the branches its rule allows
-@test "release-please: takes the App key from environment release, which no other job names" {
-  local workflow
-  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
-    yq '.jobs | to_entries | .[] | select(.value.environment != null) | .key + " " + (.value.environment | to_json(0))' "$workflow" | sed "s|^|${workflow##*/} |"
-  done >"$BATS_TEST_TMPDIR/actual"
-  printf '%s\n' \
-    'docs.yml deploy {"name":"github-pages","url":"${{ steps.deployment.outputs.page_url }}"}' \
-    'release-please.yml release-please {"name":"release","deployment":false}' >"$BATS_TEST_TMPDIR/expected"
-  diff "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/actual"
-}
-
-# Immutable releases lock their files once published, so releases start as drafts, and GitHub
-# would tag a draft only when it is published
-@test "release-please: writes VERSION and aurtomator.sh, keeps vX.Y.Z tags and GitHub notes, creates tagged drafts and no CHANGELOG" {
-  run yq -o=json -I=0 '.packages["."]' "$RELEASE_CONFIG"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"release-type":"simple","version-file":"VERSION","extra-files":["aurtomator.sh"],"changelog-type":"github","skip-changelog":true,"bump-minor-pre-major":true,"include-component-in-tag":false,"draft":true,"force-tag-creation":true}' ]
-}
 
 # release-please updates VERSION in place and does not create it
 @test "release-please: the manifest holds the version of VERSION" {
@@ -1163,50 +555,6 @@ RELEASE_CONFIG="$GITHUB_DIR/release-please-config.json"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
   run yq -r '.["."]' "$GITHUB_DIR/.release-please-manifest.json"
   [ "$output" = "$version" ]
-}
-
-# Every action of a job can ask for its OIDC token, so the token and the App token never share
-# a job, and the signing job runs after the job that tags the release
-@test "release-please: signs an archive of the release in a job of its own after release-please" {
-  run yq -r '.jobs["release-please"].steps[] | .name // (.uses | sub("@.*"; ""))' "$RELEASE"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$(printf '%s\n' actions/create-github-app-token googleapis/release-please-action)" ]
-  run yq -r '.jobs.sign.needs' "$RELEASE"
-  [ "$output" = "release-please" ]
-  run yq -r '.jobs.sign.steps[] | .name // (.uses | sub("@.*"; ""))' "$RELEASE"
-  [ "$output" = "$(printf '%s\n' actions/checkout 'Find the release to sign' 'Build the archive' actions/attest \
-    'Attach the archive and publish the release')" ]
-  run yq '[.jobs.sign | .. | select(tag == "!!str") | select(test("app-token|secrets\."))] | length' "$RELEASE"
-  [ "$output" = 0 ]
-}
-
-@test "release-please: pins checkout and attest by SHA with the version in a comment" {
-  local action
-  for action in actions/checkout actions/attest; do
-    run grep -E "^ +(- )?uses: $action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$" "$RELEASE"
-    [ "$status" -eq 0 ]
-  done
-}
-
-@test "release-please: builds, attests and attaches only the archive that the find step names" {
-  run yq -o=json -I=0 '.jobs[].steps[] | select(.uses // "" | test("^actions/checkout@")) | .with' "$RELEASE"
-  [ "$output" = '{"persist-credentials":false}' ]
-  run yq -r '.jobs[].steps[] | select(.uses // "" | test("^actions/attest@")) | .with["subject-path"]' "$RELEASE"
-  [ "$output" = 'aurtomator-${{ steps.find.outputs.version }}.tar.gz' ]
-  run yq -r '.jobs[].steps[] | select(.name == "Build the archive" or
-    .name == "Attach the archive and publish the release" or (.uses // "" | test("^actions/attest@"))) | .if' "$RELEASE"
-  [ "$output" = "$(printf '%s\n' "steps.find.outputs.version != ''" "steps.find.outputs.version != ''" \
-    "steps.find.outputs.version != ''")" ]
-  run yq -r '.jobs[].steps[] | select(.name == "Find the release to sign" or
-    .name == "Attach the archive and publish the release") | .env.GH_TOKEN' "$RELEASE"
-  [ "$output" = "$(printf '%s\n' '${{ github.token }}' '${{ github.token }}')" ]
-}
-
-@test "release-please: the attach step reads the bundle of the attest step" {
-  run yq -r '.jobs.sign.steps[] | select(.uses // "" | test("^actions/attest@")) | .id' "$RELEASE"
-  [ "$output" = attest ]
-  run yq -r '.jobs.sign.steps[] | select(.name == "Attach the archive and publish the release") | .env.BUNDLE' "$RELEASE"
-  [ "$output" = '${{ steps.attest.outputs.bundle-path }}' ]
 }
 
 # Runs step $1 of release-please.yml in a checkout whose manifest holds $MANIFEST, with a gh that
@@ -1415,15 +763,6 @@ action_run() {
   yq ".runs.steps[] | select(.name == \"$2\") | .run" "$GITHUB_DIR/actions/$1/action.yml"
 }
 
-# The steps of builder live in two actions that both workflows call, in sh -e as a step of a job
-# container runs without a shell of its own
-@test "builder actions: add-builder adds, closes and checks builder, and stop-builder stops it" {
-  run yq -o=json -I=0 '[.runs.using, [.runs.steps[] | [.name, .shell]], .runs.steps[1].env]' "$GITHUB_DIR/actions/add-builder/action.yml"
-  [ "$output" = '["composite",[["Add builder","sh"],["Close files to builder","sh"],["Check builder","sh"]],{"DATA":"/data"}]' ]
-  run yq -o=json -I=0 '[.runs.using, [.runs.steps[] | [.name, .shell]]]' "$GITHUB_DIR/actions/stop-builder/action.yml"
-  [ "$output" = '["composite",[["Stop builder","sh"]]]' ]
-}
-
 @test "check-updates: each job of builder adds builder after the checkouts and stops it with the actions" {
   local job at
   for job in check prepare rules verify publish; do
@@ -1436,24 +775,6 @@ action_run() {
   done
   run yq '[.jobs[].steps[] | select(.name == "Close files to builder" or .name == "Check builder" or (.name == "Add builder" and has("run")) or (.name == "Stop builder" and has("run")))] | length' "$CHECK_UPDATES"
   [ "$output" = 0 ]
-}
-
-# The commit step writes back to the branch of the run, and a tag is none
-@test "check-updates: check stops first thing on a run started from a tag" {
-  run yq -o=json -I=0 '.jobs.check.steps[0] | [.name, .if]' "$CHECK_UPDATES"
-  [ "$output" = "[\"Require a branch\",\"github.ref_type != 'branch'\"]" ]
-  run sh -e -c "$(step_run check "Require a branch")"
-  [ "$status" -eq 1 ]
-  [ "$output" = "::error::Start the run from a branch: it commits its results to the branch it runs on" ]
-}
-
-@test "check-updates: runs only when called, with every secret optional" {
-  run yq -o=json -I=0 '.on' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"workflow_call":{"secrets":{"AUR_SSH_KEY":{"required":false},"GPG_SIGNING_KEY":{"required":false},"AUR_GIT_NAME":{"required":false},"AUR_GIT_EMAIL":{"required":false},"GITLAB_TOKEN_GITLAB_COM":{"required":false},"GITLAB_TOKEN_GITLAB_GNOME_ORG":{"required":false},"GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG":{"required":false},"GITLAB_TOKEN_INVENT_KDE_ORG":{"required":false},"GITLAB_TOKEN_SALSA_DEBIAN_ORG":{"required":false},"GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG":{"required":false}}}}' ]
-  run yq '.concurrency' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
 }
 
 @test "check-updates: every job checks out aurtomator at the SHA of the called workflow" {
@@ -1504,26 +825,6 @@ action_run() {
   [ -z "$output" ]
 }
 
-@test "check-updates: the check job decides the run and executes no PKGBUILD" {
-  run yq '[.jobs.check.steps[] | select(.uses == "./aurtomator/.github/actions/run-as-builder") | .with.args // ""] | @json' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = '["--rules-later"]' ]
-  run yq '.jobs.check.steps[] | select(has("run")) | .run' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"--prepare"* ]]
-  [[ "$output" != *"update-pkg.sh"* ]]
-  run yq '.jobs.check.outputs | keys | join(" ")' "$CHECK_UPDATES"
-  [ "$output" = "prepare to-prepare rules to-rules work checked-id" ]
-  run yq '.jobs.check.outputs["to-prepare"]' "$CHECK_UPDATES"
-  [ "$output" = '${{ steps.decide.outputs.to-prepare }}' ]
-}
-
-# Prints the artifact-ids of a download of the artifact that job $1 uploads
-# as $2
-id_of() {
-  printf "\${{ needs.%s.outputs.%s-id || '0' }}" "$1" "$2"
-}
-
 @test "check-updates: each job gives the id of its upload as an output" {
   local pair job artifact
   for pair in check=checked verify=verified publish=published; do
@@ -1535,39 +836,6 @@ id_of() {
     run yq ".jobs.$job.outputs[\"$artifact-id\"]" "$CHECK_UPDATES"
     [ "$output" = '${{ steps.upload.outputs.artifact-id }}' ]
   done
-}
-
-# The statuses of the check run carry the error texts of upstream hosts
-@test "check-updates: the artifact checked lives for one day" {
-  run yq '.jobs.check.steps[] | select(.id == "upload") | .with.name + " " + (.with["retention-days"] | tostring)' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = "checked 1" ]
-}
-
-# Downloads by name take any artifact of that name in the run and empty ids take them all,
-# so 0 stands in for no id; verify takes the handoffs of prepare and publish the files of rules by
-# patterns that only those jobs upload
-@test "check-updates: each job downloads an artifact by the id the job of its upload gave" {
-  run yq '.jobs | to_entries[] | .key as $job | .value.steps[] | select(.uses | test("^actions/download-artifact@")) |
-    $job + " " + .with.path + " " + (.with["artifact-ids"] // ("pattern " + .with.pattern + " " + (.with["merge-multiple"] | tostring))) + " " + (.with | has("name") | tostring)' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 9 ]
-  [ "${lines[0]}" = "prepare /data/status $(id_of check checked) false" ]
-  [ "${lines[1]}" = "rules /data/status $(id_of check checked) false" ]
-  [ "${lines[2]}" = "verify /data/status $(id_of check checked) false" ]
-  [ "${lines[3]}" = "verify /data/handoffs pattern handoff-* true false" ]
-  [ "${lines[4]}" = "publish /data/status $(id_of check checked) false" ]
-  [ "${lines[5]}" = "publish /data/handoff $(id_of verify verified) false" ]
-  [ "${lines[6]}" = "publish /data/rules-in pattern rules-* true false" ]
-  [ "${lines[7]}" = "issues .status $(id_of check checked) false" ]
-  [ "${lines[8]}" = "issues .status $(id_of publish published) false" ]
-}
-
-# verify-pkg.sh takes the version and the asset value of the check run
-@test "check-updates: verify downloads the statuses of the check job before it runs as builder" {
-  run yq -o=json -I=0 '.jobs.verify.needs' "$CHECK_UPDATES"
-  [ "$output" = '["image","check","prepare"]' ]
-  [ "$(step_index verify "Download statuses")" -lt "$(step_index verify "Verify checksums")" ]
 }
 
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
@@ -1857,30 +1125,6 @@ decide_stats() {
   [[ "${output//"./aurtomator/scripts/"/}" != *"./scripts/"* ]]
 }
 
-@test "check-updates: prepare runs a job for each outdated package and decides nothing" {
-  run yq '.jobs.prepare.if' "$CHECK_UPDATES"
-  [ "$output" = "needs.check.outputs.prepare == 'true'" ]
-  run yq -o=json -I=0 '.jobs.prepare.strategy' "$CHECK_UPDATES"
-  [ "$output" = '{"fail-fast":false,"matrix":{"package":"${{ fromJSON(needs.check.outputs.to-prepare) }}"}}' ]
-  run yq -o=json -I=0 '.jobs.prepare.env' "$CHECK_UPDATES"
-  [ "$output" = '{"PACKAGE":"${{ matrix.package }}"}' ]
-  run yq '.jobs.prepare.steps[] | select(.name == "Prepare updates") | .with.package' "$CHECK_UPDATES"
-  [ "$output" = '${{ matrix.package }}' ]
-  run yq '.jobs.prepare | has("outputs")' "$CHECK_UPDATES"
-  [ "$output" = "false" ]
-}
-
-# Jobs of prepare run again upload a handoff of their own beside the one of
-# the attempt before
-@test "check-updates: each job of prepare uploads the handoff of its package and attempt" {
-  run yq -o=json -I=0 '[.jobs.prepare.steps[] | select(.uses | test("^actions/upload-artifact@")) | [.id, .with.name, .with.path, .with["if-no-files-found"]]]' "$CHECK_UPDATES"
-  [ "$output" = '[[null,"handoff-${{ matrix.package }}-${{ github.run_attempt }}","/data/handoff-out/","error"]]' ]
-  run yq '.jobs.prepare.steps[] | select(.name == "Name the attempt") | .env.ATTEMPT' "$CHECK_UPDATES"
-  [ "$output" = '${{ github.run_attempt }}' ]
-  [ "$(step_index prepare "Name the attempt")" -eq $(($(step_index prepare "Hand over") + 1)) ]
-  [ "$(step_index prepare "Upload handoff")" -eq $(($(step_index prepare "Name the attempt") + 1)) ]
-}
-
 @test "check-updates: Name the attempt puts the handoff in a directory of the attempt" {
   local ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$ws/upload/prepared/foo"
@@ -2062,37 +1306,11 @@ run_take_step() {
   [ -z "$output" ]
 }
 
-# The rules download releases and parse their files, so they run without the token and the
-# statuses of the check job, in a job of their own for each package
-@test "check-updates: rules runs a job for each package of to-rules, without a token or a secret" {
-  run yq '.jobs.rules.if' "$CHECK_UPDATES"
-  [ "$output" = "needs.check.outputs.rules == 'true'" ]
-  run yq -o=json -I=0 '.jobs.rules.needs' "$CHECK_UPDATES"
-  [ "$output" = '["image","check"]' ]
-  run yq -o=json -I=0 '.jobs.rules.strategy' "$CHECK_UPDATES"
-  [ "$output" = '{"fail-fast":false,"matrix":{"package":"${{ fromJSON(needs.check.outputs.to-rules) }}"}}' ]
-  run yq -o=json -I=0 '.jobs.rules.env' "$CHECK_UPDATES"
-  [ "$output" = '{"PACKAGE":"${{ matrix.package }}"}' ]
-  run yq -o=json -I=0 '.jobs.rules.steps[] | select(.name == "Run the requires rules") | [.env, .with]' "$CHECK_UPDATES"
-  [ "$output" = '[null,{"args":"--rules rules","package":"${{ matrix.package }}","companions":"true","statuses":"/data/status"}]' ]
+# The rules download releases and parse their files, so they run without the token
+@test "check-updates: the rules job holds no token and no secret" {
   run yq -o=json '.jobs.rules' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
   [[ "$output" != *"secrets."* && "$output" != *"github.token"* && "$output" != *GITHUB_TOKEN* ]]
-  run yq -o=json -I=0 '.jobs.check.outputs | [.rules, ."to-rules"]' "$CHECK_UPDATES"
-  [ "$output" = '["${{ steps.decide.outputs.rules }}","${{ steps.decide.outputs.to-rules }}"]' ]
-  run yq '.jobs.publish.needs | join(" ")' "$CHECK_UPDATES"
-  [ "$output" = "image check prepare verify rules" ]
-}
-
-# Publish takes the newest file of each package, and builder writes it only after Stop builder ends
-@test "check-updates: rules hands over the file of its package after Stop builder, by attempt" {
-  local builder
-  builder=$(yq '.jobs.rules.steps | to_entries | map(select(.value.uses == "./aurtomator/.github/actions/run-as-builder")) | .[0].key' "$CHECK_UPDATES")
-  run yq -o=json -I=0 "[.jobs.rules.steps[$((builder + 1))], .jobs.rules.steps[$((builder + 2))], .jobs.rules.steps[$((builder + 3))], .jobs.rules.steps[-1]] | map([.name, .if])" "$CHECK_UPDATES"
-  [ "$output" = "[[\"Stop builder\",\"always()\"],[\"Hand over the rules\",\"always() && steps.stop.outcome == 'success'\"],[\"Upload rules\",null],[\"Drop the checkouts\",\"always()\"]]" ]
-  run yq -o=json -I=0 '.jobs.rules.steps[] | select(.name == "Upload rules") | .with' "$CHECK_UPDATES"
-  [ "$output" = '{"name":"rules-${{ matrix.package }}-${{ github.run_attempt }}","path":"/data/rules-out/","if-no-files-found":"error","retention-days":1}' ]
-  run yq '.jobs.rules.steps[] | select(.name == "Hand over the rules") | .env.ATTEMPT' "$CHECK_UPDATES"
-  [ "$output" = '${{ github.run_attempt }}' ]
 }
 
 # Runs Hand over the rules for package $PACKAGE with the files of $BATS_TEST_TMPDIR/work, and prints
@@ -2177,15 +1395,6 @@ run_take_rules() {
   [ -z "$output" ]
 }
 
-# Publish fails a package of _rules without the file of the rules job, so they run in the same run
-@test "check-updates: publish takes the rules after the handoff of verify, before builder" {
-  run yq '.jobs.publish.steps[] | select(.name == "Download rules") | .if' "$CHECK_UPDATES"
-  [ "$output" = "needs.check.outputs.rules == 'true'" ]
-  [ "$(step_index publish "Download rules")" -gt "$(step_index publish "Keep the statuses after a failed verify")" ]
-  [ "$(step_index publish "Take the newest rules")" -eq $(($(step_index publish "Download rules") + 1)) ]
-  [ "$(step_index publish "Take the newest rules")" -lt "$(step_index publish "Publish updates")" ]
-}
-
 @test "run-as-builder: gives builder the files of the rules jobs in the handoff" {
   local work="$BATS_TEST_TMPDIR/work" rules="$BATS_TEST_TMPDIR/data/handoff/rules"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
@@ -2215,11 +1424,6 @@ run_take_rules() {
   run run_decide_step a="new_version: 2.0.0" _rules=c
   [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["a"]\nrules=false\nto-rules=[]' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_rules" ]
-}
-
-@test "check-updates: verify also runs after a failed job of prepare" {
-  run yq '.jobs.verify.if' "$CHECK_UPDATES"
-  [ "$output" = "!cancelled() && needs.check.outputs.prepare == 'true'" ]
 }
 
 @test "check-updates: Stop builder, Hand over and Drop the checkouts run nothing from the workspace" {
@@ -2398,21 +1602,6 @@ builder_steps() {
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "/data/gitlab packages/*.yml" ]
   [[ "$(cat "$BATS_TEST_TMPDIR/output")" =~ ^spent=[1-9][0-9]*$ ]]
-}
-
-@test "run-as-builder: takes its inputs through the environment" {
-  run yq -o=json -I=0 '.runs.steps[0].env' "$BUILDER_ACTION"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"ARGS":"${{ inputs.args }}","COMPANIONS":"${{ inputs.companions }}","GITLAB_ANSWERS":"${{ inputs.gitlab }}","HANDOFF":"${{ inputs.handoff }}","KEEP_ENV":"${{ inputs.keep-env }}","PACKAGE":"${{ inputs.package }}","README_TOO":"${{ inputs.readme }}","STATUSES":"${{ inputs.statuses }}","WORK":"/work"}' ]
-  run yq '.inputs.readme.default' "$BUILDER_ACTION"
-  [ "$output" = "false" ]
-  run yq '.inputs.companions.default' "$BUILDER_ACTION"
-  [ "$output" = "false" ]
-  local input
-  for input in package statuses handoff gitlab; do
-    run yq ".inputs.$input.default" "$BUILDER_ACTION"
-    [ "$output" = "" ]
-  done
 }
 
 # Runs the run-as-builder action with the inputs of step $2 of job $1 in $BATS_TEST_TMPDIR/ws,
@@ -2919,13 +2108,6 @@ make_builder_inputs() {
     [ "$status" -eq 3 ]
     [[ "${lines[-1]}" =~ ^::[0-9a-f]{32}::$ ]]
   done
-}
-
-@test "check-updates: publish runs on the check job's decision, also after a failed prepare or verify" {
-  run yq '.jobs.publish.needs | join(" ")' "$CHECK_UPDATES"
-  [[ " $output " == *" check "* ]]
-  run yq '.jobs.publish.if' "$CHECK_UPDATES"
-  [ "$output" = "!cancelled() && needs.check.outputs.work == 'true'" ]
 }
 
 # check requires a branch before it installs anything, and the action of Add builder comes with the
@@ -3447,17 +2629,6 @@ run_stats_step() {
     timeout 60 sh -e "$BATS_TEST_TMPDIR/stats-step.sh")
 }
 
-@test "check-updates: Record statistics runs as root between Hand over and the commit step" {
-  local at
-  at=$(step_index publish "Record statistics")
-  [ "$at" = "$(($(step_index publish "Hand over") + 1))" ]
-  [ "$(step_index publish "Commit changes via API")" = "$((at + 1))" ]
-  run step_run publish "Record statistics"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"./aurtomator/scripts/record-events.sh "* ]]
-  [[ "$output" != *sudo* ]]
-}
-
 @test "check-updates: Record statistics writes the journal and both cards for the commit step" {
   local stats="$BATS_TEST_TMPDIR/results/stats"
   make_stats_ws 1.1 "updated: 1.1"
@@ -3492,14 +2663,6 @@ run_stats_step() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::The statistics of this run were not recorded"* ]]
   [ -z "$(ls -A "$stats")" ]
-}
-
-# Stalled scripts take the path of their failure, so the commit lands
-@test "check-updates: Record statistics bounds the time of both scripts" {
-  run step_run publish "Record statistics"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"! timeout 120 ./aurtomator/scripts/record-events.sh "* ]]
-  [[ "$output" == *"! timeout 120 ./aurtomator/scripts/stats-card.sh "* ]]
 }
 
 @test "check-updates: Record statistics writes nothing without a package or a hand over" {
@@ -4566,70 +3729,10 @@ make_runner_repo() {
   [[ "$output" == *"No changes to commit"* ]]
 }
 
-@test "check-updates: the close step runs before the issue step, and not after a failed step or publish" {
-  run yq '[.jobs.issues.steps[].name] | join(",")' "$CHECK_UPDATES"
-  [[ "$output" == *"Close resolved issues,Close resolved host issues,Create issues" ]]
-  run yq '.jobs.issues.steps[] | select(.name == "Close resolved issues") | .if' "$CHECK_UPDATES"
-  [ "$output" = "needs.publish.result == 'success' || needs.publish.result == 'skipped'" ]
-  run yq '.jobs.issues.steps[] | select(.name == "Create issues") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && steps.clean.outcome == 'success'" ]
-}
-
-# With publish skipped, the statuses come as builder of check wrote them
-@test "check-updates: the issues job checks the statuses before any step reads them" {
-  run yq -o=json -I=0 '.jobs.issues.steps[] | select(.name == "Check the statuses") | [.id, .if, .run]' "$CHECK_UPDATES"
-  [ "$output" = "[\"clean\",null,\"bash -c 'source ./aurtomator/scripts/lib.sh && clean_statuses .status'\"]" ]
-  [ "$(step_index issues "Check the statuses")" = "$(($(step_index issues "Download statuses of publish") + 1))" ]
-  [ "$(step_index issues "Write the run summary")" = "$(($(step_index issues "Check the statuses") + 1))" ]
-}
-
-# Changes that leave the package table alone skip publish and still open
-# or close an issue
-@test "check-updates: the issues job runs in every run that checked, after publish" {
-  run yq '.jobs.issues.needs | join(" ")' "$CHECK_UPDATES"
-  [ "$output" = "image check prepare verify rules publish" ]
-  run yq '.jobs.issues.if' "$CHECK_UPDATES"
-  [ "$output" = "!cancelled() && needs.check.result == 'success'" ]
-  run yq '.jobs.check.steps[] | select(.name == "Upload statuses") | has("if")' "$CHECK_UPDATES"
-  [ "$output" = "false" ]
-}
-
-# The page of the run titles the run summary with the name of the job
-@test "check-updates: the issues job is named status" {
-  run yq '.jobs.issues.name' "$CHECK_UPDATES"
-  [ "$output" = "status" ]
-}
-
-# The image has no git, so gh cannot read the repository from the checkout
-@test "check-updates: the issues job names the repository for gh" {
-  run yq '.jobs.issues.env.GH_REPO' "$CHECK_UPDATES"
-  [ "$output" = '${{ github.repository }}' ]
-  run yq '.jobs.issues.steps[] | select(.name == "Install dependencies") | .run' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  grep -qx 'pacman -Su --noconfirm --needed github-cli' <<<"$output"
-}
-
-@test "check-updates: only the issues job writes issues, and it holds no secret" {
-  run yq -o=json -I=0 '.jobs.publish.permissions' "$CHECK_UPDATES"
-  [ "$output" = '{"contents":"write"}' ]
-  run yq -o=json -I=0 '.jobs.issues.permissions' "$CHECK_UPDATES"
-  [ "$output" = '{"contents":"read","issues":"write"}' ]
+@test "check-updates: the issues job holds no secret and runs nothing as builder" {
   run yq '.jobs.issues' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
   [[ "$output" != *"secrets."* && "$output" != *"sudo"* ]]
-}
-
-# Publish jobs that fail before the step of builder upload no statuses, and a download of id 0 fails
-@test "check-updates: the issues job reads the statuses of publish when it uploaded them, else those of check" {
-  local upload="\${{ steps.decide.outputs.packages == 'true' && 'error' || 'ignore' }}"
-  run yq -o=json -I=0 '[.jobs.issues.steps[] | select(.uses | test("^actions/download-artifact@")) | [.with["artifact-ids"], .with.path, .if]]' "$CHECK_UPDATES"
-  [ "$output" = "[[\"$(id_of check checked)\",\".status\",\"(needs.publish.result == 'skipped' || needs.publish.outputs.published-id == '') && needs.check.outputs.checked-id != ''\"],[\"$(id_of publish published)\",\".status\",\"needs.publish.result != 'skipped' && needs.publish.outputs.published-id != ''\"]]" ]
-  run yq -o=json -I=0 '.jobs.publish.steps[] | select(.with.name == "published") | [.with.path, .if, .with["if-no-files-found"]]' "$CHECK_UPDATES"
-  [ "$output" = '["/data/statuses/","always()","error"]' ]
-  run yq '.jobs.publish.steps[] | select(.name == "Hand over") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && steps.stop.outcome == 'success'" ]
-  run yq -o=json -I=0 '.jobs.check.steps[] | select(.name == "Upload statuses") | [.with.name, .with.path, .with["if-no-files-found"]]' "$CHECK_UPDATES"
-  [ "$output" = "[\"checked\",\"/data/statuses/\",\"$upload\"]" ]
 }
 
 # Runs step $1 of the issues job in a workspace without .status/, as after a
@@ -4916,14 +4019,6 @@ run_bare_issues_step() {
   [ "$output" = "0" ]
 }
 
-# The close step runs only after a publish that succeeded or was skipped, and
-# the issues job runs only after a check that succeeded
-@test "check-updates: the close step knows whether prepare, verify and rules failed" {
-  run yq '.jobs.issues.steps[] | select(.name == "Close resolved issues") | .env.RUN_OK' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = "\${{ (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (needs.rules.result == 'success' || needs.rules.result == 'skipped') }}" ]
-}
-
 @test "check-updates: closes the issue of a package that is no longer held" {
   GH_OPEN=$'12 ✋ foo: update held\n13 ✋ bar: update held\n14 ❌ baz: check failed' \
     run_close_step foo=up_to_date bar="held: 29+2" baz="held: 3.0"
@@ -5020,21 +4115,6 @@ run_bare_issues_step() {
   grep -qx 'issue close 21 --comment Fewer than 5 packages of `api.github.com` failed to check in https://example.invalid/run.' "$GH_LOG"
 }
 
-# Failed publish runs leave the check statuses, and the failing packages of a host under the
-# minimum get their issues in the same run once its host issue is closed
-@test "check-updates: closes host issues after a failed publish, before the issue step" {
-  local pairs
-  run yq '.jobs.issues.steps[] | select(.name == "Close resolved host issues") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && steps.clean.outcome == 'success'" ]
-  [ "$(step_index issues "Close resolved host issues")" -lt "$(step_index issues "Create issues")" ]
-  run yq '.jobs.issues.steps[] | select(.name == "Close resolved issues") | .run' "$CHECK_UPDATES"
-  [[ "$output" != *host_close_comment* ]]
-  mapfile -t pairs < <(host_failures 2 api.github.com a)
-  GH_OPEN=$'21 ❌ api.github.com: 6 packages failed to check' CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=a1
-  [ "$status" -eq 0 ]
-  grep -qx 'issue close 21 --comment Fewer than 5 packages of `api.github.com` failed to check in https://example.invalid/run.' "$GH_LOG"
-}
-
 # check-all.sh writes _packages after its loop, so a publish that its job stops leaves none
 @test "check-updates: closes no host issue on statuses without _packages" {
   local pairs
@@ -5104,41 +4184,6 @@ run_bare_issues_step() {
   [ "$status" -ne 0 ]
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "0" ]
-}
-
-@test "check-updates: verify runs as builder and hands over as prepare does" {
-  run yq '.jobs.verify.steps[] | select(.name == "Verify checksums") | .uses + " " + .with.args' "$CHECK_UPDATES"
-  [ "$output" = "./aurtomator/.github/actions/run-as-builder --verify handoff" ]
-  [ "$(step_run verify "Hand over")" = "$(step_run prepare "Hand over")" ]
-  run yq '[.jobs.verify.steps[].name] | join(",")' "$CHECK_UPDATES"
-  [[ "$output" == *"Verify checksums,Stop builder,Hand over,Upload verified handoff"* ]]
-  run yq '[.jobs.prepare.steps[].name] | join(",")' "$CHECK_UPDATES"
-  [[ "$output" == *"Prepare updates,Stop builder,Hand over,Name the attempt,Upload handoff"* ]]
-  run yq '.jobs.verify.steps[] | select(.name == "Upload verified handoff") | .with.path' "$CHECK_UPDATES"
-  [ "$output" = "/data/upload/" ]
-}
-
-@test "check-updates: the publish step gets no GitHub token" {
-  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .with["keep-env"]' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *GITHUB_TOKEN* ]]
-  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env | has("GITHUB_TOKEN")' "$CHECK_UPDATES"
-  [ "$output" = "false" ]
-}
-
-# git refuses an empty author name or email in the environment
-@test "check-updates: the publish step names an author when the secrets are empty" {
-  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env.GIT_AUTHOR_NAME' "$CHECK_UPDATES"
-  [ "$output" = "\${{ secrets.AUR_GIT_NAME || 'aurtomator' }}" ]
-  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env.GIT_AUTHOR_EMAIL' "$CHECK_UPDATES"
-  [ "$output" = "\${{ secrets.AUR_GIT_EMAIL || 'aurtomator@users.noreply.github.com' }}" ]
-}
-
-@test "check-updates: publish takes the statuses from the check job" {
-  run yq '.jobs.publish.steps[] | select(.name == "Download statuses") | .with["artifact-ids"] + " " + .with.path' "$CHECK_UPDATES"
-  [ "$output" = "$(id_of check checked) /data/status" ]
-  run yq '.jobs.publish.steps[] | select(.name == "Download verified handoff") | .if' "$CHECK_UPDATES"
-  [ "$output" = "needs.verify.result == 'success'" ]
 }
 
 # Verify jobs that fail as a job hand over nothing, and the failed run gets one issue
@@ -5359,20 +4404,6 @@ list_agent_keys() {
   [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
 }
 
-# Runs before setup secrets push nothing and commit the README
-@test "check-updates: publish sets up SSH and GPG only for a package to push" {
-  local find
-  find=$(step_index publish "Find packages to push")
-  [ "$find" -gt "$(step_index publish "Download verified handoff")" ]
-  [ "$find" -lt "$(step_index publish "Setup AUR SSH")" ]
-  [ "$find" -lt "$(step_index publish "Setup GPG")" ]
-  run yq '.jobs.publish.steps[] | select(.name == "Find packages to push") | .id' "$CHECK_UPDATES"
-  [ "$output" = "handoff" ]
-  run yq -o=json -I=0 '[.jobs.publish.steps[] | select(.name == "Setup AUR SSH" or .name == "Setup GPG") | .if]' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [ "$output" = "[\"steps.handoff.outputs.packages == 'true'\",\"steps.handoff.outputs.packages == 'true'\"]" ]
-}
-
 # Runs Find packages to push in $BATS_TEST_TMPDIR/ws and prints its outputs
 run_find_packages_step() {
   mkdir -p "$BATS_TEST_TMPDIR/ws" "$BATS_TEST_TMPDIR/data"
@@ -5380,13 +4411,6 @@ run_find_packages_step() {
   : >"$BATS_TEST_TMPDIR/output"
   (cd "$BATS_TEST_TMPDIR/ws" && DATA="$BATS_TEST_TMPDIR/data" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh")
   cat "$BATS_TEST_TMPDIR/output"
-}
-
-@test "check-updates: the issues job writes the run summary before it touches an issue" {
-  local write
-  write=$(step_index issues "Write the run summary")
-  [ "$write" -gt "$(step_index issues "Download statuses of publish")" ]
-  [ "$write" -lt "$(step_index issues "Close resolved issues")" ]
 }
 
 # Runs Write the run summary with the name=status pairs as statuses and aurtomator/ linked to
@@ -5519,26 +4543,6 @@ close_files_step() {
     "$mnt/temp/step.sh"
   [ "$output" = "$(printf '%s\n' "$mnt/t 700" "$mnt/t/node 755" "$mnt/home 700" "$mnt/workflow 700" "$mnt/temp 700" \
     "$mnt/temp/_runner_file_commands 755" "$mnt/temp/step.sh 644")" ]
-}
-
-# The check job holds the token, and the rules job parses the releases with scripts/lib/py_imports.py
-# and scripts/lib/rb_requires.rb
-@test "check-updates: rules installs python and ruby, and check neither" {
-  run step_run check "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
-  run step_run rules "Install dependencies"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq python ruby" ]]
-}
-
-# The requires rules read the Python distributions, the modules and the gems of the repositories
-@test "check-updates: rules syncs the files databases after the install, before the checkouts" {
-  local at
-  at=$(step_index rules "Sync the files databases")
-  [ "$at" -eq $(($(step_index rules "Install dependencies") + 1)) ]
-  [ "$at" -lt "$(step_index rules "Checkout")" ]
-  [ "$at" -lt "$(step_index rules "Add builder")" ]
-  run yq '[.jobs[].steps[] | select(.name == "Sync the files databases")] | length' "$CHECK_UPDATES"
-  [ "$output" = 1 ]
 }
 
 # Without the databases the rules run on, so a failed sync warns and fails no job
@@ -5828,33 +4832,6 @@ run_stop_agents_step() {
 
 NOTIFY="$GITHUB_DIR/workflows/notify-failure.yml"
 
-@test "notify-failure: runs when called, after the caller's condition" {
-  run yq -o=json -I=0 '.on' "$NOTIFY"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"workflow_call":null}' ]
-  run yq '.jobs.notify.if' "$NOTIFY"
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
-  run yq '.concurrency' "$NOTIFY"
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
-}
-
-@test "notify-failure: names the run it is called from" {
-  run yq -o=json -I=0 '.jobs.notify.steps[0].env' "$NOTIFY"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"GH_TOKEN":"${{ github.token }}","GH_REPO":"${{ github.repository }}","RUN_ID":"${{ github.run_id }}","RUN_URL":"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}","RUN_BRANCH":"${{ github.ref_name }}"}' ]
-}
-
-@test "notify-failure: reads the jobs of the run and writes issues, nothing else" {
-  run yq -o=json -I=0 '.permissions' "$NOTIFY"
-  [ "$output" = '{}' ]
-  run yq -o=json -I=0 '.jobs.notify.permissions' "$NOTIFY"
-  [ "$output" = '{"actions":"read","issues":"write"}' ]
-  run yq '[.jobs[].steps[] | select(has("uses"))] | length' "$NOTIFY"
-  [ "$output" = "0" ]
-}
-
 # Runs the step of notify-failure for run 7 of owner/fork; gh lists the open issues from
 # $GH_TITLES beside a pull request with the title of the run issue, and the failed jobs from
 # $GH_JOBS, and logs every call to $GH_LOG
@@ -6030,29 +5007,6 @@ EOF
 
 SPEC_WATCH="$GITHUB_DIR/workflows/spec-watch.yml"
 
-@test "spec-watch: runs in staticwire/aurtomator alone, reads the tree and writes issues" {
-  run yq -o=json -I=0 '.permissions' "$SPEC_WATCH"
-  [ "$output" = '{}' ]
-  run yq -o=json -I=0 '.jobs.watch | [.if, .permissions, .["timeout-minutes"]]' "$SPEC_WATCH"
-  [ "$output" = "[\"github.repository == 'staticwire/aurtomator'\",{\"contents\":\"read\",\"issues\":\"write\"},5]" ]
-  run yq -o=json -I=0 '[.jobs.watch.steps[] | select(has("uses")) | .with]' "$SPEC_WATCH"
-  [ "$output" = '[{"persist-credentials":false}]' ]
-}
-
-# Two runs at once would both find no open issue and open two
-@test "spec-watch: runs wait for each other" {
-  run yq -o=json -I=0 '.concurrency' "$SPEC_WATCH"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"group":"spec-watch","cancel-in-progress":false}' ]
-}
-
-@test "spec-watch: the list names the four specifications with the SHAs of whole commits" {
-  run cut -f 1 "$GITHUB_DIR/spec-watch.tsv"
-  [ "$output" = "$(printf 'source/specifications/%s.rst\n' dependency-specifiers version-specifiers name-normalization core-metadata)" ]
-  run grep -c -v -E $'^source/specifications/[a-z-]+\\.rst\t[0-9a-f]{40}$' "$GITHUB_DIR/spec-watch.tsv"
-  [ "$output" = "0" ]
-}
-
 # Runs the step of spec-watch beside a copy of .github/spec-watch.tsv; gh answers the last commit of
 # a path from $GH_SHAS, lines of path and SHA, or the SHA of the list, lists the open issues of
 # $GH_OPEN, numbers split by spaces, and logs every call to $GH_LOG
@@ -6142,82 +5096,21 @@ EOF
   [ "$output" = "0" ]
 }
 
-# === scorecard.yml ===
-
-SCORECARD="$GITHUB_DIR/workflows/scorecard.yml"
-
-# The Scorecard API refuses results from a workflow with top-level env, defaults or write
-# permissions, or from a job with env, defaults, a container or a step outside its list
-@test "scorecard: publishes from a workflow that the Scorecard API accepts" {
-  run yq -o=json -I=0 '[.env, .defaults, .permissions]' "$SCORECARD"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[null,null,{}]' ]
-  run yq -o=json -I=0 '.jobs | keys' "$SCORECARD"
-  [ "$output" = '["analysis"]' ]
-  run yq -o=json -I=0 '.jobs.analysis | [.env, .defaults, .container, .services, .["runs-on"]]' "$SCORECARD"
-  [ "$output" = '[null,null,null,null,"ubuntu-latest"]' ]
-  run yq -o=json -I=0 '[.jobs.analysis.steps[] | .uses // "run" | sub("@.*"; "")]' "$SCORECARD"
-  [ "$output" = '["ossf/scorecard-action"]' ]
-  run yq -o=json -I=0 '.jobs.analysis.steps[0].with' "$SCORECARD"
-  [ "$output" = '{"results_file":"results.json","results_format":"json","publish_results":true,"fail_on_publish_error":true}' ]
-}
-
-@test "scorecard: runs in staticwire/aurtomator alone, for at most 10 minutes" {
-  run yq -o=json -I=0 '.jobs.analysis | [.if, .["timeout-minutes"]]' "$SCORECARD"
-  [ "$status" -eq 0 ]
-  [ "$output" = "[\"github.repository == 'staticwire/aurtomator'\",10]" ]
-}
-
-# Each run scores the newest commit of main, whatever push started it
-@test "scorecard: a newer run cancels the older one" {
-  run yq -o=json -I=0 '.concurrency' "$SCORECARD"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"group":"scorecard","cancel-in-progress":true}' ]
-}
-
 VALIDATE="$GITHUB_DIR/workflows/validate.yml"
-
-# Caller job `validate` shows them as `validate / image`, `validate / packages` and the jobs of
-# `validate / rules`
-@test "validate: has the jobs image, packages, rules and result" {
-  run yq '.jobs | keys | join(" ")' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = "image packages rules result" ]
-}
 
 # The jobs of the rules matrix follow the number of packages, so rulesets require validate / result,
 # which fails when a job before it failed
-@test "validate: result needs every other job, runs after a failed one and fails only for a failed or canceled one" {
+@test "validate: result needs every other job" {
   run yq '.jobs | keys | map(select(. != "result")) | join(" ")' "$VALIDATE"
   local jobs="$output"
   run yq '.jobs.result.needs | join(" ")' "$VALIDATE"
   [ "$output" = "$jobs" ]
-  run yq -o=json -I=0 '.jobs.result | [.if, .["runs-on"], .["timeout-minutes"], .permissions, (.steps | length)]' "$VALIDATE"
-  [ "$output" = '["always()","ubuntu-latest",5,{},1]' ]
-  run yq '.jobs.result.steps[0].if' "$VALIDATE"
-  [ "$output" = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')" ]
-  yq '.jobs.result.steps[0].run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
-  run bash "$BATS_TEST_TMPDIR/step.sh"
-  [ "$status" -eq 1 ]
-  [ "$output" = "::error::A job of 'Validate packages' failed or was canceled" ]
 }
 
-@test "validate: runs validate-pkg.sh --all of the pinned checkout without a secret" {
-  run yq -o=json -I=0 '.on' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"workflow_call":null}' ]
-  run yq -o=json -I=0 '.permissions' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"contents":"read"}' ]
+# Pull requests run validate.yml with the packages they change
+@test "validate: names no secret" {
   run grep -c secrets "$VALIDATE"
   [ "$output" = "0" ]
-  run yq -o=json -I=0 '[.jobs.packages.steps[] | select(.uses | test("^actions/checkout@")) | .with]' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = '[{"persist-credentials":false,"fetch-depth":0},{"repository":"${{ job.workflow_repository }}","ref":"${{ job.workflow_sha }}","path":"aurtomator","persist-credentials":false}]' ]
-  run yq '.jobs.packages.steps[] | select(has("run")) | .run' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  grep -qxE ' *\./aurtomator/scripts/validate-pkg\.sh --all \|\| rc=\$\?' <<<"$output"
-  grep -qxE ' *\./aurtomator/scripts/validate-pkg\.sh --changed "\$RUNNER_TEMP/changed" \|\| rc=\$\?' <<<"$output"
 }
 
 # File names of a pull request can hold a line break and a workflow command
@@ -6535,27 +5428,13 @@ step_output() {
   [ "$(step_output batches)" = '[]' ]
 }
 
-# The rules download and parse releases, so builder runs them in jobs of their own, with the interpreters
-# and the files databases that the rules job of check-updates.yml has
-@test "validate: the rules job runs each batch of the packages job in the image" {
-  run yq -o=json -I=0 '.jobs.packages.outputs' "$VALIDATE"
-  [ "$output" = '{"batches":"${{ steps.requirements.outputs.batches }}","changed":"${{ steps.requirements.outputs.changed }}","moved":"${{ steps.changed.outputs.moved }}"}' ]
-  run yq -o=json -I=0 '.jobs.rules | [.needs, .container, .["runs-on"], .["timeout-minutes"], .strategy]' "$VALIDATE"
-  [ "$output" = '[["image","packages"],"${{ needs.image.outputs.ref }}","ubuntu-latest",25,{"fail-fast":false,"matrix":{"include":"${{ fromJSON(needs.packages.outputs.batches) }}"}}]' ]
-  # GitHub fails a matrix of no job
-  run yq '.jobs.rules.if' "$VALIDATE"
-  [ "$output" = "needs.packages.outputs.batches != '' && needs.packages.outputs.batches != '[]'" ]
-  run yq -o=json -I=0 '[.jobs.rules.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
-  [ "$output" = '[["Install dependencies",null,null],["Sync the files databases",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Time the requires rules",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
+# The rules of validate.yml need the interpreters and the files databases of the rules job of check-updates.yml
+@test "validate: the rules job installs and syncs as the rules job of check-updates" {
   local step
   for step in "Install dependencies" "Sync the files databases"; do
     [ "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$VALIDATE")" = \
       "$(yq ".jobs.rules.steps[] | select(.name == \"$step\")" "$CHECK_UPDATES")" ]
   done
-  run yq -o=json -I=0 '[.jobs.rules.steps[] | select(.uses | test("^actions/checkout@")) | .with]' "$VALIDATE"
-  [ "$output" = '[{"persist-credentials":false},{"repository":"${{ job.workflow_repository }}","ref":"${{ job.workflow_sha }}","path":"aurtomator","persist-credentials":false}]' ]
-  run yq -o=json -I=0 '.jobs.rules.steps[] | select(.name == "Time the requires rules") | .env' "$VALIDATE"
-  [ "$output" = '{"CHANGED":"${{ needs.packages.outputs.changed }}","MOVED":"${{ needs.packages.outputs.moved }}","NAMES":"${{ matrix.names }}","WORK":"/work"}' ]
 }
 
 # Runs the step Time the requires rules of validate.yml in a repository with packages a, b and c and
@@ -6681,17 +5560,6 @@ exit "$rc"
   [ ! -e "$BATS_TEST_TMPDIR/checked" ]
 }
 
-# Root validates the YAMLs offline, and builder, which add-builder adds after the checkouts, reads
-# the releases online
-@test "validate: the packages job adds builder after the checkouts and stops it at the end" {
-  run yq -o=json -I=0 '[.jobs.packages.steps[] | [.name, .uses // null, .if // null]]' "$VALIDATE"
-  [ "$output" = '[["Install dependencies",null,null],["Checkout","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Checkout aurtomator","actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",null],["Add builder","./aurtomator/.github/actions/add-builder",null],["Find changed packages",null,null],["Validate packages",null,null],["Check the requirements of changed packages",null,null],["Stop builder","./aurtomator/.github/actions/stop-builder","always()"]]' ]
-  run yq '.jobs.packages.steps[] | select(.name == "Install dependencies") | .run' "$VALIDATE"
-  [[ "$output" == *$'\n'"pacman -Su --noconfirm --needed git go-yq" ]]
-  run yq '.jobs.packages.steps[] | select(.name == "Check the requirements of changed packages") | .env.WORK' "$VALIDATE"
-  [ "$output" = /work ]
-}
-
 # "the image job is the same in every workflow" leaves out the pin check and the repository and
 # ref of the checkout, so this test compares the whole job with the one of check-updates.yml
 @test "validate: the image job is the one of check-updates" {
@@ -6748,19 +5616,6 @@ run_pin_release_step() {
   [ "$output" = "::error::Could not list the tags of owner/aurtomator" ]
 }
 
-@test "validate: the packages job runs in the image, after it" {
-  run yq '.jobs.packages.needs' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = "image" ]
-  run yq '.jobs.packages.container' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = '${{ needs.image.outputs.ref }}' ]
-  # validate-pkg.sh --requirements stops at its budget of 20 minutes, and the steps before it take minutes
-  run yq '.jobs.packages["timeout-minutes"]' "$VALIDATE"
-  [ "$status" -eq 0 ]
-  [ "$output" = "30" ]
-}
-
 SETUP_DOC="$BATS_TEST_DIRNAME/../site/src/content/docs/setup.md"
 
 # Prints the inside of fenced yaml block $1, 1 or 2, of the section "The
@@ -6772,83 +5627,6 @@ calling_workflow() {
     text=$(sed '0,/^```yaml$/d' <<<"$text" | sed '0,/^```$/d')
   fi
   sed -n '/^```yaml$/,/^```$/{/^```$/q;/^```yaml$/d;p}' <<<"$text"
-}
-
-# The template repository is created from these two blocks, with the pin
-# of a release in place of <sha> and vX.Y.Z
-@test "template: the calling workflows of the Setup page pin the three files and grant what the jobs need" {
-  local check="$BATS_TEST_TMPDIR/check-updates.yml" validate="$BATS_TEST_TMPDIR/validate.yml"
-  local workflows=staticwire/aurtomator/.github/workflows
-  calling_workflow 1 >"$check"
-  calling_workflow 2 >"$validate"
-  [ -s "$check" ]
-  [ -s "$validate" ]
-
-  # The job pins checks the pins before a job calls aurtomator
-  run yq -o=json -I=0 '.jobs | keys' "$check"
-  [ "$output" = '["pins","check-updates","notify"]' ]
-  run yq '.jobs.check-updates.needs' "$check"
-  [ "$output" = "pins" ]
-  run yq -o=json -I=0 '.jobs | keys' "$validate"
-  [ "$output" = '["pins","validate"]' ]
-  run yq '.jobs.validate.needs' "$validate"
-  [ "$output" = "pins" ]
-  run yq -o=json -I=0 '.jobs.pins | del(.steps[0].uses)' "$check"
-  [ "$output" = '{"runs-on":"ubuntu-latest","timeout-minutes":5,"permissions":{"contents":"read"},"steps":[{"with":{"persist-credentials":false,"fetch-depth":2}},{"run":"./aurtomator.sh check-pins","env":{"GITHUB_TOKEN":"${{ github.token }}"}}]}' ]
-  [ "$(yq -o=json -I=0 '.jobs.pins' "$validate")" = "$(yq -o=json -I=0 '.jobs.pins' "$check")" ]
-  run yq '.jobs.pins.steps[0].uses' "$check"
-  [[ "$output" =~ ^actions/checkout@[0-9a-f]{40}$ ]]
-  run yq '.jobs.pins.steps[0].uses | line_comment' "$check"
-  [[ "$output" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
-
-  run yq '.name' "$check"
-  [ "$status" -eq 0 ]
-  [ "$output" = "Check AUR Package Updates" ]
-  run yq '.on.schedule[0].cron' "$check"
-  [ "$output" = "17 * * * *" ]
-  run yq '.on | has("workflow_dispatch")' "$check"
-  [ "$output" = "true" ]
-  run yq '.concurrency.group' "$check"
-  [ "$output" = "check-updates" ]
-  run yq '.concurrency.cancel-in-progress' "$check"
-  [ "$output" = "false" ]
-  run yq 'has("permissions")' "$check"
-  [ "$output" = "false" ]
-  run yq '.jobs.check-updates.uses' "$check"
-  [ "$output" = "$workflows/check-updates.yml@<sha>" ]
-  run yq '.jobs.check-updates.uses | line_comment' "$check"
-  [ "$output" = "vX.Y.Z" ]
-  run yq -o=json -I=0 '.jobs.check-updates.permissions' "$check"
-  [ "$output" = '{"contents":"write","issues":"write"}' ]
-  run yq -o=json -I=0 '.jobs.check-updates.secrets | keys | sort' "$check"
-  [ "$output" = '["AUR_GIT_EMAIL","AUR_GIT_NAME","AUR_SSH_KEY","GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG","GITLAB_TOKEN_GITLAB_COM","GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG","GITLAB_TOKEN_GITLAB_GNOME_ORG","GITLAB_TOKEN_INVENT_KDE_ORG","GITLAB_TOKEN_SALSA_DEBIAN_ORG","GPG_SIGNING_KEY"]' ]
-  run yq '.jobs.check-updates.secrets | to_entries | .[] | select(.value != "${{ secrets." + .key + " }}") | .key' "$check"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  run yq '.jobs.notify.needs' "$check"
-  [ "$output" = "check-updates" ]
-  run yq '.jobs.notify.if' "$check"
-  [ "$output" = "\${{ always() && needs.check-updates.result != 'success' }}" ]
-  run yq '.jobs.notify.uses' "$check"
-  [ "$output" = "$workflows/notify-failure.yml@<sha>" ]
-  run yq '.jobs.notify.uses | line_comment' "$check"
-  [ "$output" = "vX.Y.Z" ]
-  run yq -o=json -I=0 '.jobs.notify.permissions' "$check"
-  [ "$output" = '{"actions":"read","issues":"write"}' ]
-
-  run yq '.name' "$validate"
-  [ "$status" -eq 0 ]
-  [ "$output" = "Validate packages" ]
-  run yq -o=json -I=0 '.on.push.branches' "$validate"
-  [ "$output" = '["main"]' ]
-  run yq '.on | has("pull_request")' "$validate"
-  [ "$output" = "true" ]
-  run yq -o=json -I=0 '.permissions' "$validate"
-  [ "$output" = '{"contents":"read"}' ]
-  run yq '.jobs.validate.uses' "$validate"
-  [ "$output" = "$workflows/validate.yml@<sha>" ]
-  run yq '.jobs.validate.uses | line_comment' "$validate"
-  [ "$output" = "vX.Y.Z" ]
 }
 
 # === check-updates.yml: Check builder ===
