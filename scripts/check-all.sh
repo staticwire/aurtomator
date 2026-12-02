@@ -1299,6 +1299,7 @@ run_package() {
       # Exit code 4: an earlier attempt of the run pushed it, and notices open on the status of a push
       echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
       ((updated++)) || true
+      record_others "$pkg_name"
       ;;
     # Exit code 3 of publish, an AUR repo that moved after the prepare, takes the update out
     # as in verify, and the next run prepares again

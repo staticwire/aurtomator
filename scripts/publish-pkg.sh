@@ -86,6 +86,19 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 base=$(prepared_base "$PREPARED") || exit 1
 
+# Write to <prepared-dir>/others the commits of others under a push on base, at pkgrel $1, which
+# check-all.sh hands to the issue of the run
+write_others() {
+  local others line
+  others=$(aur_others "$aur_dir" "$base") || return 1
+  rm -f -- "${PREPARED}/others"
+  [[ -n "$others" ]] || return 0
+  log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
+  while IFS= read -r line; do
+    printf '%s-%s\t%s\n' "$VERSION" "$1" "$line"
+  done <<<"$others" >"${PREPARED}/others"
+}
+
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
@@ -145,6 +158,7 @@ if ((handed_rc == 0)); then
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
   yq -i 'del(.accept_moved)' "$PKG_FILE"
   [[ -z "$REBUILD" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+  write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
   exit 4
 fi
 ((handed_rc == 2)) || exit 1
@@ -219,15 +233,7 @@ fi
 # The checks above hold pkgrel to 1, to the AUR pkgrel plus one for a rebuild,
 # or to the AUR pkgrel for arches put back
 pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
-# check-all.sh hands the commits of others under the push to the issue of the run
-others=$(aur_others "$aur_dir") || exit 1
-rm -f -- "${PREPARED}/others"
-if [[ -n "$others" ]]; then
-  log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
-  while IFS= read -r line; do
-    printf '%s-%s\t%s\n' "$VERSION" "$pkgrel" "$line"
-  done <<<"$others" >"${PREPARED}/others"
-fi
+write_others "$pkgrel" || exit 1
 aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$pkgrel" "$put_back" || exit 1
 log_ok "Pushed $PKG_NAME $VERSION to AUR"
 

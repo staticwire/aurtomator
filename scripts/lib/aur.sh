@@ -66,11 +66,11 @@ aur_export() {
   done < <(git -C "$1" ls-tree -z HEAD)
 }
 
-# Print the commits of others above the newest commit of the author of aur_commit_push in clone $1, newest
-# first, one a line: the commit, the author name and the subject split by tabs; none without such a commit
+# Print the commits of others from commit $2 (HEAD by default) down to the newest commit of the author of
+# aur_commit_push in clone $1, one a line: the commit, the author name and the subject split by tabs
 aur_others() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
-  git -C "$1" log -z --format='%H%x00%an%x00%ae%x00%s' HEAD |
+  git -C "$1" log -z --format='%H%x00%an%x00%ae%x00%s' "${2:-HEAD}" |
     NAME="$name" EMAIL="$email" LC_ALL=C awk -v RS='\0' '
       own { next }
       { field[NR % 4] = $0 }

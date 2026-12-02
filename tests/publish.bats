@@ -1447,6 +1447,11 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD~1)" = "$other" ]
+  # A retry finds the push of the earlier attempt on top, and lists the same commits
+  rm "$PREPARED/others"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
 }
 
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
@@ -3523,6 +3528,13 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ -f "$TEST_TMPDIR/.status/_others" ]
   [ ! -s "$TEST_TMPDIR/.status/_others" ]
+  # Exit code 4 reports the push of an earlier attempt, and its list with it
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 4
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
 }
 
 @test "check-all --publish: keeps a failed check" {
