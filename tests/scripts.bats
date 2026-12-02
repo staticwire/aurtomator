@@ -6314,7 +6314,7 @@ load_config_values() {
   bash -c 'source "$1/scripts/lib.sh" && load_config && printf "%s\n" "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL" "$GPG_KEY_ID" "$AUR_SSH_KEY"' _ "$TEST_TMPDIR"
 }
 
-# setup.sh writes single quotes, and before 0.3.0 wrote double quotes
+# setup.sh writes single quotes, and files edited by hand can hold double quotes
 @test "lib.sh: load_config reads the four values as data" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<'EOF'
 # written by hand
@@ -7595,7 +7595,7 @@ current: '3.0.0'"
   [ "$output" = "2.0.0" ]
 }
 
-@test "check-update: normal upgrade path does not log DOWNGRADE (regression)" {
+@test "check-update: logs a newer version as an update, not a downgrade" {
   # Mock returns v2.0.0. Current 1.0.0 < 2.0.0 = normal upgrade.
   create_test_package "mypkg" "github-release" "upstream:
   type: github
@@ -8889,7 +8889,7 @@ arch_wait:
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
 }
 
-@test "check-arch: a missing x86_64 or every arch missing fails the update as today" {
+@test "check-arch: takes no arch out when x86_64 or every arch is missing" {
   temurin_package "current: 28+22"
   archive_missing x86_64 28+23
   archive_missing aarch64 28+23
@@ -9012,7 +9012,7 @@ arch_wait:
   [ "$(sed -n 2p "$TEST_TMPDIR/arch.out")" = "aarch64 riscv64" ]
 }
 
-@test "check-arch: an arch the maintainer put back is no longer out" {
+@test "check-arch: asks nothing for an arch of arch_out that arch=() of the AUR names" {
   temurin_package "current: 28+22"
   yq -i ".arch_out.aarch64 = \"$AUR_BASE\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
   archive_missing aarch64 28+22
