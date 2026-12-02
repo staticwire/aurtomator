@@ -1433,6 +1433,22 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("current_asset")')" = "false" ]
 }
 
+@test "publish-pkg: lists the commits of others under its push in others of the prepared directory" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD~1)" = "$other" ]
+}
+
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
 # the pkgrel of the AUR
 @test "publish-pkg: refuses to lower the pkgrel of the version the AUR has" {
@@ -3486,6 +3502,27 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 2.0.0" ]
+}
+
+@test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {
+  local line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 0
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 1 "push failed"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ -f "$TEST_TMPDIR/.status/_others" ]
+  [ ! -s "$TEST_TMPDIR/.status/_others" ]
 }
 
 @test "check-all --publish: keeps a failed check" {
@@ -5820,6 +5857,22 @@ EOF
   [[ "$output" == *'To publish `0.16.0` from these sources, add the lines to'* ]]
 }
 
+# === others_issue_body ===
+
+@test "others_issue_body: lists 20 commits of the package in a code block, and counts the rest" {
+  local i
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  for ((i = 1; i <= 25; i++)); do
+    printf 'pkg\t1.1.0-1\t%08d%032d\tJane Doe\tFix %s\n' "$i" 0 "$i"
+  done >"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  run others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^000000[0-9][0-9]  <Jane Doe>  Fix ' <<<"$output")" = 20 ]
+  [[ "$output" == *$'00000001  <Jane Doe>  Fix 1\n'* && "$output" == *$'00000020  <Jane Doe>  Fix 20\nand 5 more\n```'* ]]
+  [[ "$output" != *"John Doe"* && "$output" == *'Published version: `1.1.0-1`'* ]]
+}
+
 # === upstream_issue_body ===
 
 @test "upstream_issue_body: names the release, the version of the repository, the update and the notes" {
@@ -6442,6 +6495,15 @@ body_packages() {
   [ "$(cat "$TEST_TMPDIR/st/_moved")" = $'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2' ]
 }
 
+@test "clean_statuses: keeps the lines of _others of their form" {
+  local c
+  c=$(printf '3%.0s' {1..40})
+  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t\nbaz\t1.0-1\tx\tJane\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tFix\tmore'
+  run clean_statuses "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t' ]
+}
+
 @test "clean_statuses: an _upstream of another form than newer or current and a version goes" {
   make_statuses _upstream="newer: 0.12.0"
   run clean_statuses "$TEST_TMPDIR/st"
@@ -6648,6 +6710,46 @@ make_export_clone() {
   [ "$(git -C "$clone" symbolic-ref HEAD)" = "refs/heads/master" ]
   [ "$(git -C "$clone" rev-parse master)" = "$(git -C "$clone" rev-parse origin/master)" ]
   [ ! -e "$clone/PKGBUILD" ]
+}
+
+# === aur_others ===
+
+# Helper: commit with subject $3 to repo $TEST_TMPDIR/others as author $1 <$2>
+others_commit() {
+  [[ -d "$TEST_TMPDIR/others" ]] || git init -q -b master "$TEST_TMPDIR/others"
+  git -C "$TEST_TMPDIR/others" -c user.name="$1" -c user.email="$2" -c commit.gpgsign=false \
+    commit -q --allow-empty -m "$3"
+}
+
+@test "aur_others: lists the commits above the newest one of the AUR author of the job, newest first" {
+  others_commit Owner owner@example.invalid "1.0.0 release from github-release"
+  others_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  others_commit "Jane Doe" jane@example.invalid "Add a patch"
+  GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -2 --format=$'%H\t%an\t%s')" ]
+  others_commit Owner owner@example.invalid "1.1.0 release from github-release"
+  GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# Packages that aurtomator has not pushed yet have commits of others alone
+@test "aur_others: lists nothing without a commit of the name and the email of the AUR author" {
+  others_commit aurtomator other@example.invalid "1.0.0 release from github-release"
+  others_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# Names and subjects come from other people, and a tab of theirs would split the line
+@test "aur_others: puts a space for each tab and control character of names and subjects" {
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  others_commit $'Jane\tDoe' jane@example.invalid "Fix"$'\t'"the"$'\x1b'"file"$'\xc2\x9b'"end"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tFix the file end' ]
 }
 
 # === aur_clone and aur_commit_push ===

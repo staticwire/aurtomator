@@ -417,9 +417,11 @@ fi
 
 rm -rf "$STATUS_DIR"
 mkdir -p "$STATUS_DIR"
-# The issues job reads the sources of the packages and the sources that moved from them
+# The issues job reads the sources of the packages, the sources that moved from them and the commits
+# of others under a push
 : >"${STATUS_DIR}/_sources"
 : >"${STATUS_DIR}/_moved"
+: >"${STATUS_DIR}/_others"
 if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
   printf '%s' "${CHECKED[_sources]:+${CHECKED[_sources]}$'\n'}" >"${STATUS_DIR}/_sources"
   _clean_sources "${STATUS_DIR}/_sources"
@@ -815,6 +817,13 @@ record_source() {
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" "$SOURCE_TAG" \
     "$(pkg_get "$2" '.upstream.project // ""')" "$commit" "$assets" >>"${STATUS_DIR}/_sources"
+}
+
+# Appends to _others the commits of others under the push of package $1, which publish-pkg.sh lists
+record_others() {
+  local list="${WORK_DIR}/prepared/$1/others"
+  [[ -f "$list" && ! -L "$list" ]] || return 0
+  awk -v p="$1" '{ print p "\t" $0 }' "$list" >>"${STATUS_DIR}/_others"
 }
 
 # Print the line of package $1 in _arches of the check run. awk compares two fields that look
@@ -1277,6 +1286,7 @@ run_package() {
       else
         echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
         ((updated++)) || true
+        [[ "$MODE" != publish ]] || record_others "$pkg_name"
       fi
       ;;
     *:2)

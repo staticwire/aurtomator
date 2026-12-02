@@ -3534,6 +3534,7 @@ arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
 # MOVED_BLOCK is the accept_moved block of the body of a moved source
 moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
+others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -3779,6 +3780,22 @@ EOF
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: the issue step opens one notice for each package with commits of others under its push" {
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' run_issue_step foo="updated: 1.1" bar="updated: 2.0" \
+    _others=$'foo\t1.1-1\tc1\tJane\tFix\nfoo\t1.1-1\tc2\tJane\tAdd\nbar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "1" ]
+  grep -qx 'issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -' "$GH_LOG"
+  [ "$(cat "$BODY_LOG")" = "others_issue_body .status/foo https://example.invalid/run" ]
+}
+
+@test "check-updates: the issue step gives a notice for commits of others when Issues are disabled" {
+  GH_HAS_ISSUES=false GH_FAIL=1 run_issue_step foo="updated: 1.1" _others=$'foo\t1.1-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::Issues are disabled in owner/fork"* ]]
 }
 
 @test "check-updates: the issue step opens no notice for an update that was not published or has no notice" {
@@ -4048,6 +4065,7 @@ case "$cmd" in
       update-held) emoji="✋" ;;
       aurtomator-update) emoji="🚀" ;;
       arch-missing) emoji="⚠️" ;;
+      update-notice) emoji="🔔" ;;
       *) exit 2 ;;
     esac
     per_page=30
@@ -5038,6 +5056,19 @@ run_bare_issues_step() {
   GH_OPEN=$'12 ⚠️ 1e2: 2.0 without aarch64' run_close_step 1e2=up_to_date 100=up_to_date _without=$'100\t1.0\taarch64'
   [ "$status" -eq 0 ]
   grep -qx 'issue close 12 --comment comment' "$GH_LOG"
+}
+
+@test "check-updates: closes the notice of commits by others of a package that _others lists no more" {
+  GH_OPEN=$'14 🔔 foo: commits by others in the AUR\n15 🔔 bar: commits by others in the AUR\n16 🔔 foo: 1.0 notice' \
+    run_close_step foo=up_to_date bar="updated: 2.0" _others=$'bar\t2.0-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  run grep -c '^issue close' "$GH_LOG"
+  [ "$output" = "1" ]
+  grep -q '^issue close 14 --comment ' "$GH_LOG"
+  # Runs without _others close none
+  GH_OPEN=$'14 🔔 foo: commits by others in the AUR' run_close_step foo=up_to_date
+  run grep -c '^issue close' "$GH_LOG"
+  [ "$output" = "0" ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {

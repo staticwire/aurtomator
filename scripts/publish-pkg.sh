@@ -5,7 +5,8 @@
 #
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
-# 4 an earlier attempt of the run pushed the prepared files
+# 4 an earlier attempt of the run pushed the prepared files. <prepared-dir>/others lists the commits of
+# others in the AUR under a push
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -210,7 +211,17 @@ fi
 
 # The checks above hold pkgrel to 1, to the AUR pkgrel plus one for a rebuild,
 # or to the AUR pkgrel for arches put back
-aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" "$put_back" || exit 1
+pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
+# check-all.sh hands the commits of others under the push to the issue of the run
+others=$(aur_others "$aur_dir") || exit 1
+rm -f -- "${PREPARED}/others"
+if [[ -n "$others" ]]; then
+  log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
+  while IFS= read -r line; do
+    printf '%s-%s\t%s\n' "$VERSION" "$pkgrel" "$line"
+  done <<<"$others" >"${PREPARED}/others"
+fi
+aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$pkgrel" "$put_back" || exit 1
 log_ok "Pushed $PKG_NAME $VERSION to AUR"
 
 pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"

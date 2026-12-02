@@ -1377,6 +1377,20 @@ jobs:
             done <<<"$arched"
           fi
 
+          # Notices of commits by others under a push close in the next run, whose _others lists the package
+          # no more; runs without _others close none
+          if [[ -f "$STATUS_DIR/_others" ]]; then
+            noticed=$(lib open_issues update-notice)
+            others_re='^🔔 ([a-z0-9][a-z0-9.+_-]*): commits by others in the AUR$'
+            while read -r number title; do
+              [[ -n "$number" && "$title" =~ $others_re ]] || continue
+              pkg_name=${BASH_REMATCH[1]}
+              awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_others" && continue
+              comment=$(lib others_close_comment "$pkg_name" "$RUN_URL")
+              close_issue "$number" "$comment"
+            done <<<"$noticed"
+          fi
+
           # Release issues close when VERSION holds the release or a newer one is out. Runs that
           # could not read the latest release have no _upstream and close none.
           if [[ -f "$STATUS_DIR/_upstream" ]]; then
@@ -1450,7 +1464,8 @@ jobs:
               check_failed:* | update_failed:* | held:* | moved:* | newer:*) kinds=true ;;
             esac
           done
-          if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" ]] || grep -qs . "$STATUS_DIR/_without"; then
+          if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" || -s "$STATUS_DIR/_others" ]] ||
+            grep -qs . "$STATUS_DIR/_without"; then
             has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
             if [[ "$has_issues" == "false" ]]; then
               echo "::notice::Issues are disabled in $GITHUB_REPOSITORY, so the run opens no issue"
@@ -1614,6 +1629,16 @@ jobs:
               body=$(lib arch_issue_body "$pkg_name" "$version" "$arches" "$RUN_URL")
               create_issue arch-missing "⚠️ $pkg_name: $version without $arches" "$body"
             done <"$STATUS_DIR/_without"
+          fi
+
+          # Pushes over commits of others in the AUR give one notice a package, which the next run closes
+          if [[ -s "$STATUS_DIR/_others" ]]; then
+            others=$(cut -f 1 "$STATUS_DIR/_others" | sort -u)
+            while read -r pkg_name; do
+              [[ -n "$pkg_name" ]] || continue
+              open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: commits by others in the AUR" \
+                others_issue_body "$STATUS_DIR/$pkg_name"
+            done <<<"$others"
           fi
 
           upstream=$(cat "$STATUS_DIR/_upstream" 2>/dev/null || true)

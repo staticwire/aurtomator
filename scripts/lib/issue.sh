@@ -158,6 +158,26 @@ moved_compare_counts() {
   fi
 }
 
+# Body of the issue of the commits by others under the push of status file $1, from the lines of its package in
+# _others beside it, for run URL $2; names and subjects come from other people, so they go into a code block
+others_issue_body() {
+  local dir="${1%/*}" pkg="${1##*/}" release list
+  release=$(_line_field "$dir/_others" "$pkg" 2)
+  list=$(awk -F'\t' -v p="$pkg" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s\n", substr($3, 1, 8), $4, $5 }
+    END { if (n > 20) printf "and %d more\n", n - 20 }' "$dir/_others")
+  # The backticks are Markdown code
+  # shellcheck disable=SC2016
+  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n' \
+    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$pkg"
+}
+
+# Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
+others_close_comment() {
+  # The backticks are Markdown code around the package
+  # shellcheck disable=SC2016
+  printf 'No push of `%s` in %s builds on commits by others in the AUR.\n' "$1" "$2"
+}
+
 # Body of the issue of a failed package; the error holds text from upstream, so it goes into a
 # code block. Args: $1=status file in .status/, named after the package, $2=URL of the run
 failure_issue_body() {
