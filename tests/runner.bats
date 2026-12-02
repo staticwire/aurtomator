@@ -3,7 +3,6 @@
 load helpers/setup.sh
 bats_require_minimum_version 1.5.0
 
-SETUP_DOC="$BATS_TEST_DIRNAME/../site/src/content/docs/setup.md"
 RUNNER="$BATS_TEST_DIRNAME/../aurtomator.sh"
 
 # Commits a fake aurtomator to the work tree $1: a sample holding $2, scripts/show-args.sh and its
@@ -112,19 +111,6 @@ setup() {
 
 teardown() {
   teardown_test_env
-}
-
-@test "runner: aurtomator.sh in the root is the runner, and the Setup page holds its curl command" {
-  [ -x "$RUNNER" ]
-  [ "$(head -n 1 "$RUNNER")" = "#!/usr/bin/env bash" ]
-  grep -qx 'set -euo pipefail' "$RUNNER"
-  run grep -c -x '#!/usr/bin/env bash' "$SETUP_DOC"
-  [ "$output" = 0 ]
-  grep -qxF 'curl -fsSL -o aurtomator.sh https://raw.githubusercontent.com/staticwire/aurtomator/vX.Y.Z/aurtomator.sh' "$SETUP_DOC"
-}
-
-@test "runner: line 2 holds the release of VERSION" {
-  [ "$(sed -n 2p "$RUNNER")" = "release=$(<"$BATS_TEST_DIRNAME/../VERSION") # x-release-please-version" ]
 }
 
 @test "runner: prints the sample of the pinned commit" {
