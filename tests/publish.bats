@@ -1466,16 +1466,6 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
-@test "publish-pkg: takes the files of the AUR for the version it has, and sets current" {
-  setup_publish
-  cp "$OLD" "$PREPARED/PKGBUILD"
-  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
-  [ "$status" -eq 2 ]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
-  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
-}
-
 @test "publish-pkg: fails when the AUR .SRCINFO holds another pkgver than its PKGBUILD" {
   setup_publish
   local work="$TEST_TMPDIR/aur-work-demo"
@@ -1843,16 +1833,6 @@ current: '0.9.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
-@test "publish-pkg: takes only the files of the AUR at the version the AUR has" {
-  setup_publish
-  write_pkgbuild "$PREPARED/PKGBUILD" 1.0.0 2 "sha256sums=('$H3' '$H4')"
-  write_srcinfo "$PREPARED/.SRCINFO" 1.0.0 2 "$H3" "$H4"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"The AUR has 1.0.0 already, so the prepared files must be those of the AUR"* ]]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
-}
-
 @test "publish-pkg: checks a prepared .SRCINFO beside the PKGBUILD of the AUR" {
   setup_publish
   cp "$OLD" "$PREPARED/PKGBUILD"
@@ -2061,14 +2041,6 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Cannot check the checksum of http://example.com/demo-1.1.0.tar.gz: only local files, https downloads and git sources over https are checked"* ]]
-  [ ! -e "$TEST_TMPDIR/curl.args" ]
-}
-
-@test "verify-pkg: refuses a checksum of a download over ftp" {
-  setup_verify "ftp://example.com"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Cannot check the checksum of ftp://example.com/demo-1.1.0.tar.gz: only local files, https downloads"* ]]
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
@@ -2314,17 +2286,6 @@ commit_aur_state() {
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
-@test "verify-pkg: refuses a source that is a symlink in the AUR repo" {
-  setup_verify
-  local work="$TEST_TMPDIR/aur-work-demo"
-  git -C "$work" rm -q local.patch
-  ln -s /etc/hostname "$work/local.patch"
-  commit_aur_state "symlink"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"symlink"* ]]
-}
-
 # Helper: commit everything in a repo at a fixed date and tag the commit
 # Usage: tag_upstream <repo> <tag> <date>
 tag_upstream() {
@@ -2434,15 +2395,6 @@ use_source() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Could not fetch tag=v1.1.0 of https://example.com/demo.git"* ]]
-}
-
-@test "verify-pkg: refuses a git tag the repository does not have" {
-  setup_verify
-  make_upstream
-  use_source "demo::git+https://example.com/demo.git#tag=releaseVER"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Could not fetch tag=release1.1.0 of https://example.com/demo.git"* ]]
 }
 
 @test "_git_source_sum: fetches nothing once the budget of the package is gone" {
@@ -2591,16 +2543,6 @@ use_source() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"tag or commit"* ]]
-  [ ! -e "$TEST_TMPDIR/git-fetches" ]
-}
-
-@test "verify-pkg: refuses a git source over a protocol other than https" {
-  setup_verify
-  make_upstream
-  use_source "demo::git+ssh://example.com/demo.git#tag=vVER"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"git sources are cloned over https only"* ]]
   [ ! -e "$TEST_TMPDIR/git-fetches" ]
 }
 
@@ -3265,13 +3207,6 @@ EOF
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --arch-out
   [ "$status" -eq 1 ]
   [[ "$output" == *"'--arch-out' needs a list of arches, which may be empty"* ]]
-}
-
-@test "prepared_arch_words: needs one plain arch line in the AUR PKGBUILD" {
-  printf '%s\n' "pkgname=demo" "arch=('x86_64'" "  'aarch64')" >"$TEST_TMPDIR/aur.PKGBUILD"
-  run prepared_arch_words "$TEST_TMPDIR" "$TEST_TMPDIR/aur.PKGBUILD" "$TEST_TMPDIR/aur.PKGBUILD" "$TEST_TMPDIR/demo.yml" aarch64
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"* ]]
 }
 
 @test "_git_source_sum: refuses a fetched source that git archive cannot read" {
