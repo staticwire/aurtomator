@@ -12,7 +12,9 @@ Before it touches issues, the job writes the run summary, which the run page sho
 | `❌ <package>: update failed` | `auto-update` | `update_failed` | `up_to_date`, `updated`, `downgrade`, `rebuilt` or `arch_added`, so the version is in the AUR |
 | `❌ <host>: <count> packages failed to check` | `auto-update` | 5 or more failed checks on one host | fewer than 5 failed checks on the host, in runs whose check reached every package |
 | `✋ <package>: update held` | `update-held` | `held`, see [Update alerts](/features/update-alerts/) | statuses that close `update failed` |
+| `✋ <package>: source moved` | `update-held` | `moved`, see [Moved sources](/features/moved-sources/) | statuses that close `update failed` |
 | `🔔 <package>: <version> notice` | `update-notice` | pushes with alert notes | maintainer, after the edit |
+| `🔔 <package>: commits by others in the AUR` | `update-notice` | pushes over commits of others, see [Commits of others in the AUR](#commits-of-others-in-the-aur) | next run |
 | `⚠️ <package>: <version> without <arches>` | `arch-missing` | pushes without some arches, see [Versions without some arches](/features/missing-arches/) | every arch is back |
 | `🚀 aurtomator <release> available` | `aurtomator-update` | newer release, see [Updates of aurtomator](/features/aurtomator-updates/) | pin reaches the latest release, or newer releases get their own issue |
 | `⚠️ Packages need a python or ruby key` | `missing-key` | packages whose YAML names no source of their requirements, see [Update alerts](/features/update-alerts/) | every YAML has its key |
@@ -29,6 +31,10 @@ Failed checks count for the host of the request they failed on, in lower case, a
 Issues close before new ones open, so packages whose check passes and whose update fails get the check issue closed and an update issue opened in one run. Failed steps close nothing, and failed `publish` jobs close host issues alone, since those rest on the checks. In repositories with Issues turned off, the job prints a notice and opens nothing.
 
 GitHub allows 500 writes of content an hour, and the job token has 1,000 GraphQL points an hour per repository, about 3 for each write. So the job writes one a second, counts a close with a comment as two writes, writes at most 450 times a run, and stops while fewer than 100 points would be left, which it reads from `GET /rate_limit` before every tenth write. Closes past these limits wait for the next run, as do writes that GitHub refuses for its rate limits, and the failed packages past them share one issue, `❌ <count> failed packages of run <number>`, with the first line of each error for as many as 60000 characters hold and the count of the rest, while the log of the step Write the run summary holds each whole error. That issue closes once each of its packages recovered, has an issue of its own or has no YAML. Unchecked packages keep it open when it names them.
+
+## Commits of others in the AUR
+
+Whoever can push to the AUR repository of a package, a co-maintainer for example, can add commits that the next push of aurtomator builds on, so their changes go out with a push under your name. `publish` reads the AUR log down to the newest commit whose author has the name and email of its own commits, `AUR_GIT_NAME` and `AUR_GIT_EMAIL`, or `aurtomator` and `aurtomator@users.noreply.github.com` without them. Commits above it are of others, and the push goes on over them. The notice lists them newest first with the short commit, the author name and the subject in a code block, 20 at most and the count of the rest, and links the AUR log of the package. Packages that aurtomator has not pushed yet have no such commit and get no notice. The next run closes the notice with a comment, unless it pushes the package over commits of others once more.
 
 ## Failed runs
 

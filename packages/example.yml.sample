@@ -41,7 +41,7 @@ upstream:                 # strategy fields
 #     simplecov: ruby-simplecov
 #   skip: [win32ole]         # gems that the requires rules leave out
 #   relax: true              # the PKGBUILD turns ~> into >=
-# accept_moved:              # sources that moved under current, copied from their issue
+# accept_moved:              # sources that moved under current, as their issue gives them
 #   commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
 
 # Runs write current, last_updated, current_asset, current_source, arch_wait and arch_out,

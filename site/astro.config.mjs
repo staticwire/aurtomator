@@ -27,7 +27,7 @@ export default defineConfig({
       sidebar: [
         { label: 'Start', items: ['overview', 'setup', 'add-a-package', 'gpg-signing'] },
         { label: 'Packages', items: ['package-yaml', 'strategies', 'supported-packages', 'custom-strategies'] },
-        { label: 'Features', items: ['features/downgrades', 'features/update-alerts', 'features/asset-values', 'features/cooldown', 'features/missing-arches', 'features/issues', 'features/statistics', 'features/aurtomator-updates'] },
+        { label: 'Features', items: ['features/downgrades', 'features/update-alerts', 'features/asset-values', 'features/cooldown', 'features/missing-arches', 'features/moved-sources', 'features/issues', 'features/statistics', 'features/aurtomator-updates'] },
         { label: 'How it works', items: ['internals/update-process', 'internals/workflow'] },
         { label: 'Develop', items: ['develop/local-testing', 'develop/ci', { label: 'Contributing', link: `${repo}/blob/main/CONTRIBUTING.md` }] },
         { label: 'Help', items: ['help/troubleshooting', { label: 'Comparison with other tools', link: `${repo}#alternatives` }] },
