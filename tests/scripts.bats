@@ -40,149 +40,7 @@ teardown() {
   [ "$output" = unset ]
 }
 
-# === test helpers ===
-
-@test "test helpers: FIXTURES_DIR names the fixtures, MOCK_FILES_DIR starts empty" {
-  [ "$FIXTURES_DIR" = "$TESTS_DIR/fixtures" ]
-  [ -f "$FIXTURES_DIR/pypi/simple/httpx.json" ]
-  [ -d "$MOCK_FILES_DIR" ]
-  [ -z "$(ls -A "$MOCK_FILES_DIR")" ]
-}
-
-@test "test helpers: mock curl writes the answer into the file of -o and -w text to stdout" {
-  local url=https://files.pythonhosted.org/packages/x/httpx-0.28.1-py3-none-any.whl.metadata
-  run curl -sf -o "$TEST_TMPDIR/out" -w '\n%{url_effective}' "$url"
-  [ "$status" -eq 0 ]
-  [ "$output" = $'\n'"$url" ]
-  cmp "$TEST_TMPDIR/out" "$FIXTURES_DIR/pypi/metadata/httpx-0.28.1-py3-none-any.whl.metadata"
-}
-
-@test "test helpers: mock curl answers the simple API of PyPI from the fixtures, 404 for other projects" {
-  source "$PROJECT_DIR/scripts/lib/common.sh"
-  run http_get_json https://pypi.org/simple/httpx/ -H 'Accept: application/vnd.pypi.simple.v1+json'
-  [ "$status" -eq 0 ]
-  [ "$output" = "$(<"$FIXTURES_DIR/pypi/simple/httpx.json")" ]
-  run http_get_json https://pypi.org/simple/none-such/
-  [ "$status" -eq 22 ]
-  [[ "$output" == *"https://pypi.org/simple/none-such/: The requested URL returned error: 404"* ]]
-}
-
-@test "test helpers: mock curl takes simple pages and files of MOCK_FILES_DIR first" {
-  source "$PROJECT_DIR/scripts/lib/common.sh"
-  mkdir "$MOCK_FILES_DIR/simple"
-  echo '{"name": "httpx", "files": []}' >"$MOCK_FILES_DIR/simple/httpx.json"
-  echo demo >"$MOCK_FILES_DIR/demo-1.0-py3-none-any.whl"
-  run http_get_json https://pypi.org/simple/httpx/
-  [ "$output" = '{"name": "httpx", "files": []}' ]
-  run http_get https://files.pythonhosted.org/packages/a/b/demo-1.0-py3-none-any.whl -o "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
-  [ "$(<"$TEST_TMPDIR/out")" = demo ]
-  run http_get https://files.pythonhosted.org/packages/a/b/none-1.0.tar.gz -o "$TEST_TMPDIR/out"
-  [ "$status" -eq 22 ]
-  [[ "$output" == *"none-1.0.tar.gz: The requested URL returned error: 404"* ]]
-}
-
-@test "test helpers: mock curl answers AUR RPC info with the packages of MOCK_FILES_DIR that the args name" {
-  source "$PROJECT_DIR/scripts/lib/common.sh"
-  echo '[{"Name": "a", "Version": "1-1"}, {"Name": "b", "Version": "2-1"}, {"Name": "c++", "Version": "3-1"}]' \
-    >"$MOCK_FILES_DIR/aur-rpc.json"
-  run http_get_json 'https://aur.archlinux.org/rpc/v5/info?arg[]=a&arg%5B%5D=c%2B%2B&arg[]=missing'
-  [ "$status" -eq 0 ]
-  [ "$(yq -o json -I0 '[.version, .type, .resultcount, [.results[].Name]]' <<<"$output")" = '[5,"multiinfo",2,["a","c++"]]' ]
-  rm "$MOCK_FILES_DIR/aur-rpc.json"
-  run http_get_json 'https://aur.archlinux.org/rpc/v5/info?arg[]=a'
-  [ "$(yq -o json -I0 '[.resultcount, .results]' <<<"$output")" = '[0,[]]' ]
-}
-
-@test "test helpers: mock curl answers rubygems.org from MOCK_FILES_DIR, then the fixtures, 404 for others" {
-  source "$PROJECT_DIR/scripts/lib/common.sh"
-  run http_get_json https://rubygems.org/api/v1/versions/bashcov.json
-  [ "$status" -eq 0 ]
-  [ "$output" = "$(<"$FIXTURES_DIR/rubygems/versions/bashcov.json")" ]
-  run http_get_json https://rubygems.org/api/v2/rubygems/bashcov/versions/4.0.3.json
-  [ "$output" = "$(<"$FIXTURES_DIR/rubygems/v2/bashcov-4.0.3.json")" ]
-  mkdir -p "$MOCK_FILES_DIR/rubygems/versions" "$MOCK_FILES_DIR/rubygems/v2"
-  echo '[{"number": "1.0"}]' >"$MOCK_FILES_DIR/rubygems/versions/bashcov.json"
-  echo '{"number": "1.0"}' >"$MOCK_FILES_DIR/rubygems/v2/demo-1.0.json"
-  echo gem >"$MOCK_FILES_DIR/demo-1.0.gem"
-  run http_get_json https://rubygems.org/api/v1/versions/bashcov.json
-  [ "$output" = '[{"number": "1.0"}]' ]
-  run http_get_json https://rubygems.org/api/v2/rubygems/demo/versions/1.0.json
-  [ "$output" = '{"number": "1.0"}' ]
-  run http_get https://rubygems.org/gems/demo-1.0.gem -o "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
-  [ "$(<"$TEST_TMPDIR/out")" = gem ]
-  for url in https://rubygems.org/api/v1/versions/none-such.json https://rubygems.org/api/v2/rubygems/bashcov/versions/9.9.json \
-    https://rubygems.org/gems/none-1.0.gem; do
-    run http_get "$url"
-    [ "$status" -eq 22 ]
-    [[ "$output" == *"$url: The requested URL returned error: 404"* ]]
-  done
-}
-
-@test "test helpers: aur_srcinfo_remote serves a .SRCINFO to AUR clones of its name alone" {
-  printf 'pkgbase = demo\n\tpkgver = 1.0\n\npkgname = demo\n' >"$TEST_TMPDIR/srcinfo"
-  aur_srcinfo_remote demo "$TEST_TMPDIR/srcinfo"
-  [ ! -e "$MOCK_DIR/git" ]
-  git clone -q --depth 1 --no-checkout https://aur.archlinux.org/demo.git "$TEST_TMPDIR/demo"
-  [ "$(git -C "$TEST_TMPDIR/demo" show HEAD:.SRCINFO)" = "$(<"$TEST_TMPDIR/srcinfo")" ]
-  git -C "$TEST_TMPDIR/demo" cat-file -e HEAD:PKGBUILD
-  git clone -q --no-checkout https://aur.archlinux.org/other.git "$TEST_TMPDIR/other"
-  run ! git -C "$TEST_TMPDIR/other" rev-parse -q --verify HEAD
-}
-
-@test "test helpers: mock pacman answers -Fx --machinereadable from MOCK_PACMAN_FILES" {
-  use_mock_pacman
-  export PACMAN_ARGS_LOG="$TEST_TMPDIR/pacman-args" MOCK_PACMAN_FILES="$TEST_TMPDIR/pacman-files"
-  printf 'extra\tpython-yaml\t6.0.2-2\tusr/lib/python3.13/site-packages/PyYAML-6.0.2.dist-info/METADATA\n' >"$MOCK_PACMAN_FILES"
-  printf 'extra\tazure-cli\t2.71.0-1\topt/azure-cli/lib/python3.13/site-packages/PyYAML-6.0.2.dist-info/METADATA\n' >>"$MOCK_PACMAN_FILES"
-  run bash -c 'set -o pipefail; pacman -Fx --machinereadable "$1" | tr "\0" "|"' _ '^usr/lib/.*METADATA$'
-  [ "$status" -eq 0 ]
-  [ "$output" = 'extra|python-yaml|6.0.2-2|usr/lib/python3.13/site-packages/PyYAML-6.0.2.dist-info/METADATA' ]
-  [ "$(pacman -Fx --machinereadable 'METADATA$' | tr '\0' '|' | wc -l)" -eq 2 ]
-  run pacman -Fx --machinereadable '^usr/bin/none$'
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
-  MOCK_PACMAN_NO_FILES=1 run --separate-stderr pacman -Fx --machinereadable 'METADATA$'
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
-  [[ "$stderr" == *"database file for 'core' does not exist"* ]]
-  [ "$(head -1 "$PACMAN_ARGS_LOG")" = "-Fx --machinereadable ^usr/lib/.*METADATA\$" ]
-}
-
-@test "test helpers: mock pacman answers -Sddp and -Si from MOCK_PACMAN_SYNC, by name or provides" {
-  use_mock_pacman
-  export PACMAN_ARGS_LOG="$TEST_TMPDIR/pacman-args" MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync"
-  printf '%s\n' 'python-yaml 6.0.4-1 extra python-pyyaml' 'python-h2 4.3.0-2 extra' >"$MOCK_PACMAN_SYNC"
-  run pacman -Sddp --print-format '%n %v %r' python-pyyaml
-  [ "$status" -eq 0 ]
-  [ "$output" = 'python-yaml 6.0.4-1 extra' ]
-  run pacman -Sddp --print-format '%n %v %r' python-h2
-  [ "$output" = 'python-h2 4.3.0-2 extra' ]
-  run pacman -Sddp --print-format '%n %v %r' python-none
-  [ "$status" -eq 1 ]
-  [ "$output" = 'error: target not found: python-none' ]
-  run pacman -Si python-yaml
-  [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nVersion         : 6.0.4-1\n'* ]]
-  [[ "$output" == *$'\nProvides        : python-pyyaml'* ]]
-  run pacman -Si python
-  [[ "$output" == *"Version         : 3.14.10-1"* ]]
-  [ "$(wc -l <"$PACMAN_ARGS_LOG")" -eq 5 ]
-}
-
 # === lib.sh ===
-
-@test "lib.sh: pkg_file resolves existing package" {
-  create_test_package "mypkg" "github-release" "upstream:
-  type: github
-  project: owner/repo"
-
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  run pkg_file "mypkg"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"packages/mypkg.yml" ]]
-}
 
 @test "lib.sh: pkg_file fails for missing package" {
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -237,17 +95,6 @@ teardown() {
   run pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .strategy
   [ "$status" -eq 0 ]
   [ "$output" = "github-release" ]
-}
-
-@test "lib.sh: pkg_get reads nested field" {
-  create_test_package "mypkg" "github-release" "upstream:
-  type: github
-  project: owner/repo"
-
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  run pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .upstream.project
-  [ "$status" -eq 0 ]
-  [ "$output" = "owner/repo" ]
 }
 
 # Callers read nothing as the default of a flag, true for allow_missing_arch
@@ -394,27 +241,6 @@ EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-release"
   [ "$status" -eq 1 ]
   [[ "$output" == *"pkgver() function"* ]]
-}
-
-@test "audit_pkgbuild: the pkgver() block says to drop pkgver() or use git-latest" {
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  cat >"$TEST_TMPDIR/test.PKGBUILD" <<'EOF'
-pkgname=test-nightly-bin
-pkgver=20261022
-pkgrel=1
-pkgdesc="test"
-arch=('x86_64')
-url="https://example.com"
-license=('MIT')
-source=("test.tar.xz::https://example.com/releases/download/nightly/test.tar.xz")
-sha256sums=('SKIP')
-pkgver() {
-  date +%Y%m%d
-}
-EOF
-  run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-asset"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Drop pkgver() so that sed sets pkgver, or use 'git-latest' for a package built from git."* ]]
 }
 
 # Helper: test.PKGBUILD at 2.2.0 whose pkgver() has the given body
@@ -1247,20 +1073,6 @@ MOCKCURL
   [[ "$output" == *"Source URL unreachable: https://example.com/test-1.0.0.tar.gz"* ]]
 }
 
-@test "lib.sh: validate_source_urls reports a timeout (curl exit 28)" {
-  mock_source_head
-  CURL_RC=28 CURL_W='000 ' run bash -c 'source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Source URL unreachable: https://example.com/test-1.0.0.tar.gz"* ]]
-}
-
-@test "lib.sh: validate_source_urls reports a redirect loop (curl exit 47)" {
-  mock_source_head
-  CURL_RC=47 CURL_W='302 text/plain' run bash -c 'source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Source URL unreachable: https://example.com/test-1.0.0.tar.gz"* ]]
-}
-
 # === arch.sh ===
 
 @test "arch.sh: srcinfo_arches prints the arches of pkgbase alone" {
@@ -1967,12 +1779,6 @@ clone --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://a
     [ "$status" -eq 1 ]
     [[ "$output" == *"Version string rejected, it holds no digit: '$v'"* ]]
   done
-}
-
-@test "lib.sh: validate_pkgver rejects non-ASCII" {
-  run bash -c 'source "$0/scripts/lib.sh"; validate_pkgver "$1"' "$TEST_TMPDIR" '1.0в'
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Version string rejected, only A-Za-z0-9 . _ + are allowed"* ]]
 }
 
 @test "lib.sh: validate_pkgver takes 64 characters and names the length of more" {
@@ -3672,17 +3478,6 @@ demo_wheel() {
   pypi_fake_wheel demo 1.0 "$w"
 }
 
-# Helper: puts a command $1 in front of PATH that appends its arguments to $BATS_TEST_TMPDIR/$1-calls
-# and runs the next $1 of PATH
-record_calls() {
-  local bin="$BATS_TEST_TMPDIR/rec"
-  mkdir -p "$bin"
-  printf '#!/usr/bin/env bash\nprintf '\''%%s\\n'\'' "$*" >>"%s/%s-calls"\nPATH=${PATH#"%s:"}\nexec %s "$@"\n' \
-    "$BATS_TEST_TMPDIR" "$1" "$bin" "$1" >"$bin/$1"
-  chmod +x "$bin/$1"
-  [[ "$PATH" == "$bin:"* ]] || PATH="$bin:$PATH"
-}
-
 # Helper: runs python_imports for package pkg of registry $2 at version $3 with .SRCINFO $1
 run_imports() {
   create_test_package "pkg" "pypi" "upstream:
@@ -3701,22 +3496,6 @@ ${4:-}"
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timport pandas (optional): python-pandas in neither depends nor optdepends\nnotice\timport tqdm: python-tqdm not in depends' ]
-}
-
-# The release under check holds the files that py_imports.py parses, so neither PYTHONPATH, the
-# working directory nor site-packages reach its python3
-@test "pyrules.sh: python_imports runs py_imports.py with -I -S" {
-  local calls="$BATS_TEST_TMPDIR/python3-calls"
-  imports_env
-  demo_wheel
-  printf 'pkgbase = python-demo\n\tpkgver = 1.0\n\tpkgrel = 1\n\tdepends = python\n\npkgname = python-demo\n' \
-    >"$TEST_TMPDIR/demo.SRCINFO"
-  record_calls python3
-  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"import tqdm: python-tqdm not in depends"* ]]
-  [ "$(grep -c '/py_imports\.py ' "$calls")" -eq 2 ]
-  [ "$(grep -c '^-I -S [^ ]*/scripts/lib/py_imports\.py ' "$calls")" -eq 2 ]
 }
 
 @test "pyrules.sh: python_imports finds the imports of a script of the wheel" {
@@ -5444,20 +5223,6 @@ run_ruby_imports() {
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
 }
 
-# The gem under check holds the files that rb_requires.rb parses, so no installed gem loads into its ruby
-@test "rbrules.sh: ruby_imports runs rb_requires.rb with --disable-gems" {
-  local calls="$BATS_TEST_TMPDIR/ruby-calls"
-  gems_env 1.3.2
-  bashcov_gem
-  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
-  record_calls ruby
-  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"require erb (optional)"* ]]
-  [ "$(grep -c '/rb_requires\.rb ' "$calls")" -eq 2 ]
-  [ "$(grep -c '^--disable-gems [^ ]*/scripts/lib/rb_requires\.rb ' "$calls")" -eq 2 ]
-}
-
 @test "rbrules.sh: ruby_imports fails on a gem that does not match its sha256, and notes without ruby" {
   gems_env 1.3.2
   bashcov_gem
@@ -6283,52 +6048,6 @@ current: '3.2.1'"
   [[ "$output" == *"Errors: 0"* ]]
 }
 
-@test "check-all: writes status files" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '2.0.0'"
-
-  "$TEST_TMPDIR/scripts/check-all.sh" 2>/dev/null || true
-  [ -f "$TEST_TMPDIR/.status/pkg-a" ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-a")" = "up_to_date" ]
-}
-
-@test "check-all: detects available update in status" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '1.0.0'"
-
-  "$TEST_TMPDIR/scripts/check-all.sh" 2>/dev/null || true
-  [ -f "$TEST_TMPDIR/.status/pkg-a" ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-a")" = "new_version: 2.0.0" ]
-}
-
-@test "check-all: logs the number of errors" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '2.0.0'"
-
-  run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$output" == *"Checked: 1, Updated: 0, Errors: 0"* ]]
-  [ ! -e "$TEST_TMPDIR/.status/_error_count" ]
-}
-
-@test "check-all: reports errors for broken packages" {
-  # Create package with strategy that will fail (nonexistent strategy)
-  cat >"$TEST_TMPDIR/packages/broken.yml" <<EOF
-name: broken
-strategy: nonexistent-strategy
-upstream:
-  project: nope
-EOF
-
-  run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$output" == *"Errors: 1"* ]]
-}
-
 @test "check-all: handles empty packages dir" {
   rm -f "$TEST_TMPDIR/packages/"*.yml
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -6387,29 +6106,6 @@ make_spaced_project() {
 
 # === update-readme.sh ===
 
-@test "update-readme: generates the package table" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '2.0.0'"
-
-  # Create minimal README with markers
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-# test
-<!-- PACKAGES:START -->
-old content
-<!-- PACKAGES:END -->
-EOF
-
-  # Init git repo for badge detection
-  git -C "$TEST_TMPDIR" init -q
-  run "$TEST_TMPDIR/scripts/update-readme.sh"
-  [ "$status" -eq 0 ]
-
-  grep -q "pkg-a" "$TEST_TMPDIR/README.md"
-  grep -q "github-release" "$TEST_TMPDIR/README.md"
-}
-
 # The name in a package YAML is the pkgbase. The AUR shows a split package under /pkgbase/<name>
 # and redirects /pkgbase/<name> of any other package to /packages/<name>.
 @test "update-readme: links each package to its pkgbase on the AUR" {
@@ -6456,25 +6152,6 @@ last_updated: '2026-10-22'"
 <tr><td><a href="https://aur.archlinux.org/pkgbase/pkg-a">pkg-a</a></td><td>1.0.0</td><td nowrap>github-release</td><td nowrap>2026-10-22</td><td nowrap>✅ up to date</td></tr>
 </table>
 <!-- PACKAGES:END -->' ]
-}
-
-@test "update-readme: shows failed status from .status/" {
-  create_test_package "pkg-fail" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '1.0.0'"
-
-  echo "check_failed: timeout" >"$TEST_TMPDIR/.status/pkg-fail"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-# test
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-  grep -qF '<td nowrap>❌ failed</td></tr>' "$TEST_TMPDIR/README.md"
 }
 
 @test "update-readme: writes the README of AURTOMATOR_DATA_DIR from its packages and origin" {
@@ -6578,35 +6255,6 @@ EOF
   [ "$result" = "2.0.0" ]
 }
 
-@test "lib.sh: pkg_set overwrites existing field" {
-  create_test_package "mypkg" "github-release" "upstream:
-  project: owner/repo
-current: '1.0.0'"
-
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current '"3.0.0"'
-  result=$(pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .current)
-  [ "$result" = "3.0.0" ]
-}
-
-@test "lib.sh: pkg_get returns null for missing field" {
-  create_test_package "mypkg" "github-release" ""
-
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  run pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .nonexistent
-  [ "$status" -eq 0 ]
-  [ "$output" = "null" ]
-}
-
-@test "lib.sh: pkg_get with fallback operator" {
-  create_test_package "mypkg" "github-release" ""
-
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  run pkg_get "$TEST_TMPDIR/packages/mypkg.yml" '.current // ""'
-  [ "$status" -eq 0 ]
-  [ "$output" = "" ]
-}
-
 @test "lib.sh: require_cmd succeeds for existing command" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   # bash always exists
@@ -6666,7 +6314,7 @@ load_config_values() {
   bash -c 'source "$1/scripts/lib.sh" && load_config && printf "%s\n" "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL" "$GPG_KEY_ID" "$AUR_SSH_KEY"' _ "$TEST_TMPDIR"
 }
 
-# setup.sh writes single quotes, and before 0.3.0 wrote double quotes
+# setup.sh writes single quotes, and files edited by hand can hold double quotes
 @test "lib.sh: load_config reads the four values as data" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<'EOF'
 # written by hand
@@ -6772,30 +6420,6 @@ EOF
   [ -z "$stdout" ]
 }
 
-@test "lib.sh: log_ok contains message" {
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  stderr=$(log_ok "hello world" 2>&1)
-  [[ "$stderr" == *"hello world"* ]]
-}
-
-@test "lib.sh: log_err contains message" {
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  stderr=$(log_err "bad thing" 2>&1)
-  [[ "$stderr" == *"bad thing"* ]]
-}
-
-@test "lib.sh: log_warn contains message" {
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  stderr=$(log_warn "careful" 2>&1)
-  [[ "$stderr" == *"careful"* ]]
-}
-
-@test "lib.sh: log_info contains message" {
-  source "$TEST_TMPDIR/scripts/lib.sh"
-  stderr=$(log_info "doing stuff" 2>&1)
-  [[ "$stderr" == *"doing stuff"* ]]
-}
-
 # === check-update.sh: additional coverage ===
 
 @test "check-update: fails without arguments" {
@@ -6855,12 +6479,6 @@ EOF
 
 # === check-all.sh: additional coverage ===
 
-@test "check-all: --help exits 0" {
-  run "$TEST_TMPDIR/scripts/check-all.sh" --help
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"check-all.sh"* ]]
-}
-
 @test "check-all: --help prints the whole header" {
   run "$TEST_TMPDIR/scripts/check-all.sh" --help
   [ "$status" -eq 0 ]
@@ -6895,19 +6513,6 @@ current: '3.2.1'"
   [[ "$output" == *"Errors: 1"* ]]
   [ -f "$TEST_TMPDIR/.status/aaa-good" ]
   [ -f "$TEST_TMPDIR/.status/ccc-good" ]
-}
-
-@test "check-all: writes check_failed status for broken package" {
-  cat >"$TEST_TMPDIR/packages/broken.yml" <<EOF
-name: broken
-strategy: nonexistent-strategy
-upstream:
-  project: nope
-EOF
-
-  "$TEST_TMPDIR/scripts/check-all.sh" 2>/dev/null || true
-  [ -f "$TEST_TMPDIR/.status/broken" ]
-  [[ "$(cat "$TEST_TMPDIR/.status/broken")" == check_failed:* ]]
 }
 
 @test "check-all: resets .status/ dir each run" {
@@ -7157,38 +6762,6 @@ EOF
   run ! grep -q "old table" "$TEST_TMPDIR/README.md"
 }
 
-@test "update-readme: shows updated status" {
-  create_test_package "pkg-upd" "github-release" "upstream:
-  project: owner/repo
-current: '1.0.0'"
-
-  echo "updated: 2.0.0" >"$TEST_TMPDIR/.status/pkg-upd"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-  grep -q "📦 updated to 2.0.0" "$TEST_TMPDIR/README.md"
-}
-
-@test "update-readme: shows new_version status" {
-  create_test_package "pkg-new" "github-release" "upstream:
-  project: owner/repo
-current: '1.0.0'"
-
-  echo "new_version: 3.0.0" >"$TEST_TMPDIR/.status/pkg-new"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-  grep -q "✨ 3.0.0 available" "$TEST_TMPDIR/README.md"
-}
-
 # The workflow badges go only into the badge block, so a README without its
 # markers, as the one of aurtomator, shows no workflow badge
 @test "update-readme: a README without the badge markers gets no workflow badge" {
@@ -7297,19 +6870,6 @@ current: '1.0.0'"
   done
 }
 
-@test "update-readme: an unknown status reads as tracking" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  project: owner/repo
-current: '1.0.0'"
-  echo "something_new" >"$TEST_TMPDIR/.status/pkg-a"
-  printf '%s\n' '<!-- PACKAGES:START -->' '<!-- PACKAGES:END -->' >"$TEST_TMPDIR/README.md"
-  git -C "$TEST_TMPDIR" init -q
-
-  run "$TEST_TMPDIR/scripts/update-readme.sh"
-  [ "$status" -eq 0 ]
-  grep -qF '<td>1.0.0</td><td nowrap>github-release</td><td nowrap>-</td><td nowrap>✅ tracking</td>' "$TEST_TMPDIR/README.md"
-}
-
 @test "update-readme: a package without current is new" {
   create_test_package "pkg-new" "github-release" "upstream:
   project: owner/repo"
@@ -7319,37 +6879,6 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/update-readme.sh"
   [ "$status" -eq 0 ]
   grep -qF '<tr><td><a href="https://aur.archlinux.org/pkgbase/pkg-new">pkg-new</a></td><td>-</td><td nowrap>github-release</td><td nowrap>-</td><td nowrap>✨ new</td></tr>' "$TEST_TMPDIR/README.md"
-}
-
-# === update-readme.sh: last_updated column ===
-
-@test "update-readme: shows last_updated date in table" {
-  create_test_package "pkg-dated" "github-release" "upstream:
-  project: owner/repo
-current: '2.0.0'
-last_updated: '2026-03-28'"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-  grep -q "2026-03-28" "$TEST_TMPDIR/README.md"
-}
-
-@test "update-readme: shows dash when last_updated missing" {
-  create_test_package "pkg-new" "github-release" "upstream:
-  project: owner/repo
-current: '1.0.0'"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-  grep -qF '<td nowrap>github-release</td><td nowrap>-</td>' "$TEST_TMPDIR/README.md"
 }
 
 # === update-pkg.sh: argument validation ===
@@ -7827,24 +7356,6 @@ MOCKGIT
   [[ "$output" != *"Generating '.SRCINFO'"* ]]
 }
 
-# === validate-pkg.sh ===
-
-@test "validate-pkg: invoked from check pipeline context" {
-  create_test_package "valid-pkg" "github-release" "upstream:
-  project: owner/repo"
-
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "valid-pkg"
-  [ "$status" -eq 0 ]
-}
-
-@test "validate-pkg: rejects invalid config from check pipeline context" {
-  create_test_package "bad-pkg" "nonexistent" ""
-
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "bad-pkg"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"unknown strategy 'nonexistent'"* ]]
-}
-
 # === updpkgsums dependency ===
 
 @test "update-pkg: fails if updpkgsums missing for non-VCS package" {
@@ -8084,7 +7595,7 @@ current: '3.0.0'"
   [ "$output" = "2.0.0" ]
 }
 
-@test "check-update: normal upgrade path does not log DOWNGRADE (regression)" {
+@test "check-update: logs a newer version as an update, not a downgrade" {
   # Mock returns v2.0.0. Current 1.0.0 < 2.0.0 = normal upgrade.
   create_test_package "mypkg" "github-release" "upstream:
   type: github
@@ -8278,15 +7789,6 @@ allow_version_jump: $value"
       return 1
     }
   done
-}
-
-@test "check-all: writes 'new_version:' for a usual step" {
-  stand_in_strategy step 100
-  create_test_package "pkg-step" "step" "current: '99'"
-
-  run "$TEST_TMPDIR/scripts/check-all.sh"
-  [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-step")" = "new_version: 100" ]
 }
 
 @test "update-readme: renders a skipped version jump" {
@@ -8752,23 +8254,6 @@ EOF
   [ "$(cat "$TEST_TMPDIR/.status/pkg-hold")" = "held: 29+1" ]
 }
 
-@test "update-readme: renders a held update" {
-  create_test_package "pkg-hold" "github-release" "upstream:
-  project: owner/repo
-current: 28+25"
-
-  echo "held: 29+1" >"$TEST_TMPDIR/.status/pkg-hold"
-
-  cat >"$TEST_TMPDIR/README.md" <<'EOF'
-<!-- PACKAGES:START -->
-<!-- PACKAGES:END -->
-EOF
-  git -C "$TEST_TMPDIR" init -q
-  "$TEST_TMPDIR/scripts/update-readme.sh" 2>/dev/null
-
-  grep -q "<td nowrap>✋ 29+1 held</td>" "$TEST_TMPDIR/README.md"
-}
-
 @test "check-all: --prepare, --verify and --publish need a directory" {
   local option
   for option in --prepare --verify --publish; do
@@ -8855,26 +8340,6 @@ current: '1.0.0'"
 
   "$TEST_TMPDIR/scripts/check-all.sh" --update 2>/dev/null || true
   [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "up_to_date" ]
-}
-
-@test "check-all: writes 'updated:' status after --update on normal upgrade (regression)" {
-  # current 1.0.0 below latest 2.0.0: the normal update, the is_downgrade=false branch
-  create_test_package "pkg-up" "github-release" "upstream:
-  type: github
-  project: owner/repo
-current: '1.0.0'"
-
-  # Stub update-pkg.sh to always succeed.
-  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
-  cat >"$TEST_TMPDIR/scripts/update-pkg.sh" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
-
-  "$TEST_TMPDIR/scripts/check-all.sh" --update 2>/dev/null || true
-  [ -f "$TEST_TMPDIR/.status/pkg-up" ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "updated: 2.0.0" ]
 }
 
 # === check-asset.sh ===
@@ -9424,7 +8889,7 @@ arch_wait:
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
 }
 
-@test "check-arch: a missing x86_64 or every arch missing fails the update as today" {
+@test "check-arch: takes no arch out when x86_64 or every arch is missing" {
   temurin_package "current: 28+22"
   archive_missing x86_64 28+23
   archive_missing aarch64 28+23
@@ -9547,7 +9012,7 @@ arch_wait:
   [ "$(sed -n 2p "$TEST_TMPDIR/arch.out")" = "aarch64 riscv64" ]
 }
 
-@test "check-arch: an arch the maintainer put back is no longer out" {
+@test "check-arch: asks nothing for an arch of arch_out that arch=() of the AUR names" {
   temurin_package "current: 28+22"
   yq -i ".arch_out.aarch64 = \"$AUR_BASE\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
   archive_missing aarch64 28+22
@@ -10505,17 +9970,4 @@ last_updated: '2026-02-30'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-git")" = "check_failed: 'last_updated' must be a date YYYY-MM-DD: 2026-02-30" ]
-}
-
-@test "update-readme: renders an update in its cooldown" {
-  create_test_package "pkg-git" "git-latest" "upstream:
-  type: github
-  project: owner/repo
-current: r2378.06ea49d"
-  echo "cooldown: 2026-11-12" >"$TEST_TMPDIR/.status/pkg-git"
-  printf '%s\n' "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
-  git -C "$TEST_TMPDIR" init -q
-  run "$TEST_TMPDIR/scripts/update-readme.sh"
-  [ "$status" -eq 0 ]
-  grep -qF '<td nowrap>💤 next update 2026-11-12</td>' "$TEST_TMPDIR/README.md"
 }

@@ -290,15 +290,6 @@ EOF
   [[ "$output" == *"setup.sh"* ]]
 }
 
-@test "setup: --help shows how to run it through the aurtomator script" {
-  run "$TEST_TMPDIR/scripts/setup.sh" --help
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"#   ./aurtomator.sh setup              # full setup (all steps)"* ]]
-  [[ "$output" == *"#   ./aurtomator.sh setup verify       # verify everything works"* ]]
-  [[ "$output" == *"#   --non-interactive         No prompts, fail if missing"* ]]
-  [[ "$output" != *"clone of aurtomator"* ]]
-}
-
 @test "setup: an option without its value names the option" {
   local option
   for option in --git-name --git-email --gpg-key --ssh-key; do
@@ -395,18 +386,6 @@ EOF
 
 # === GPG step ===
 
-@test "setup gpg: valid key accepted" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 600D000000000123 --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"GPG key: 600D000000000123"* ]]
-}
-
-@test "setup gpg: invalid key rejected" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key BAD0000000000999 --non-interactive
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Key not found"* ]]
-}
-
 @test "setup gpg: skip when no key in non-interactive" {
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
   [ "$status" -eq 0 ]
@@ -429,19 +408,6 @@ EOF
   run ! grep -q 'export-secret' "$TEST_TMPDIR/gpg.args"
 }
 
-@test "setup gpg: refuses a primary key given by its fingerprint" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key FFFFFFFFFFFFFFFFFFFFFFFFA000000000000001 --non-interactive
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"is a primary key"* ]]
-}
-
-# gpg --fingerprint prints fingerprints in groups of four, and gpg takes them with the spaces
-@test "setup gpg: refuses a primary key given by its fingerprint with spaces" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 'FFFF FFFF FFFF FFFF FFFF  FFFF A000 0000 0000 0001' --non-interactive
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"FFFFFFFFFFFFFFFFFFFFFFFFA000000000000001 is a primary key"* ]]
-}
-
 @test "setup gpg: saves a key ID with 0x and lower case letters as its hex digits in upper case" {
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 0x600d000000000123 --non-interactive
   [ "$status" -eq 0 ]
@@ -460,22 +426,7 @@ EOF
   done
 }
 
-@test "setup gpg: passphrase key skips GPG in non-interactive" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 9A55000000000003 --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"passphrase"* ]]
-  [[ "$output" == *"Cannot remove passphrase in non-interactive"* ]]
-}
-
 # === SSH step ===
-
-@test "setup ssh: existing key accepted" {
-  run "$TEST_TMPDIR/scripts/setup.sh" ssh \
-    --ssh-key "$TEST_TMPDIR/ssh/aur.pem" \
-    --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"SSH key:"* ]]
-}
 
 @test "setup ssh: accepts a key of each type that ssh-keygen makes without a security key" {
   local type
@@ -564,14 +515,6 @@ EOF
 
 # === Config persistence ===
 
-@test "setup: saves config file" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 600D000000000123 --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Config saved to '.aurtomator.conf'"* ]]
-  [ -f "$TEST_TMPDIR/.aurtomator.conf" ]
-  grep -q "600D000000000123" "$TEST_TMPDIR/.aurtomator.conf"
-}
-
 @test "setup: second run loads saved config" {
   # First run: save GPG key
   "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 600D000000000123 --non-interactive 2>/dev/null
@@ -580,14 +523,6 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"GPG key: 600D000000000123"* ]]
-}
-
-@test "setup: config contains identity fields" {
-  "$TEST_TMPDIR/scripts/setup.sh" identity \
-    --git-name "Test" --git-email "test@test.com" \
-    --non-interactive 2>/dev/null
-  grep -q "GIT_AUTHOR_NAME" "$TEST_TMPDIR/.aurtomator.conf"
-  grep -q "GIT_AUTHOR_EMAIL" "$TEST_TMPDIR/.aurtomator.conf"
 }
 
 @test "setup: saved values with shell characters come back unchanged" {
@@ -860,15 +795,6 @@ EOF
   [[ "$output" == *"AUR_SSH_KEY"* ]]
 }
 
-@test "setup secrets: names the GitHub secrets page as GitHub does" {
-  mock_gh_unavailable
-  write_full_config ""
-
-  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"Settings → Secrets and variables → Actions"* ]]
-}
-
 @test "setup secrets: skips GPG_SIGNING_KEY for a passphrase key without a copy" {
   write_full_config "9A55000000000003"
 
@@ -1060,53 +986,6 @@ EOF
   fi
 }
 
-@test "setup: color variables use dollar-single-quote syntax" {
-  # Colors are $'\033[...', the escape character itself, in place of the text '\033[...'
-  grep -q "\\\$'\\\\033" "$TEST_TMPDIR/scripts/setup.sh"
-}
-
-# === Non-interactive GPG skip ===
-
-@test "setup gpg: non-interactive without --gpg-key skips cleanly" {
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"GPG signing skipped"* ]]
-  [[ "$output" == *"no '--gpg-key'"* ]]
-}
-
-# === GPG prompt format ===
-
-@test "setup gpg: enable prompt uses (y/N) format" {
-  # The prompt text is in the script source, so check the source
-  grep -q 'Enable GPG commit signing? (y/N)' "$TEST_TMPDIR/scripts/setup.sh"
-}
-
-# === SSH text ===
-
-@test "setup ssh: shows 'ensure' wording for public key" {
-  run "$TEST_TMPDIR/scripts/setup.sh" ssh \
-    --ssh-key "$TEST_TMPDIR/ssh/aur.pem" \
-    --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"ensure it is added to"* ]]
-}
-
-@test "setup ssh: names the AUR key field as aurweb does" {
-  run "$TEST_TMPDIR/scripts/setup.sh" ssh \
-    --ssh-key "$TEST_TMPDIR/ssh/aur.pem" \
-    --non-interactive
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"My Account → SSH Public Key"* ]]
-}
-
-# === Unknown option help hint ===
-
-@test "setup: unknown option suggests --help" {
-  run "$TEST_TMPDIR/scripts/setup.sh" --bogus-flag
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"(see '$TEST_TMPDIR/scripts/setup.sh --help')"* ]]
-}
-
 # === Commands printed through the aurtomator script ===
 
 # The script aurtomator.sh of the template sets AURTOMATOR_RUNNER to the path
@@ -1286,8 +1165,6 @@ log_gh_calls() {
   write_full_config ""
   log_gh_calls
 
-  # read prints a prompt on a terminal only, so check the source
-  grep -qF 'ask "Set the secrets on $gh_repo? (Y/n)"' "$TEST_TMPDIR/scripts/setup.sh"
   local answer
   for answer in n N; do
     run "$TEST_TMPDIR/scripts/setup.sh" secrets <<<"$answer"

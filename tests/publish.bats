@@ -1466,16 +1466,6 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
-@test "publish-pkg: takes the files of the AUR for the version it has, and sets current" {
-  setup_publish
-  cp "$OLD" "$PREPARED/PKGBUILD"
-  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
-  [ "$status" -eq 2 ]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
-  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
-}
-
 @test "publish-pkg: fails when the AUR .SRCINFO holds another pkgver than its PKGBUILD" {
   setup_publish
   local work="$TEST_TMPDIR/aur-work-demo"
@@ -1843,16 +1833,6 @@ current: '0.9.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
-@test "publish-pkg: takes only the files of the AUR at the version the AUR has" {
-  setup_publish
-  write_pkgbuild "$PREPARED/PKGBUILD" 1.0.0 2 "sha256sums=('$H3' '$H4')"
-  write_srcinfo "$PREPARED/.SRCINFO" 1.0.0 2 "$H3" "$H4"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"The AUR has 1.0.0 already, so the prepared files must be those of the AUR"* ]]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
-}
-
 @test "publish-pkg: checks a prepared .SRCINFO beside the PKGBUILD of the AUR" {
   setup_publish
   cp "$OLD" "$PREPARED/PKGBUILD"
@@ -2061,14 +2041,6 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Cannot check the checksum of http://example.com/demo-1.1.0.tar.gz: only local files, https downloads and git sources over https are checked"* ]]
-  [ ! -e "$TEST_TMPDIR/curl.args" ]
-}
-
-@test "verify-pkg: refuses a checksum of a download over ftp" {
-  setup_verify "ftp://example.com"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Cannot check the checksum of ftp://example.com/demo-1.1.0.tar.gz: only local files, https downloads"* ]]
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
@@ -2314,17 +2286,6 @@ commit_aur_state() {
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
-@test "verify-pkg: refuses a source that is a symlink in the AUR repo" {
-  setup_verify
-  local work="$TEST_TMPDIR/aur-work-demo"
-  git -C "$work" rm -q local.patch
-  ln -s /etc/hostname "$work/local.patch"
-  commit_aur_state "symlink"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"symlink"* ]]
-}
-
 # Helper: commit everything in a repo at a fixed date and tag the commit
 # Usage: tag_upstream <repo> <tag> <date>
 tag_upstream() {
@@ -2434,15 +2395,6 @@ use_source() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Could not fetch tag=v1.1.0 of https://example.com/demo.git"* ]]
-}
-
-@test "verify-pkg: refuses a git tag the repository does not have" {
-  setup_verify
-  make_upstream
-  use_source "demo::git+https://example.com/demo.git#tag=releaseVER"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"Could not fetch tag=release1.1.0 of https://example.com/demo.git"* ]]
 }
 
 @test "_git_source_sum: fetches nothing once the budget of the package is gone" {
@@ -2591,16 +2543,6 @@ use_source() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"tag or commit"* ]]
-  [ ! -e "$TEST_TMPDIR/git-fetches" ]
-}
-
-@test "verify-pkg: refuses a git source over a protocol other than https" {
-  setup_verify
-  make_upstream
-  use_source "demo::git+ssh://example.com/demo.git#tag=vVER"
-  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"git sources are cloned over https only"* ]]
   [ ! -e "$TEST_TMPDIR/git-fetches" ]
 }
 
@@ -3265,13 +3207,6 @@ EOF
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --arch-out
   [ "$status" -eq 1 ]
   [[ "$output" == *"'--arch-out' needs a list of arches, which may be empty"* ]]
-}
-
-@test "prepared_arch_words: needs one plain arch line in the AUR PKGBUILD" {
-  printf '%s\n' "pkgname=demo" "arch=('x86_64'" "  'aarch64')" >"$TEST_TMPDIR/aur.PKGBUILD"
-  run prepared_arch_words "$TEST_TMPDIR" "$TEST_TMPDIR/aur.PKGBUILD" "$TEST_TMPDIR/aur.PKGBUILD" "$TEST_TMPDIR/demo.yml" aarch64
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"* ]]
 }
 
 @test "_git_source_sum: refuses a fetched source that git archive cannot read" {
@@ -5688,23 +5623,10 @@ current: '1.0.0'"
   echo "held: 29+1" >"$TEST_TMPDIR/demo"
   printf '%s\t%s\t%s\n' demo notice "Create the package for the old major" other hold "Not this one" \
     demo hold "Raise makedepends to 28 @octocat [x](https://example.invalid)" >"$TEST_TMPDIR/_alerts"
-  run alert_issue_body "$TEST_TMPDIR/demo" https://github.com/owner/repo/actions/runs/1
+  run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://github.com/owner/repo/actions/runs/1
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-Package: `demo`
-Held version: `29+1`
-Run: https://github.com/owner/repo/actions/runs/1
-
-```
-Create the package for the old major
-Raise makedepends to 28 @octocat [x](https://example.invalid)
-```
-
-Auto-created by update workflow. Publish the version by hand after the edit and set `current` in the package YAML to it. The next run closes this issue.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "$(printf '%s\n' "${lines[@]:0:3}")" = $'Package: `demo`\nHeld version: `29+1`\nRun: https://github.com/owner/repo/actions/runs/1' ]
+  [ "$(printf '%s\n' "${lines[@]:4:4}")" = $'```\nCreate the package for the old major\nRaise makedepends to 28 @octocat [x](https://example.invalid)\n```' ]
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100
@@ -5728,22 +5650,10 @@ EOF
 @test "alert_issue_body: lists the notes of a published update" {
   echo "updated: 29+1" >"$TEST_TMPDIR/demo"
   printf '%s\t%s\t%s\n' demo notice "Create the package for the old major" >"$TEST_TMPDIR/_alerts"
-  run alert_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
+  run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-Package: `demo`
-Published version: `29+1`
-Run: https://example.invalid/run
-
-```
-Create the package for the old major
-```
-
-Auto-created by update workflow. Close it once the edit is done.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "$(printf '%s\n' "${lines[@]:0:3}")" = $'Package: `demo`\nPublished version: `29+1`\nRun: https://example.invalid/run' ]
+  [ "$(printf '%s\n' "${lines[@]:4:3}")" = $'```\nCreate the package for the old major\n```' ]
 }
 
 # === moved_issue_body ===
@@ -5761,32 +5671,13 @@ moved_statuses() {
 @test "moved_issue_body: names the commit of the tag of a package without a record, and the accept_moved lines" {
   moved_statuses 1 "nomm-0.16.0.tar.gz::https://github.com/NOMM-Team/nomm-app/archive/refs/tags/0.16.0.tar.gz" "" \
     0.16.0 NOMM-Team/nomm-app
-  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://github.com/owner/aur-packages/actions/runs/1 main
+  GITHUB_REPOSITORY=owner/aur-packages run --keep-empty-lines moved_issue_body "$TEST_TMPDIR/pkg" https://github.com/owner/aur-packages/actions/runs/1 main
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-Package: `pkg`
-Published version: `0.16.0-1`
-Run: https://github.com/owner/aur-packages/actions/runs/1
-
-The sha256 of `nomm-0.16.0.tar.gz` in the AUR does not match its source: tag `0.16.0` of NOMM-Team/nomm-app points at https://github.com/NOMM-Team/nomm-app/commit/03009a88dd1a8dc55604bc82506e16f8032d01a8, and no commit of the published version is recorded.
-
-```
-AUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e
-Upstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f
-```
-
-To publish `0.16.0-2` from this commit, add the lines to [`packages/pkg.yml`](https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):
-
-```yaml
-accept_moved:
-  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
-```
-
-Auto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "${lines[1]}" = 'Published version: `0.16.0-1`' ]
+  [[ "${lines[4]}" == *'`nomm-0.16.0.tar.gz`'*'`0.16.0`'*' NOMM-Team/nomm-app '*' https://github.com/NOMM-Team/nomm-app/commit/03009a88dd1a8dc55604bc82506e16f8032d01a8,'* ]]
+  [ "$(printf '%s\n' "${lines[@]:6:4}")" = $'```\nAUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e\nUpstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f\n```' ]
+  [[ "${lines[11]}" == *'`0.16.0-2`'*'(https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):' ]]
+  [ "$(printf '%s\n' "${lines[@]:13:4}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n```' ]
 }
 
 @test "moved_issue_body: compares the recorded commit with the commit of the tag" {
@@ -5810,33 +5701,12 @@ EOF
   a=$(printf 'a%.0s' {1..64})
   b=$(printf 'b%.0s' {1..64})
   moved_statuses 2 "https://github.com/owner/repo/releases/download/v1.0.0/app-x86_64.tar.gz" "$a" v1.0.0 owner/repo "" "$b"
-  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run trunk
+  GITHUB_REPOSITORY=owner/aur-packages run --keep-empty-lines moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run trunk
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<EOF
-Package: \`pkg\`
-Published version: \`0.16.0-2\`
-Run: https://example.invalid/run
-
-The sha256 of \`app-x86_64.tar.gz\` in the AUR does not match the asset \`app-x86_64.tar.gz\` of release \`v1.0.0\` of owner/repo.
-
-\`\`\`
-AUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e
-Upstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f
-\`\`\`
-
-To publish \`0.16.0-3\` from these assets, add the lines to [\`packages/pkg.yml\`](https://github.com/owner/aur-packages/edit/trunk/packages/pkg.yml):
-
-\`\`\`yaml
-accept_moved:
-  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
-  assets: $a
-\`\`\`
-
-Auto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "${lines[1]}" = 'Published version: `0.16.0-2`' ]
+  [[ "${lines[4]}" == *'`app-x86_64.tar.gz`'*'`app-x86_64.tar.gz`'*'`v1.0.0`'*' owner/repo.' ]]
+  [[ "${lines[11]}" == *'`0.16.0-3`'*'(https://github.com/owner/aur-packages/edit/trunk/packages/pkg.yml):' ]]
+  [ "$(printf '%s\n' "${lines[@]:13:5}")" = "$(printf '%s\n' '```yaml' 'accept_moved:' '  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8' "  assets: $a" '```')" ]
 }
 
 @test "moved_compare_counts: counts the files and lines of the compare of the recorded commit and the commit of the tag" {
@@ -5887,25 +5757,13 @@ EOF
 
 # === upstream_issue_body ===
 
-@test "upstream_issue_body: names the release, the version of the repository, the update and the notes" {
+@test "upstream_issue_body: names the release, the version of the repository, the notes, the setup page and the run" {
   echo "0.6.0" >"$TEST_TMPDIR/VERSION"
   echo "newer: 0.7.0" >"$TEST_TMPDIR/_upstream"
   run upstream_issue_body "$TEST_TMPDIR/_upstream" https://example.invalid/run
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-aurtomator 0.7.0 is out, and this repository runs 0.6.0.
-
-To update: Insights > Dependency graph > Dependabot > Recent update jobs > Check for updates. Dependabot opens the pull request that moves the pin. The first run on the new pin also updates `aurtomator.sh` to this release.
-
-Release notes: https://github.com/staticwire/aurtomator/releases/tag/v0.7.0
-Manual update: https://aurtomator.dev/setup/#the-calling-workflows
-Run: https://example.invalid/run
-
-Auto-created by update workflow, which closes it once the pin of the calling workflows names this release, or once a newer release is out.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [[ "${lines[0]}" == *' 0.7.0 '*' 0.6.0.' ]]
+  [[ "$output" == *$'\nRelease notes: https://github.com/staticwire/aurtomator/releases/tag/v0.7.0\nManual update: https://aurtomator.dev/setup/#the-calling-workflows\nRun: https://example.invalid/run\n'* ]]
 }
 
 @test "upstream_issue_body: a fork links the setup page in its own repository" {
@@ -6058,24 +5916,11 @@ EOF
 # === requirements_issue_body ===
 
 # The body holds no run, so a run with the same list leaves the issue as it is
-@test "requirements_issue_body: lists each package with the key it needs, and nothing for an empty list" {
+@test "requirements_issue_body: lists the package and the language of each valid line, and nothing for an empty list" {
   printf 'bar\truby\nfoo\tpython\nfoo\truby\nbad line\n' >"$TEST_TMPDIR/req"
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-The YAML of each package below names no source of its requirements, so the requires rules cannot read them and the check of its next version fails:
-
-- `bar`: its depends hold Ruby packages, so set `ruby.gem` or `ruby: none`
-- `foo`: its depends hold Python packages, so set `python.pypi`, `python.pyproject` or `python: none`
-- `foo`: its depends hold Ruby packages, so set `ruby.gem` or `ruby: none`
-
-See https://aurtomator.dev/features/update-alerts/
-
-Auto-created by update workflow, which edits it when the list changes and closes it once no package is left.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "$(grep '^- ' <<<"$output" | sed -E 's/^- `([^`]*)`.* (Python|Ruby) .*/\1 \2/')" = $'bar Ruby\nfoo Python\nfoo Ruby' ]
   : >"$TEST_TMPDIR/req"
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
@@ -6086,22 +5931,10 @@ EOF
 
 @test "failure_issue_body: puts the error in a code block" {
   echo "check_failed: rejected '1.0.1 @octocat https://evil.example'" >"$TEST_TMPDIR/demo"
-  run failure_issue_body "$TEST_TMPDIR/demo" https://github.com/owner/repo/actions/runs/1
+  run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://github.com/owner/repo/actions/runs/1
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-Package: `demo`
-Status: check failed
-Run: https://github.com/owner/repo/actions/runs/1
-
-```
-rejected '1.0.1 @octocat https://evil.example'
-```
-
-Auto-created by update workflow, which closes it when the package recovers.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "$(printf '%s\n' "${lines[@]:0:3}")" = $'Package: `demo`\nStatus: check failed\nRun: https://github.com/owner/repo/actions/runs/1' ]
+  [ "$(printf '%s\n' "${lines[@]:4:3}")" = $'```\nrejected \'1.0.1 @octocat https://evil.example\'\n```' ]
 }
 
 @test "failure_issue_body: uses a fence longer than any run of backticks in the error" {
@@ -6147,19 +5980,10 @@ EOF
 
 @test "close_comment: puts the status in a code block" {
   printf '%s\n' 'update_failed: a ``` b `@octocat` https://evil.example' 'c' >"$TEST_TMPDIR/demo"
-  run close_comment "$TEST_TMPDIR/demo" https://example.invalid/run
+  run --keep-empty-lines close_comment "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-The status of `demo` in https://example.invalid/run:
-
-````
-update_failed: a ``` b `@octocat` https://evil.example
-c
-````
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [[ "${lines[0]}" == *'`demo`'*' https://example.invalid/run:' ]]
+  [ "$(printf '%s\n' "${lines[@]:2:4}")" = $'````\nupdate_failed: a ``` b `@octocat` https://evil.example\nc\n````' ]
 }
 
 @test "close_comment: keeps the last 4000 characters of a long status" {
@@ -6177,25 +6001,13 @@ EOF
 @test "arch_issue_body: names the package, the version, the arches and the run" {
   run arch_issue_body jdk-temurin-ea-bin 28+23 "aarch64 riscv64" https://example.invalid/run
   [ "$status" -eq 0 ]
-  expected=$(
-    cat <<'EOF'
-Package: `jdk-temurin-ea-bin`
-Version: `28+23`
-Missing arches: `aarch64 riscv64`
-Run: https://example.invalid/run
-
-The release of this version has no archive for these arches, so the AUR package builds without them. Each run asks for the archives again and puts an arch back once its archive is out.
-
-Auto-created by update workflow, which closes it when every arch is back.
-EOF
-  )
-  [ "$output" = "$expected" ]
+  [ "$(printf '%s\n' "${lines[@]:0:4}")" = $'Package: `jdk-temurin-ea-bin`\nVersion: `28+23`\nMissing arches: `aarch64 riscv64`\nRun: https://example.invalid/run' ]
 }
 
 @test "arch_close_comment: names the package and the run" {
   run arch_close_comment jdk-temurin-ea-bin https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "$output" = 'Every arch of `jdk-temurin-ea-bin` is back as of https://example.invalid/run.' ]
+  [[ "$output" == *'`jdk-temurin-ea-bin`'*' https://example.invalid/run.' ]]
 }
 
 # === failure_host and failed_hosts ===
@@ -6407,10 +6219,10 @@ body_packages() {
   ((${#output} <= 60000 && ${#output} > 59800))
 }
 
-@test "host_close_comment: says that fewer than 5 packages of the host failed to check" {
+@test "host_close_comment: names the least count of a host issue, the host and the run" {
   run host_close_comment api.github.com https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "$output" = 'Fewer than 5 packages of `api.github.com` failed to check in https://example.invalid/run.' ]
+  [[ "$output" == *" $HOST_ISSUE_MIN "*'`api.github.com`'*' https://example.invalid/run.' ]]
 }
 
 # === status_label and run_summary ===

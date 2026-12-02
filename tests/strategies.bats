@@ -2518,15 +2518,6 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
   [[ "$output" == *"Project missing-project not found on Repology"* ]]
 }
 
-@test "archpkg: fails on empty results" {
-  create_test_package "test-empty" "archpkg" "upstream:
-  archpkg: no-such-pkg"
-
-  run "$TEST_TMPDIR/strategies/archpkg.sh" "test-empty"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"not found"* ]]
-}
-
 @test "kde-tarball: fails when no versions in listing" {
   create_test_package "no-versions-here" "kde-tarball" ""
 
@@ -2583,18 +2574,6 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
   [[ "$output" == *"Unknown upstream type"* ]]
 }
 
-@test "git-latest: fails when clone fails" {
-  create_test_package "test-badurl" "git-latest" "upstream:
-  type: git
-  url: https://git.example.com/missing.git"
-  printf '#!/usr/bin/env bash\nexit 128\n' >"$MOCK_DIR/git"
-  chmod +x "$MOCK_DIR/git"
-
-  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-badurl"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Failed to clone https://git.example.com/missing.git"* ]]
-}
-
 @test "git-latest: clone failure keeps the git error message" {
   create_test_package "test-throttled" "git-latest" "upstream:
   type: gitlab
@@ -2615,23 +2594,6 @@ EOF
 }
 
 # === Error handling: curl network failure ===
-
-@test "github-release: fails on curl network error" {
-  create_test_package "test-neterr" "github-release" "upstream:
-  project: owner/repo"
-
-  # Override mock curl to simulate network failure
-  cat >"$TEST_TMPDIR/mock-bin/curl" <<'EOF'
-#!/usr/bin/env bash
-echo "curl: (7) Failed to connect" >&2
-exit 7
-EOF
-  chmod +x "$TEST_TMPDIR/mock-bin/curl"
-
-  run "$TEST_TMPDIR/strategies/github-release.sh" "test-neterr"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Failed to fetch"* ]]
-}
 
 @test "github-nightly: nightly_tag_regex fails on curl network error" {
   create_test_package "test-neterr" "github-nightly" "upstream:

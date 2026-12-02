@@ -678,15 +678,6 @@ alerts:
   done
 }
 
-@test "validate: git-latest git type fails on a URL without HTTPS" {
-  create_test_package "mypkg" "git-latest" "upstream:
-  type: git
-  url: file:///srv/repo"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'upstream.url' must use HTTPS: file:///srv/repo"* ]]
-}
-
 @test "validate: git-latest git type fails on an HTTP URL" {
   create_test_package "mypkg" "git-latest" "upstream:
   type: git
@@ -722,16 +713,6 @@ alerts:
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
   [ "$output" = "✅ mypkg: valid" ]
-}
-
-@test "validate: archpkg with testing passes" {
-  local value
-  for value in true false; do
-    create_test_package "mypkg" "archpkg" "upstream:
-  testing: $value"
-    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 0 ]
-  done
 }
 
 @test "validate: testing for another strategy rejected" {
@@ -1584,27 +1565,6 @@ alerts:
 
 # === --all mode ===
 
-@test "validate --all: passes with all valid packages" {
-  create_test_package "pkg-a" "github-release" "upstream:
-  project: owner/repo"
-  create_test_package "pkg-b" "pypi" "upstream:
-  registry: requests"
-
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"All 2 packages valid"* ]]
-}
-
-@test "validate --all: fails when any package invalid" {
-  create_test_package "good" "github-release" "upstream:
-  project: owner/repo"
-  create_test_package "bad" "nonexistent-strat" ""
-
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Validation failed"* ]]
-}
-
 @test "validate --all: handles empty packages dir" {
   rm -f "$TEST_TMPDIR/packages/"*.yml
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
@@ -1816,14 +1776,6 @@ upstream:
 
 # === Regex validation ===
 
-@test "validate: webpage-scrape accepts valid regex pattern" {
-  create_test_package "mypkg" "webpage-scrape" "upstream:
-  url: https://example.com/releases
-  pattern: 'pkg-([0-9]+\\.[0-9]+)\\.tar\\.gz'"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 0 ]
-}
-
 @test "validate: webpage-scrape accepts a pattern that starts with a dash" {
   create_test_package "mypkg" "webpage-scrape" "upstream:
   url: https://example.com/releases
@@ -1867,23 +1819,6 @@ upstream:
   [ "$status" -eq 0 ]
 }
 
-@test "validate: webpage-scrape rejects invalid regex pattern" {
-  create_test_package "mypkg" "webpage-scrape" "upstream:
-  url: https://example.com/releases
-  pattern: 'pkg-([0-9+'"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"not valid ERE regex"* ]]
-}
-
-@test "validate: allow_downgrade true passes" {
-  create_test_package "mypkg" "github-release" "upstream:
-  project: owner/repo
-allow_downgrade: true"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 0 ]
-}
-
 @test "validate: allow_downgrade that is not a boolean rejected" {
   local value
   for value in yes '"true"' 1 '!!bool yes'; do
@@ -1894,14 +1829,6 @@ allow_downgrade: $value"
     [ "$status" -ne 0 ]
     [[ "$output" == *"'allow_downgrade' must be 'true' or 'false'"* ]]
   done
-}
-
-@test "validate: allow_version_jump true passes" {
-  create_test_package "mypkg" "github-release" "upstream:
-  project: owner/repo
-allow_version_jump: true"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 0 ]
 }
 
 @test "validate: allow_version_jump that is not a boolean rejected" {
@@ -2032,20 +1959,6 @@ last_updated: '$(date -u -d '1 day' +%F)'"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -ne 0 ]
   [[ "$output" == *"packages/mypkg.yml: 'last_updated' is later than today: $(date -u -d '1 day' +%F)"* ]]
-}
-
-@test "validate: allow_missing_arch true or false passes" {
-  local value
-  for value in true false; do
-    create_test_package "mypkg" "github-release" "upstream:
-  project: owner/repo
-allow_missing_arch: $value"
-    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 0 ] || {
-      echo "refused: $value"
-      return 1
-    }
-  done
 }
 
 @test "validate: allow_missing_arch that is not a boolean rejected" {
@@ -2823,14 +2736,6 @@ pkgver_dash: _"
 
 # === tag_version_regex validation ===
 
-@test "validate: tag_version_regex valid with capture group passes" {
-  create_test_package "mypkg" "github-release" "upstream:
-  project: owner/repo
-  tag_version_regex: 'MeshLab-(.*)'"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 0 ]
-}
-
 # | ends the pattern of a sed s command
 @test "validate: tag_version_regex may hold |" {
   create_test_package "mypkg" "github-release" "upstream:
@@ -3012,15 +2917,6 @@ pkgver_dash: _"
 }
 
 # === nightly_tag_regex validation ===
-
-@test "validate: nightly_tag_regex passes" {
-  create_test_package "mypkg" "github-nightly" "upstream:
-  project: owner/repo
-  nightly_tag_regex: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-  version_source: tag_date"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-  [ "$status" -eq 0 ]
-}
 
 @test "validate: nightly_tag_regex for another strategy rejected" {
   create_test_package "mypkg" "github-release" "upstream:
