@@ -78,8 +78,8 @@ stats_event() {
   printf '%s,%s\n' "$event" "$version"
 }
 
-# Print the numbers of the card from journal $1 on day $2, YYYY-MM-DD, by
-# the days back from $2 that a row is dated: 0 for $2, rows after it unread
+# Print the numbers of the card from journal $1 on day $2, YYYY-MM-DD, by the days back from $2
+# that a row is dated: 0 for $2, rows after it unread. Day lines hold the packages at the day's end
 stats_numbers() {
   stats_rows "$1" | LC_ALL=C gawk -F, -v date="$2" '
     function day(d) { return mktime(substr(d, 1, 4) " " substr(d, 6, 2) " " substr(d, 9, 2) " 0 0 0", 1) / 86400 }
@@ -90,6 +90,9 @@ stats_numbers() {
       if (age < 0) next
       if (!(first > age)) first = age
       last[$2] = $3
+      if ($3 == "removed") delete tracked[$2]
+      else tracked[$2] = 1
+      size[age] = length(tracked)
       if ($3 ~ /^(updated|downgrade|rebuilt|arch_added)$/) {
         count("pushes")
         pushes[age]++
@@ -103,6 +106,6 @@ stats_numbers() {
       for (p in last) failing += last[p] ~ /_failed$/
       printf "failing %d\n", failing
       if (first != "") printf "first %d\n", first
-      for (age = 0; age <= 370; age++) if (age in pushes) printf "day %d %d\n", age, pushes[age]
+      for (age = 0; age <= 370; age++) if (age in pushes) printf "day %d %d %d\n", age, pushes[age], size[age]
     }'
 }

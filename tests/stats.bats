@@ -676,13 +676,23 @@ added 0 0 0
 failed 0 0 0
 failing 0
 first 365
-day 0 1
-day 6 1
-day 7 1
-day 29 1
-day 30 1
-day 364 1
-day 365 1" ]
+day 0 1 4
+day 6 1 4
+day 7 1 3
+day 29 1 3
+day 30 1 2
+day 364 1 2
+day 365 1 1" ]
+}
+
+@test "stats_numbers: each day with pushes names the packages tracked at its end" {
+  journal '2026-11-01T10:00:00Z,a,tracked,1.0,,1' '2026-11-01T10:00:00Z,b,tracked,1.0,,1' \
+    '2026-11-02T10:00:00Z,a,updated,1.1,1.0,2' '2026-11-03T10:00:00Z,c,added,1.0,,3' \
+    '2026-11-03T11:00:00Z,c,updated,1.1,1.0,3' '2026-11-04T10:00:00Z,b,removed,1.0,,4' \
+    '2026-11-05T10:00:00Z,d,updated,1.1,1.0,5'
+  run --separate-stderr lib stats_numbers "$J" 2026-11-05
+  [ "$status" -eq 0 ]
+  [ "$(grep '^day ' <<<"$output")" = $'day 0 1 3\nday 2 1 3\nday 3 1 2' ]
 }
 
 @test "stats_numbers: a push 370 days back counts, one 371 days back does not" {
@@ -710,14 +720,14 @@ added 1 1 2
 failed 5 5 5
 failing 2
 first 38
-day 0 1" ]
+day 0 1 3" ]
 }
 
 @test "stats_numbers: arches put back count as a push" {
   journal '2026-11-07T10:00:00Z,a,updated,28+23,28+22,1' '2026-11-08T10:00:00Z,a,arch_added,28+23,28+23,1'
   run --separate-stderr lib stats_numbers "$J" 2026-11-08
   [ "$status" -eq 0 ]
-  [ "$output" = $'pushes 2 2 2\npackages 1 1 1\nadded 0 0 0\nfailed 0 0 0\nfailing 0\nfirst 1\nday 0 1\nday 1 1' ]
+  [ "$output" = $'pushes 2 2 2\npackages 1 1 1\nadded 0 0 0\nfailed 0 0 0\nfailing 0\nfirst 1\nday 0 1 1\nday 1 1 1' ]
   [ -z "$stderr" ]
 }
 
@@ -762,24 +772,57 @@ pushes() {
   cmp "$TEST_TMPDIR/card/card-dark.svg" "$fixtures/card-dark.svg"
 }
 
-@test "stats-card: the pushes of a day set the level of its cell" {
-  journal '2026-10-28T10:00:00Z,p0,tracked,1.0,,1'
-  pushes 2026-11-02 6
-  pushes 2026-11-03 5
-  pushes 2026-11-04 4
-  pushes 2026-11-05 3
-  pushes 2026-11-06 2
-  pushes 2026-11-07 1
+@test "stats-card: the quartiles of the days with pushes set the levels of the cells" {
+  local i
+  journal
+  for ((i = 0; i < 10; i++)); do
+    printf '2026-10-28T10:00:00Z,p%s,tracked,1.0,,1\n' "$i" >>"$J"
+  done
+  for i in 1 2 3 4 5 6 7 8; do
+    pushes "$(date -u -d "2026-10-30 +$i days" +%F)" "$i"
+  done
   card 2026-11-07
   [ "$status" -eq 0 ]
   local svg="$TEST_TMPDIR/card/card.svg"
-  [ "$(cells "$svg" '#c4e3f5')" = 'x="632" y="310"' ]
-  [ "$(cells "$svg" '#74bde6')" = $'x="632" y="288"\nx="632" y="299"' ]
-  [ "$(cells "$svg" '#1793d1')" = $'x="632" y="266"\nx="632" y="277"' ]
-  [ "$(cells "$svg" '#0e6a9e')" = 'x="632" y="255"' ]
-  [ "$(cells "$svg" '#eff2f5')" = $'x="621" y="277"\nx="621" y="288"\nx="621" y="299"\nx="621" y="310"\nx="632" y="244"' ]
+  [ "$(cells "$svg" '#c4e3f5')" = $'x="621" y="310"\nx="632" y="244"' ]
+  [ "$(cells "$svg" '#74bde6')" = $'x="632" y="255"\nx="632" y="266"' ]
+  [ "$(cells "$svg" '#1793d1')" = $'x="632" y="277"\nx="632" y="288"' ]
+  [ "$(cells "$svg" '#0e6a9e')" = $'x="632" y="299"\nx="632" y="310"' ]
+  [ "$(cells "$svg" '#eff2f5')" = $'x="621" y="277"\nx="621" y="288"\nx="621" y="299"' ]
   [ "$(cells "$svg" none | wc -l)" -eq 360 ]
-  [ "$(cells "$TEST_TMPDIR/card/card-dark.svg" '#62bdf0')" = 'x="632" y="255"' ]
+  [ "$(cells "$TEST_TMPDIR/card/card-dark.svg" '#62bdf0')" = $'x="632" y="299"\nx="632" y="310"' ]
+}
+
+# Days of a repository that grew take the same level for the same share of its packages
+@test "stats-card: the pushes of a day count per package tracked that day" {
+  local i
+  journal '2026-10-28T10:00:00Z,p0,tracked,1.0,,1' '2026-10-28T10:00:00Z,p1,tracked,1.0,,1'
+  pushes 2026-10-31 2
+  pushes 2026-11-01 1
+  for ((i = 2; i < 20; i++)); do
+    printf '2026-11-03T09:00:00Z,p%s,added,1.0,,2\n' "$i" >>"$J"
+  done
+  pushes 2026-11-05 20
+  pushes 2026-11-06 10
+  card 2026-11-07
+  [ "$status" -eq 0 ]
+  local svg="$TEST_TMPDIR/card/card.svg"
+  [ "$(cells "$svg" '#c4e3f5')" = $'x="632" y="244"\nx="632" y="299"' ]
+  [ "$(cells "$svg" '#1793d1')" = $'x="621" y="310"\nx="632" y="288"' ]
+}
+
+@test "stats-card: every day with pushes takes level 1 when the quartiles are equal" {
+  journal '2026-10-28T10:00:00Z,p0,tracked,1.0,,1' '2026-10-28T10:00:00Z,p1,tracked,1.0,,1'
+  pushes 2026-11-02 1
+  pushes 2026-11-03 1
+  pushes 2026-11-04 2
+  pushes 2026-11-05 1
+  pushes 2026-11-06 1
+  card 2026-11-07
+  [ "$status" -eq 0 ]
+  local svg="$TEST_TMPDIR/card/card.svg"
+  [ "$(cells "$svg" '#c4e3f5' | wc -l)" -eq 5 ]
+  [ -z "$(cells "$svg" '#74bde6')$(cells "$svg" '#1793d1')$(cells "$svg" '#0e6a9e')" ]
 }
 
 @test "stats-card: a column longer than the journal is headed with its first day" {
