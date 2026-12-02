@@ -1286,9 +1286,20 @@ jobs:
               "❌ $pkg_name: check failed")
                 [[ "$status" != check_failed:* && "$status" != unchecked:* ]] || continue
                 ;;
-              "❌ $pkg_name: update failed" | "✋ $pkg_name: update held" | "✋ $pkg_name: source moved")
+              "❌ $pkg_name: update failed" | "✋ $pkg_name: update held")
                 case "$status" in
                   up_to_date | "updated: "* | "downgrade: "* | "rebuilt: "* | "arch_added: "*) ;;
+                  *) continue ;;
+                esac
+                ;;
+              # Up to date closes a moved source only after the run compared the sources, which _sources lists
+              "✋ $pkg_name: source moved")
+                case "$status" in
+                  "updated: "* | "downgrade: "* | "rebuilt: "*) ;;
+                  up_to_date)
+                    awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_sources" 2>/dev/null ||
+                      continue
+                    ;;
                   *) continue ;;
                 esac
                 ;;

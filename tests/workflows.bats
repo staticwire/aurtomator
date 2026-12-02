@@ -4687,13 +4687,15 @@ run_bare_issues_step() {
   [ "$output" = 0 ]
 }
 
-@test "check-updates: the close step closes the issue of a moved source once the package is up to date or rebuilt" {
-  GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved' \
-    run_close_step foo=up_to_date bar="moved: 1.0" baz="rebuilt: 1.0" qux="source_check: 1.0"
+# Up to date without a comparison of the sources in the run tells nothing of them
+@test "check-updates: the close step closes the issue of a moved source after a push or a comparison of its sources" {
+  GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved\n16 ✋ quux: source moved\n17 ✋ arch: source moved' \
+    run_close_step foo=up_to_date bar="moved: 1.0" baz="rebuilt: 1.0" qux="source_check: 1.0" quux=up_to_date \
+    arch="arch_added: 1.0 aarch64" _sources=$'foo\tc\t\t\tv1.0\to/r\t\t'
   [ "$status" -eq 0 ]
   grep -q '^issue close 12 ' "$GH_LOG"
   grep -q '^issue close 14 ' "$GH_LOG"
-  run grep -c -E '^issue close (13|15) ' "$GH_LOG"
+  run grep -c -E '^issue close (13|15|16|17) ' "$GH_LOG"
   [ "$output" = 0 ]
 }
 

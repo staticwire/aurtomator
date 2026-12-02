@@ -18,7 +18,7 @@ Each check of a package at the latest version reads the commit of the tag of `cu
 
 | Checksums of the download | Then |
 |---|---|
-| equal to those of the AUR | the run writes the new `current_source`, no issue |
+| equal to those of the AUR | the run writes the new `current_source` and closes the issue of the package, if one is open |
 | other than those of the AUR | status `moved: <version>` and the issue `✋ <package>: source moved` |
 | download failed | `update_failed` with the error and its issue, and the next run compares again |
 

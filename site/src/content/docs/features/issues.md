@@ -12,7 +12,7 @@ Before it touches issues, the job writes the run summary, which the run page sho
 | `❌ <package>: update failed` | `auto-update` | `update_failed` | `up_to_date`, `updated`, `downgrade`, `rebuilt` or `arch_added`, so the version is in the AUR |
 | `❌ <host>: <count> packages failed to check` | `auto-update` | 5 or more failed checks on one host | fewer than 5 failed checks on the host, in runs whose check reached every package |
 | `✋ <package>: update held` | `update-held` | `held`, see [Update alerts](/features/update-alerts/) | statuses that close `update failed` |
-| `✋ <package>: source moved` | `update-held` | `moved`, see [Moved sources](/features/moved-sources/) | statuses that close `update failed` |
+| `✋ <package>: source moved` | `update-held` | `moved`, see [Moved sources](/features/moved-sources/) | `updated`, `downgrade` or `rebuilt`, or `up_to_date` after the run compared the sources |
 | `🔔 <package>: <version> notice` | `update-notice` | pushes with alert notes | maintainer, after the edit |
 | `🔔 <package>: commits by others in the AUR` | `update-notice` | pushes over commits of others, see [Commits of others in the AUR](#commits-of-others-in-the-aur) | next run |
 | `⚠️ <package>: <version> without <arches>` | `arch-missing` | pushes without some arches, see [Versions without some arches](/features/missing-arches/) | every arch is back |
