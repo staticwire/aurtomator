@@ -1962,6 +1962,20 @@ commit_aur_state() {
   grep -q -- '--proto =https --proto-redir =https .* https://example.com/demo-1.1.0.tar.gz$' "$TEST_TMPDIR/curl.args"
 }
 
+# check-source.sh prints an empty fingerprint for release assets without a digest
+@test "verify-pkg --source: takes an empty fingerprint of the release assets" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_verify https://github.com/owner/repo/releases/download/v1.1.0
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" ""
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$(printf 'a%.0s' {1..64})"
+  [ "$status" -eq 1 ]
+}
+
 # check-all.sh --verify passes the version of the check run, so a prepared
 # update cannot name the version whose sources verify downloads
 @test "verify-pkg: refuses prepared files of another version than it is given, before any download" {

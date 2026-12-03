@@ -139,7 +139,9 @@ verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 # Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones
 if [[ -n "$SOURCE" ]]; then
   now=$("$(dirname "${BASH_SOURCE[0]}")/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
-  IFS=$'\t' read -r now_commit now_assets _ <<<"$now"
+  # Tabs are IFS whitespace, so read would hand the tag to an empty fingerprint
+  now_commit=${now%%$'\t'*} now_assets=${now#*$'\t'}
+  now_assets=${now_assets%%$'\t'*}
   release_assets_used "${PREPARED}/.SRCINFO" "$(pkg_get "$PKG_FILE" '.upstream.project // ""')" || now_assets=$SOURCE_ASSETS
   if [[ "$now_commit" != "$SOURCE_COMMIT" || "$now_assets" != "$SOURCE_ASSETS" ]]; then
     log_err "Upstream gives commit $now_commit and assets ${now_assets:-none} for $PKG_NAME $VERSION, and the check run took commit $SOURCE_COMMIT and assets ${SOURCE_ASSETS:-none}"
