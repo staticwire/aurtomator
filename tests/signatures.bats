@@ -66,6 +66,11 @@ setup_file() {
   # bad-1.1.0 holds the signature of v1.1.0 over another message
   ugit -C "$k/up" cat-file tag v1.1.0 | sed 's/^release 1.1.0$/release 9.9.9/' >"$k/bad.tag"
   ugit -C "$k/up" update-ref refs/tags/bad-1.1.0 "$(ugit -C "$k/up" mktag <"$k/bad.tag")"
+  # x509-1.1.0 carries a signature under the header of X.509, which git hands to gpgsm
+  printf '%s\n' "object $(ugit -C "$k/up" rev-parse HEAD)" 'type commit' 'tag x509-1.1.0' \
+    'tagger up <up@example.invalid> 1700000000 +0000' '' 'release 1.1.0' '-----BEGIN SIGNED MESSAGE-----' \
+    'MIIBAA==' '-----END SIGNED MESSAGE-----' >"$k/x509.tag"
+  ugit -C "$k/up" update-ref refs/tags/x509-1.1.0 "$(ugit -C "$k/up" mktag <"$k/x509.tag")"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -688,6 +693,20 @@ https://example.com/h.tar.gz.sign" ]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=bad-1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The tag bad-1.1.0 of https://example.com/up.git fails the signature check: bad signature from public key "* ]]
+}
+
+@test "pgp: fails a tag with an X.509 signature and runs no X.509 verifier" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  cat >"$MOCK_DIR/gpgsm" <<EOF
+#!/usr/bin/env bash
+touch "$TEST_TMPDIR/gpgsm-ran"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Leaf\n[GNUPG:] VALIDSIG $A_FPR\n'
+EOF
+  chmod +x "$MOCK_DIR/gpgsm"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=x509-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
 }
 
 @test "pgp: refuses an empty tag and one that git would read as an option" {

@@ -258,7 +258,7 @@ pgp_verify_tag() {
     log_err "Could not clone the tag $tag of $url"
     return 1
   fi
-  status=$(GNUPGHOME="$ring" git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
+  status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
   if reason=$(_pgp_status_check "$status" "$@"); then
     log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
     return 0
