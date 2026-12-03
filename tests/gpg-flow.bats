@@ -289,7 +289,7 @@ stage_aur_update() {
   gpg-connect-agent --homedir "$dir/root" /bye
   printf '%s\n' no-autostart quiet >"$dir/builder/gpg.conf"
   sock=$(gpgconf --homedir "$dir/builder" --list-dirs agent-socket)
-  mkdir -p -m 0700 "${sock%/*}"
+  (umask 077 && mkdir -p "${sock%/*}")
   printf '%%Assuan%%\nsocket=%s\n' "$dir/S.extra" >"$sock"
   gpg --homedir "$dir/root" --batch --export "$NOPASS_SUBKEY_ID" | gpg --homedir "$dir/builder" --batch --import
   GNUPGHOME="$dir/builder" GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
@@ -460,6 +460,34 @@ lines_of() {
     [ "$output" = "$(lines_of HEAD~1 "key ${TRUSTED_SUB: -16}")" ]
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
+}
+
+@test "aur_others: lists the commits of the keys of maintainers/ when it is a link or no directory" {
+  local elsewhere="$BATS_TEST_TMPDIR/elsewhere"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  trust "$TRUSTED_FPR"
+  mv "$TEST_TMPDIR/maintainers" "$elsewhere"
+  ln -s "$elsewhere" "$TEST_TMPDIR/maintainers"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ -n "$stderr" ]
+  rm "$TEST_TMPDIR/maintainers"
+  cp "$elsewhere/$TRUSTED_FPR.asc" "$TEST_TMPDIR/maintainers"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ -n "$stderr" ]
+}
+
+@test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  GPG_KEY_ID=0000000000000000 run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
 }
 
 # === setup.sh GPG step with real keys ===
