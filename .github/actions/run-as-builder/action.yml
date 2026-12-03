@@ -209,7 +209,15 @@ runs:
         token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         echo "::stop-commands::$token"
         rc=0
-        (cd "$WORK" && sudo "--preserve-env=$keep" -u builder "$code/scripts/check-all.sh" "${check_args[@]}") 2>&1 | cat || rc=$?
+        (
+          cd "$WORK" || exit 1
+          status=0
+          sudo "--preserve-env=$keep" -u builder "$code/scripts/check-all.sh" "${check_args[@]}" || status=$?
+          # PKGBUILD code can leave a process of builder that holds the pipe until the job ends, so
+          # kill -1 as builder ends them all, as Stop builder does
+          sudo -u builder kill -KILL -1 2>/dev/null || true
+          exit "$status"
+        ) 2>&1 | cat || rc=$?
         readme_rc=0
         if [[ "$rc" -eq 0 && "$README_TOO" == true ]]; then
           # update-readme.sh reads GITHUB_REPOSITORY alone, so it gets no token of keep-env

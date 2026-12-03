@@ -1711,7 +1711,17 @@ run_builder_step() {
 if [[ "$1 $2 $3" == "-u builder test" ]]; then
   exit "${TEST_X_RC:-0}"
 fi
+# The kill of builder ends the process that LEFTOVER starts through the file it waits for
+if [[ "$1 $2 $3" == "-u builder kill" ]]; then
+  echo "$*" >>"$CALL_LOGS/kill.log"
+  [[ -z "${STOP_FILE:-}" ]] || : >"$STOP_FILE"
+  exit 0
+fi
 { printf '%s cwd=%s\n' "$*" "$PWD"; env; } >>"$SUDO_LOG"
+if [[ -n "${LEFTOVER:-}" && "$*" == */check-all.sh* ]]; then
+  # Holds stdout until the kill of builder, or 5 s
+  (for _ in $(seq 50); do [[ ! -e "$STOP_FILE" ]] || { echo stopped; exit 0; }; sleep 0.1; done; echo held) &
+fi
 printf '%s\n' "$SUDO_OUT"
 printf '%s\n' "$SUDO_OUT" >&2
 if [[ -n "${LATE_OUT:-}" ]]; then
@@ -1776,6 +1786,23 @@ sudo_commands() {
     [ "${lines[1]:-}" = "$readme" ]
     [ "${#lines[@]}" -le 2 ]
   done
+}
+
+# PKGBUILD code can leave a process that holds the pipe of the step, and cat and the token would
+# wait for it until the job ends
+@test "run-as-builder: ends the processes of builder after check-all.sh, before the token" {
+  local i stopped=-1 token=-1
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  STOP_FILE="$BATS_TEST_TMPDIR/stopped" LEFTOVER=1 SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  [ "$status" -eq 0 ]
+  for i in "${!lines[@]}"; do
+    [[ "${lines[i]}" != stopped ]] || stopped=$i
+    [[ ! "${lines[i]}" =~ ^::[0-9a-f]{32}::$ ]] || token=$i
+  done
+  [ "$stopped" -ge 0 ]
+  [ "$token" -gt "$stopped" ]
+  [[ "$output" != *held* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/kill.log")" = "-u builder kill -KILL -1" ]
 }
 
 @test "run-as-builder: runs update-readme.sh only after a successful check-all.sh" {
