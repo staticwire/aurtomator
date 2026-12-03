@@ -5452,23 +5452,38 @@ step_output() {
   local new=abcdef0123456789abcdef0123456789abcdef01
   run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d"}]' ]
   [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   FAIL="" MORE="f g h i j k l" run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d f g h i j k"},{"batch":2,"names":"l"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d f g h i j k"},{"batch":2,"minutes":25,"names":"l"}]' ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   # Pin moves hand over the packages they do not change too
   FAIL="" PIN=$new run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d b"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d b"}]' ]
   [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   # Packages whose requirements fail get no rules
   FAIL="a d" run_changed_step
   [ "$status" -eq 1 ]
   [ "$(step_output batches)" = '[]' ]
+}
+
+# Matrices run at most 256 jobs, so the 2049 packages go 9 to a job, with 2 minutes more for the ninth
+@test "validate: hands 2049 packages to at most 256 jobs of the rules matrix, with time for each package" {
+  local more="" i batches
+  for ((i = 1; i <= 2047; i++)); do
+    more+=" p$i"
+  done
+  FAIL="" MORE="$more" run_changed_step
+  [ "$status" -eq 0 ]
+  batches=$(step_output batches)
+  [ "$(yq -p json length <<<"$batches")" -le 256 ]
+  [ "$(yq -p json '.[].names' <<<"$batches" | tr ' ' '\n' | sort | paste -sd ' ')" = "$(printf '%s\n' a d $more | sort | paste -sd ' ')" ]
+  [ "$(yq -p json '.[0].names' <<<"$batches" | wc -w)" -eq 9 ]
+  [ "$(yq -p json '[.[].minutes] | unique | .[]' <<<"$batches")" = 27 ]
 }
 
 # The rules of validate.yml need the interpreters and the files databases of the rules job of check-updates.yml

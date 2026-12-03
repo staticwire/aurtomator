@@ -164,7 +164,8 @@ jobs:
 
       # The requires rules read the requirements of each new version, so validate-pkg.sh reads them online in
       # one process. builder downloads and parses the releases, with copies of the YAMLs in a directory of its own.
-      # The packages whose requirements it read go to the job rules, 8 to a job, as many as it checks at a time.
+      # The packages whose requirements it read go to the job rules, 8 to a job, as many as it checks at a time,
+      # and more past 2048 packages.
       - name: Check the requirements of changed packages
         id: requirements
         env:
@@ -238,10 +239,13 @@ jobs:
             fail=0
           fi
           ((!bad)) || fail=1
-          # Names match name_re, so they need no escape in JSON
+          # Names match name_re, so they need no escape in JSON. Matrices run at most 256 jobs, so past
+          # 2048 packages each batch takes more than 8, and its job 2 minutes more for each
           batches="" changed_names=""
-          for ((i = 0; i < ${#rules[@]}; i += 8)); do
-            batches+="${batches:+,}{\"batch\":$((i / 8 + 1)),\"names\":\"${rules[*]:i:8}\"}"
+          size=$(((${#rules[@]} + 255) / 256))
+          ((size > 8)) || size=8
+          for ((i = 0; i < ${#rules[@]}; i += size)); do
+            batches+="${batches:+,}{\"batch\":$((i / size + 1)),\"minutes\":$((2 * size + 9)),\"names\":\"${rules[*]:i:size}\"}"
           done
           for f in "${!changed[@]}"; do
             name=${f#packages/}
@@ -257,14 +261,15 @@ jobs:
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
   # Times the requires rules of the packages whose requirements the job packages read, 8 to a job and one
-  # at a time in it, so each time compares with the limit of the rules job of check-updates.yml
+  # at a time in it, so each time compares with the limit of the rules job of check-updates.yml. Each job
+  # gets 2 minutes for each package, whose rules get 120 s in the check, and 9 for its setup.
   rules:
     name: rules
     needs: [image, packages]
     if: needs.packages.outputs.batches != '' && needs.packages.outputs.batches != '[]'
     runs-on: ubuntu-latest
     container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
