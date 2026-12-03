@@ -289,7 +289,7 @@ stage_aur_update() {
   gpg-connect-agent --homedir "$dir/root" /bye
   printf '%s\n' no-autostart quiet >"$dir/builder/gpg.conf"
   sock=$(gpgconf --homedir "$dir/builder" --list-dirs agent-socket)
-  mkdir -p -m 0700 "${sock%/*}"
+  (umask 077 && mkdir -p "${sock%/*}")
   printf '%%Assuan%%\nsocket=%s\n' "$dir/S.extra" >"$sock"
   gpg --homedir "$dir/root" --batch --export "$NOPASS_SUBKEY_ID" | gpg --homedir "$dir/builder" --batch --import
   GNUPGHOME="$dir/builder" GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
