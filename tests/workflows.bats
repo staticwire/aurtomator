@@ -48,6 +48,86 @@ run_blocks() {
   [ "$count" -gt 10 ]
 }
 
+# prepare and rules run the code of PKGBUILDs and of upstream releases, and verify checks what it wrote
+# with the read-only workflow token alone
+@test "workflows: prepare and rules hold no token and no secret, verify no secret" {
+  local workflow job count=0
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    for job in prepare rules verify; do
+      run yq -o=json ".jobs[\"$job\"] // \"\"" "$workflow"
+      [ "$status" -eq 0 ]
+      [ "$output" != '""' ] || continue
+      echo "$workflow: $job"
+      [[ "$output" != *"secrets."* ]]
+      [[ "$job" == verify || ("$output" != *"github.token"* && "$output" != *GITHUB_TOKEN*) ]]
+      count=$((count + 1))
+    done
+  done
+  [ "$count" -eq 4 ]
+}
+
+# Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
+# needs in the words job=result of $2. It knows a || of contains(needs.*.result, '<result>') and
+# needs.<job>.result == or != '<result>', and fails on other forms
+gate_step_runs() {
+  local rest=$1 atom pair result
+  local re_contains="^contains\(needs\.\*\.result, '([a-z]+)'\)$" re_compare="^needs\.([a-z-]+)\.result (==|!=) '([a-z]+)'$"
+  local -A results=()
+  for pair in $2; do
+    results[${pair%%=*}]=${pair#*=}
+  done
+  while [[ -n "$rest" ]]; do
+    atom=${rest%% || *}
+    [[ "$rest" == *" || "* ]] && rest=${rest#* || } || rest=""
+    if [[ "$atom" =~ $re_contains ]]; then
+      [[ " ${results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
+    elif [[ "$atom" =~ $re_compare ]]; then
+      result=${results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
+      [[ "$result" == "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "==" ]] && { echo true && return; }
+      [[ "$result" != "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "!=" ]] && { echo true && return; }
+    else
+      echo "unknown condition: $atom" >&2
+      return 1
+    fi
+  done
+  echo false
+}
+
+# Rulesets require ci-ok, test and result, and count a skipped check as passed, so these jobs run after
+# every result of their needs and fail when one of them failed or was canceled
+@test "workflows: the gate jobs run after their needs and fail on a failed or canceled one" {
+  local gate workflow job needs=() need other bad step_if pairs
+  for gate in ci.yml:ci-ok ci.yml:test validate.yml:result; do
+    workflow="$GITHUB_DIR/workflows/${gate%%:*}" job=${gate#*:}
+    echo "$gate"
+    [ "$(yq ".jobs[\"$job\"].if" "$workflow")" = "always()" ]
+    step_if=$(yq ".jobs[\"$job\"].steps[] | select(has(\"run\") and (.run | test(\"exit 1\"))) | .if" "$workflow")
+    mapfile -t needs < <(yq ".jobs[\"$job\"].needs | [.] | flatten | .[]" "$workflow")
+    [ "${#needs[@]}" -gt 0 ]
+    pairs=$(printf '%s=success ' "${needs[@]}")
+    [ "$(gate_step_runs "$step_if" "$pairs")" = false ]
+    for need in "${needs[@]}"; do
+      for bad in failure cancelled; do
+        pairs=""
+        for other in "${needs[@]}"; do
+          [[ "$other" == "$need" ]] && pairs+="$other=$bad " || pairs+="$other=success "
+        done
+        [ "$(gate_step_runs "$step_if" "$pairs")" = true ]
+      done
+    done
+  done
+}
+
+# Jobs that need more ask for it in their own permissions
+@test "workflows: top-level permissions read at most" {
+  local workflow
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    echo "$workflow"
+    [ "$(yq '.permissions | type' "$workflow")" = '!!map' ]
+    [ "$(yq '[.permissions | to_entries[] | select(.value != "read")] | length' "$workflow")" = 0 ]
+  done
+}
+
 @test "actions: no run block expands an expression" {
   local action count=0
   for action in "$GITHUB_DIR"/actions/*/action.yml; do
@@ -1322,13 +1402,6 @@ run_take_step() {
   run run_take_step
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-}
-
-# The rules download releases and parse their files, so they run without the token
-@test "check-updates: the rules job holds no token and no secret" {
-  run yq -o=json '.jobs.rules' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"secrets."* && "$output" != *"github.token"* && "$output" != *GITHUB_TOKEN* ]]
 }
 
 # Runs Hand over the rules for package $PACKAGE with the files of $BATS_TEST_TMPDIR/work, and prints
