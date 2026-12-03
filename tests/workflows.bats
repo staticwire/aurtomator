@@ -51,15 +51,39 @@ run_blocks() {
 # prepare and rules run the code of PKGBUILDs and of upstream releases, and verify checks what it wrote
 # with the read-only workflow token alone
 @test "workflows: prepare and rules hold no token and no secret, verify no secret" {
-  local workflow job count=0
+  local workflow job exprs count=0
   for workflow in "$GITHUB_DIR"/workflows/*.yml; do
     for job in prepare rules verify; do
-      run yq -o=json ".jobs[\"$job\"] // \"\"" "$workflow"
-      [ "$status" -eq 0 ]
-      [ "$output" != '""' ] || continue
+      [ "$(yq ".jobs | has(\"$job\")" "$workflow")" = true ] || continue
+      exprs=$(job_expressions "$workflow" "$job")
+      echo "$workflow: $job: $exprs"
+      [[ "${exprs,,}" != *secrets* ]]
+      [[ "$job" == verify || "${exprs,,}" != *token* ]]
+      count=$((count + 1))
+    done
+  done
+  [ "$count" -eq 4 ]
+}
+
+# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings
+job_expressions() {
+  yq ".jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
+  yq ".jobs[\"$2\"] | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
+}
+
+@test "workflows: prepare, rules and verify get no permission but read and none" {
+  local workflow job value count=0
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    for job in prepare rules verify; do
+      [ "$(yq ".jobs | has(\"$job\")" "$workflow")" = true ] || continue
       echo "$workflow: $job"
-      [[ "$output" != *"secrets."* ]]
-      [[ "$job" == verify || ("$output" != *"github.token"* && "$output" != *GITHUB_TOKEN*) ]]
+      run yq "(.jobs[\"$job\"].permissions // .permissions) | tag" "$workflow"
+      [ "$output" = '!!map' ]
+      run yq "(.jobs[\"$job\"].permissions // .permissions) | .[]" "$workflow"
+      [ "$status" -eq 0 ]
+      for value in "${lines[@]}"; do
+        [[ "$value" == read || "$value" == none ]]
+      done
       count=$((count + 1))
     done
   done
