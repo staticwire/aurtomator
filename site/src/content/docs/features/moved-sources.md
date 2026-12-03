@@ -24,7 +24,7 @@ Each check of a package at the latest version reads the commit of the tag of `cu
 
 Upstreams add assets to a release, and tags of packages with files on other hosts move without a change to those files, so the digests or the commit change while the files of the AUR stay right. Such cases cost one download and open no issue.
 
-Packages without `current_source` get the same comparison once, at most 20 of them a run, and the others in later runs. Pushes of a new version write the `current_source` of that version. When the run could not read the sources of the new version, the push removes `current_source`, and the version gets its first comparison in a later run.
+Packages without `current_source` get the same comparison once, at most 20 of them a run, and the others in later runs. Pushes of a new version write the `current_source` of that version. When the run could not read the sources of the new version, the push removes `current_source`, and the version gets its first comparison in a later run. Pushes of `./aurtomator.sh update-pkg` read no sources, so they remove `current_source` and `accept_moved` alike.
 
 Runs that cannot read the tag or the release log `<package>: the sources of <version> stay unchecked in this run: <reason>` and leave the status as it is. Tags that upstream deletes give this warning in each run.
 

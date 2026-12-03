@@ -8927,6 +8927,17 @@ pkgver_dash: ''"
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
 }
 
+# The record of the sources and the accept of a moved source belong to the version before the push
+@test "update-pkg: deletes current_source and accept_moved with the push" {
+  setup_asset_package 2.4.6 "$V246_3" 1 2.5.0rc1 "$V250" 1
+  yq -i ".current_source.commit = \"$(printf 'c%.0s' {1..40})\" | .accept_moved.commit = \"$(printf 'e%.0s' {1..40})\"" \
+    "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.5.0rc1 release from github-tag" ]
+  [ "$(yq 'has("current_source") or has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+}
+
 @test "update-pkg: writes current_asset when the AUR already has the asset value" {
   setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 2
   yq -i ".current_asset = \"$V246_2\"" "$TEST_TMPDIR/packages/demo.yml"
