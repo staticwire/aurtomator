@@ -74,6 +74,10 @@ aur_maintainer_key() {
     echo "no regular file named by a fingerprint of 40 uppercase hex digits"
   elif (($(stat -c %s -- "$2") > 65536)); then
     echo "larger than 64 KiB"
+  # gpg imports a secret key and skips bytes around the armor, so the file is one public key block
+  elif ! LC_ALL=C awk 'NR == 1 { ok = $0 == "-----BEGIN PGP PUBLIC KEY BLOCK-----" } /^-----/ { marks++ } { last = $0 }
+    END { exit !(ok && marks == 2 && last == "-----END PGP PUBLIC KEY BLOCK-----") }' "$2"; then
+    echo "not one armored public key block"
   elif ! pgp_take "$1" "${name%.asc}" "$2" "$1.scratch"; then
     echo "not the key ${name%.asc} alone"
   else

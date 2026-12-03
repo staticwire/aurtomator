@@ -531,13 +531,19 @@ EOF
   trust "$OTHER_FPR"
   mkdir "$elsewhere"
   gpg --batch --armor --export "$TRUSTED_FPR" >"$elsewhere/trusted.asc"
-  for kind in other second subkey link big; do
+  gpg --batch --pinentry-mode loopback --passphrase '' --armor --export-secret-keys "$TRUSTED_FPR" >"$elsewhere/secret.asc"
+  gpg --batch --export "$TRUSTED_FPR" >"$elsewhere/trusted.gpg"
+  for kind in other second subkey link big secret mixed binary trail; do
     case $kind in
       other) cp "$dir/$OTHER_FPR.asc" "$dir/$TRUSTED_FPR.asc" ;;
       second) cat "$elsewhere/trusted.asc" "$dir/$OTHER_FPR.asc" >"$dir/$TRUSTED_FPR.asc" ;;
       subkey) cp "$elsewhere/trusted.asc" "$dir/$TRUSTED_SUB.asc" ;;
       link) ln -s "$elsewhere/trusted.asc" "$dir/$TRUSTED_FPR.asc" ;;
       big) { head -c 70000 /dev/zero | tr '\0' x && echo && cat "$elsewhere/trusted.asc"; } >"$dir/$TRUSTED_FPR.asc" ;;
+      secret) cp "$elsewhere/secret.asc" "$dir/$TRUSTED_FPR.asc" ;;
+      mixed) cat "$elsewhere/trusted.asc" "$elsewhere/secret.asc" "$elsewhere/trusted.asc" >"$dir/$TRUSTED_FPR.asc" ;;
+      binary) cp "$elsewhere/trusted.gpg" "$dir/$TRUSTED_FPR.asc" ;;
+      trail) { cat "$elsewhere/trusted.asc" && echo trailing; } >"$dir/$TRUSTED_FPR.asc" ;;
     esac
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]

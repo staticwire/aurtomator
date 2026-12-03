@@ -15,6 +15,8 @@ setup_file() {
   SUB_A=$(kgpg --with-colons --list-keys "$KEY_A" | awk -F: '$1 == "fpr" { n++ } n == 2 { print $10; exit }')
   kgpg --armor --export "$KEY_A" >"$k/a.asc"
   kgpg --armor --export "$KEY_B" >"$k/b.asc"
+  kgpg --armor --export-secret-keys "$KEY_A" >"$k/a-secret.asc"
+  kgpg --export "$KEY_A" >"$k/a.gpg"
   gpgconf --homedir "$k" --kill all
   [[ "$(gpgconf --homedir "$k" --list-dirs socketdir)" == "$k" ]] || gpgconf --homedir "$k" --remove-socketdir
   export KEYS="$k" KEY_A KEY_B SUB_A
@@ -1834,6 +1836,14 @@ refused_entry() {
   { head -c 70000 /dev/zero | tr '\0' 'x' && echo && cat "$KEYS/a.asc"; } >"$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"
   printf 'no key\n' >"$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  cp "$KEYS/a-secret.asc" "$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  cat "$KEYS/a.asc" "$KEYS/a-secret.asc" "$KEYS/a.asc" >"$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  cp "$KEYS/a.gpg" "$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  { cat "$KEYS/a.asc" && echo trailing; } >"$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 0 ]
