@@ -89,8 +89,9 @@ base=$(prepared_base "$PREPARED") || exit 1
 # Write to <prepared-dir>/others the commits of others under a push on base, at pkgrel $1, which
 # check-all.sh hands to the issue of the run
 write_others() {
-  local others line
-  others=$(aur_others "$aur_dir" "$base") || return 1
+  local others line own
+  own=$(aur_signers "${tmp_dir}/signers") || return 1
+  others=$(aur_others "$aur_dir" "$base" "${tmp_dir}/signers" "$own") || return 1
   rm -f -- "${PREPARED}/others"
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
@@ -102,7 +103,7 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/held/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"

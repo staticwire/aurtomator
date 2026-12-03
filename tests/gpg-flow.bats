@@ -47,7 +47,10 @@ GPGEOF
   withpass_fpr=$(gpg --list-secret-keys --keyid-format long 2>/dev/null | grep -B2 "Test Withpass" | grep "^sec" | head -1 | awk '{print $2}' | cut -d'/' -f2)
   WITHPASS_MASTER_ID="$withpass_fpr"
   WITHPASS_SUBKEY_ID=$(gpg --list-secret-keys --keyid-format long 2>/dev/null | grep -A8 "Test Withpass" | grep "^ssb" | head -1 | awk '{print $2}' | cut -d'/' -f2)
-  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID
+  # Key of a co-maintainer, without passphrase
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Other <other@test>' ed25519 sign never 2>/dev/null
+  OTHER_FPR=$(gpg --with-colons --list-keys other@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR
 
   gpgconf --kill gpg-agent
 }
@@ -269,6 +272,42 @@ stage_aur_update() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"GPG signing with key 0000000000000000 failed, nothing pushed"* ]]
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" rev-parse HEAD)" = "$before" ]
+}
+
+# === aur_others by signature ===
+
+# Helper: commit with subject $3 to repo $TEST_TMPDIR/others as author $1 <$2>, signed by key $4
+# when it is given
+sig_commit() {
+  [[ -d "$TEST_TMPDIR/others" ]] || git init -q -b master "$TEST_TMPDIR/others"
+  git -C "$TEST_TMPDIR/others" -c user.name="$1" -c user.email="$2" -c commit.gpgsign=false \
+    commit -q --allow-empty -m "$3" ${4:+"-S$4"}
+}
+
+# GPG_KEY_ID names the signing subkey here, and the primary key in CI
+@test "aur_others: lists the commits above the newest one signed by the key of GPG_KEY_ID" {
+  local own
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release" "$NOPASS_SUBKEY_ID"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.1.0 release from github-release"
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  own=$(GPG_KEY_ID="$NOPASS_SUBKEY_ID" aur_signers "$TEST_TMPDIR/signers")
+  run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -3 --format=$'%H\t%an\t%s')" ]
+}
+
+@test "aur_others: takes the commits of the AUR author as own when none carries the signature" {
+  local own
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  own=$(GPG_KEY_ID="$NOPASS_SUBKEY_ID" aur_signers "$TEST_TMPDIR/signers")
+  [ "${own: -16}" = "$NOPASS_MASTER_ID" ]
+  run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -1 --format=$'%H\t%an\t%s')" ]
 }
 
 # === setup.sh GPG step with real keys ===
