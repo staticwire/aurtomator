@@ -286,6 +286,9 @@ TMP_GNUPG=""
 remove_tmp_gnupg() {
   [[ -n "$TMP_GNUPG" ]] || return 0
   gpgconf --homedir "$TMP_GNUPG" --kill gpg-agent 2>/dev/null || true
+  # gpg keeps the sockets under /run/user when that exists, and in the keyring otherwise
+  [[ "$(gpgconf --homedir "$TMP_GNUPG" --list-dirs socketdir 2>/dev/null)" == "$TMP_GNUPG" ]] ||
+    gpgconf --homedir "$TMP_GNUPG" --remove-socketdir 2>/dev/null || true
   rm -rf "$TMP_GNUPG"
   TMP_GNUPG=""
 }
