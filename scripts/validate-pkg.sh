@@ -166,7 +166,7 @@ validate_python() {
     log_err "$shown: 'python.release' applies with 'python.pypi' alone"
     errors=1
   fi
-  if [[ -n "$pyproject" ]] && { ! (LC_ALL=C && [[ "$pyproject" =~ ^[A-Za-z0-9._/-]+\.toml$ ]]) ||
+  if [[ -n "$pyproject" ]] && { ! [[ "$pyproject" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] ||
     [[ "$pyproject" == /* || "/$pyproject/" == */../* ]]; }; then
     log_err "$shown: 'python.pyproject' must be a relative path to a .toml file without ..: ${pyproject@Q}"
     errors=1
@@ -191,7 +191,7 @@ validate_python() {
         if ! pypi_name "$key" >/dev/null; then
           log_err "$shown: 'python.map': ${key@Q} is not a PyPI name"
           errors=1
-        elif ! (LC_ALL=C && [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]); then
+        elif ! [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]; then
           log_err "$shown: 'python.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
@@ -235,7 +235,7 @@ validate_ruby() {
       ;;
   esac
   value=$(pkg_get "$file" '.ruby.gem // ""')
-  if [[ -n "$value" ]] && ! (LC_ALL=C && [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+  if [[ -n "$value" ]] && ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     log_err "$shown: 'ruby.gem' must be a gem name of A-Za-z0-9._- that starts with a letter or digit: ${value@Q}"
     errors=1
   elif [[ -n "$value" && "$2" == rubygems ]]; then
@@ -251,10 +251,10 @@ validate_ruby() {
     "!!null") ;;
     "!!map")
       while IFS=$'\t' read -r key value; do
-        if ! (LC_ALL=C && [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+        if ! [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.map': ${key@Q} is not a gem name"
           errors=1
-        elif ! (LC_ALL=C && [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]); then
+        elif ! [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]; then
           log_err "$shown: 'ruby.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
@@ -269,7 +269,7 @@ validate_ruby() {
     "!!null") ;;
     "!!seq")
       while IFS= read -r value; do
-        if ! (LC_ALL=C && [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+        if ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.skip': ${value@Q} is not a gem name"
           errors=1
         fi
