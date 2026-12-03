@@ -8598,6 +8598,19 @@ source_assets() {
   [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
 }
 
+# en_US.UTF-8 sorts a.tar.gz before B.tar.gz, and byte order puts B.tar.gz first
+@test "check-source: gives the fingerprint of byte order under en_US.UTF-8" {
+  local a b sum
+  locale -a 2>/dev/null | command grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  source_package
+  a=$(printf 'a%.0s' {1..64}) b=$(printf 'b%.0s' {1..64})
+  sum=$(printf 'B.tar.gz\tsha256:%s\na.tar.gz\tsha256:%s\n' "$b" "$a" | sha256sum)
+  MOCK_SOURCE_ASSETS="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$a\"}, {\"name\": \"B.tar.gz\", \"digest\": \"sha256:$b\"}]" \
+    run --separate-stderr env -u LC_ALL -u LC_COLLATE LANG=en_US.UTF-8 "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+}
+
 @test "check-source: leaves assets empty for a release without assets or with one without digest, and for a tag without release" {
   source_package
   MOCK_SOURCE_ASSETS='[]' run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0

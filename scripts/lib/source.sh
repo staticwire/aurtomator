@@ -58,7 +58,8 @@ source_record_write() {
 # Print the sha256 of the lines name<TAB>digest on stdin in byte order, or nothing for no line
 # or a line without digest
 source_fingerprint() {
-  local lines sum LC_ALL=C
+  local lines sum
+  local -x LC_ALL=C
   lines=$(sort) || return 1
   [[ -n "$lines" ]] || return 0
   ! grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$lines" || return 0
