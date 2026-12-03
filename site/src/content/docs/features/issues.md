@@ -34,7 +34,7 @@ GitHub allows 500 writes of content an hour, and the job token has 1,000 GraphQL
 
 ## Commits of others in the AUR
 
-Whoever can push to the AUR repository of a package, a co-maintainer for example, can add commits that the next push of aurtomator builds on, so their changes go out with a push under your name. `publish` reads the AUR log down to the newest own commit, takes the commits above it as commits of others, and pushes over them.
+Whoever can push to the AUR repository of a package, a co-maintainer for example, can add commits that the next push of aurtomator builds on, so their changes go out with a push under your name. `publish` finds the newest own commit in the AUR log, takes every commit outside its history as a commit of others, merged side branches included, and pushes over them.
 
 With [GPG signing](/gpg-signing/), own commits carry a good signature of the key of `GPG_SIGNING_KEY`. Without signing, and in a log without such a commit, own commits are those whose author has the name and email of the AUR commits of aurtomator: `AUR_GIT_NAME` and `AUR_GIT_EMAIL`, or `aurtomator` and `aurtomator@users.noreply.github.com` without them. Anyone who pushes to the AUR repository can write that name and email into a commit, which then counts as own. Signing needs your key, so with signing on such commits open the notice.
 

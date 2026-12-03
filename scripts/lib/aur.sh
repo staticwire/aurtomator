@@ -111,22 +111,47 @@ aur_signers() {
   printf '%s\n' "$own"
 }
 
-# Print the commits of others above the newest own one from $2 of AUR clone $1: commit, author, signature mark, subject.
-# Good signatures on keyring $3 are own for fingerprint $4, else trusted; without own ones the AUR author is.
-aur_others() {
+# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3,
+# else the first of the AUR author; gpg reads the signatures 16 commits at a time
+aur_own_commit() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
-  (
-    [[ -z "${3:-}" ]] || export GNUPGHOME="$3"
-    pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%ae%x00%s' "${2:-HEAD}"
-  ) | NAME="$name" EMAIL="$email" KEY="${4:-}" LC_ALL=C awk -v RS='\0' '
-      { field[NR % 7] = $0 }
-      NR % 7 == 0 {
-        n++
-        good = field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/
-        mine = good && ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
-        if (!signed && mine) signed = n
-        if (!named && field[5] "" == ENVIRON["NAME"] "" && field[6] "" == ENVIRON["EMAIL"] "") named = n
-        trusted[n] = good && !mine
+  local -a list chunk
+  local i j own="" named=""
+  git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+  mapfile -d '' list < <(git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
+    [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
+      named=${list[i]}
+      break
+    }
+  done
+  for ((i = 0; ${#3} > 0 && i < ${#list[@]}; i += 48)); do
+    chunk=()
+    for ((j = i; j < i + 48 && j < ${#list[@]}; j += 3)); do
+      chunk+=("${list[j]}")
+    done
+    own=$(pgp_git -C "$1" log -z --no-walk=unsorted --format='%H%x00%G?%x00%GP' "${chunk[@]}" |
+      KEY="$3" LC_ALL=C awk -v RS='\0' '{ field[NR % 3] = $0 }
+        NR % 3 == 0 && own == "" && field[2] ~ /^[GU]$/ && field[0] "" == ENVIRON["KEY"] "" { own = field[1] }
+        END { print own }') || return 1
+    [[ -z "$own" ]] || break
+  done
+  own=${own:-$named}
+  [[ -z "$own" ]] || printf '%s\n' "$own"
+}
+
+# Print the commits of others from $2 of AUR clone $1 that the newest own commit lacks: commit, author,
+# signature mark, subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted.
+aur_others() {
+  local own
+  [[ -z "${3:-}" ]] || local -x GNUPGHOME="$3"
+  own=$(aur_own_commit "$1" "${2:-HEAD}" "${4:-}") || return 1
+  [[ -n "$own" ]] || return 0
+  pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" --not "$own" |
+    LC_ALL=C awk -v RS='\0' '
+      { field[NR % 6] = $0 }
+      NR % 6 == 0 {
+        if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
         mark = field[2] == "N" ? "unsigned" : field[2] == "B" ? "bad signature" : key == "" ? "key" : "key " key
@@ -134,9 +159,8 @@ aur_others() {
         if (field[2] ~ /^[XY]$/) mark = mark " expired"
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
-        line[n] = field[1] "\t" field[5] "\t" mark "\t" field[0] "\n"
-      }
-      END { own = signed ? signed : named; for (i = 1; i < own; i++) if (!trusted[i]) printf "%s", line[i] }'
+        printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
+      }'
 }
 
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY

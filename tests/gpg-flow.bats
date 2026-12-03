@@ -438,6 +438,45 @@ lines_of() {
   [ "$output" = "$(lines_of HEAD "bad signature")" ]
 }
 
+# Commits of a side branch with old dates sort below the own commit in the order of git log
+@test "aur_others: lists the commits of a merged side branch whatever their dates" {
+  local dir="$TEST_TMPDIR/others" side
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  git -C "$dir" switch -q -c side
+  GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' sig_commit "Mal Lory" mal@example.invalid "Add an install script"
+  GIT_COMMITTER_DATE='2001-01-02T00:00:00Z' sig_commit "Mal Lory" mal@example.invalid "Run the install script"
+  side=$(git -C "$dir" rev-parse HEAD)
+  git -C "$dir" switch -q master
+  own_commit 1.1.0
+  git -C "$dir" -c user.name="Mal Lory" -c user.email=mal@example.invalid -c commit.gpgsign=false \
+    merge -q --no-ff -m "Merge side" side
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned "$side" unsigned "$side~1" unsigned)" ]
+}
+
+# gpg reads the signatures of the commits above the own one, and of few below it
+@test "aur_others: checks no signature far below the own commit" {
+  local i
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for i in $(seq 40); do
+    sig_commit "Co Author" co@example.invalid "Change $i" "$OTHER_FPR"
+  done
+  own_commit 1.0.0
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  cat >"$TEST_TMPDIR/mock-bin/gpg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verify "* ]] || echo verify >>"$TEST_TMPDIR/gpg-verify"
+exec /usr/bin/gpg "\$@"
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gpg"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+  [ "$(wc -l <"$TEST_TMPDIR/gpg-verify")" -lt 40 ]
+}
+
 # git verifies a signature that opens with this header with gpgsm, which trusts the certificate in it
 @test "aur_others: lists a commit with an X.509 signature and runs no X.509 verifier" {
   local dir="$TEST_TMPDIR/others" commit
