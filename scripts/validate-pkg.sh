@@ -1288,6 +1288,29 @@ check_rules() {
   check_files "$(nproc)" rules ""
 }
 
+# Check each entry of maintainers/ as publish takes it, and count the bad ones in BAD_KEYS
+check_maintainers() {
+  local dir="${AURTOMATOR_DATA_DIR}/maintainers" ring path entry why
+  BAD_KEYS=0
+  [[ -e "$dir" || -L "$dir" ]] || return 0
+  if [[ -L "$dir" || ! -d "$dir" ]]; then
+    log_err "maintainers/: a link or no directory, so publish trusts none of its keys"
+    BAD_KEYS=1
+    return 0
+  fi
+  ring=$(mktemp -d)
+  _pgp_ring "$ring/pgp" || exit 1
+  while IFS= read -r -d '' path; do
+    why=$(aur_maintainer_key "$ring/pgp" "$path") && continue
+    entry=${path##*/}
+    ! has_control "$entry" || entry=${entry@Q}
+    log_err "maintainers/$entry: $why"
+    ((BAD_KEYS++)) || true
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  pgp_end "$ring/pgp"
+  rm -rf -- "$ring"
+}
+
 # Print a line of kind $1, a tab and the package name for each package file after it
 result_lines() {
   local file
@@ -1430,6 +1453,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "packages/$entry: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"
     ((strays++)) || true
   done < <(find "${AURTOMATOR_DATA_DIR}/packages" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+  check_maintainers
   CHECKED=()
   for pkg_file in "${pkg_files[@]}"; do
     if [[ -f "$pkg_file" && ! -L "$pkg_file" ]]; then
@@ -1448,7 +1472,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     passed_files
     check_rules
   fi
-  if [[ "$total" -eq 0 && "$strays" -eq 0 ]]; then
+  if [[ "$total" -eq 0 && "$strays" -eq 0 && "$BAD_KEYS" -eq 0 ]]; then
     if [[ "$1" == --changed ]]; then
       log_ok "No package changed"
     else
@@ -1460,7 +1484,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "Validation failed: $failed/$total packages have errors"
     exit 1
   fi
-  ((strays == 0)) || exit 1
+  ((strays == 0 && BAD_KEYS == 0)) || exit 1
   log_ok "All $total $what valid"
   exit 0
 fi

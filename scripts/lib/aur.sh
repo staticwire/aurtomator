@@ -66,6 +66,22 @@ aur_export() {
   done < <(git -C "$1" ls-tree -z HEAD)
 }
 
+# Take entry $2 of maintainers/ into keyring $1 when it is a regular file of at most 64 KiB named
+# <fingerprint>.asc that holds that key alone; prints the reason and fails otherwise
+aur_maintainer_key() {
+  local name="${2##*/}"
+  if [[ -L "$2" || ! -f "$2" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
+    echo "no regular file named by a fingerprint of 40 uppercase hex digits"
+  elif (($(stat -c %s -- "$2") > 65536)); then
+    echo "larger than 64 KiB"
+  elif ! pgp_take "$1" "${name%.asc}" "$2" "$1.scratch"; then
+    echo "not the key ${name%.asc} alone"
+  else
+    return 0
+  fi
+  return 1
+}
+
 # Make keyring $1 for the signatures of AUR commits with the public key of GPG_KEY_ID, and print the
 # primary fingerprint of that key; prints nothing without GPG_KEY_ID
 aur_signers() {

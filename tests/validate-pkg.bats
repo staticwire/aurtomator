@@ -2,6 +2,24 @@
 
 load helpers/setup.sh
 
+# Keys A, with a signing subkey of fingerprint SUB_A, and B for maintainers/, made once per file
+setup_file() {
+  local k="$BATS_FILE_TMPDIR/keys"
+  mkdir -m 0700 "$k"
+  kgpg() { gpg --homedir "$k" --batch --no-tty --quiet --pinentry-mode loopback --passphrase '' "$@"; }
+  kgpg --quick-gen-key 'Key A <a@example.invalid>' ed25519 sign never 2>/dev/null
+  kgpg --quick-gen-key 'Key B <b@example.invalid>' ed25519 sign never 2>/dev/null
+  KEY_A=$(kgpg --with-colons --list-keys a@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')
+  KEY_B=$(kgpg --with-colons --list-keys b@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')
+  kgpg --quick-add-key "$KEY_A" ed25519 sign never 2>/dev/null
+  SUB_A=$(kgpg --with-colons --list-keys "$KEY_A" | awk -F: '$1 == "fpr" { n++ } n == 2 { print $10; exit }')
+  kgpg --armor --export "$KEY_A" >"$k/a.asc"
+  kgpg --armor --export "$KEY_B" >"$k/b.asc"
+  gpgconf --homedir "$k" --kill all
+  [[ "$(gpgconf --homedir "$k" --list-dirs socketdir)" == "$k" ]] || gpgconf --homedir "$k" --remove-socketdir
+  export KEYS="$k" KEY_A KEY_B SUB_A
+}
+
 setup() {
   setup_test_env
 }
@@ -1766,6 +1784,72 @@ upstream:
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --changed "$list"
   [ "$status" -eq 1 ]
   [[ "$output" == *"packages/b.yml: no run reads it"* && "$output" != *"changed packages valid"* ]]
+}
+
+# === maintainers/ ===
+
+# Runs validate --all, which fails on entry $1 of maintainers/, and removes the entry
+refused_entry() {
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"maintainers/$1: "* ]]
+  rm -rf -- "${TEST_TMPDIR:?}/maintainers/$1"
+}
+
+# Repositories without maintainers/ pass too, as every other test shows
+@test "validate --all: passes a key file of maintainers/ named by the fingerprint of its key" {
+  create_test_package a github-release "upstream:
+  project: owner/a"
+  mkdir "$TEST_TMPDIR/maintainers"
+  cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+}
+
+@test "validate --all: fails on each file of maintainers/ that is not the key of its name alone" {
+  local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere"
+  create_test_package a github-release "upstream:
+  project: owner/a"
+  mkdir "$dir" "$elsewhere"
+  cp "$KEYS/b.asc" "$dir/$KEY_B.asc"
+  cp "$KEYS/a.asc" "$dir/${KEY_A,,}.asc"
+  refused_entry "${KEY_A,,}.asc"
+  cp "$KEYS/b.asc" "$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  cat "$KEYS/a.asc" "$KEYS/b.asc" >"$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  cp "$KEYS/a.asc" "$dir/$SUB_A.asc"
+  refused_entry "$SUB_A.asc"
+  ln -s "$KEYS/a.asc" "$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  ln -s "$elsewhere" "$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  { head -c 70000 /dev/zero | tr '\0' 'x' && echo && cat "$KEYS/a.asc"; } >"$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  printf 'no key\n' >"$dir/$KEY_A.asc"
+  refused_entry "$KEY_A.asc"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+  mv "$dir" "$elsewhere/maintainers"
+  ln -s "$elsewhere/maintainers" "$dir"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"maintainers/: "* ]]
+}
+
+# Pull requests that change maintainers/ alone list no package
+@test "validate --changed: checks every file of maintainers/ whatever the list names" {
+  local list="$BATS_TEST_TMPDIR/changed"
+  create_test_package a github-release "upstream:
+  project: owner/a"
+  mkdir "$TEST_TMPDIR/maintainers"
+  cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_A.asc"
+  printf '%s\0' packages/a.yml >"$list"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --changed "$list"
+  [ "$status" -eq 1 ]
+  : >"$list"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --changed "$list"
+  [ "$status" -eq 1 ]
 }
 
 @test "validate: fails on nonexistent package" {
