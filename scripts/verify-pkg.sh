@@ -83,7 +83,7 @@ check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 base=$(prepared_base "$PREPARED") || exit 1
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -134,6 +134,8 @@ fi
 
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
+# publish-pkg.sh takes the key files on the same checks, so a bad one fails here
+prepared_keys "$aur_dir" "$PREPARED" "$tmp_dir" || exit 1
 mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 # Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones

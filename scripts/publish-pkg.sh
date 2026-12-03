@@ -182,33 +182,12 @@ done
 
 # The keys that update-pkg.sh fetched for validpgpkeys go beside them, each merged with its AUR copy,
 # so a revocation or a subkey of the AUR stays
-if [[ -L "${PREPARED}/keys" || -L "${PREPARED}/keys/pgp" ]]; then
-  log_err "The prepared keys/ or keys/pgp/ is a link"
-  exit 1
-fi
-mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${PREPARED}/.SRCINFO")
-for file in "${PREPARED}/keys/pgp"/*; do
-  [[ -e "$file" || -L "$file" ]] || continue
-  name=${file##*/}
-  if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
-    log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 uppercase hex digits"
-    exit 1
-  fi
-  fpr=${name%.asc}
-  if [[ " ${listed_keys[*]} " != *" $fpr "* ]]; then
-    log_err "The prepared keys/pgp/$name is no key of validpgpkeys"
-    exit 1
-  fi
-  aur_copy=""
-  if pgp_aur_copy "$aur_dir" "$fpr" "${tmp_dir}/aur-$name"; then
-    aur_copy="${tmp_dir}/aur-$name"
-  fi
-  if ! pgp_publish_key "${tmp_dir}/pgp" "$fpr" "$file" "$aur_copy" >"${tmp_dir}/key-$name"; then
-    log_err "The prepared keys/pgp/$name is not the key $fpr alone"
-    exit 1
-  fi
-  log_info "Committing the key $fpr as keys/pgp/$name"
-  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"${tmp_dir}/key-$name") || exit 1
+prepared_keys "$aur_dir" "$PREPARED" "$tmp_dir" || exit 1
+for file in "${tmp_dir}"/key-*.asc; do
+  [[ -e "$file" ]] || continue
+  name=${file##*/key-}
+  log_info "Committing the key ${name%.asc} as keys/pgp/$name"
+  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$file") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${name}" || exit 1
 done
 

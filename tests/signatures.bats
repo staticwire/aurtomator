@@ -858,6 +858,20 @@ keys/pgp/$A_FPR.asc" ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
 
+@test "verify-pkg: refuses the key files that publish-pkg refuses" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is not the key $A_FPR alone"* ]]
+  cp "$KEYS/a-new.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$B_FPR.asc"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The prepared keys/pgp/$B_FPR.asc is no key of validpgpkeys"* ]]
+}
+
 @test "publish-pkg: refuses a prepared key file of another name, a link, or under a link" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"

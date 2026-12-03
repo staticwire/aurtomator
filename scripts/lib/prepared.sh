@@ -983,6 +983,39 @@ head_holds_prepared() {
   done
 }
 
+# Check each key file of keys/pgp/ in prepared directory $2, a key of validpgpkeys alone, and write
+# to directory $3 key-<name>, its merge with the copy in the head of AUR clone $1; keyring $3/pgp
+prepared_keys() {
+  local file name fpr aur_copy
+  local -a listed_keys
+  if [[ -L "$2/keys" || -L "$2/keys/pgp" ]]; then
+    log_err "The prepared keys/ or keys/pgp/ is a link"
+    return 1
+  fi
+  mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "$2/.SRCINFO")
+  for file in "$2/keys/pgp"/*; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    name=${file##*/}
+    if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
+      log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 uppercase hex digits"
+      return 1
+    fi
+    fpr=${name%.asc}
+    if [[ " ${listed_keys[*]} " != *" $fpr "* ]]; then
+      log_err "The prepared keys/pgp/$name is no key of validpgpkeys"
+      return 1
+    fi
+    aur_copy=""
+    if pgp_aur_copy "$1" "$fpr" "$3/aur-$name"; then
+      aur_copy="$3/aur-$name"
+    fi
+    if ! pgp_publish_key "$3/pgp" "$fpr" "$file" "$aur_copy" >"$3/key-$name"; then
+      log_err "The prepared keys/pgp/$name is not the key $fpr alone"
+      return 1
+    fi
+  done
+}
+
 # Check the prepared PKGBUILD and .SRCINFO against the AUR repo at their base; the old asset
 # value and pkgrel come from the AUR PKGBUILD, see _asset_pkgrel
 # Args: $1=AUR repo, $2=prepared dir, $3=version, $4=pkgver_dash character
