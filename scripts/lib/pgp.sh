@@ -35,18 +35,25 @@ _pgp_has() {
       $1 == "fpr" && want { if ($10 == f) found = 1; want = 0 } END { exit !found }'
 }
 
+# Succeeds when keyring $1 holds one key alone, of primary fingerprint $2
+_pgp_only() {
+  _pgp_gpg "$1" --with-colons --list-keys 2>/dev/null |
+    awk -F: -v f="$2" '$1 == "pub" { keys++; want = 1; next }
+      $1 == "fpr" && want { if ($10 == f) found = 1; want = 0 } END { exit !(found && keys == 1) }'
+}
+
 # Print the export of the key of fingerprint $2 from keyring $1, as export-pkgbuild-keys writes it
 _pgp_export() {
   _pgp_gpg "$1" --armor --export --export-options export-minimal "$2"
 }
 
 # Import into keyring $1 the key of fingerprint $2 from file $3 alone, through scratch keyring $4:
-# self-signatures only, as an export-minimal export. Fails when $3 holds no such key.
+# self-signatures only, as an export-minimal export. Fails unless $3 holds that key and no other.
 pgp_take() {
   rm -rf -- "$4"
   _pgp_ring "$4" || return 1
   _pgp_gpg "$4" --import-options self-sigs-only --import "$3" 2>/dev/null || true
-  _pgp_has "$4" "$2" || return 1
+  _pgp_only "$4" "$2" || return 1
   _pgp_export "$4" "$2" | _pgp_gpg "$1" --import-options self-sigs-only --import 2>/dev/null &&
     _pgp_has "$1" "$2"
 }
@@ -124,7 +131,7 @@ pgp_aur_copy() {
 }
 
 # Print the key to commit for handed over file $3 of fingerprint $2: the export-minimal export of
-# its merge with AUR copy $4, if any, in keyring $1; fails when $3 holds no key of that fingerprint
+# its merge with AUR copy $4, if any, in keyring $1; fails unless $3 holds that key alone
 pgp_publish_key() {
   _pgp_ring "$1" || return 1
   pgp_take "$1" "$2" "$3" "$1.scratch" || return 1

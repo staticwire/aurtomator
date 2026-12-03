@@ -203,7 +203,7 @@ for file in "${PREPARED}/keys/pgp"/*; do
     aur_copy="${tmp_dir}/aur-$name"
   fi
   if ! pgp_publish_key "${tmp_dir}/pgp" "$fpr" "$file" "$aur_copy" >"${tmp_dir}/key-$name"; then
-    log_err "The prepared keys/pgp/$name holds no key of the fingerprint $fpr"
+    log_err "The prepared keys/pgp/$name is not the key $fpr alone"
     exit 1
   fi
   log_info "Committing the key $fpr as keys/pgp/$name"

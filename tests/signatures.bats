@@ -70,8 +70,22 @@ setup_file() {
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
   tgpg "$k/revoke" --armor --export --export-options export-minimal "$A_FPR" >"$k/a-revoked.asc"
+  # c-holds-a.asc is key C, which carries the primary key of A as a subkey of the same creation
+  # time, so its subkey has the fingerprint of A. C is older than that subkey.
+  local created grip c_fpr
+  mkdir -m 0700 "$k/adopt"
+  tgpg "$k/sign" --export-secret-keys "$A_FPR" | tgpg "$k/adopt" --import 2>/dev/null
+  created=$(tgpg "$k/adopt" --with-colons --list-keys "$A_FPR" | awk -F: '$1 == "pub" { print $6; exit }')
+  grip=$(tgpg "$k/adopt" --with-colons --with-keygrip --list-keys "$A_FPR" | awk -F: '$1 == "grp" { print $10; exit }')
+  tgpg "$k/adopt" --faked-system-time "$((created - 100))!" \
+    --quick-gen-key 'Key C <c@example.invalid>' ed25519 sign never 2>/dev/null
+  c_fpr=$(primary_fpr "$k/adopt" c@example.invalid)
+  printf '%s\n' addkey 13 "$grip" Q 0 save |
+    tgpg "$k/adopt" --expert --faked-system-time "$created!" --command-fd 0 --edit-key "$c_fpr" 2>/dev/null
+  tgpg "$k/adopt" --armor --export --export-options export-minimal "$c_fpr" >"$k/c-holds-a.asc"
   end_agent "$k/sign"
   end_agent "$k/revoke"
+  end_agent "$k/adopt"
   export A_FPR B_FPR KEYS="$k"
 }
 
@@ -262,13 +276,26 @@ $(vks "$B_FPR")" ]
   [ "$(ring_keys "$RING" | sort)" = "$(printf '%s\n' "$A_FPR" "$B_FPR" | sort)" ]
 }
 
-@test "pgp: refuses an answer that holds another key, and takes the asked key alone" {
+@test "pgp: refuses an answer that holds another key or a second key" {
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/b.asc"
   serve keys.openpgp.org "$A_FPR" "$KEYS/b.asc" "$KEYS/a-new.asc"
+  serve openpgp.circl.lu "$A_FPR" "$KEYS/a-new.asc"
   run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
   [ "$status" -eq 0 ]
   [ "$(ring_keys "$RING")" = "$A_FPR" ]
-  [ "$(wc -l <"$KS_DIR/requests")" -eq 2 ]
+  [ "$(wc -l <"$KS_DIR/requests")" -eq 3 ]
+  [ "$(cat "$OUT/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
+}
+
+# gpg lists and exports key C for the fingerprint of A, which C holds as a subkey
+@test "pgp: refuses an answer with a key that holds the fingerprint as a subkey" {
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/c-holds-a.asc"
+  serve keys.openpgp.org "$A_FPR" "$KEYS/c-holds-a.asc" "$KEYS/a-new.asc"
+  serve openpgp.circl.lu "$A_FPR" "$KEYS/a-new.asc"
+  run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [ "$(ring_keys "$RING")" = "$A_FPR" ]
+  [ "$(wc -l <"$KS_DIR/requests")" -eq 3 ]
   [ "$(cat "$OUT/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
 }
 
@@ -816,7 +843,7 @@ keys/pgp/$A_FPR.asc" ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
 
-@test "publish-pkg: refuses a key file that holds another key" {
+@test "publish-pkg: refuses a key file that holds another key or a second key" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
   local head
@@ -824,7 +851,10 @@ keys/pgp/$A_FPR.asc" ]
   cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc holds no key of the fingerprint $A_FPR"* ]]
+  [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is not the key $A_FPR alone"* ]]
+  cat "$KEYS/c-holds-a.asc" "$KEYS/a-new.asc" >"$PREPARED/keys/pgp/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
 
