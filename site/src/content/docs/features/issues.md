@@ -44,9 +44,10 @@ The notice lists the commits of others newest first with the short commit, the a
 
 | Mark | Commit |
 |---|---|
-| `unsigned` | carries no signature |
+| `unsigned` | carries no signature, or an X.509 signature, which aurtomator does not check |
 | `bad signature` | carries a signature that does not match the commit |
-| `key <key ID>` | signed by a key outside `maintainers/`, named by its key ID of 16 hex digits |
+| `unverified key <key ID>` | signed by a key outside `maintainers/`; the key ID of 16 hex digits is the one the signature names, and nothing checks it |
+| `unverified signature` | carries a signature that names no key, such as an SSH signature or two signatures in one block |
 | `key <key ID> revoked` | signed by a revoked key |
 | `key <key ID> expired` | signed by an expired key, or with an expired signature |
 

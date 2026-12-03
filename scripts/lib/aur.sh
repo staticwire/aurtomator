@@ -154,9 +154,11 @@ aur_others() {
         if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
-        mark = field[2] == "N" ? "unsigned" : field[2] == "B" ? "bad signature" : key == "" ? "key" : "key " key
-        if (field[2] == "R") mark = mark " revoked"
-        if (field[2] ~ /^[XY]$/) mark = mark " expired"
+        # The key of a signature outside the keyring is the one the signature claims
+        if (field[2] == "N") mark = "unsigned"
+        else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
+        else if (key == "") mark = "unverified signature"
+        else mark = field[2] == "B" ? "bad signature" : "unverified key " key
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
         printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]

@@ -362,7 +362,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of others below a commit of a key of maintainers/" {
@@ -373,7 +373,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD~1 "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD~1 "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists nothing when keys of maintainers/ signed every commit above the own one" {
@@ -407,7 +407,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of a revoked and of an expired key of maintainers/" {
@@ -477,6 +477,29 @@ EOF
   [ "$(wc -l <"$TEST_TMPDIR/gpg-verify")" -lt 40 ]
 }
 
+# The key ID that gpg reports for a key outside the keyring is the one the signature claims
+@test "aur_others: marks an SSH signature and two signatures in one block as unverified" {
+  local dir="$TEST_TMPDIR/others" commit
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  git -C "$dir" -c user.name="Co Author" -c user.email=co@example.invalid -c gpg.format=ssh \
+    -c user.signingkey="$TEST_TMPDIR/ssh/aur.pem" commit -q --allow-empty -S -m "Bump pkgrel"
+  sig_commit "Mal Lory" mal@example.invalid "Add an install script"
+  git -C "$dir" cat-file commit HEAD >"$BATS_TEST_TMPDIR/payload"
+  gpg --batch --armor --detach-sign -u "$OTHER_FPR" -u "$TRUSTED_FPR" -o "$BATS_TEST_TMPDIR/sig" "$BATS_TEST_TMPDIR/payload"
+  commit=$(awk -v sig="$BATS_TEST_TMPDIR/sig" '!done && $0 == "" {
+      lead = "gpgsig "
+      while ((getline l < sig) > 0) { print lead l; lead = " " }
+      done = 1
+    } { print }' "$BATS_TEST_TMPDIR/payload" | git -C "$dir" hash-object -t commit -w --stdin)
+  git -C "$dir" update-ref refs/heads/master "$commit"
+  sig_commit "Co Author" co@example.invalid "Fix the desktop file" "$OTHER_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 "unverified signature" HEAD~2 "unverified signature")" ]
+  [ -z "$stderr" ]
+}
+
 # git verifies a signature that opens with this header with gpgsm, which trusts the certificate in it
 @test "aur_others: lists a commit with an X.509 signature and runs no X.509 verifier" {
   local dir="$TEST_TMPDIR/others" commit
@@ -518,7 +541,7 @@ EOF
     esac
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
-    [ "$output" = "$(lines_of HEAD~1 "key ${TRUSTED_SUB: -16}")" ]
+    [ "$output" = "$(lines_of HEAD~1 "unverified key ${TRUSTED_SUB: -16}")" ]
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
 }
@@ -533,13 +556,13 @@ EOF
   ln -s "$elsewhere" "$TEST_TMPDIR/maintainers"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
   [ -n "$stderr" ]
   rm "$TEST_TMPDIR/maintainers"
   cp "$elsewhere/$TRUSTED_FPR.asc" "$TEST_TMPDIR/maintainers"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
   [ -n "$stderr" ]
 }
 
