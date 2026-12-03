@@ -400,5 +400,8 @@ log_ok "Pushed $PKG_NAME $NEW_VERSION to AUR"
 
 log_info "Updating package YAML"
 pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
+# The record of the sources and the accept of a moved source belong to the version before; the next check
+# writes the record of the pushed sources
+yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
 pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
 log_ok "Updated $PKG_FILE with current: $NEW_VERSION"

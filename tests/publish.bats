@@ -1445,13 +1445,13 @@ current: '1.0.0'"
   echo "$other" >"$PREPARED/base"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD~1)" = "$other" ]
   # A retry finds the push of the earlier attempt on top, and lists the same commits
   rm "$PREPARED/others"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
-  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
@@ -1960,6 +1960,20 @@ commit_aur_state() {
   [ "$status" -eq 0 ]
   grep -qx 'https://aur.archlinux.org/demo.git' "$TEST_TMPDIR/clone-urls"
   grep -q -- '--proto =https --proto-redir =https .* https://example.com/demo-1.1.0.tar.gz$' "$TEST_TMPDIR/curl.args"
+}
+
+# check-source.sh prints an empty fingerprint for release assets without a digest
+@test "verify-pkg --source: takes an empty fingerprint of the release assets" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_verify https://github.com/owner/repo/releases/download/v1.1.0
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" ""
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$(printf 'a%.0s' {1..64})"
+  [ "$status" -eq 1 ]
 }
 
 # check-all.sh --verify passes the version of the check run, so a prepared
@@ -5745,13 +5759,13 @@ moved_statuses() {
   local i
   echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
   for ((i = 1; i <= 25; i++)); do
-    printf 'pkg\t1.1.0-1\t%08d%032d\tJane Doe\tFix %s\n' "$i" 0 "$i"
+    printf 'pkg\t1.1.0-1\t%08d%032d\tJane Doe\tunsigned\tFix %s\n' "$i" 0 "$i"
   done >"$TEST_TMPDIR/_others"
-  printf 'other\t2.0-1\t%s\tJohn Doe\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
   run others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^000000[0-9][0-9]  <Jane Doe>  Fix ' <<<"$output")" = 20 ]
-  [[ "$output" == *$'00000001  <Jane Doe>  Fix 1\n'* && "$output" == *$'00000020  <Jane Doe>  Fix 20\nand 5 more\n```'* ]]
+  [ "$(grep -c '^000000[0-9][0-9]  <Jane Doe>  unsigned  Fix ' <<<"$output")" = 20 ]
+  [[ "$output" == *$'00000001  <Jane Doe>  unsigned  Fix 1\n'* && "$output" == *$'00000020  <Jane Doe>  unsigned  Fix 20\nand 5 more\n```'* ]]
   [[ "$output" != *"John Doe"* && "$output" == *'Published version: `1.1.0-1`'* ]]
 }
 
@@ -6322,10 +6336,10 @@ body_packages() {
 @test "clean_statuses: keeps the lines of _others of their form" {
   local c
   c=$(printf '3%.0s' {1..40})
-  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t\nbaz\t1.0-1\tx\tJane\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tFix\tmore'
+  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t' ]
+  [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t' ]
 }
 
 @test "clean_statuses: an _upstream of another form than newer or current and a version goes" {
@@ -6551,7 +6565,7 @@ others_commit() {
   others_commit "Jane Doe" jane@example.invalid "Add a patch"
   GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -2 --format=$'%H\t%an\t%s')" ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -2 --format=$'%H\t%an\tunsigned\t%s')" ]
   others_commit Owner owner@example.invalid "1.1.0 release from github-release"
   GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
@@ -6573,7 +6587,7 @@ others_commit() {
   others_commit $'Jane\tDoe' jane@example.invalid "Fix"$'\t'"the"$'\x1b'"file"$'\xc2\x9b'"end"
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tFix the file end' ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tunsigned\tFix the file end' ]
 }
 
 # === aur_clone and aur_commit_push ===
@@ -6686,6 +6700,14 @@ make_unpushable_repo() {
   run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
   [ "$status" -eq 1 ]
   [[ "$output" == *"outside 'pkgver', 'pkgrel' and checksums"* ]]
+}
+
+@test "check_prepared_pkgbuild: rejects a changed arch= line that the update does not write" {
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')"
+  write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' '$H4')"
+  sed -i "s/^arch=('x86_64')$/arch=('x86_64' 'aarch64')/" "$NEW"
+  run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
+  [ "$status" -eq 1 ]
 }
 
 @test "check_prepared_pkgbuild: rejects a command in a checksum array" {
@@ -7223,6 +7245,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# The comparison walks the lines of the prepared copy, so lines cut from its end go unseen without the count
+@test "check_prepared_srcinfo: rejects lines added to or cut from the end" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  printf '\tdepends = other\n' >>"$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i '$d' "$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: rejects a pkgver line other than the version" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i 's/^\tpkgver = 1\.1\.0$/\tpkgver = 1.1.1/' "$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+}
+
 @test "check_prepared_srcinfo: shows the control character of a refused line" {
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
   write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
@@ -7390,6 +7433,9 @@ EOF
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.3
   [ "$status" -eq 1 ]
   [[ "$output" == *"The AUR '.SRCINFO' has pkgrel = 3/../../other, which 'makepkg' does not write"* ]]
+  # The sources hold no pkgrel, so the pkgrel line alone decides
+  sed -i 's|-3/\.\./\.\./other||' "$TEST_TMPDIR/old.SRCINFO"
+  sed -i 's|-1/|/|' "$TEST_TMPDIR/new.SRCINFO"
   local rel
   for rel in x3 3x4 1.2.3 .5 1.; do
     sed -i "s|^\tpkgrel = .*|\tpkgrel = $rel|" "$TEST_TMPDIR/old.SRCINFO"
@@ -8875,6 +8921,13 @@ pkgver_dash: ''"
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
 }
 
+# Bash arithmetic takes 1+1 as 2, so the pkgrel of a rebuild would be 3
+@test "_rebuild_pkgrel: refuses an AUR pkgrel that bash arithmetic reads" {
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=1+1' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 1 ]
+}
+
 @test "update-pkg --rebuild: takes pkgrel 1 for a version the AUR lacks, and refuses a pkgrel that is no integer" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo"
@@ -8911,6 +8964,17 @@ pkgver_dash: ''"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "pkgrel=4"
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-4 release from github-tag" ]
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
+}
+
+# The record of the sources and the accept of a moved source belong to the version before the push
+@test "update-pkg: deletes current_source and accept_moved with the push" {
+  setup_asset_package 2.4.6 "$V246_3" 1 2.5.0rc1 "$V250" 1
+  yq -i ".current_source.commit = \"$(printf 'c%.0s' {1..40})\" | .accept_moved.commit = \"$(printf 'e%.0s' {1..40})\"" \
+    "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.5.0rc1 release from github-tag" ]
+  [ "$(yq 'has("current_source") or has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
 }
 
 @test "update-pkg: writes current_asset when the AUR already has the asset value" {

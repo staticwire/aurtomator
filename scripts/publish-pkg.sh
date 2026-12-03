@@ -89,8 +89,9 @@ base=$(prepared_base "$PREPARED") || exit 1
 # Write to <prepared-dir>/others the commits of others under a push on base, at pkgrel $1, which
 # check-all.sh hands to the issue of the run
 write_others() {
-  local others line
-  others=$(aur_others "$aur_dir" "$base") || return 1
+  local others line own
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  others=$(aur_others "$aur_dir" "$base" "${tmp_dir}/signers" "$own") || return 1
   rm -f -- "${PREPARED}/others"
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
@@ -102,7 +103,7 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -111,7 +112,7 @@ aur_reanchor "$aur_dir" --no-checkout
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
 # Such a head goes on to the path of the version the AUR has, which writes current
-if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED" "${tmp_dir}/held"; then
+if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED"; then
   log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
   exit 3
 fi
@@ -179,37 +180,16 @@ for file in PKGBUILD .SRCINFO; do
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},${file}" || exit 1
 done
 
-# The keys that update-pkg.sh fetched for validpgpkeys go beside them, each merged with its AUR copy,
-# so a revocation or a subkey of the AUR stays
-if [[ -L "${PREPARED}/keys" || -L "${PREPARED}/keys/pgp" ]]; then
-  log_err "The prepared keys/ or keys/pgp/ is a link"
-  exit 1
-fi
-mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${PREPARED}/.SRCINFO")
-for file in "${PREPARED}/keys/pgp"/*; do
-  [[ -e "$file" || -L "$file" ]] || continue
+# The keys that update-pkg.sh fetched for validpgpkeys go beside them byte for byte, as verify-pkg.sh
+# merged them with their AUR copy: gpg parses none of them where the agents of the push run
+key_files=$(prepared_key_files "$PREPARED") || exit 1
+while IFS= read -r file; do
+  [[ -n "$file" ]] || continue
   name=${file##*/}
-  if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
-    log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 uppercase hex digits"
-    exit 1
-  fi
-  fpr=${name%.asc}
-  if [[ " ${listed_keys[*]} " != *" $fpr "* ]]; then
-    log_err "The prepared keys/pgp/$name is no key of validpgpkeys"
-    exit 1
-  fi
-  aur_copy=""
-  if pgp_aur_copy "$aur_dir" "$fpr" "${tmp_dir}/aur-$name"; then
-    aur_copy="${tmp_dir}/aur-$name"
-  fi
-  if ! pgp_publish_key "${tmp_dir}/pgp" "$fpr" "$file" "$aur_copy" >"${tmp_dir}/key-$name"; then
-    log_err "The prepared keys/pgp/$name holds no key of the fingerprint $fpr"
-    exit 1
-  fi
-  log_info "Committing the key $fpr as keys/pgp/$name"
-  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"${tmp_dir}/key-$name") || exit 1
+  log_info "Committing the key ${name%.asc} as keys/pgp/$name"
+  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$file") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${name}" || exit 1
-done
+done <<<"$key_files"
 
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
   log_warn "[DRY RUN] Would push $PKG_NAME $VERSION to AUR"

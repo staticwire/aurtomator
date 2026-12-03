@@ -53,6 +53,9 @@ pep440_cmp() {
   _pep440_order _PEP440_A _PEP440_B
 }
 
+# The version that pep440_holds checks; _pep440_save fills it by name
+_PEP440_V=()
+
 # Succeed when version $1 meets every comma-separated clause of specifier $2, without blanks;
 # return 1 when a clause fails, listed in PEP440_FAILED, and 2 for text it cannot compare
 pep440_holds() {
@@ -86,8 +89,7 @@ _pep440_clause() {
   case $op in
     ===)
       [[ "$x" != *[[:space:]]* ]] || return 2
-      _pep440_text _PEP440_V
-      [[ "$PEP440_TEXT" == "${x,,}" ]]
+      [[ "${1,,}" == "${x,,}" ]]
       return
       ;;
     == | !=)
@@ -158,28 +160,6 @@ _pep440_prefix() {
     _pep440_num "${have[i]:-0}" "${want[i]}"
     ((PEP440_ORDER == 0)) || return 1
   done
-}
-
-# Set PEP440_TEXT to the normal form, as packaging prints it, of the version in the array named $1
-_pep440_text() {
-  local -n _pep440_t=$1
-  local part local_part=""
-  local -a parts
-  PEP440_TEXT=""
-  [[ "${_pep440_t[0]}" == 0 ]] || PEP440_TEXT="${_pep440_t[0]}!"
-  PEP440_TEXT+="${_pep440_t[1]}${_pep440_t[2]}${_pep440_t[3]}"
-  [[ -z "${_pep440_t[4]}" ]] || PEP440_TEXT+=".post${_pep440_t[4]}"
-  [[ -z "${_pep440_t[5]}" ]] || PEP440_TEXT+=".dev${_pep440_t[5]}"
-  [[ -n "${_pep440_t[6]}" ]] || return 0
-  IFS=. read -ra parts <<<"${_pep440_t[6]}"
-  for part in "${parts[@]}"; do
-    if [[ "$part" =~ ^[0-9]+$ ]]; then
-      _pep440_int "$part"
-      part=$PEP440_INT
-    fi
-    local_part+=".$part"
-  done
-  PEP440_TEXT+="+${local_part#.}"
 }
 
 # Succeed when _PEP440_P and _PEP440_X have the same epoch, release and pre-release

@@ -48,6 +48,86 @@ run_blocks() {
   [ "$count" -gt 10 ]
 }
 
+# prepare and rules run the code of PKGBUILDs and of upstream releases, and verify checks what it wrote
+# with the read-only workflow token alone
+@test "workflows: prepare and rules hold no token and no secret, verify no secret" {
+  local workflow job count=0
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    for job in prepare rules verify; do
+      run yq -o=json ".jobs[\"$job\"] // \"\"" "$workflow"
+      [ "$status" -eq 0 ]
+      [ "$output" != '""' ] || continue
+      echo "$workflow: $job"
+      [[ "$output" != *"secrets."* ]]
+      [[ "$job" == verify || ("$output" != *"github.token"* && "$output" != *GITHUB_TOKEN*) ]]
+      count=$((count + 1))
+    done
+  done
+  [ "$count" -eq 4 ]
+}
+
+# Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
+# needs in the words job=result of $2. It knows a || of contains(needs.*.result, '<result>') and
+# needs.<job>.result == or != '<result>', and fails on other forms
+gate_step_runs() {
+  local rest=$1 atom pair result
+  local re_contains="^contains\(needs\.\*\.result, '([a-z]+)'\)$" re_compare="^needs\.([a-z-]+)\.result (==|!=) '([a-z]+)'$"
+  local -A results=()
+  for pair in $2; do
+    results[${pair%%=*}]=${pair#*=}
+  done
+  while [[ -n "$rest" ]]; do
+    atom=${rest%% || *}
+    [[ "$rest" == *" || "* ]] && rest=${rest#* || } || rest=""
+    if [[ "$atom" =~ $re_contains ]]; then
+      [[ " ${results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
+    elif [[ "$atom" =~ $re_compare ]]; then
+      result=${results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
+      [[ "$result" == "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "==" ]] && { echo true && return; }
+      [[ "$result" != "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "!=" ]] && { echo true && return; }
+    else
+      echo "unknown condition: $atom" >&2
+      return 1
+    fi
+  done
+  echo false
+}
+
+# Rulesets require ci-ok, test and result, and count a skipped check as passed, so these jobs run after
+# every result of their needs and fail when one of them failed or was canceled
+@test "workflows: the gate jobs run after their needs and fail on a failed or canceled one" {
+  local gate workflow job needs=() need other bad step_if pairs
+  for gate in ci.yml:ci-ok ci.yml:test validate.yml:result; do
+    workflow="$GITHUB_DIR/workflows/${gate%%:*}" job=${gate#*:}
+    echo "$gate"
+    [ "$(yq ".jobs[\"$job\"].if" "$workflow")" = "always()" ]
+    step_if=$(yq ".jobs[\"$job\"].steps[] | select(has(\"run\") and (.run | test(\"exit 1\"))) | .if" "$workflow")
+    mapfile -t needs < <(yq ".jobs[\"$job\"].needs | [.] | flatten | .[]" "$workflow")
+    [ "${#needs[@]}" -gt 0 ]
+    pairs=$(printf '%s=success ' "${needs[@]}")
+    [ "$(gate_step_runs "$step_if" "$pairs")" = false ]
+    for need in "${needs[@]}"; do
+      for bad in failure cancelled; do
+        pairs=""
+        for other in "${needs[@]}"; do
+          [[ "$other" == "$need" ]] && pairs+="$other=$bad " || pairs+="$other=success "
+        done
+        [ "$(gate_step_runs "$step_if" "$pairs")" = true ]
+      done
+    done
+  done
+}
+
+# Jobs that need more ask for it in their own permissions
+@test "workflows: top-level permissions read at most" {
+  local workflow
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    echo "$workflow"
+    [ "$(yq '.permissions | type' "$workflow")" = '!!map' ]
+    [ "$(yq '[.permissions | to_entries[] | select(.value != "read")] | length' "$workflow")" = 0 ]
+  done
+}
+
 @test "actions: no run block expands an expression" {
   local action count=0
   for action in "$GITHUB_DIR"/actions/*/action.yml; do
@@ -839,7 +919,7 @@ action_run() {
 }
 
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
-# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS
+# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default
 run_decide_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" results="$BATS_TEST_TMPDIR/results" pair
   local data="$BATS_TEST_TMPDIR/data"
@@ -863,7 +943,8 @@ run_decide_step() {
   step_run check Decide >"$BATS_TEST_TMPDIR/step.sh"
   : >"$BATS_TEST_TMPDIR/output"
   (cd "$ws" && PATH="$bin:$PATH" DATA="$data" RESULTS="$results" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
-    GITHUB_REPOSITORY=owner/aur-packages AURTOMATOR_STATS_DATE=2026-11-10 timeout 60 sh -e "$BATS_TEST_TMPDIR/step.sh") \
+    GITHUB_REPOSITORY=owner/aur-packages GITHUB_RUN_NUMBER="${RUN_NUMBER:-0}" AURTOMATOR_STATS_DATE=2026-11-10 \
+    timeout 60 sh -e "$BATS_TEST_TMPDIR/step.sh") \
     >"$BATS_TEST_TMPDIR/decide.out" 2>"$BATS_TEST_TMPDIR/decide.log"
   cat "$BATS_TEST_TMPDIR/output"
 }
@@ -1027,6 +1108,23 @@ run_decide_step() {
   [ "${lines[3]}" = "to-prepare=[${expected%,}]" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/statuses/_deferred")" = $'p101\np102' ]
   grep -qxF '::warning::2 outdated packages wait for the next run, which prepares at most 100' "$BATS_TEST_TMPDIR/decide.out"
+}
+
+@test "check-updates: Decide prepares in the next run the packages it left out" {
+  local pairs=() i deferred name
+  for i in $(seq -w 1 102); do
+    pairs+=("p$i=new_version: 2.0.0")
+  done
+  RUN_NUMBER=1 run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  deferred=$(cat "$BATS_TEST_TMPDIR/data/statuses/_deferred")
+  [ "$(wc -l <<<"$deferred")" -eq 2 ]
+  RUN_NUMBER=2 run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [[ "${lines[3]}" == to-prepare=* ]]
+  for name in $deferred; do
+    [[ "${lines[3]}" == *"\"$name\""* ]]
+  done
 }
 
 @test "check-updates: Decide removes the _without and the _deferred of builder" {
@@ -1304,13 +1402,6 @@ run_take_step() {
   run run_take_step
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-}
-
-# The rules download releases and parse their files, so they run without the token
-@test "check-updates: the rules job holds no token and no secret" {
-  run yq -o=json '.jobs.rules' "$CHECK_UPDATES"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *"secrets."* && "$output" != *"github.token"* && "$output" != *GITHUB_TOKEN* ]]
 }
 
 # Runs Hand over the rules for package $PACKAGE with the files of $BATS_TEST_TMPDIR/work, and prints
@@ -1620,7 +1711,17 @@ run_builder_step() {
 if [[ "$1 $2 $3" == "-u builder test" ]]; then
   exit "${TEST_X_RC:-0}"
 fi
+# The kill of builder ends the process that LEFTOVER starts through the file it waits for
+if [[ "$1 $2 $3" == "-u builder kill" ]]; then
+  echo "$*" >>"$CALL_LOGS/kill.log"
+  [[ -z "${STOP_FILE:-}" ]] || : >"$STOP_FILE"
+  exit 0
+fi
 { printf '%s cwd=%s\n' "$*" "$PWD"; env; } >>"$SUDO_LOG"
+if [[ -n "${LEFTOVER:-}" && "$*" == */check-all.sh* ]]; then
+  # Holds stdout until the kill of builder, or 5 s
+  (for _ in $(seq 50); do [[ ! -e "$STOP_FILE" ]] || { echo stopped; exit 0; }; sleep 0.1; done; echo held) &
+fi
 printf '%s\n' "$SUDO_OUT"
 printf '%s\n' "$SUDO_OUT" >&2
 if [[ -n "${LATE_OUT:-}" ]]; then
@@ -1685,6 +1786,23 @@ sudo_commands() {
     [ "${lines[1]:-}" = "$readme" ]
     [ "${#lines[@]}" -le 2 ]
   done
+}
+
+# PKGBUILD code can leave a process that holds the pipe of the step, and cat and the token would
+# wait for it until the job ends
+@test "run-as-builder: ends the processes of builder after check-all.sh, before the token" {
+  local i stopped=-1 token=-1
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  STOP_FILE="$BATS_TEST_TMPDIR/stopped" LEFTOVER=1 SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  [ "$status" -eq 0 ]
+  for i in "${!lines[@]}"; do
+    [[ "${lines[i]}" != stopped ]] || stopped=$i
+    [[ ! "${lines[i]}" =~ ^::[0-9a-f]{32}::$ ]] || token=$i
+  done
+  [ "$stopped" -ge 0 ]
+  [ "$token" -gt "$stopped" ]
+  [[ "$output" != *held* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/kill.log")" = "-u builder kill -KILL -1" ]
 }
 
 @test "run-as-builder: runs update-readme.sh only after a successful check-all.sh" {
@@ -1840,6 +1958,31 @@ make_builder_inputs() {
   [[ "$output" == *"::warning::handoff/prepared/foo/keys/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc is larger than 65536 bytes"* ]]
   run bash -c 'cd "$1/handoff/prepared/foo" && find . -path "./keys/*" -type f | LC_ALL=C sort' _ "$work"
   [ "$output" = "$KEYS_TAKEN" ]
+}
+
+# publish trusts the AUR commits of these keys
+@test "run-as-builder: gives builder the key files of maintainers/ named by their fingerprints within 64 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" good=0123456789ABCDEF0123456789ABCDEF01234567
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ws/maintainers/0000000000000000000000000000000000000000.asc" "$BATS_TEST_TMPDIR/keys"
+  echo key >"$ws/maintainers/$good.asc"
+  echo key >"$ws/maintainers/${good,,}.asc"
+  echo key >"$ws/maintainers/notes.txt"
+  truncate -s 65537 "$ws/maintainers/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$ws/maintainers/FEDCBA9876543210FEDCBA9876543210FEDCBA98.asc"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1" && find maintainers | LC_ALL=C sort' _ "$work"
+  [ "$output" = $'maintainers\nmaintainers/'"$good.asc" ]
+  [ "$(stat -c %a "$work/maintainers/$good.asc")" = 644 ]
+  rm -rf "$work"
+  mv "$ws/maintainers/$good.asc" "$BATS_TEST_TMPDIR/keys/"
+  rm -rf "$ws/maintainers"
+  ln -s "$BATS_TEST_TMPDIR/keys" "$ws/maintainers"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ ! -e "$work/maintainers" ]
 }
 
 @test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
@@ -5409,23 +5552,38 @@ step_output() {
   local new=abcdef0123456789abcdef0123456789abcdef01
   run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d"}]' ]
   [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   FAIL="" MORE="f g h i j k l" run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d f g h i j k"},{"batch":2,"names":"l"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d f g h i j k"},{"batch":2,"minutes":25,"names":"l"}]' ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   # Pin moves hand over the packages they do not change too
   FAIL="" PIN=$new run_changed_step
   [ "$status" -eq 0 ]
-  [ "$(step_output batches)" = '[{"batch":1,"names":"a d b"}]' ]
+  [ "$(step_output batches)" = '[{"batch":1,"minutes":25,"names":"a d b"}]' ]
   [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
   rm -rf "$BATS_TEST_TMPDIR/repo"
   # Packages whose requirements fail get no rules
   FAIL="a d" run_changed_step
   [ "$status" -eq 1 ]
   [ "$(step_output batches)" = '[]' ]
+}
+
+# Matrices run at most 256 jobs, so the 2049 packages go 9 to a job, with 2 minutes more for the ninth
+@test "validate: hands 2049 packages to at most 256 jobs of the rules matrix, with time for each package" {
+  local more="" i batches
+  for ((i = 1; i <= 2047; i++)); do
+    more+=" p$i"
+  done
+  FAIL="" MORE="$more" run_changed_step
+  [ "$status" -eq 0 ]
+  batches=$(step_output batches)
+  [ "$(yq -p json length <<<"$batches")" -le 256 ]
+  [ "$(yq -p json '.[].names' <<<"$batches" | tr ' ' '\n' | sort | paste -sd ' ')" = "$(printf '%s\n' a d $more | sort | paste -sd ' ')" ]
+  [ "$(yq -p json '.[0].names' <<<"$batches" | wc -w)" -eq 9 ]
+  [ "$(yq -p json '[.[].minutes] | unique | .[]' <<<"$batches")" = 27 ]
 }
 
 # The rules of validate.yml need the interpreters and the files databases of the rules job of check-updates.yml

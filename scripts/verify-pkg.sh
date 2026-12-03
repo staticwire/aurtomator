@@ -83,7 +83,19 @@ check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 base=$(prepared_base "$PREPARED") || exit 1
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/held/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/keys/pgp"; rm -rf "$tmp_dir"' EXIT
+key_dir="${tmp_dir}/keys"
+mkdir "$key_dir"
+
+# publish-pkg.sh commits the key files byte for byte and runs no gpg, so each gets its merge with
+# the AUR copy in its place
+hand_keys() {
+  local key
+  for key in "$key_dir"/key-*.asc; do
+    [[ -e "$key" ]] || continue
+    cp -- "$key" "${PREPARED}/keys/pgp/${key##*/key-}" || return 1
+  done
+}
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -92,9 +104,12 @@ aur_reanchor "$aur_dir" --no-checkout
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
 # Such a head goes on to the path of the version the AUR has, which checks its checksums
-if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED" "${tmp_dir}/held"; then
-  log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
-  exit 3
+if [[ "$head" != "$base" ]]; then
+  if ! head_holds_prepared "$aur_dir" "$PREPARED" "$key_dir"; then
+    log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
+    exit 3
+  fi
+  hand_keys || exit 1
 fi
 
 aur_files="${tmp_dir}/aur-files"
@@ -134,12 +149,16 @@ fi
 
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
+prepared_keys "$aur_dir" "$PREPARED" "$key_dir" || exit 1
+hand_keys || exit 1
 mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 # Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones
 if [[ -n "$SOURCE" ]]; then
   now=$("$(dirname "${BASH_SOURCE[0]}")/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
-  IFS=$'\t' read -r now_commit now_assets _ <<<"$now"
+  # Tabs are IFS whitespace, so read would hand the tag to an empty fingerprint
+  now_commit=${now%%$'\t'*} now_assets=${now#*$'\t'}
+  now_assets=${now_assets%%$'\t'*}
   release_assets_used "${PREPARED}/.SRCINFO" "$(pkg_get "$PKG_FILE" '.upstream.project // ""')" || now_assets=$SOURCE_ASSETS
   if [[ "$now_commit" != "$SOURCE_COMMIT" || "$now_assets" != "$SOURCE_ASSETS" ]]; then
     log_err "Upstream gives commit $now_commit and assets ${now_assets:-none} for $PKG_NAME $VERSION, and the check run took commit $SOURCE_COMMIT and assets ${SOURCE_ASSETS:-none}"

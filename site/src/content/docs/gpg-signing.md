@@ -2,7 +2,7 @@
 title: GPG signing
 ---
 
-GPG is optional. With it, aurtomator signs every AUR commit with your key, and AUR users can check the signature with `git log --show-signature`. The key lives in CI secrets, and leaked CI secrets expose it. Dedicated signing subkeys limit the damage: you revoke the subkey and keep your master key. The setup script refuses master keys and subkeys that cannot sign, so pass the ID of the subkey marked `[S]`.
+GPG is optional. With it, aurtomator signs every AUR commit with your key, and AUR users can check the signature with `git log --show-signature`. `publish` then takes only commits with that signature as its own, so commits that others write under the name and email of aurtomator open the notice of [commits of others](/features/issues/#commits-of-others-in-the-aur). The key lives in CI secrets, and leaked CI secrets expose it. Dedicated signing subkeys limit the damage: you revoke the subkey and keep your master key. The setup script refuses master keys and subkeys that cannot sign, so pass the ID of the subkey marked `[S]`.
 
 ## Create a signing subkey
 
@@ -56,3 +56,14 @@ CI needs keys without a passphrase. When your subkey has one, the setup script m
 The temporary keyring asks through the `pinentry-program` of your `gpg-agent.conf`, so the three dialogs come from the same pinentry. The passphrase goes through pinentry alone and never appears in shell variables, arguments, the environment or pipes. Your key stays as it is. With `gh`, the copy becomes the secret `GPG_SIGNING_KEY`, and without `gh` the script prints it for you to paste. The script deletes the temporary keyring right after, and also when it stops early, on errors, on `Ctrl-C` or when its terminal closes.
 
 The copy exists only while the script runs, so run the two steps together: `./aurtomator.sh setup gpg secrets`. Run alone, `secrets` does not set `GPG_SIGNING_KEY` for keys with a passphrase and prints that command.
+
+## Keys of co-maintainers
+
+Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 hex digits in upper case as gpg prints them, and the file holds that key and no other. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:
+
+```bash
+mkdir -p maintainers
+gpg --armor --export --export-options export-minimal <fingerprint> >maintainers/<fingerprint>.asc
+```
+
+`Validate packages` fails on every other entry of `maintainers/`, and on `maintainers` when it is a link or no directory. `publish` trusts none of their keys and names each in a warning. Public keys alone check the signatures, so the list works without signing of your own. Commits of revoked and expired keys open the notice.

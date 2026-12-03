@@ -2165,10 +2165,11 @@ check_holds() {
     "1.44.9 <1.45.0,>=1.44.10 1" "1.44.10 <1.45.0,>=1.44.10 0" "1.4.1 <1.4,>=1.1.0 1" "1.0 ===1.0 0" \
     "1.0.0 ===1.0 1" "1.0a1 ===1.0A1 0" "1.2+abc.1 >1.2b0.post0 0" "1.2+abc >1.2 1" "1.2.post1+x >1.2 1" \
     "1.2b0+x >1.2b0 1" "1.2.post1 >1.2b0 0" "1.2.post1 >1.2.dev0 0" "1.2b0.post1 >1.2b0 1" "1.2b1 >1.2b0 0"
-  # packaging 26 reads <V as <V.dev0 for a V of no pre-release, and === against the normal form of the version
+  # packaging 26 reads <V as <V.dev0 for a V of no pre-release, and === against the lower-case text of the version
   check_holds "1.0a1 <1.0.post1 0" "1.0.dev1 <1.0.post0 0" "1.0rc1.post1 <1.0.post1 0" "1.0.post1.dev1 <1.0.post1 1" \
-    "1.0.post0.dev5 <1.0.post1 0" "1.0+x <1.0.post1 0" "1.0.post1 <1.0.post1 1" "1.0a1 <1.0 1" "1.0-1 ===1.0.post1 0" \
-    "1.0.post1 ===1.0-1 1" "v1.0 ===1.0 0" "1.0+01 ===1.0+1 0" "01.0 ===1.0 0" "1!1.0 ===1!1.0 0" "1.0_alpha_1 ===1.0a1 0"
+    "1.0.post0.dev5 <1.0.post1 0" "1.0+x <1.0.post1 0" "1.0.post1 <1.0.post1 1" "1.0a1 <1.0 1" "1.0-1 ===1.0.post1 1" \
+    "1.0.post1 ===1.0-1 1" "v1.0 ===1.0 1" "1.0+01 ===1.0+1 1" "01.0 ===1.0 1" "1!1.0 ===1!1.0 0" "1.0_alpha_1 ===1.0a1 1" \
+    "100dev ===100dev 0" "V1.0 ===v1.0 0"
 }
 
 @test "pep440.sh: pep440_holds returns 2 for a clause it cannot read, 0 for no clause" {
@@ -8596,6 +8597,19 @@ source_assets() {
   assets+=" {\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"}]"
   MOCK_SOURCE_ASSETS="$assets" run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+}
+
+# en_US.UTF-8 sorts a.tar.gz before B.tar.gz, and byte order puts B.tar.gz first
+@test "check-source: gives the fingerprint of byte order under en_US.UTF-8" {
+  local a b sum
+  locale -a 2>/dev/null | command grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  source_package
+  a=$(printf 'a%.0s' {1..64}) b=$(printf 'b%.0s' {1..64})
+  sum=$(printf 'B.tar.gz\tsha256:%s\na.tar.gz\tsha256:%s\n' "$b" "$a" | sha256sum)
+  MOCK_SOURCE_ASSETS="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$a\"}, {\"name\": \"B.tar.gz\", \"digest\": \"sha256:$b\"}]" \
+    run --separate-stderr env -u LC_ALL -u LC_COLLATE LANG=en_US.UTF-8 "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
 }
 
 @test "check-source: leaves assets empty for a release without assets or with one without digest, and for a tag without release" {

@@ -5,6 +5,18 @@
 load helpers/setup.sh
 bats_require_minimum_version 1.5.0
 
+# Print the primary fingerprint of the key of user ID $1
+key_fpr() {
+  gpg --batch --with-colons --list-keys "$1" | awk -F: '$1 == "fpr" { print $10; exit }'
+}
+
+# End the agent of keyring $1 and remove its socket directory, which gpg makes under /run/user
+end_ring() {
+  gpgconf --homedir "$1" --kill all 2>/dev/null || true
+  [[ "$(gpgconf --homedir "$1" --list-dirs socketdir)" == "$1" ]] ||
+    gpgconf --homedir "$1" --remove-socketdir 2>/dev/null || true
+}
+
 # The keys are generated once per file, and every test gets a copy of the
 # keyring
 setup_file() {
@@ -47,9 +59,34 @@ GPGEOF
   withpass_fpr=$(gpg --list-secret-keys --keyid-format long 2>/dev/null | grep -B2 "Test Withpass" | grep "^sec" | head -1 | awk '{print $2}' | cut -d'/' -f2)
   WITHPASS_MASTER_ID="$withpass_fpr"
   WITHPASS_SUBKEY_ID=$(gpg --list-secret-keys --keyid-format long 2>/dev/null | grep -A8 "Test Withpass" | grep "^ssb" | head -1 | awk '{print $2}' | cut -d'/' -f2)
-  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID
+  # Keys of co-maintainers without passphrase: Other, Trusted with a signing subkey, and Revoked,
+  # whose revoked.asc carries its revocation
+  local key past rev="$BATS_FILE_TMPDIR/rev" exp="$BATS_FILE_TMPDIR/expired"
+  for key in Other Trusted Revoked; do
+    gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key "Test $key <${key,,}@test>" ed25519 sign never 2>/dev/null
+  done
+  OTHER_FPR=$(key_fpr other@test)
+  TRUSTED_FPR=$(key_fpr trusted@test)
+  REVOKED_FPR=$(key_fpr revoked@test)
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TRUSTED_FPR" ed25519 sign never 2>/dev/null
+  TRUSTED_SUB=$(gpg --with-colons --list-keys "$TRUSTED_FPR" | awk -F: '$1 == "fpr" { n++ } n == 2 { print $10; exit }')
+  mkdir -m 0700 "$rev"
+  gpg --armor --export "$REVOKED_FPR" | gpg --homedir "$rev" --batch --quiet --import 2>/dev/null
+  sed 's/^:-----/-----/' "$GNUPGHOME/openpgp-revocs.d/$REVOKED_FPR.rev" | gpg --homedir "$rev" --batch --quiet --import 2>/dev/null
+  gpg --homedir "$rev" --batch --armor --export "$REVOKED_FPR" >"$BATS_FILE_TMPDIR/revoked.asc"
+  end_ring "$rev"
+  # Expired, made ten days ago for one day in a keyring of its own, whose gpg signs at a time it was valid
+  past=$(($(date +%s) - 10 * 86400))
+  mkdir -m 0700 "$exp"
+  gpg --homedir "$exp" --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-gen-key 'Test Expired <expired@test>' ed25519 sign 1d 2>/dev/null
+  EXPIRED_FPR=$(GNUPGHOME="$exp" key_fpr expired@test)
+  gpg --homedir "$exp" --batch --armor --export "$EXPIRED_FPR" >"$BATS_FILE_TMPDIR/expired.asc"
+  printf 'faked-system-time %s\n' "$((past + 3600))" >"$exp/gpg.conf"
+  end_ring "$exp"
+  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR TRUSTED_FPR TRUSTED_SUB REVOKED_FPR EXPIRED_FPR
 
-  gpgconf --kill gpg-agent
+  end_ring "$GNUPGHOME"
 }
 
 setup() {
@@ -108,12 +145,14 @@ MOCKEOF
 
 teardown() {
   local dir
-  gpgconf --kill gpg-agent 2>/dev/null || true
   # The keyrings of the extra socket test, whose sockets gpg keeps under /run/user for a user
   [[ ! -d "$TEST_TMPDIR/split/root" ]] || gpgconf --homedir "$TEST_TMPDIR/split/root" --kill gpg-agent 2>/dev/null || true
   for dir in "$TEST_TMPDIR/split/root" "$TEST_TMPDIR/split/builder"; do
     [[ ! -d "$dir" || "$(gpgconf --homedir "$dir" --list-dirs socketdir)" == "$dir" ]] ||
       gpgconf --homedir "$dir" --remove-socketdir 2>/dev/null || true
+  done
+  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
+    [[ ! -d "$dir" ]] || end_ring "$dir"
   done
   unset GNUPGHOME
   teardown_test_env
@@ -180,7 +219,7 @@ EOF
   mkdir -m 0700 "$verify"
   gpg --homedir "$verify" --batch --import <<<"$key"
   gpg --homedir "$verify" --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID" <<<test >/dev/null
-  gpgconf --homedir "$verify" --kill gpg-agent
+  end_ring "$verify"
   # The key of the user keeps its passphrase
   gpgconf --kill gpg-agent
   run ! gpg --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID" <<<test
@@ -269,6 +308,158 @@ stage_aur_update() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"GPG signing with key 0000000000000000 failed, nothing pushed"* ]]
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" rev-parse HEAD)" = "$before" ]
+}
+
+# === aur_others by signature ===
+
+# Helper: commit with subject $3 to repo $TEST_TMPDIR/others as author $1 <$2>, signed by key $4
+# when it is given
+sig_commit() {
+  [[ -d "$TEST_TMPDIR/others" ]] || git init -q -b master "$TEST_TMPDIR/others"
+  git -C "$TEST_TMPDIR/others" -c user.name="$1" -c user.email="$2" -c commit.gpgsign=false \
+    commit -q --allow-empty -m "$3" ${4:+"-S$4"}
+}
+
+# Helper: a commit of aurtomator signed by the subkey of GPG_KEY_ID
+own_commit() {
+  sig_commit aurtomator aurtomator@users.noreply.github.com "$1 release from github-release" "$NOPASS_SUBKEY_ID"
+}
+
+# Helper: maintainers/<fingerprint>.asc of the data directory for each key named
+trust() {
+  local fpr
+  mkdir -p "$TEST_TMPDIR/maintainers"
+  for fpr; do
+    gpg --batch --armor --export "$fpr" >"$TEST_TMPDIR/maintainers/$fpr.asc"
+  done
+}
+
+# Helper: the commits of others in $TEST_TMPDIR/others as publish lists them, with the keys of
+# maintainers/ and the key of GPG_KEY_ID
+publish_others() {
+  local own
+  rm -rf "$TEST_TMPDIR/signers"
+  own=$(aur_signers "$TEST_TMPDIR/signers" "$TEST_TMPDIR/maintainers")
+  aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
+}
+
+# Helper: the lines that aur_others prints for pairs of a commit and its signature mark
+lines_of() {
+  while (($# > 1)); do
+    git -C "$TEST_TMPDIR/others" log -1 --format="%H%x09%an%x09${2//%/%%}%x09%s" "$1"
+    shift 2
+  done
+}
+
+# GPG_KEY_ID names the signing subkey here, and the primary key in CI
+@test "aur_others: lists the commits above the newest one signed by GPG_KEY_ID but those of maintainers/" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.1.0 release from github-release"
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  trust "$TRUSTED_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "key ${OTHER_FPR: -16}")" ]
+}
+
+@test "aur_others: lists the commits of others below a commit of a key of maintainers/" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  trust "$TRUSTED_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD~1 "key ${OTHER_FPR: -16}")" ]
+}
+
+@test "aur_others: lists nothing when keys of maintainers/ signed every commit above the own one" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  sig_commit "Tess Trusted" trusted@test "Drop the patch" "$TRUSTED_SUB"
+  trust "$TRUSTED_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "aur_others: takes the commits of the AUR author as own when none carries the signature" {
+  local own
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  own=$(GPG_KEY_ID="$NOPASS_SUBKEY_ID" aur_signers "$TEST_TMPDIR/signers")
+  [ "${own: -16}" = "$NOPASS_MASTER_ID" ]
+  run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+@test "aur_others: trusts the keys of maintainers/ without GPG_KEY_ID" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  trust "$TRUSTED_FPR"
+  GPG_KEY_ID="" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${OTHER_FPR: -16}")" ]
+}
+
+@test "aur_others: lists the commits of a revoked and of an expired key of maintainers/" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Rev Oked" revoked@test "Add a patch" "$REVOKED_FPR"
+  cp -a "$BATS_FILE_TMPDIR/expired" "$TEST_TMPDIR/expired"
+  GNUPGHOME="$TEST_TMPDIR/expired" sig_commit "Ex Pired" expired@test "Bump pkgrel" "$EXPIRED_FPR"
+  mkdir "$TEST_TMPDIR/maintainers"
+  cp "$BATS_FILE_TMPDIR/revoked.asc" "$TEST_TMPDIR/maintainers/$REVOKED_FPR.asc"
+  cp "$BATS_FILE_TMPDIR/expired.asc" "$TEST_TMPDIR/maintainers/$EXPIRED_FPR.asc"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${EXPIRED_FPR: -16} expired" HEAD~1 "key ${REVOKED_FPR: -16} revoked")" ]
+}
+
+@test "aur_others: lists a commit of a key of maintainers/ whose signature does not match it" {
+  local commit
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  commit=$(git -C "$TEST_TMPDIR/others" cat-file commit HEAD | sed 's/^Add a patch$/Add two patches/' |
+    git -C "$TEST_TMPDIR/others" hash-object -t commit -w --stdin)
+  git -C "$TEST_TMPDIR/others" update-ref refs/heads/master "$commit"
+  trust "$TRUSTED_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "bad signature")" ]
+}
+
+@test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
+  local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere" kind
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  trust "$OTHER_FPR"
+  mkdir "$elsewhere"
+  gpg --batch --armor --export "$TRUSTED_FPR" >"$elsewhere/trusted.asc"
+  for kind in other second subkey link big; do
+    case $kind in
+      other) cp "$dir/$OTHER_FPR.asc" "$dir/$TRUSTED_FPR.asc" ;;
+      second) cat "$elsewhere/trusted.asc" "$dir/$OTHER_FPR.asc" >"$dir/$TRUSTED_FPR.asc" ;;
+      subkey) cp "$elsewhere/trusted.asc" "$dir/$TRUSTED_SUB.asc" ;;
+      link) ln -s "$elsewhere/trusted.asc" "$dir/$TRUSTED_FPR.asc" ;;
+      big) { head -c 70000 /dev/zero | tr '\0' x && echo && cat "$elsewhere/trusted.asc"; } >"$dir/$TRUSTED_FPR.asc" ;;
+    esac
+    GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(lines_of HEAD~1 "key ${TRUSTED_SUB: -16}")" ]
+    rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
+  done
 }
 
 # === setup.sh GPG step with real keys ===
