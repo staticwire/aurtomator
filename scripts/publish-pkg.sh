@@ -103,7 +103,7 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/held/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -112,7 +112,7 @@ aur_reanchor "$aur_dir" --no-checkout
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
 # Such a head goes on to the path of the version the AUR has, which writes current
-if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED" "${tmp_dir}/held"; then
+if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED"; then
   log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
   exit 3
 fi
@@ -180,16 +180,16 @@ for file in PKGBUILD .SRCINFO; do
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},${file}" || exit 1
 done
 
-# The keys that update-pkg.sh fetched for validpgpkeys go beside them, each merged with its AUR copy,
-# so a revocation or a subkey of the AUR stays
-prepared_keys "$aur_dir" "$PREPARED" "$tmp_dir" || exit 1
-for file in "${tmp_dir}"/key-*.asc; do
-  [[ -e "$file" ]] || continue
-  name=${file##*/key-}
+# The keys that update-pkg.sh fetched for validpgpkeys go beside them byte for byte, as verify-pkg.sh
+# merged them with their AUR copy: gpg parses none of them where the agents of the push run
+key_files=$(prepared_key_files "$PREPARED") || exit 1
+while IFS= read -r file; do
+  [[ -n "$file" ]] || continue
+  name=${file##*/}
   log_info "Committing the key ${name%.asc} as keys/pgp/$name"
   blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$file") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${name}" || exit 1
-done
+done <<<"$key_files"
 
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
   log_warn "[DRY RUN] Would push $PKG_NAME $VERSION to AUR"

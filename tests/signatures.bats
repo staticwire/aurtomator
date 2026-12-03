@@ -843,25 +843,24 @@ keys/pgp/$A_FPR.asc" ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
 
-@test "publish-pkg: refuses a key file that holds another key or a second key" {
+@test "publish-pkg: commits the key files byte for byte without gpg" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  local head
-  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  printf '#!/usr/bin/env bash\nexit 2\n' >"$MOCK_DIR/gpg"
+  chmod +x "$MOCK_DIR/gpg"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$A_FPR.asc")" ]
+}
+
+@test "verify-pkg: refuses a key file that is not its key of validpgpkeys alone" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is not the key $A_FPR alone"* ]]
   cat "$KEYS/c-holds-a.asc" "$KEYS/a-new.asc" >"$PREPARED/keys/pgp/$A_FPR.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
-}
-
-@test "verify-pkg: refuses the key files that publish-pkg refuses" {
-  signed_demo x86_64 "$A_FPR"
-  prepare_signed "$KEYS/a-new.asc"
-  cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is not the key $A_FPR alone"* ]]
@@ -898,21 +897,29 @@ keys/pgp/$A_FPR.asc" ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
 
-@test "publish-pkg: keeps the revocation of the AUR copy" {
+@test "verify-pkg: hands publish-pkg each key merged with its AUR copy" {
   signed_demo x86_64 "$A_FPR"
   aur_commit_key "$A_FPR" "$KEYS/a-revoked.asc"
   prepare_signed "$KEYS/a-new.asc"
   # The AUR copy holds all that the server has, and a hostile prepare hands over the key without
-  # its revocation
+  # its revocation, which the next attempt of the run takes again
   [ ! -e "$PREPARED/keys" ]
   mkdir -p "$PREPARED/keys/pgp"
   cp "$KEYS/a-new.asc" "$PREPARED/keys/pgp/$A_FPR.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show "HEAD:keys/pgp/$A_FPR.asc" >"$TEST_TMPDIR/committed.asc"
-  listed_key "$TEST_TMPDIR/committed.asc" "$A_FPR" >"$TEST_TMPDIR/listed"
+  cp -R "$PREPARED" "$TEST_TMPDIR/next"
+  # The .SRCINFO of this fixture lists no checksums, so verify stops at them after the keys
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  listed_key "$PREPARED/keys/pgp/$A_FPR.asc" "$A_FPR" >"$TEST_TMPDIR/listed"
   [ "$(awk -F: '$1 == "pub" { print $2 }' "$TEST_TMPDIR/listed")" = r ]
   [ "$(grep -c '^sub:' "$TEST_TMPDIR/listed")" -eq 1 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$A_FPR.asc")" ]
+  # The head holds the merge, which verify hands over for the publish of the next attempt
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/next"
+  [[ "$output" == *"The AUR has demo 1.1.0 already"* ]]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/next"
+  [ "$status" -eq 4 ]
 }
 
 @test "publish-pkg: sees an earlier attempt that pushed the key" {

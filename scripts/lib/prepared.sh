@@ -961,9 +961,9 @@ prepared_base() {
 }
 
 # Succeeds when the head of AUR clone $1 holds the prepared files of $2 as an earlier attempt pushes
-# them: PKGBUILD and .SRCINFO byte for byte, each key merged with its head copy in directory $3
+# them, byte for byte; with directory $3, each key merged there with its head copy, as key-<name>
 head_holds_prepared() {
-  local file head_blob prepared_blob name
+  local file head_blob prepared_blob name entry mode type
   for file in PKGBUILD .SRCINFO; do
     head_blob=$(git -C "$1" rev-parse --verify --quiet "HEAD:$file") || return 1
     prepared_blob=$(git -C "$1" hash-object --no-filters -- "$2/$file") || return 1
@@ -974,46 +974,62 @@ head_holds_prepared() {
     [[ -e "$file" || -L "$file" ]] || continue
     name=${file##*/}
     [[ ! -L "$file" && -f "$file" && "$name" =~ ^[0-9A-F]{40}\.asc$ ]] || return 1
-    mkdir -p -- "$3" || return 1
-    pgp_aur_copy "$1" "${name%.asc}" "$3/head-$name" || return 1
-    head_blob=$(git -C "$1" rev-parse --verify --quiet "HEAD:keys/pgp/$name") || return 1
-    prepared_blob=$(pgp_publish_key "$3/pgp" "${name%.asc}" "$file" "$3/head-$name" |
-      git -C "$1" hash-object --stdin --no-filters) || return 1
+    entry=$(git -C "$1" ls-tree HEAD -- "keys/pgp/$name") || return 1
+    read -r mode type head_blob _ <<<"$entry"
+    [[ "$mode" == 100* && "$type" == blob ]] || return 1
+    if [[ -n "${3:-}" ]]; then
+      mkdir -p -- "$3" || return 1
+      git -C "$1" cat-file blob "$head_blob" >"$3/head-$name" || return 1
+      pgp_publish_key "$3/pgp" "${name%.asc}" "$file" "$3/head-$name" >"$3/key-$name" || return 1
+      file="$3/key-$name"
+    fi
+    prepared_blob=$(git -C "$1" hash-object --no-filters -- "$file") || return 1
     [[ "$head_blob" == "$prepared_blob" ]] || return 1
   done
 }
 
-# Check each key file of keys/pgp/ in prepared directory $2, a key of validpgpkeys alone, and write
-# to directory $3 key-<name>, its merge with the copy in the head of AUR clone $1; keyring $3/pgp
-prepared_keys() {
-  local file name fpr aur_copy
+# Print the key files of keys/pgp/ in prepared directory $1, one a line, each a regular file named
+# by a fingerprint of validpgpkeys of the prepared .SRCINFO
+prepared_key_files() {
+  local file name
   local -a listed_keys
-  if [[ -L "$2/keys" || -L "$2/keys/pgp" ]]; then
+  if [[ -L "$1/keys" || -L "$1/keys/pgp" ]]; then
     log_err "The prepared keys/ or keys/pgp/ is a link"
     return 1
   fi
-  mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "$2/.SRCINFO")
-  for file in "$2/keys/pgp"/*; do
+  mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "$1/.SRCINFO")
+  for file in "$1/keys/pgp"/*; do
     [[ -e "$file" || -L "$file" ]] || continue
     name=${file##*/}
     if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
       log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 uppercase hex digits"
       return 1
     fi
-    fpr=${name%.asc}
-    if [[ " ${listed_keys[*]} " != *" $fpr "* ]]; then
+    if [[ " ${listed_keys[*]} " != *" ${name%.asc} "* ]]; then
       log_err "The prepared keys/pgp/$name is no key of validpgpkeys"
       return 1
     fi
+    printf '%s\n' "$file"
+  done
+}
+
+# Write to directory $3 key-<name> for each key file of prepared directory $2, its merge with the
+# copy in the head of AUR clone $1 in keyring $3/pgp; fails unless each file holds its key alone
+prepared_keys() {
+  local files file name aur_copy
+  files=$(prepared_key_files "$2") || return 1
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    name=${file##*/}
     aur_copy=""
-    if pgp_aur_copy "$1" "$fpr" "$3/aur-$name"; then
+    if pgp_aur_copy "$1" "${name%.asc}" "$3/aur-$name"; then
       aur_copy="$3/aur-$name"
     fi
-    if ! pgp_publish_key "$3/pgp" "$fpr" "$file" "$aur_copy" >"$3/key-$name"; then
-      log_err "The prepared keys/pgp/$name is not the key $fpr alone"
+    if ! pgp_publish_key "$3/pgp" "${name%.asc}" "$file" "$aur_copy" >"$3/key-$name"; then
+      log_err "The prepared keys/pgp/$name is not the key ${name%.asc} alone"
       return 1
     fi
-  done
+  done <<<"$files"
 }
 
 # Check the prepared PKGBUILD and .SRCINFO against the AUR repo at their base; the old asset
