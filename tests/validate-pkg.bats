@@ -17,6 +17,13 @@ setup_file() {
   kgpg --armor --export "$KEY_B" >"$k/b.asc"
   kgpg --armor --export-secret-keys "$KEY_A" >"$k/a-secret.asc"
   kgpg --export "$KEY_A" >"$k/a.gpg"
+  # Key A with 30 user IDs of 2000 characters, past the 64 KiB of a key file
+  local long i
+  long=$(printf 'x%.0s' {1..2000})
+  for ((i = 1; i <= 30; i++)); do
+    kgpg --quick-add-uid "$KEY_A" "Key A $i $long <a$i@example.invalid>" 2>/dev/null
+  done
+  kgpg --armor --export "$KEY_A" >"$k/a-big.asc"
   gpgconf --homedir "$k" --kill all
   [[ "$(gpgconf --homedir "$k" --list-dirs socketdir)" == "$k" ]] || gpgconf --homedir "$k" --remove-socketdir
   export KEYS="$k" KEY_A KEY_B SUB_A
@@ -1833,7 +1840,8 @@ refused_entry() {
   refused_entry "$KEY_A.asc"
   ln -s "$elsewhere" "$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"
-  { head -c 70000 /dev/zero | tr '\0' 'x' && echo && cat "$KEYS/a.asc"; } >"$dir/$KEY_A.asc"
+  [ "$(stat -c %s "$KEYS/a-big.asc")" -gt 65536 ]
+  cp "$KEYS/a-big.asc" "$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"
   printf 'no key\n' >"$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"

@@ -87,6 +87,16 @@ GPGEOF
   export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR TRUSTED_FPR TRUSTED_SUB REVOKED_FPR EXPIRED_FPR
 
   end_ring "$GNUPGHOME"
+  # Trusted with 30 user IDs of 2000 characters in trusted-big.asc, past the 64 KiB of a key file
+  local big="$BATS_FILE_TMPDIR/big" long i
+  cp -a "$GNUPGHOME" "$big"
+  long=$(printf 'x%.0s' {1..2000})
+  for ((i = 1; i <= 30; i++)); do
+    gpg --homedir "$big" --batch --passphrase '' --pinentry-mode loopback \
+      --quick-add-uid "$TRUSTED_FPR" "Test Trusted $i $long <trusted$i@test>" 2>/dev/null
+  done
+  gpg --homedir "$big" --batch --armor --export "$TRUSTED_FPR" >"$BATS_FILE_TMPDIR/trusted-big.asc"
+  end_ring "$big"
 }
 
 setup() {
@@ -539,7 +549,7 @@ EOF
       second) cat "$elsewhere/trusted.asc" "$dir/$OTHER_FPR.asc" >"$dir/$TRUSTED_FPR.asc" ;;
       subkey) cp "$elsewhere/trusted.asc" "$dir/$TRUSTED_SUB.asc" ;;
       link) ln -s "$elsewhere/trusted.asc" "$dir/$TRUSTED_FPR.asc" ;;
-      big) { head -c 70000 /dev/zero | tr '\0' x && echo && cat "$elsewhere/trusted.asc"; } >"$dir/$TRUSTED_FPR.asc" ;;
+      big) cp "$BATS_FILE_TMPDIR/trusted-big.asc" "$dir/$TRUSTED_FPR.asc" ;;
       secret) cp "$elsewhere/secret.asc" "$dir/$TRUSTED_FPR.asc" ;;
       mixed) cat "$elsewhere/trusted.asc" "$elsewhere/secret.asc" "$elsewhere/trusted.asc" >"$dir/$TRUSTED_FPR.asc" ;;
       binary) cp "$elsewhere/trusted.gpg" "$dir/$TRUSTED_FPR.asc" ;;
@@ -548,8 +558,10 @@ EOF
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
     [ "$output" = "$(lines_of HEAD~1 "unverified key ${TRUSTED_SUB: -16}")" ]
+    [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
+  [ "$(stat -c %s "$BATS_FILE_TMPDIR/trusted-big.asc")" -gt 65536 ]
 }
 
 @test "aur_others: lists the commits of the keys of maintainers/ when it is a link or no directory" {
