@@ -6702,6 +6702,14 @@ make_unpushable_repo() {
   [[ "$output" == *"outside 'pkgver', 'pkgrel' and checksums"* ]]
 }
 
+@test "check_prepared_pkgbuild: rejects a changed arch= line that the update does not write" {
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')"
+  write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' '$H4')"
+  sed -i "s/^arch=('x86_64')$/arch=('x86_64' 'aarch64')/" "$NEW"
+  run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
+  [ "$status" -eq 1 ]
+}
+
 @test "check_prepared_pkgbuild: rejects a command in a checksum array" {
   write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')"
   write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' \$(curl evil.example))"
@@ -7237,6 +7245,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# The comparison walks the lines of the prepared copy, so lines cut from its end go unseen without the count
+@test "check_prepared_srcinfo: rejects lines added to or cut from the end" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  printf '\tdepends = other\n' >>"$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i '$d' "$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: rejects a pkgver line other than the version" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i 's/^\tpkgver = 1\.1\.0$/\tpkgver = 1.1.1/' "$TEST_TMPDIR/new.SRCINFO"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
+  [ "$status" -eq 1 ]
+}
+
 @test "check_prepared_srcinfo: shows the control character of a refused line" {
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
   write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
@@ -7404,6 +7433,9 @@ EOF
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.3
   [ "$status" -eq 1 ]
   [[ "$output" == *"The AUR '.SRCINFO' has pkgrel = 3/../../other, which 'makepkg' does not write"* ]]
+  # The sources hold no pkgrel, so the pkgrel line alone decides
+  sed -i 's|-3/\.\./\.\./other||' "$TEST_TMPDIR/old.SRCINFO"
+  sed -i 's|-1/|/|' "$TEST_TMPDIR/new.SRCINFO"
   local rel
   for rel in x3 3x4 1.2.3 .5 1.; do
     sed -i "s|^\tpkgrel = .*|\tpkgrel = $rel|" "$TEST_TMPDIR/old.SRCINFO"
@@ -8887,6 +8919,13 @@ pkgver_dash: ''"
   [ "$(yq -r .current "$TEST_TMPDIR/packages/demo.yml")" = "2.4.6" ]
   [ "$(yq -r .last_updated "$TEST_TMPDIR/packages/demo.yml")" = "$(date -u +%Y-%m-%d)" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+}
+
+# Bash arithmetic takes 1+1 as 2, so the pkgrel of a rebuild would be 3
+@test "_rebuild_pkgrel: refuses an AUR pkgrel that bash arithmetic reads" {
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=1+1' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 1 ]
 }
 
 @test "update-pkg --rebuild: takes pkgrel 1 for a version the AUR lacks, and refuses a pkgrel that is no integer" {
