@@ -5629,7 +5629,7 @@ step_output() {
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder cat -- $work/results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder cat -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -5747,7 +5747,7 @@ exit "$rc"
   run_rules_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/ruled")" = "a name: a cwd=$work"$'\n'"b name: b cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results"$'\n'"-u builder kill -KILL -1" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nb' ]

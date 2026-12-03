@@ -211,7 +211,7 @@ jobs:
           echo "::stop-commands::$token"
           fail=0
           (
-            cd "$WORK"
+            cd "$WORK" || exit 1
             rc=0
             sudo -u builder "$script" --maintainers maintainers || rc=$?
             sudo -u builder kill -KILL -1 2>/dev/null || true
@@ -263,11 +263,17 @@ jobs:
           touch "$WORK/names"
           chown -R builder:builder "$WORK"
           # The runner ignores workflow commands until it reads the token, which builder never sees.
-          # cat ends when no process of builder holds the pipe, so the token comes last.
+          # cat ends when no process of builder holds the pipe, so the kill comes before the token.
           token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           echo "::stop-commands::$token"
           fail=0
-          (cd "$WORK" && sudo -u builder "$script" --requirements names results --rules-later) 2>&1 | cat || fail=1
+          (
+            cd "$WORK" || exit 1
+            rc=0
+            sudo -u builder "$script" --requirements names results --rules-later || rc=$?
+            sudo -u builder kill -KILL -1 2>/dev/null || true
+            exit "$rc"
+          ) 2>&1 | cat || fail=1
           echo "::$token::"
           # builder writes the results, so root reads them as builder and takes the names it asked for alone.
           # Pin moves warn of the packages they do not change, which met the rules of the release before.
@@ -408,11 +414,17 @@ jobs:
           done
           chown -R builder:builder "$WORK"
           # The runner ignores workflow commands until it reads the token, which builder never sees.
-          # cat ends when no process of builder holds the pipe, so the token comes last.
+          # cat ends when no process of builder holds the pipe, so the kill comes before the token.
           token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
           echo "::stop-commands::$token"
           fail=0
-          (cd "$WORK" && sudo -u builder "$script" --rules names results) 2>&1 | cat || fail=1
+          (
+            cd "$WORK" || exit 1
+            rc=0
+            sudo -u builder "$script" --rules names results || rc=$?
+            sudo -u builder kill -KILL -1 2>/dev/null || true
+            exit "$rc"
+          ) 2>&1 | cat || fail=1
           echo "::$token::"
           ((fail)) || exit 0
           # builder writes the results, so root reads them as builder and takes the names it asked for alone
