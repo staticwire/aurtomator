@@ -51,15 +51,39 @@ run_blocks() {
 # prepare and rules run the code of PKGBUILDs and of upstream releases, and verify checks what it wrote
 # with the read-only workflow token alone
 @test "workflows: prepare and rules hold no token and no secret, verify no secret" {
-  local workflow job count=0
+  local workflow job exprs count=0
   for workflow in "$GITHUB_DIR"/workflows/*.yml; do
     for job in prepare rules verify; do
-      run yq -o=json ".jobs[\"$job\"] // \"\"" "$workflow"
-      [ "$status" -eq 0 ]
-      [ "$output" != '""' ] || continue
+      [ "$(yq ".jobs | has(\"$job\")" "$workflow")" = true ] || continue
+      exprs=$(job_expressions "$workflow" "$job")
+      echo "$workflow: $job: $exprs"
+      [[ "${exprs,,}" != *secrets* ]]
+      [[ "$job" == verify || "${exprs,,}" != *token* ]]
+      count=$((count + 1))
+    done
+  done
+  [ "$count" -eq 4 ]
+}
+
+# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings
+job_expressions() {
+  yq ".jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
+  yq ".jobs[\"$2\"] | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
+}
+
+@test "workflows: prepare, rules and verify get no permission but read and none" {
+  local workflow job value count=0
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    for job in prepare rules verify; do
+      [ "$(yq ".jobs | has(\"$job\")" "$workflow")" = true ] || continue
       echo "$workflow: $job"
-      [[ "$output" != *"secrets."* ]]
-      [[ "$job" == verify || ("$output" != *"github.token"* && "$output" != *GITHUB_TOKEN*) ]]
+      run yq "(.jobs[\"$job\"].permissions // .permissions) | tag" "$workflow"
+      [ "$output" = '!!map' ]
+      run yq "(.jobs[\"$job\"].permissions // .permissions) | .[]" "$workflow"
+      [ "$status" -eq 0 ]
+      for value in "${lines[@]}"; do
+        [[ "$value" == read || "$value" == none ]]
+      done
       count=$((count + 1))
     done
   done
@@ -1983,6 +2007,30 @@ make_builder_inputs() {
   SUDO_OUT=ok run_builder_step publish "Publish updates"
   [ "$status" -eq 0 ]
   [ ! -e "$work/maintainers" ]
+}
+
+@test "run-as-builder: gives builder the first 256 key files of maintainers/ by name" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" i
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ws/maintainers"
+  for ((i = 1; i <= 256; i++)); do
+    echo key >"$ws/maintainers/$(printf '%040X' "$i").asc"
+  done
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/maintainers" -type f | wc -l)" -eq 256 ]
+  [[ "$output" != *"::warning::maintainers"* ]]
+  rm -rf "$work"
+  echo key >"$ws/maintainers/$(printf '%040X' 257).asc"
+  echo key >"$ws/maintainers/$(printf '%040X' 0).asc"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/maintainers" -type f | wc -l)" -eq 256 ]
+  [ -f "$work/maintainers/$(printf '%040X' 0).asc" ]
+  [ ! -e "$work/maintainers/$(printf '%040X' 256).asc" ]
+  [ ! -e "$work/maintainers/$(printf '%040X' 257).asc" ]
+  [[ "$output" == *"::warning::maintainers holds 258 key files"* ]]
 }
 
 @test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
@@ -5279,12 +5327,88 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
   done
 }
 
+# Runs the step Check the keys of maintainers/ of validate.yml in workspace $BATS_TEST_TMPDIR/ws, with
+# the stubs of builder_stubs and a validate-pkg.sh that prints a workflow command, logs its arguments to
+# args and the kind, path and link target of each entry it reads to copy, and exits with TEST_RC
+run_maintainers_step() {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$ws/aurtomator/scripts" "$bin"
+  printf '#!/bin/sh\necho "::notice title=forged::text"\necho "$*" >>"%s/args"\nfind "$2" -printf "%%y %%p:%%l\\n" | LC_ALL=C sort >"%s/copy"\nexit "${TEST_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$ws/aurtomator/scripts/validate-pkg.sh"
+  chmod +x "$ws/aurtomator/scripts/validate-pkg.sh"
+  builder_stubs "$bin"
+  yq '.jobs.packages.steps[] | select(.name == "Check the keys of maintainers/") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
+  rm -rf "$BATS_TEST_TMPDIR/work" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log" "$BATS_TEST_TMPDIR/args" "$BATS_TEST_TMPDIR/copy"
+  run env -C "$ws" PATH="$bin:$PATH" GITHUB_WORKSPACE="$ws" WORK="$BATS_TEST_TMPDIR/work" TEST_RC="${TEST_RC:-0}" \
+    bash --noprofile --norc -eo pipefail "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# gpg parses the keys of maintainers/, and builder runs it on copies that keep the kind of each entry
+@test "validate: checks the keys of maintainers/ as builder on a copy, with workflow commands stopped" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" script="$BATS_TEST_TMPDIR/ws/aurtomator/scripts/validate-pkg.sh"
+  mkdir -p "$ws/maintainers/sub"
+  printf 'key\n' >"$ws/maintainers/A.asc"
+  ln -s A.asc "$ws/maintainers/B.asc"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/args")" = "--maintainers maintainers" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "d maintainers/sub:
+d maintainers:
+f maintainers/A.asc:
+l maintainers/B.asc:/nonexistent" ]
+  [ "$(cat "$work/maintainers/A.asc")" = key ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --maintainers maintainers"$'\n'"-u builder kill -KILL -1" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
+  [ "$(stat -c %a "$work")" = 700 ]
+  [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
+  [ "${lines[1]}" = "::notice title=forged::text" ]
+  [ "${lines[2]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 3 ]
+  TEST_RC=1 run_maintainers_step
+  [ "$status" -eq 1 ]
+}
+
+@test "validate: hands builder maintainers as a link or a file when it is no directory, and nothing without it" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  mkdir -p "$ws"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/sudo.log" ]
+  [ ! -e "$BATS_TEST_TMPDIR/work" ]
+  ln -s /etc "$ws/maintainers"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "l maintainers:/nonexistent" ]
+  rm "$ws/maintainers"
+  printf 'x\n' >"$ws/maintainers"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "f maintainers:" ]
+}
+
+@test "validate: copies no entry of maintainers/ past 256 entries and fails" {
+  local ws="$BATS_TEST_TMPDIR/ws" i
+  mkdir -p "$ws/maintainers"
+  for ((i = 1; i <= 256; i++)); do
+    : >"$ws/maintainers/f$i"
+  done
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$BATS_TEST_TMPDIR/work/maintainers" -type f | wc -l)" -eq 256 ]
+  : >"$ws/maintainers/f257"
+  run_maintainers_step
+  [ "$status" -eq 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/work" ]
+  [ ! -e "$BATS_TEST_TMPDIR/sudo.log" ]
+}
+
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
 # Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
-# with exit code TEST_X_RC for sudo -u builder test, and a chown that logs to chown.log
+# with exit code TEST_X_RC for sudo -u builder test and no run of the kill of builder, and a chown that
+# logs to chown.log
 builder_stubs() {
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || exit 0\nshift 2\nexec "$@"\n' \
     "$BATS_TEST_TMPDIR" >"$1/sudo"
   printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
   chmod +x "$1/sudo" "$1/chown"
@@ -5529,7 +5653,7 @@ step_output() {
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder cat -- $work/results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder cat -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -5647,7 +5771,7 @@ exit "$rc"
   run_rules_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/ruled")" = "a name: a cwd=$work"$'\n'"b name: b cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --rules names results"$'\n'"-u builder kill -KILL -1" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nb' ]

@@ -725,6 +725,32 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
 }
 
+@test "update-pkg: warns of the commits of others above the own one and pushes" {
+  local work="$TEST_TMPDIR/aur-work-demo" jane
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0 release from github-nightly"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m "Fix the desktop file"
+  jane=$(git -C "$work" rev-parse HEAD)
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${jane:0:12}"*"Fix the desktop file"* ]]
+  [[ "$output" != *"aur state"* ]]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD^)" = "$jane" ]
+}
+
 # git add would pass the checked files through the attributes, and ident collapses $Id: ...$
 @test "update-pkg: commits the checked bytes whatever the attributes of the git config say" {
   create_test_package "demo" "github-nightly" "upstream:
@@ -1631,6 +1657,40 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [[ "$output" == *"The AUR repo of demo moved from $AUR_BASE to"* ]]
+}
+
+# Helper: an own commit on the AUR repo of demo as the prepared base, then commit $1 of another account
+# with the prepared PKGBUILD and .SRCINFO, and file $2 beside them when it is given
+push_prepared_as_other() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$work" rev-parse HEAD >"$PREPARED/base"
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  [[ -z "${2:-}" ]] || printf 'post_install() { :; }\n' >"$work/$2"
+  git -C "$work" add -A
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false commit -q -m "$1"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+@test "publish-pkg: defers when the head that moved holds the prepared files and a file more" {
+  local head
+  setup_publish
+  push_prepared_as_other "Update to 1.1.0" demo.install
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+@test "publish-pkg: lists the commits of others under a head that holds the prepared files" {
+  setup_publish
+  push_prepared_as_other "Update to 1.1.0"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(cut -f2,4,5 "$PREPARED/others")" = "$(git -C "$AUR_REMOTE" log -1 --format='%H%x09unsigned%x09%s')" ]
 }
 
 @test "publish-pkg: defers when the head that moved holds the prepared PKGBUILD with another .SRCINFO" {
@@ -6336,7 +6396,7 @@ body_packages() {
 @test "clean_statuses: keeps the lines of _others of their form" {
   local c
   c=$(printf '3%.0s' {1..40})
-  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore'
+  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore\ngrault\t1.0-1\t'"$c"$'\tJane\t\tFix'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t' ]

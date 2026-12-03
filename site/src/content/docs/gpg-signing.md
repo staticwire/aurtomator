@@ -59,11 +59,11 @@ The copy exists only while the script runs, so run the two steps together: `./au
 
 ## Keys of co-maintainers
 
-Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 hex digits in upper case as gpg prints them, and the file holds that key and no other. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:
+Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 hex digits in upper case as gpg prints them, and the file holds that key and no other, as one armored public key block with no bytes before or after it. Files of a secret key or of a binary export count as other entries. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:
 
 ```bash
 mkdir -p maintainers
 gpg --armor --export --export-options export-minimal <fingerprint> >maintainers/<fingerprint>.asc
 ```
 
-`Validate packages` fails on every other entry of `maintainers/`, and on `maintainers` when it is a link or no directory. `publish` trusts none of their keys and names each in a warning. Public keys alone check the signatures, so the list works without signing of your own. Commits of revoked and expired keys open the notice.
+`Validate packages` fails on every other entry of `maintainers/`, and on `maintainers` when it is a link or no directory. `publish` trusts none of their keys. Its warnings name each file `<fingerprint>.asc` that it refuses and count the entries of any other name or kind, whose names stay out of the log. `maintainers/` holds at most 256 entries: `Validate packages` fails on more, and `publish` trusts the keys of the first 256 key files by name alone, with a warning. `./aurtomator.sh validate-pkg --maintainers` runs these checks of `Validate packages` on your machine. Public keys alone check the signatures, so the list works without signing of your own. Commits of revoked and expired keys open the notice.

@@ -66,6 +66,11 @@ setup_file() {
   # bad-1.1.0 holds the signature of v1.1.0 over another message
   ugit -C "$k/up" cat-file tag v1.1.0 | sed 's/^release 1.1.0$/release 9.9.9/' >"$k/bad.tag"
   ugit -C "$k/up" update-ref refs/tags/bad-1.1.0 "$(ugit -C "$k/up" mktag <"$k/bad.tag")"
+  # x509-1.1.0 carries a signature under the header of X.509, which git hands to gpgsm
+  printf '%s\n' "object $(ugit -C "$k/up" rev-parse HEAD)" 'type commit' 'tag x509-1.1.0' \
+    'tagger up <up@example.invalid> 1700000000 +0000' '' 'release 1.1.0' '-----BEGIN SIGNED MESSAGE-----' \
+    'MIIBAA==' '-----END SIGNED MESSAGE-----' >"$k/x509.tag"
+  ugit -C "$k/up" update-ref refs/tags/x509-1.1.0 "$(ugit -C "$k/up" mktag <"$k/x509.tag")"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -83,9 +88,18 @@ setup_file() {
   printf '%s\n' addkey 13 "$grip" Q 0 save |
     tgpg "$k/adopt" --expert --faked-system-time "$created!" --command-fd 0 --edit-key "$c_fpr" 2>/dev/null
   tgpg "$k/adopt" --armor --export --export-options export-minimal "$c_fpr" >"$k/c-holds-a.asc"
+  # a-certified.asc is A with the certification of B and two self-signatures of its user ID
+  cp -a "$k/sign" "$k/certify"
+  tgpg "$k/certify" -u "$B_FPR" --quick-sign-key "$A_FPR" >/dev/null 2>&1
+  tgpg "$k/certify" --quick-set-expire "$A_FPR" 10y 2>/dev/null
+  mkdir -m 0700 "$k/merge"
+  tgpg "$k/certify" --armor --export "$A_FPR" | cat - "$k/a-new.asc" | tgpg "$k/merge" --import 2>/dev/null
+  tgpg "$k/merge" --armor --export "$A_FPR" >"$k/a-certified.asc"
   end_agent "$k/sign"
   end_agent "$k/revoke"
   end_agent "$k/adopt"
+  end_agent "$k/certify"
+  end_agent "$k/merge"
   export A_FPR B_FPR KEYS="$k"
 }
 
@@ -274,6 +288,21 @@ $(vks "$A_FPR")
 $(hkp openpgp.circl.lu "$A_FPR")
 $(vks "$B_FPR")" ]
   [ "$(ring_keys "$RING" | sort)" = "$(printf '%s\n' "$A_FPR" "$B_FPR" | sort)" ]
+}
+
+# Print the key IDs of the signatures of user IDs in key file $1
+uid_signers() {
+  gpg --homedir "$RING" --batch --list-packets "$1" |
+    awk '/^:signature packet:/ { key = $NF } /sigclass 0x1[0-3]/ { print key }'
+}
+
+@test "pgp: hands a key with the newest self-signature of its user ID alone" {
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-certified.asc"
+  run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [ "$(ring_keys "$RING")" = "$A_FPR" ]
+  [ "$(uid_signers "$KEYS/a-certified.asc" | sort)" = "$(printf '%s\n' "${A_FPR: -16}" "${A_FPR: -16}" "${B_FPR: -16}" | sort)" ]
+  [ "$(uid_signers "$OUT/$A_FPR.asc")" = "${A_FPR: -16}" ]
 }
 
 @test "pgp: refuses an answer that holds another key or a second key" {
@@ -690,6 +719,20 @@ https://example.com/h.tar.gz.sign" ]
   [[ "$output" == *"The tag bad-1.1.0 of https://example.com/up.git fails the signature check: bad signature from public key "* ]]
 }
 
+@test "pgp: fails a tag with an X.509 signature and runs no X.509 verifier" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  cat >"$MOCK_DIR/gpgsm" <<EOF
+#!/usr/bin/env bash
+touch "$TEST_TMPDIR/gpgsm-ran"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Leaf\n[GNUPG:] VALIDSIG $A_FPR\n'
+EOF
+  chmod +x "$MOCK_DIR/gpgsm"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=x509-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
+}
+
 @test "pgp: refuses an empty tag and one that git would read as an option" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
@@ -954,12 +997,22 @@ keys/pgp/$A_FPR.asc" ]
   [[ "$output" != *"moved from"* ]]
   [[ "$output" == *"The AUR has demo 1.1.0 already"* ]]
 
-  local work="$TEST_TMPDIR/aur-work-demo"
+  local work="$TEST_TMPDIR/aur-work-demo" blob
+  blob=$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")
   git -C "$work" fetch -q "$AUR_REMOTE" master
   git -C "$work" reset -q --hard FETCH_HEAD
   git -C "$work" rm -q "keys/pgp/$A_FPR.asc"
   git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
     -c commit.gpgsign=false commit -qm "drop the key"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"The AUR repo of demo moved from"* ]]
+
+  # A link whose target is the bytes of the key holds another state than the prepared files
+  git -C "$work" update-index --add --cacheinfo "120000,$blob,keys/pgp/$A_FPR.asc"
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
+    -c commit.gpgsign=false commit -qm "link the key"
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]

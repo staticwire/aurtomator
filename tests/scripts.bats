@@ -4372,7 +4372,7 @@ current: '1.0.0'"
   rm "$MOCK_FILES_DIR/graphql.json"
   run bash -c 'source "$0/scripts/lib.sh"
     export AURTOMATOR_HOSTS_DIR AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
-    AURTOMATOR_HOSTS_DIR=$(mktemp -d) AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    AURTOMATOR_HOSTS_DIR=$(mktemp -d -p "$BATS_TEST_TMPDIR") AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     : >"$AURTOMATOR_HOSTS_DIR/silent"
     : >"$AURTOMATOR_HOSTS_DIR/request"
     : >"$AURTOMATOR_HOSTS_DIR/failed"
@@ -4393,7 +4393,7 @@ current: '1.0.0'"
     >"$MOCK_FILES_DIR/graphql.json"
   run bash -c 'source "$0/scripts/lib.sh"
     export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
-    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     github_prefetch "$0"/packages/*.yml
     for repo in a b; do
       yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
@@ -4590,7 +4590,7 @@ current: '1.0.0'"
 # Prints the milliseconds that three requests to URL $1 take to begin in a check run
 paced_ms() {
   bash -c 'source "$0/scripts/lib.sh"
-    AURTOMATOR_HOSTS_DIR=$(mktemp -d)
+    AURTOMATOR_HOSTS_DIR=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     : >"$AURTOMATOR_HOSTS_DIR/silent"
     start=${EPOCHREALTIME/[.,]/}
     for i in 1 2 3; do request_begin "$1/$i"; done
@@ -4609,7 +4609,7 @@ paced_ms() {
   ((ms >= 400))
   # Hosts without a pace keep no file of their pace
   run bash -c 'source "$0/scripts/lib.sh"
-    AURTOMATOR_HOSTS_DIR=$(mktemp -d)
+    AURTOMATOR_HOSTS_DIR=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     : >"$AURTOMATOR_HOSTS_DIR/silent"
     for i in 1 2 3; do request_begin "https://pypi.org/pypi/$i"; done
     cd "$AURTOMATOR_HOSTS_DIR" && LC_ALL=C ls' "$TEST_TMPDIR"
@@ -4623,7 +4623,7 @@ paced_ms() {
 # The parallel checks of validate-pkg.sh share the pace of each host and keep no other memory
 @test "request_begin: keeps the pace of a host across parallel checks with AURTOMATOR_PACE_DIR" {
   run bash -c 'source "$0/scripts/lib.sh"
-    export AURTOMATOR_PACE_DIR=$(mktemp -d)
+    export AURTOMATOR_PACE_DIR=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     start=${EPOCHREALTIME/[.,]/}
     for p in 1 2; do
       (for i in 1 2 3; do request_begin "https://rubygems.org/api/$p/$i"; done) &
@@ -8631,7 +8631,7 @@ source_assets() {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run bash -c 'source "$0/scripts/lib.sh"
     export AURTOMATOR_RUN_CACHE
-    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     mkdir "$AURTOMATOR_RUN_CACHE/github"
     printf "{\"tag_name\": \"v1.1.0\", \"tag_commit\": \"%s\", \"assets\": []}\n" "$(printf "d%.0s" {1..40})" \
       >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
@@ -8649,7 +8649,7 @@ source_assets() {
   source_package github-release
   run bash -c 'source "$0/scripts/lib.sh"
     export AURTOMATOR_RUN_CACHE
-    AURTOMATOR_RUN_CACHE=$(mktemp -d)
+    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
     mkdir "$AURTOMATOR_RUN_CACHE/github"
     printf "{\"tag_name\": \"v1.1.0\", \"tag_commit\": \"%s\", \"assets\": null}\n" "$(printf "d%.0s" {1..40})" \
       >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"

@@ -74,6 +74,10 @@ aur_maintainer_key() {
     echo "no regular file named by a fingerprint of 40 uppercase hex digits"
   elif (($(stat -c %s -- "$2") > 65536)); then
     echo "larger than 64 KiB"
+  # gpg imports a secret key and skips bytes around the armor, so the file is one public key block
+  elif ! LC_ALL=C awk 'NR == 1 { ok = $0 == "-----BEGIN PGP PUBLIC KEY BLOCK-----" } /^-----/ { marks++ } { last = $0 }
+    END { exit !(ok && marks == 2 && last == "-----END PGP PUBLIC KEY BLOCK-----") }' "$2"; then
+    echo "not one armored public key block"
   elif ! pgp_take "$1" "${name%.asc}" "$2" "$1.scratch"; then
     echo "not the key ${name%.asc} alone"
   else
@@ -82,21 +86,30 @@ aur_maintainer_key() {
   return 1
 }
 
+# gpg reads at most this many entries of maintainers/
+AUR_MAINTAINERS_MAX=256
+
 # Make keyring $1 for the signatures of AUR commits with the keys of maintainers/ directory $2 and of GPG_KEY_ID,
 # and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
   local own path entry why
+  local -a paths
   _pgp_ring "$1" || return 1
   if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
-      while IFS= read -r -d '' path; do
+      mapfile -d '' paths < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+      if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
+        log_warn "maintainers/ holds ${#paths[@]} entries, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
+        paths=("${paths[@]:0:AUR_MAINTAINERS_MAX}")
+      fi
+      for path in "${paths[@]}"; do
         why=$(aur_maintainer_key "$1" "$path") && continue
         entry=${path##*/}
         ! has_control "$entry" || entry=${entry@Q}
         log_warn "maintainers/$entry: $why, so the AUR commits of its key open the notice"
-      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0)
+      done
     fi
   fi
   [[ -n "${GPG_KEY_ID:-}" ]] || return 0
@@ -111,31 +124,58 @@ aur_signers() {
   printf '%s\n' "$own"
 }
 
-# Print the commits of others above the newest own one from $2 of AUR clone $1: commit, author, signature mark, subject.
-# Good signatures on keyring $3 are own for fingerprint $4, else trusted; without own ones the AUR author is.
-aur_others() {
+# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3,
+# else the first of the AUR author; gpg reads the signatures 16 commits at a time
+aur_own_commit() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
-  (
-    [[ -z "${3:-}" ]] || export GNUPGHOME="$3"
-    git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%ae%x00%s' "${2:-HEAD}"
-  ) | NAME="$name" EMAIL="$email" KEY="${4:-}" LC_ALL=C awk -v RS='\0' '
-      { field[NR % 7] = $0 }
-      NR % 7 == 0 {
-        n++
-        mine = ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
-        if (!signed && mine && field[2] ~ /^[GU]$/) signed = n
-        if (!named && field[5] "" == ENVIRON["NAME"] "" && field[6] "" == ENVIRON["EMAIL"] "") named = n
-        trusted[n] = !mine && field[2] ~ /^[GU]$/
+  local -a list chunk
+  local i j own="" named=""
+  git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+  mapfile -d '' list < <(git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
+    [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
+      named=${list[i]}
+      break
+    }
+  done
+  for ((i = 0; ${#3} > 0 && i < ${#list[@]}; i += 48)); do
+    chunk=()
+    for ((j = i; j < i + 48 && j < ${#list[@]}; j += 3)); do
+      chunk+=("${list[j]}")
+    done
+    own=$(pgp_git -C "$1" log -z --no-walk=unsorted --format='%H%x00%G?%x00%GP' "${chunk[@]}" |
+      KEY="$3" LC_ALL=C awk -v RS='\0' '{ field[NR % 3] = $0 }
+        NR % 3 == 0 && own == "" && field[2] ~ /^[GU]$/ && field[0] "" == ENVIRON["KEY"] "" { own = field[1] }
+        END { print own }') || return 1
+    [[ -z "$own" ]] || break
+  done
+  own=${own:-$named}
+  [[ -z "$own" ]] || printf '%s\n' "$own"
+}
+
+# Print the commits of others from $2 of AUR clone $1 that the newest own commit lacks: commit, author,
+# signature mark, subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted.
+aur_others() {
+  local own
+  [[ -z "${3:-}" ]] || local -x GNUPGHOME="$3"
+  own=$(aur_own_commit "$1" "${2:-HEAD}" "${4:-}") || return 1
+  [[ -n "$own" ]] || return 0
+  pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" --not "$own" |
+    LC_ALL=C awk -v RS='\0' '
+      { field[NR % 6] = $0 }
+      NR % 6 == 0 {
+        if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
-        mark = field[2] == "N" ? "unsigned" : field[2] == "B" ? "bad signature" : key == "" ? "key" : "key " key
-        if (field[2] == "R") mark = mark " revoked"
-        if (field[2] ~ /^[XY]$/) mark = mark " expired"
+        # The key of a signature outside the keyring is the one the signature claims
+        if (field[2] == "N") mark = "unsigned"
+        else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
+        else if (key == "") mark = "unverified signature"
+        else mark = field[2] == "B" ? "bad signature" : "unverified key " key
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
-        line[n] = field[1] "\t" field[5] "\t" mark "\t" field[0] "\n"
-      }
-      END { own = signed ? signed : named; for (i = 1; i < own; i++) if (!trusted[i]) printf "%s", line[i] }'
+        printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
+      }'
 }
 
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY

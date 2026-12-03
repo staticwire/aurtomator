@@ -988,6 +988,26 @@ head_holds_prepared() {
   done
 }
 
+# Print the tree that a push of prepared directory $2 commits on commit $3 of AUR clone $1: the tree of
+# $3 with the prepared PKGBUILD, .SRCINFO and key files in it byte for byte, past the attributes of the repo
+prepared_tree() {
+  local file blob key_files
+  local -x GIT_INDEX_FILE
+  GIT_INDEX_FILE="$(git -C "$1" rev-parse --absolute-git-dir)/prepared-index" || return 1
+  git -C "$1" read-tree "$3" || return 1
+  for file in PKGBUILD .SRCINFO; do
+    blob=$(git -C "$1" hash-object -w --stdin --no-filters <"$2/$file") || return 1
+    git -C "$1" update-index --add --cacheinfo "100644,${blob},${file}" || return 1
+  done
+  key_files=$(prepared_key_files "$2") || return 1
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    blob=$(git -C "$1" hash-object -w --stdin --no-filters <"$file") || return 1
+    git -C "$1" update-index --add --cacheinfo "100644,${blob},keys/pgp/${file##*/}" || return 1
+  done <<<"$key_files"
+  git -C "$1" write-tree
+}
+
 # Print the key files of keys/pgp/ in prepared directory $1, one a line, each a regular file named
 # by a fingerprint of validpgpkeys of the prepared .SRCINFO
 prepared_key_files() {

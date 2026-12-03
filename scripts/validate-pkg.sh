@@ -8,11 +8,13 @@
 #        ./scripts/validate-pkg.sh --changed <list>
 #        ./scripts/validate-pkg.sh --requirements <names> [<results> [--rules-later]]
 #        ./scripts/validate-pkg.sh --rules <names> [<results>]
+#        ./scripts/validate-pkg.sh --maintainers [<dir>]
 #
 # --all checks the syntax of every package alone, and with --online the requirements too.
 # --changed checks the syntax of the packages that <list> names, as git diff -z prints them.
 # --requirements checks the requirements of the packages that <names> names and times their requires
 # rules, which --rules-later leaves to --rules, the jobs of a matrix in validate.yml.
+# --maintainers checks the keys of <dir>, by default maintainers/ of the data directory.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -164,7 +166,7 @@ validate_python() {
     log_err "$shown: 'python.release' applies with 'python.pypi' alone"
     errors=1
   fi
-  if [[ -n "$pyproject" ]] && { ! (LC_ALL=C && [[ "$pyproject" =~ ^[A-Za-z0-9._/-]+\.toml$ ]]) ||
+  if [[ -n "$pyproject" ]] && { ! [[ "$pyproject" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] ||
     [[ "$pyproject" == /* || "/$pyproject/" == */../* ]]; }; then
     log_err "$shown: 'python.pyproject' must be a relative path to a .toml file without ..: ${pyproject@Q}"
     errors=1
@@ -189,7 +191,7 @@ validate_python() {
         if ! pypi_name "$key" >/dev/null; then
           log_err "$shown: 'python.map': ${key@Q} is not a PyPI name"
           errors=1
-        elif ! (LC_ALL=C && [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]); then
+        elif ! [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]; then
           log_err "$shown: 'python.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
@@ -233,7 +235,7 @@ validate_ruby() {
       ;;
   esac
   value=$(pkg_get "$file" '.ruby.gem // ""')
-  if [[ -n "$value" ]] && ! (LC_ALL=C && [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+  if [[ -n "$value" ]] && ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
     log_err "$shown: 'ruby.gem' must be a gem name of A-Za-z0-9._- that starts with a letter or digit: ${value@Q}"
     errors=1
   elif [[ -n "$value" && "$2" == rubygems ]]; then
@@ -249,10 +251,10 @@ validate_ruby() {
     "!!null") ;;
     "!!map")
       while IFS=$'\t' read -r key value; do
-        if ! (LC_ALL=C && [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+        if ! [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.map': ${key@Q} is not a gem name"
           errors=1
-        elif ! (LC_ALL=C && [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]); then
+        elif ! [[ "$value" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]]; then
           log_err "$shown: 'ruby.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
@@ -267,7 +269,7 @@ validate_ruby() {
     "!!null") ;;
     "!!seq")
       while IFS= read -r value; do
-        if ! (LC_ALL=C && [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]); then
+        if ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.skip': ${value@Q} is not a gem name"
           errors=1
         fi
@@ -1288,9 +1290,10 @@ check_rules() {
   check_files "$(nproc)" rules ""
 }
 
-# Check each entry of maintainers/ as publish takes it, and count the bad ones in BAD_KEYS
+# Check each entry of maintainers/ directory $1 as publish takes it, and count the bad ones in BAD_KEYS
 check_maintainers() {
-  local dir="${AURTOMATOR_DATA_DIR}/maintainers" ring path entry why
+  local dir="$1" ring path entry why
+  local -a paths
   BAD_KEYS=0
   [[ -e "$dir" || -L "$dir" ]] || return 0
   if [[ -L "$dir" || ! -d "$dir" ]]; then
@@ -1298,15 +1301,21 @@ check_maintainers() {
     BAD_KEYS=1
     return 0
   fi
+  mapfile -d '' paths < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
+    log_err "maintainers/: ${#paths[@]} entries, past the $AUR_MAINTAINERS_MAX that publish takes"
+    BAD_KEYS=1
+    return 0
+  fi
   ring=$(mktemp -d)
   _pgp_ring "$ring/pgp" || exit 1
-  while IFS= read -r -d '' path; do
+  for path in "${paths[@]}"; do
     why=$(aur_maintainer_key "$ring/pgp" "$path") && continue
     entry=${path##*/}
     ! has_control "$entry" || entry=${entry@Q}
     log_err "maintainers/$entry: $why"
     ((BAD_KEYS++)) || true
-  done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  done
   pgp_end "$ring/pgp"
   rm -rf -- "$ring"
 }
@@ -1427,6 +1436,17 @@ if [[ "${1:-}" == --requirements ]]; then
   exit 0
 fi
 
+# validate.yml runs this check as builder on a copy, since gpg parses the keys
+if [[ "${1:-}" == --maintainers ]]; then
+  check_maintainers "${2:-${AURTOMATOR_DATA_DIR}/maintainers}"
+  if ((BAD_KEYS > 0)); then
+    log_err "The check of maintainers/ failed"
+    exit 1
+  fi
+  log_ok "maintainers/ holds no entry that publish refuses"
+  exit 0
+fi
+
 if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   pkg_files=("${AURTOMATOR_DATA_DIR}"/packages/*.yml)
   what=packages
@@ -1453,7 +1473,6 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "packages/$entry: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"
     ((strays++)) || true
   done < <(find "${AURTOMATOR_DATA_DIR}/packages" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
-  check_maintainers
   CHECKED=()
   for pkg_file in "${pkg_files[@]}"; do
     if [[ -f "$pkg_file" && ! -L "$pkg_file" ]]; then
@@ -1472,7 +1491,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     passed_files
     check_rules
   fi
-  if [[ "$total" -eq 0 && "$strays" -eq 0 && "$BAD_KEYS" -eq 0 ]]; then
+  if [[ "$total" -eq 0 && "$strays" -eq 0 ]]; then
     if [[ "$1" == --changed ]]; then
       log_ok "No package changed"
     else
@@ -1484,7 +1503,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "Validation failed: $failed/$total packages have errors"
     exit 1
   fi
-  ((strays == 0 && BAD_KEYS == 0)) || exit 1
+  ((strays == 0)) || exit 1
   log_ok "All $total $what valid"
   exit 0
 fi

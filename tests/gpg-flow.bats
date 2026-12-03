@@ -87,6 +87,16 @@ GPGEOF
   export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR TRUSTED_FPR TRUSTED_SUB REVOKED_FPR EXPIRED_FPR
 
   end_ring "$GNUPGHOME"
+  # Trusted with 30 user IDs of 2000 characters in trusted-big.asc, past the 64 KiB of a key file
+  local big="$BATS_FILE_TMPDIR/big" long i
+  cp -a "$GNUPGHOME" "$big"
+  long=$(printf 'x%.0s' {1..2000})
+  for ((i = 1; i <= 30; i++)); do
+    gpg --homedir "$big" --batch --passphrase '' --pinentry-mode loopback \
+      --quick-add-uid "$TRUSTED_FPR" "Test Trusted $i $long <trusted$i@test>" 2>/dev/null
+  done
+  gpg --homedir "$big" --batch --armor --export "$TRUSTED_FPR" >"$BATS_FILE_TMPDIR/trusted-big.asc"
+  end_ring "$big"
 }
 
 setup() {
@@ -362,7 +372,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of others below a commit of a key of maintainers/" {
@@ -373,7 +383,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD~1 "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD~1 "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists nothing when keys of maintainers/ signed every commit above the own one" {
@@ -407,7 +417,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${OTHER_FPR: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of a revoked and of an expired key of maintainers/" {
@@ -438,6 +448,90 @@ lines_of() {
   [ "$output" = "$(lines_of HEAD "bad signature")" ]
 }
 
+# Commits of a side branch with old dates sort below the own commit in the order of git log
+@test "aur_others: lists the commits of a merged side branch whatever their dates" {
+  local dir="$TEST_TMPDIR/others" side
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  git -C "$dir" switch -q -c side
+  GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' sig_commit "Mal Lory" mal@example.invalid "Add an install script"
+  GIT_COMMITTER_DATE='2001-01-02T00:00:00Z' sig_commit "Mal Lory" mal@example.invalid "Run the install script"
+  side=$(git -C "$dir" rev-parse HEAD)
+  git -C "$dir" switch -q master
+  own_commit 1.1.0
+  git -C "$dir" -c user.name="Mal Lory" -c user.email=mal@example.invalid -c commit.gpgsign=false \
+    merge -q --no-ff -m "Merge side" side
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned "$side" unsigned "$side~1" unsigned)" ]
+}
+
+# gpg reads the signatures of the commits above the own one, and of few below it
+@test "aur_others: checks no signature far below the own commit" {
+  local i
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for i in $(seq 40); do
+    sig_commit "Co Author" co@example.invalid "Change $i" "$OTHER_FPR"
+  done
+  own_commit 1.0.0
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  cat >"$TEST_TMPDIR/mock-bin/gpg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verify "* ]] || echo verify >>"$TEST_TMPDIR/gpg-verify"
+exec /usr/bin/gpg "\$@"
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gpg"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+  [ "$(wc -l <"$TEST_TMPDIR/gpg-verify")" -lt 40 ]
+}
+
+# The key ID that gpg reports for a key outside the keyring is the one the signature claims
+@test "aur_others: marks an SSH signature and two signatures in one block as unverified" {
+  local dir="$TEST_TMPDIR/others" commit
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  git -C "$dir" -c user.name="Co Author" -c user.email=co@example.invalid -c gpg.format=ssh \
+    -c user.signingkey="$TEST_TMPDIR/ssh/aur.pem" commit -q --allow-empty -S -m "Bump pkgrel"
+  sig_commit "Mal Lory" mal@example.invalid "Add an install script"
+  git -C "$dir" cat-file commit HEAD >"$BATS_TEST_TMPDIR/payload"
+  gpg --batch --armor --detach-sign -u "$OTHER_FPR" -u "$TRUSTED_FPR" -o "$BATS_TEST_TMPDIR/sig" "$BATS_TEST_TMPDIR/payload"
+  commit=$(awk -v sig="$BATS_TEST_TMPDIR/sig" '!done && $0 == "" {
+      lead = "gpgsig "
+      while ((getline l < sig) > 0) { print lead l; lead = " " }
+      done = 1
+    } { print }' "$BATS_TEST_TMPDIR/payload" | git -C "$dir" hash-object -t commit -w --stdin)
+  git -C "$dir" update-ref refs/heads/master "$commit"
+  sig_commit "Co Author" co@example.invalid "Fix the desktop file" "$OTHER_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 "unverified signature" HEAD~2 "unverified signature")" ]
+  [ -z "$stderr" ]
+}
+
+# git verifies a signature that opens with this header with gpgsm, which trusts the certificate in it
+@test "aur_others: lists a commit with an X.509 signature and runs no X.509 verifier" {
+  local dir="$TEST_TMPDIR/others" commit
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  cat >"$TEST_TMPDIR/mock-bin/gpgsm" <<EOF
+#!/usr/bin/env bash
+touch "$TEST_TMPDIR/gpgsm-ran"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Leaf\n[GNUPG:] TRUST_UNDEFINED 0 shell\n'
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gpgsm"
+  own_commit 1.0.0
+  commit=$(printf '%s\n' "tree $(git -C "$dir" rev-parse 'HEAD^{tree}')" "parent $(git -C "$dir" rev-parse HEAD)" \
+    'author Mal Lory <mal@example.invalid> 1700000000 +0000' 'committer Mal Lory <mal@example.invalid> 1700000000 +0000' \
+    'gpgsig -----BEGIN SIGNED MESSAGE-----' ' MIIBAA==' ' -----END SIGNED MESSAGE-----' '' 'Add an install script' |
+    git -C "$dir" hash-object -t commit -w --stdin)
+  git -C "$dir" update-ref refs/heads/master "$commit"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+  [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
+}
+
 @test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
   local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere" kind
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -447,19 +541,27 @@ lines_of() {
   trust "$OTHER_FPR"
   mkdir "$elsewhere"
   gpg --batch --armor --export "$TRUSTED_FPR" >"$elsewhere/trusted.asc"
-  for kind in other second subkey link big; do
+  gpg --batch --pinentry-mode loopback --passphrase '' --armor --export-secret-keys "$TRUSTED_FPR" >"$elsewhere/secret.asc"
+  gpg --batch --export "$TRUSTED_FPR" >"$elsewhere/trusted.gpg"
+  for kind in other second subkey link big secret mixed binary trail; do
     case $kind in
       other) cp "$dir/$OTHER_FPR.asc" "$dir/$TRUSTED_FPR.asc" ;;
       second) cat "$elsewhere/trusted.asc" "$dir/$OTHER_FPR.asc" >"$dir/$TRUSTED_FPR.asc" ;;
       subkey) cp "$elsewhere/trusted.asc" "$dir/$TRUSTED_SUB.asc" ;;
       link) ln -s "$elsewhere/trusted.asc" "$dir/$TRUSTED_FPR.asc" ;;
-      big) { head -c 70000 /dev/zero | tr '\0' x && echo && cat "$elsewhere/trusted.asc"; } >"$dir/$TRUSTED_FPR.asc" ;;
+      big) cp "$BATS_FILE_TMPDIR/trusted-big.asc" "$dir/$TRUSTED_FPR.asc" ;;
+      secret) cp "$elsewhere/secret.asc" "$dir/$TRUSTED_FPR.asc" ;;
+      mixed) cat "$elsewhere/trusted.asc" "$elsewhere/secret.asc" "$elsewhere/trusted.asc" >"$dir/$TRUSTED_FPR.asc" ;;
+      binary) cp "$elsewhere/trusted.gpg" "$dir/$TRUSTED_FPR.asc" ;;
+      trail) { cat "$elsewhere/trusted.asc" && echo trailing; } >"$dir/$TRUSTED_FPR.asc" ;;
     esac
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
-    [ "$output" = "$(lines_of HEAD~1 "key ${TRUSTED_SUB: -16}")" ]
+    [ "$output" = "$(lines_of HEAD~1 "unverified key ${TRUSTED_SUB: -16}")" ]
+    [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
+  [ "$(stat -c %s "$BATS_FILE_TMPDIR/trusted-big.asc")" -gt 65536 ]
 }
 
 @test "aur_others: lists the commits of the keys of maintainers/ when it is a link or no directory" {
@@ -472,14 +574,34 @@ lines_of() {
   ln -s "$elsewhere" "$TEST_TMPDIR/maintainers"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
   [ -n "$stderr" ]
   rm "$TEST_TMPDIR/maintainers"
   cp "$elsewhere/$TRUSTED_FPR.asc" "$TEST_TMPDIR/maintainers"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
   [ -n "$stderr" ]
+}
+
+# Entries named .1 to .256 sort before every fingerprint
+@test "aur_signers: takes the keys of the first 256 entries of maintainers/ by name" {
+  local i
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  trust "$TRUSTED_FPR"
+  for ((i = 1; i < 256; i++)); do
+    mkdir "$TEST_TMPDIR/maintainers/.$i"
+  done
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  mkdir "$TEST_TMPDIR/maintainers/.256"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
+  [[ "$stderr" == *"maintainers/ holds 257 entries"* ]]
 }
 
 @test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {
