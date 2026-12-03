@@ -275,8 +275,8 @@ jobs:
           DATA: /data
           RESULTS: /results
         run: |
-          # verify and publish take about 10 s a package of their 20 minutes, so prepare takes the first
-          # 100 outdated packages, below the 256 jobs that a matrix runs
+          # verify and publish take about 10 s a package of their 20 minutes, so prepare takes 100
+          # outdated packages, below the 256 jobs that a matrix runs
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           # Only --publish writes _without and only this step writes _deferred and the _rules that
           # publish reads, so the step takes _rules of builder as a list of names and deletes the rest
@@ -287,6 +287,7 @@ jobs:
             done <"$DATA/statuses/_rules"
           fi
           rm -f "$DATA/statuses/_without" "$DATA/statuses/_deferred" "$DATA/statuses/_rules"
+          outdated=()
           to_prepare=()
           to_rules=()
           deferred=()
@@ -300,6 +301,15 @@ jobs:
             esac
             # builder writes the statuses, so a name takes a prepare job only with its YAML
             [[ -f "packages/$name.yml" ]] || continue
+            outdated+=("$name")
+          done
+          # Each run starts at another package, as the check and verify loops do, so packages past the cap
+          # of one run come early in the next
+          start=0
+          if ((${#outdated[@]} > 100)) && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+            start=$(bash -c 'source ./aurtomator/scripts/lib.sh && loop_start "$1" "$2"' _ "${#outdated[@]}" "$GITHUB_RUN_NUMBER")
+          fi
+          for name in "${outdated[@]:start}" "${outdated[@]:0:start}"; do
             if ((${#to_prepare[@]} < 100)); then
               to_prepare+=("$name")
               [[ -z "${rules_listed[$name]:-}" ]] || to_rules+=("$name")

@@ -839,7 +839,7 @@ action_run() {
 }
 
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
-# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS
+# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default
 run_decide_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" results="$BATS_TEST_TMPDIR/results" pair
   local data="$BATS_TEST_TMPDIR/data"
@@ -863,7 +863,8 @@ run_decide_step() {
   step_run check Decide >"$BATS_TEST_TMPDIR/step.sh"
   : >"$BATS_TEST_TMPDIR/output"
   (cd "$ws" && PATH="$bin:$PATH" DATA="$data" RESULTS="$results" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
-    GITHUB_REPOSITORY=owner/aur-packages AURTOMATOR_STATS_DATE=2026-11-10 timeout 60 sh -e "$BATS_TEST_TMPDIR/step.sh") \
+    GITHUB_REPOSITORY=owner/aur-packages GITHUB_RUN_NUMBER="${RUN_NUMBER:-0}" AURTOMATOR_STATS_DATE=2026-11-10 \
+    timeout 60 sh -e "$BATS_TEST_TMPDIR/step.sh") \
     >"$BATS_TEST_TMPDIR/decide.out" 2>"$BATS_TEST_TMPDIR/decide.log"
   cat "$BATS_TEST_TMPDIR/output"
 }
@@ -1027,6 +1028,23 @@ run_decide_step() {
   [ "${lines[3]}" = "to-prepare=[${expected%,}]" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/statuses/_deferred")" = $'p101\np102' ]
   grep -qxF '::warning::2 outdated packages wait for the next run, which prepares at most 100' "$BATS_TEST_TMPDIR/decide.out"
+}
+
+@test "check-updates: Decide prepares in the next run the packages it left out" {
+  local pairs=() i deferred name
+  for i in $(seq -w 1 102); do
+    pairs+=("p$i=new_version: 2.0.0")
+  done
+  RUN_NUMBER=1 run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  deferred=$(cat "$BATS_TEST_TMPDIR/data/statuses/_deferred")
+  [ "$(wc -l <<<"$deferred")" -eq 2 ]
+  RUN_NUMBER=2 run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [[ "${lines[3]}" == to-prepare=* ]]
+  for name in $deferred; do
+    [[ "${lines[3]}" == *"\"$name\""* ]]
+  done
 }
 
 @test "check-updates: Decide removes the _without and the _deferred of builder" {

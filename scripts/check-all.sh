@@ -254,23 +254,6 @@ if [[ "$MODE" =~ ^(prepare|verify|publish|rules)$ ]] && [[ ! -L "$STATUS_DIR" ]]
   done
 fi
 
-# Print the start of a loop over $1 packages in run $2: a step of 0.618 of $1 that shares no factor
-# with it, so the packages that a budget leaves out of one run are near the start of the next
-loop_start() {
-  local count=$1 stride a b rest
-  stride=$((count * 618 / 1000))
-  ((stride > 0)) || stride=1
-  while :; do
-    a=$count b=$stride
-    while ((b > 0)); do
-      rest=$((a % b)) a=$b b=$rest
-    done
-    ((a != 1)) || break
-    stride=$((stride + 1))
-  done
-  echo "$(($2 % count * stride % count))"
-}
-
 # Failed verifies, exit code 3 of a moved AUR repo included, take the update
 # out with update_failed. Only package names from packages/ reach a path.
 if [[ "$MODE" == "verify" ]]; then
