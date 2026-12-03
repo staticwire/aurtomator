@@ -462,6 +462,34 @@ lines_of() {
   done
 }
 
+@test "aur_others: lists the commits of the keys of maintainers/ when it is a link or no directory" {
+  local elsewhere="$BATS_TEST_TMPDIR/elsewhere"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  trust "$TRUSTED_FPR"
+  mv "$TEST_TMPDIR/maintainers" "$elsewhere"
+  ln -s "$elsewhere" "$TEST_TMPDIR/maintainers"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ -n "$stderr" ]
+  rm "$TEST_TMPDIR/maintainers"
+  cp "$elsewhere/$TRUSTED_FPR.asc" "$TEST_TMPDIR/maintainers"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key ${TRUSTED_SUB: -16}")" ]
+  [ -n "$stderr" ]
+}
+
+@test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  GPG_KEY_ID=0000000000000000 run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -n "$stderr" ]
+}
+
 # === setup.sh GPG step with real keys ===
 
 @test "gpg-real: setup.sh refuses a master key" {
