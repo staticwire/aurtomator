@@ -1788,28 +1788,35 @@ upstream:
 
 # === maintainers/ ===
 
-# Runs validate --all, which fails on entry $1 of maintainers/, and removes the entry
+# Runs validate --maintainers, which fails on entry $1 of maintainers/, and removes the entry
 refused_entry() {
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 1 ]
   [[ "$output" == *"maintainers/$1: "* ]]
   rm -rf -- "${TEST_TMPDIR:?}/maintainers/$1"
 }
 
-# Repositories without maintainers/ pass too, as every other test shows
-@test "validate --all: passes a key file of maintainers/ named by the fingerprint of its key" {
-  create_test_package a github-release "upstream:
-  project: owner/a"
+@test "validate --maintainers: passes a key file named by the fingerprint of its key, and no maintainers/" {
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
+  [ "$status" -eq 0 ]
   mkdir "$TEST_TMPDIR/maintainers"
   cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 0 ]
 }
 
-@test "validate --all: fails on each file of maintainers/ that is not the key of its name alone" {
+@test "validate --maintainers: checks the directory it names" {
+  local dir="$BATS_TEST_TMPDIR/copy/maintainers"
+  mkdir -p "$dir" "$TEST_TMPDIR/maintainers"
+  cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
+  cp "$KEYS/b.asc" "$dir/$KEY_A.asc"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers "$dir"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"maintainers/$KEY_A.asc: "* ]]
+}
+
+@test "validate --maintainers: fails on each file of maintainers/ that is not the key of its name alone" {
   local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere"
-  create_test_package a github-release "upstream:
-  project: owner/a"
   mkdir "$dir" "$elsewhere"
   cp "$KEYS/b.asc" "$dir/$KEY_B.asc"
   cp "$KEYS/a.asc" "$dir/${KEY_A,,}.asc"
@@ -1828,17 +1835,17 @@ refused_entry() {
   refused_entry "$KEY_A.asc"
   printf 'no key\n' >"$dir/$KEY_A.asc"
   refused_entry "$KEY_A.asc"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 0 ]
   mv "$dir" "$elsewhere/maintainers"
   ln -s "$elsewhere/maintainers" "$dir"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 1 ]
   [[ "$output" == *"maintainers/: "* ]]
 }
 
-# Pull requests that change maintainers/ alone list no package
-@test "validate --changed: checks every file of maintainers/ whatever the list names" {
+# validate.yml runs these as root, and gpg reads the keys of maintainers/ as builder alone
+@test "validate --all and --changed: read no file of maintainers/" {
   local list="$BATS_TEST_TMPDIR/changed"
   create_test_package a github-release "upstream:
   project: owner/a"
@@ -1846,10 +1853,9 @@ refused_entry() {
   cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_A.asc"
   printf '%s\0' packages/a.yml >"$list"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --changed "$list"
-  [ "$status" -eq 1 ]
-  : >"$list"
-  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --changed "$list"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
 }
 
 @test "validate: fails on nonexistent package" {

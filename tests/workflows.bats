@@ -5279,12 +5279,72 @@ VALIDATE="$GITHUB_DIR/workflows/validate.yml"
   done
 }
 
+# Runs the step Check the keys of maintainers/ of validate.yml in workspace $BATS_TEST_TMPDIR/ws, with
+# the stubs of builder_stubs and a validate-pkg.sh that prints a workflow command, logs its arguments to
+# args and the kind, path and link target of each entry it reads to copy, and exits with TEST_RC
+run_maintainers_step() {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$ws/aurtomator/scripts" "$bin"
+  printf '#!/bin/sh\necho "::notice title=forged::text"\necho "$*" >>"%s/args"\nfind "$2" -printf "%%y %%p:%%l\\n" | LC_ALL=C sort >"%s/copy"\nexit "${TEST_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$ws/aurtomator/scripts/validate-pkg.sh"
+  chmod +x "$ws/aurtomator/scripts/validate-pkg.sh"
+  builder_stubs "$bin"
+  yq '.jobs.packages.steps[] | select(.name == "Check the keys of maintainers/") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
+  rm -rf "$BATS_TEST_TMPDIR/work" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log" "$BATS_TEST_TMPDIR/args" "$BATS_TEST_TMPDIR/copy"
+  run env -C "$ws" PATH="$bin:$PATH" GITHUB_WORKSPACE="$ws" WORK="$BATS_TEST_TMPDIR/work" TEST_RC="${TEST_RC:-0}" \
+    bash --noprofile --norc -eo pipefail "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# gpg parses the keys of maintainers/, and builder runs it on copies that keep the kind of each entry
+@test "validate: checks the keys of maintainers/ as builder on a copy, with workflow commands stopped" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" script="$BATS_TEST_TMPDIR/ws/aurtomator/scripts/validate-pkg.sh"
+  mkdir -p "$ws/maintainers/sub"
+  printf 'key\n' >"$ws/maintainers/A.asc"
+  ln -s A.asc "$ws/maintainers/B.asc"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/args")" = "--maintainers maintainers" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "d maintainers/sub:
+d maintainers:
+f maintainers/A.asc:
+l maintainers/B.asc:/nonexistent" ]
+  [ "$(cat "$work/maintainers/A.asc")" = key ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --maintainers maintainers"$'\n'"-u builder kill -KILL -1" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
+  [ "$(stat -c %a "$work")" = 700 ]
+  [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
+  [ "${lines[1]}" = "::notice title=forged::text" ]
+  [ "${lines[2]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 3 ]
+  TEST_RC=1 run_maintainers_step
+  [ "$status" -eq 1 ]
+}
+
+@test "validate: hands builder maintainers as a link or a file when it is no directory, and nothing without it" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  mkdir -p "$ws"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/sudo.log" ]
+  [ ! -e "$BATS_TEST_TMPDIR/work" ]
+  ln -s /etc "$ws/maintainers"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "l maintainers:/nonexistent" ]
+  rm "$ws/maintainers"
+  printf 'x\n' >"$ws/maintainers"
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "f maintainers:" ]
+}
+
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
 # Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
-# with exit code TEST_X_RC for sudo -u builder test, and a chown that logs to chown.log
+# with exit code TEST_X_RC for sudo -u builder test and no run of the kill of builder, and a chown that
+# logs to chown.log
 builder_stubs() {
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\nshift 2\nexec "$@"\n' \
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || exit 0\nshift 2\nexec "$@"\n' \
     "$BATS_TEST_TMPDIR" >"$1/sudo"
   printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
   chmod +x "$1/sudo" "$1/chown"

@@ -8,11 +8,13 @@
 #        ./scripts/validate-pkg.sh --changed <list>
 #        ./scripts/validate-pkg.sh --requirements <names> [<results> [--rules-later]]
 #        ./scripts/validate-pkg.sh --rules <names> [<results>]
+#        ./scripts/validate-pkg.sh --maintainers [<dir>]
 #
 # --all checks the syntax of every package alone, and with --online the requirements too.
 # --changed checks the syntax of the packages that <list> names, as git diff -z prints them.
 # --requirements checks the requirements of the packages that <names> names and times their requires
 # rules, which --rules-later leaves to --rules, the jobs of a matrix in validate.yml.
+# --maintainers checks the keys of <dir>, by default maintainers/ of the data directory.
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -1288,9 +1290,9 @@ check_rules() {
   check_files "$(nproc)" rules ""
 }
 
-# Check each entry of maintainers/ as publish takes it, and count the bad ones in BAD_KEYS
+# Check each entry of maintainers/ directory $1 as publish takes it, and count the bad ones in BAD_KEYS
 check_maintainers() {
-  local dir="${AURTOMATOR_DATA_DIR}/maintainers" ring path entry why
+  local dir="$1" ring path entry why
   BAD_KEYS=0
   [[ -e "$dir" || -L "$dir" ]] || return 0
   if [[ -L "$dir" || ! -d "$dir" ]]; then
@@ -1427,6 +1429,17 @@ if [[ "${1:-}" == --requirements ]]; then
   exit 0
 fi
 
+# validate.yml runs this check as builder on a copy, since gpg parses the keys
+if [[ "${1:-}" == --maintainers ]]; then
+  check_maintainers "${2:-${AURTOMATOR_DATA_DIR}/maintainers}"
+  if ((BAD_KEYS > 0)); then
+    log_err "The check of maintainers/ failed"
+    exit 1
+  fi
+  log_ok "maintainers/ holds no entry that publish refuses"
+  exit 0
+fi
+
 if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   pkg_files=("${AURTOMATOR_DATA_DIR}"/packages/*.yml)
   what=packages
@@ -1453,7 +1466,6 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "packages/$entry: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"
     ((strays++)) || true
   done < <(find "${AURTOMATOR_DATA_DIR}/packages" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
-  check_maintainers
   CHECKED=()
   for pkg_file in "${pkg_files[@]}"; do
     if [[ -f "$pkg_file" && ! -L "$pkg_file" ]]; then
@@ -1472,7 +1484,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     passed_files
     check_rules
   fi
-  if [[ "$total" -eq 0 && "$strays" -eq 0 && "$BAD_KEYS" -eq 0 ]]; then
+  if [[ "$total" -eq 0 && "$strays" -eq 0 ]]; then
     if [[ "$1" == --changed ]]; then
       log_ok "No package changed"
     else
@@ -1484,7 +1496,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     log_err "Validation failed: $failed/$total packages have errors"
     exit 1
   fi
-  ((strays == 0 && BAD_KEYS == 0)) || exit 1
+  ((strays == 0)) || exit 1
   log_ok "All $total $what valid"
   exit 0
 fi
