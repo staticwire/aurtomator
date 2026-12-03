@@ -6396,7 +6396,7 @@ body_packages() {
 @test "clean_statuses: keeps the lines of _others of their form" {
   local c
   c=$(printf '3%.0s' {1..40})
-  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore'
+  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore\ngrault\t1.0-1\t'"$c"$'\tJane\t\tFix'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t' ]
