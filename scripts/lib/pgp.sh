@@ -23,6 +23,12 @@ _pgp_gpg() {
   gpg --homedir "$home" --batch --no-tty --quiet "$@"
 }
 
+# Run git with OpenPGP as its one signature check: git hands an X.509 signature to gpgsm, which
+# trusts the certificate inside it and starts gpg-agent and dirmngr
+pgp_git() {
+  git -c gpg.x509.program=false "$@"
+}
+
 # Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it
 _pgp_ring() {
   { [[ -d "$1" ]] || mkdir -m 0700 -- "$1"; } && printf 'no-autostart\n' >"$1/gpg.conf"

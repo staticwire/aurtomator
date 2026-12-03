@@ -438,6 +438,28 @@ lines_of() {
   [ "$output" = "$(lines_of HEAD "bad signature")" ]
 }
 
+# git verifies a signature that opens with this header with gpgsm, which trusts the certificate in it
+@test "aur_others: lists a commit with an X.509 signature and runs no X.509 verifier" {
+  local dir="$TEST_TMPDIR/others" commit
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  cat >"$TEST_TMPDIR/mock-bin/gpgsm" <<EOF
+#!/usr/bin/env bash
+touch "$TEST_TMPDIR/gpgsm-ran"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Leaf\n[GNUPG:] TRUST_UNDEFINED 0 shell\n'
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gpgsm"
+  own_commit 1.0.0
+  commit=$(printf '%s\n' "tree $(git -C "$dir" rev-parse 'HEAD^{tree}')" "parent $(git -C "$dir" rev-parse HEAD)" \
+    'author Mal Lory <mal@example.invalid> 1700000000 +0000' 'committer Mal Lory <mal@example.invalid> 1700000000 +0000' \
+    'gpgsig -----BEGIN SIGNED MESSAGE-----' ' MIIBAA==' ' -----END SIGNED MESSAGE-----' '' 'Add an install script' |
+    git -C "$dir" hash-object -t commit -w --stdin)
+  git -C "$dir" update-ref refs/heads/master "$commit"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+  [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
+}
+
 @test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
   local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere" kind
   source "$TEST_TMPDIR/scripts/lib.sh"

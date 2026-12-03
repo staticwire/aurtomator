@@ -117,15 +117,16 @@ aur_others() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
   (
     [[ -z "${3:-}" ]] || export GNUPGHOME="$3"
-    git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%ae%x00%s' "${2:-HEAD}"
+    pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%ae%x00%s' "${2:-HEAD}"
   ) | NAME="$name" EMAIL="$email" KEY="${4:-}" LC_ALL=C awk -v RS='\0' '
       { field[NR % 7] = $0 }
       NR % 7 == 0 {
         n++
-        mine = ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
-        if (!signed && mine && field[2] ~ /^[GU]$/) signed = n
+        good = field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/
+        mine = good && ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
+        if (!signed && mine) signed = n
         if (!named && field[5] "" == ENVIRON["NAME"] "" && field[6] "" == ENVIRON["EMAIL"] "") named = n
-        trusted[n] = !mine && field[2] ~ /^[GU]$/
+        trusted[n] = good && !mine
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
         mark = field[2] == "N" ? "unsigned" : field[2] == "B" ? "bad signature" : key == "" ? "key" : "key " key
