@@ -86,12 +86,17 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 base=$(prepared_base "$PREPARED") || exit 1
 
-# Write to <prepared-dir>/others the commits of others under a push on base, at pkgrel $1, which
-# check-all.sh hands to the issue of the run
+# Write to <prepared-dir>/others the commits of others under a push on the AUR head, at pkgrel $1,
+# which check-all.sh hands to the issue of the run
 write_others() {
-  local others line own
+  local others line own from=$head
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  others=$(aur_others "$aur_dir" "$base" "${tmp_dir}/signers" "$own") || return 1
+  # Own heads right on base are the push of an earlier attempt, which listed the commits under base
+  if [[ "$head" != "$base" && "$(git -C "$aur_dir" rev-parse "$head^")" == "$base" &&
+  "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
+    from=$base
+  fi
+  others=$(aur_others "$aur_dir" "$from" "${tmp_dir}/signers" "$own") || return 1
   rm -f -- "${PREPARED}/others"
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
@@ -111,10 +116,17 @@ aur_clone "ssh://aur@aur.archlinux.org/${PKG_NAME}.git" "$aur_dir" --no-checkout
 aur_reanchor "$aur_dir" --no-checkout
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
-# Such a head goes on to the path of the version the AUR has, which writes current
-if [[ "$head" != "$base" ]] && ! head_holds_prepared "$aur_dir" "$PREPARED"; then
-  log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
-  exit 3
+# Heads past base with the tree that a push of an earlier attempt commits go on to the path of the
+# version the AUR has, which writes current
+if [[ "$head" != "$base" ]]; then
+  tree=""
+  if git -C "$aur_dir" cat-file -e "$base^{commit}" 2>/dev/null; then
+    tree=$(prepared_tree "$aur_dir" "$PREPARED" "$base") || exit 1
+  fi
+  if [[ "$tree" != "$(git -C "$aur_dir" rev-parse "$head^{tree}")" ]]; then
+    log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
+    exit 3
+  fi
 fi
 
 # === CHECK AND PUSH ===
@@ -172,24 +184,14 @@ fi
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 
-# The index takes the tree of HEAD, and the prepared files enter it byte for byte: git add would pass
-# them through the attributes of the AUR repo or the git config, where UTF-7 turns a comment into code
-git -C "$aur_dir" read-tree HEAD || exit 1
-for file in PKGBUILD .SRCINFO; do
-  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"${PREPARED}/${file}") || exit 1
-  git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},${file}" || exit 1
-done
-
-# The keys that update-pkg.sh fetched for validpgpkeys go beside them byte for byte, as verify-pkg.sh
+# The keys that update-pkg.sh fetched for validpgpkeys go beside the prepared files, as verify-pkg.sh
 # merged them with their AUR copy: gpg parses none of them where the agents of the push run
 key_files=$(prepared_key_files "$PREPARED") || exit 1
 while IFS= read -r file; do
-  [[ -n "$file" ]] || continue
-  name=${file##*/}
-  log_info "Committing the key ${name%.asc} as keys/pgp/$name"
-  blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$file") || exit 1
-  git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${name}" || exit 1
+  [[ -z "$file" ]] || log_info "Committing the key $(basename "$file" .asc) as keys/pgp/${file##*/}"
 done <<<"$key_files"
+tree=$(prepared_tree "$aur_dir" "$PREPARED" HEAD) || exit 1
+git -C "$aur_dir" read-tree "$tree" || exit 1
 
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
   log_warn "[DRY RUN] Would push $PKG_NAME $VERSION to AUR"

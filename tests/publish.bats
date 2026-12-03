@@ -1633,6 +1633,40 @@ current: '1.0.0'"
   [[ "$output" == *"The AUR repo of demo moved from $AUR_BASE to"* ]]
 }
 
+# Helper: an own commit on the AUR repo of demo as the prepared base, then commit $1 of another account
+# with the prepared PKGBUILD and .SRCINFO, and file $2 beside them when it is given
+push_prepared_as_other() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$work" rev-parse HEAD >"$PREPARED/base"
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  [[ -z "${2:-}" ]] || printf 'post_install() { :; }\n' >"$work/$2"
+  git -C "$work" add -A
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false commit -q -m "$1"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+@test "publish-pkg: defers when the head that moved holds the prepared files and a file more" {
+  local head
+  setup_publish
+  push_prepared_as_other "Update to 1.1.0" demo.install
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+@test "publish-pkg: lists the commits of others under a head that holds the prepared files" {
+  setup_publish
+  push_prepared_as_other "Update to 1.1.0"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(cut -f2,4,5 "$PREPARED/others")" = "$(git -C "$AUR_REMOTE" log -1 --format='%H%x09unsigned%x09%s')" ]
+}
+
 @test "publish-pkg: defers when the head that moved holds the prepared PKGBUILD with another .SRCINFO" {
   setup_publish
   cp "$PREPARED/PKGBUILD" "$TEST_TMPDIR/aur-work-demo/PKGBUILD"
