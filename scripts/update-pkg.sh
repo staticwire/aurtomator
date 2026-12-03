@@ -81,7 +81,7 @@ load_config
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # The job that prepares an update has no SSH key
@@ -373,6 +373,19 @@ aur_files="${tmp_dir}/aur-files"
 aur_export "$aur_dir" "$aur_files" || exit 1
 check_prepared_files "$aur_files" "$aur_dir" "$NEW_VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "" "" "$REBUILD" || exit 1
+
+# Warn of the commits of others under the push, which publish lists in the notice of a run
+warn_others() {
+  local own others hash author mark subject
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  others=$(aur_others "$aur_dir" HEAD "${tmp_dir}/signers" "$own") || return 1
+  [[ -n "$others" ]] || return 0
+  log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator, and this push builds on them:"
+  while IFS=$'\t' read -r hash author mark subject; do
+    log_warn "  ${hash:0:12} $author, $mark: $subject"
+  done <<<"$others"
+}
+warn_others || exit 1
 
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
   log_warn "[DRY RUN] Would push $PKG_NAME $NEW_VERSION to AUR"

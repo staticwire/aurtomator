@@ -53,6 +53,8 @@ The notice lists the commits of others newest first with the short commit, the a
 
 Packages that aurtomator has not pushed yet have no own commit and get no notice. The next run closes the notice with a comment, unless it pushes the package over commits of others once more.
 
+`./aurtomator.sh update-pkg <package> <version>` on your machine prints the same list as warnings before its push, with the keys of `maintainers/` and of `GPG_KEY_ID`, and opens no issue.
+
 ## Failed runs
 
 Runs that fail in `pins`, `image` or `check` never reach job `issues`. For that case, job `notify` of your calling workflow calls `notify-failure.yml` at the same pin after every result but `success`, with `actions: read` and `issues: write`. It opens one issue `❌ Check AUR Package Updates failed` with a link to the run, its branch and the names of the jobs that failed or timed out, and no second one while that issue is open. GitHub marks jobs that ran into their `timeout-minutes` as canceled, so canceled jobs count as timed out once they ran for their time limit. Runs canceled by hand before that have no failed job and get no issue. `notify-failure.yml` knows the time limits of the jobs of `check-updates.yml` alone, so jobs that you add to the calling workflow never count as timed out. Jobs still in the queue when `notify` runs count as failed, since GitHub can end a run with a job that never got a runner.
