@@ -53,6 +53,9 @@ pep440_cmp() {
   _pep440_order _PEP440_A _PEP440_B
 }
 
+# The version that pep440_holds checks; _pep440_save fills it by name
+_PEP440_V=()
+
 # Succeed when version $1 meets every comma-separated clause of specifier $2, without blanks;
 # return 1 when a clause fails, listed in PEP440_FAILED, and 2 for text it cannot compare
 pep440_holds() {
