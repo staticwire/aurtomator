@@ -82,21 +82,30 @@ aur_maintainer_key() {
   return 1
 }
 
+# gpg reads at most this many entries of maintainers/
+AUR_MAINTAINERS_MAX=256
+
 # Make keyring $1 for the signatures of AUR commits with the keys of maintainers/ directory $2 and of GPG_KEY_ID,
 # and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
   local own path entry why
+  local -a paths
   _pgp_ring "$1" || return 1
   if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
-      while IFS= read -r -d '' path; do
+      mapfile -d '' paths < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+      if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
+        log_warn "maintainers/ holds ${#paths[@]} entries, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
+        paths=("${paths[@]:0:AUR_MAINTAINERS_MAX}")
+      fi
+      for path in "${paths[@]}"; do
         why=$(aur_maintainer_key "$1" "$path") && continue
         entry=${path##*/}
         ! has_control "$entry" || entry=${entry@Q}
         log_warn "maintainers/$entry: $why, so the AUR commits of its key open the notice"
-      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0)
+      done
     fi
   fi
   [[ -n "${GPG_KEY_ID:-}" ]] || return 0

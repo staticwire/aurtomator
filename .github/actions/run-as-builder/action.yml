@@ -137,14 +137,21 @@ runs:
           if [[ -L maintainers ]]; then
             echo "::warning::maintainers is a link, so 'builder' gets none of its keys"
           elif [[ -d maintainers ]]; then
-            others=0
+            others=0 keys=()
             while IFS= read -r -d '' f; do
               if [[ "${f#maintainers/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$f" && ! -L "$f" ]]; then
-                take "$f" "$f" 65536
+                keys+=("$f")
               else
                 others=$((others + 1))
               fi
-            done < <(find maintainers -mindepth 1 -maxdepth 1 -print0)
+            done < <(find maintainers -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+            # gpg reads at most 256 keys, as validate-pkg.sh --maintainers allows
+            for f in "${keys[@]:0:256}"; do
+              take "$f" "$f" 65536
+            done
+            if ((${#keys[@]} > 256)); then
+              echo "::warning::maintainers holds ${#keys[@]} key files, so 'builder' gets the first 256 by name alone"
+            fi
             if ((others > 0)); then
               echo "::warning::maintainers holds $others entries that are no regular file named <fingerprint>.asc, so 'builder' gets none of them"
             fi

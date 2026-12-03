@@ -1985,6 +1985,30 @@ make_builder_inputs() {
   [ ! -e "$work/maintainers" ]
 }
 
+@test "run-as-builder: gives builder the first 256 key files of maintainers/ by name" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" i
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ws/maintainers"
+  for ((i = 1; i <= 256; i++)); do
+    echo key >"$ws/maintainers/$(printf '%040X' "$i").asc"
+  done
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/maintainers" -type f | wc -l)" -eq 256 ]
+  [[ "$output" != *"::warning::maintainers"* ]]
+  rm -rf "$work"
+  echo key >"$ws/maintainers/$(printf '%040X' 257).asc"
+  echo key >"$ws/maintainers/$(printf '%040X' 0).asc"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ "$(find "$work/maintainers" -type f | wc -l)" -eq 256 ]
+  [ -f "$work/maintainers/$(printf '%040X' 0).asc" ]
+  [ ! -e "$work/maintainers/$(printf '%040X' 256).asc" ]
+  [ ! -e "$work/maintainers/$(printf '%040X' 257).asc" ]
+  [[ "$output" == *"::warning::maintainers holds 258 key files"* ]]
+}
+
 @test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
   local work="$BATS_TEST_TMPDIR/work" handoff="$BATS_TEST_TMPDIR/data/handoff"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
@@ -5336,6 +5360,22 @@ l maintainers/B.asc:/nonexistent" ]
   run_maintainers_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/copy")" = "f maintainers:" ]
+}
+
+@test "validate: copies no entry of maintainers/ past 256 entries and fails" {
+  local ws="$BATS_TEST_TMPDIR/ws" i
+  mkdir -p "$ws/maintainers"
+  for ((i = 1; i <= 256; i++)); do
+    : >"$ws/maintainers/f$i"
+  done
+  run_maintainers_step
+  [ "$status" -eq 0 ]
+  [ "$(find "$BATS_TEST_TMPDIR/work/maintainers" -type f | wc -l)" -eq 256 ]
+  : >"$ws/maintainers/f257"
+  run_maintainers_step
+  [ "$status" -eq 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/work" ]
+  [ ! -e "$BATS_TEST_TMPDIR/sudo.log" ]
 }
 
 OLD_PIN=1234567890abcdef1234567890abcdef12345678

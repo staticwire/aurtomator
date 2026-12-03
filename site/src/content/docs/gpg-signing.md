@@ -66,4 +66,4 @@ mkdir -p maintainers
 gpg --armor --export --export-options export-minimal <fingerprint> >maintainers/<fingerprint>.asc
 ```
 
-`Validate packages` fails on every other entry of `maintainers/`, and on `maintainers` when it is a link or no directory. `./aurtomator.sh validate-pkg --maintainers` runs the same check on your machine. `publish` trusts none of their keys and names each in a warning. Public keys alone check the signatures, so the list works without signing of your own. Commits of revoked and expired keys open the notice.
+`Validate packages` fails on every other entry of `maintainers/`, and on `maintainers` when it is a link or no directory. `publish` trusts none of their keys and names each in a warning. `maintainers/` holds at most 256 entries: `Validate packages` fails on more, and `publish` trusts the keys of the first 256 key files by name alone, with a warning. `./aurtomator.sh validate-pkg --maintainers` runs these checks of `Validate packages` on your machine. Public keys alone check the signatures, so the list works without signing of your own. Commits of revoked and expired keys open the notice.

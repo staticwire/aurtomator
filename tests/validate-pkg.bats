@@ -1844,6 +1844,21 @@ refused_entry() {
   [[ "$output" == *"maintainers/: "* ]]
 }
 
+@test "validate --maintainers: checks no entry of maintainers/ past 256 entries" {
+  local dir="$TEST_TMPDIR/maintainers" i
+  mkdir "$dir"
+  for ((i = 1; i <= 256; i++)); do
+    mkdir "$dir/d$i"
+  done
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"maintainers/d256: "* ]]
+  mkdir "$dir/d257"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"maintainers/d"* ]]
+}
+
 # validate.yml runs these as root, and gpg reads the keys of maintainers/ as builder alone
 @test "validate --all and --changed: read no file of maintainers/" {
   local list="$BATS_TEST_TMPDIR/changed"

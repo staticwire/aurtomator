@@ -171,6 +171,14 @@ jobs:
           set -o pipefail
           script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
           [[ -e maintainers || -L maintainers ]] || exit 0
+          # publish takes at most 256 keys, and builder gets no copy past them
+          if [[ -d maintainers && ! -L maintainers ]]; then
+            count=$(find maintainers -mindepth 1 -maxdepth 1 -printf . | wc -c)
+            if ((count > 256)); then
+              echo "::error::maintainers/ holds $count entries, past the 256 that publish takes"
+              exit 1
+            fi
+          fi
           if ! sudo -u builder test -x "$script"; then
             echo "::error::'builder' cannot run $script"
             exit 1

@@ -1293,6 +1293,7 @@ check_rules() {
 # Check each entry of maintainers/ directory $1 as publish takes it, and count the bad ones in BAD_KEYS
 check_maintainers() {
   local dir="$1" ring path entry why
+  local -a paths
   BAD_KEYS=0
   [[ -e "$dir" || -L "$dir" ]] || return 0
   if [[ -L "$dir" || ! -d "$dir" ]]; then
@@ -1300,15 +1301,21 @@ check_maintainers() {
     BAD_KEYS=1
     return 0
   fi
+  mapfile -d '' paths < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
+    log_err "maintainers/: ${#paths[@]} entries, past the $AUR_MAINTAINERS_MAX that publish takes"
+    BAD_KEYS=1
+    return 0
+  fi
   ring=$(mktemp -d)
   _pgp_ring "$ring/pgp" || exit 1
-  while IFS= read -r -d '' path; do
+  for path in "${paths[@]}"; do
     why=$(aur_maintainer_key "$ring/pgp" "$path") && continue
     entry=${path##*/}
     ! has_control "$entry" || entry=${entry@Q}
     log_err "maintainers/$entry: $why"
     ((BAD_KEYS++)) || true
-  done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  done
   pgp_end "$ring/pgp"
   rm -rf -- "$ring"
 }

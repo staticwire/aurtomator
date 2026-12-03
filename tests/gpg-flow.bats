@@ -566,6 +566,26 @@ EOF
   [ -n "$stderr" ]
 }
 
+# Entries named .1 to .256 sort before every fingerprint
+@test "aur_signers: takes the keys of the first 256 entries of maintainers/ by name" {
+  local i
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
+  trust "$TRUSTED_FPR"
+  for ((i = 1; i < 256; i++)); do
+    mkdir "$TEST_TMPDIR/maintainers/.$i"
+  done
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  mkdir "$TEST_TMPDIR/maintainers/.256"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
+  [[ "$stderr" == *"maintainers/ holds 257 entries"* ]]
+}
+
 @test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   GPG_KEY_ID=0000000000000000 run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
