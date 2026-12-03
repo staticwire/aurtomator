@@ -1445,13 +1445,13 @@ current: '1.0.0'"
   echo "$other" >"$PREPARED/base"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD~1)" = "$other" ]
   # A retry finds the push of the earlier attempt on top, and lists the same commits
   rm "$PREPARED/others"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
-  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tFix the desktop file' ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
@@ -5745,13 +5745,13 @@ moved_statuses() {
   local i
   echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
   for ((i = 1; i <= 25; i++)); do
-    printf 'pkg\t1.1.0-1\t%08d%032d\tJane Doe\tFix %s\n' "$i" 0 "$i"
+    printf 'pkg\t1.1.0-1\t%08d%032d\tJane Doe\tunsigned\tFix %s\n' "$i" 0 "$i"
   done >"$TEST_TMPDIR/_others"
-  printf 'other\t2.0-1\t%s\tJohn Doe\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
   run others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^000000[0-9][0-9]  <Jane Doe>  Fix ' <<<"$output")" = 20 ]
-  [[ "$output" == *$'00000001  <Jane Doe>  Fix 1\n'* && "$output" == *$'00000020  <Jane Doe>  Fix 20\nand 5 more\n```'* ]]
+  [ "$(grep -c '^000000[0-9][0-9]  <Jane Doe>  unsigned  Fix ' <<<"$output")" = 20 ]
+  [[ "$output" == *$'00000001  <Jane Doe>  unsigned  Fix 1\n'* && "$output" == *$'00000020  <Jane Doe>  unsigned  Fix 20\nand 5 more\n```'* ]]
   [[ "$output" != *"John Doe"* && "$output" == *'Published version: `1.1.0-1`'* ]]
 }
 
@@ -6322,10 +6322,10 @@ body_packages() {
 @test "clean_statuses: keeps the lines of _others of their form" {
   local c
   c=$(printf '3%.0s' {1..40})
-  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t\nbaz\t1.0-1\tx\tJane\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tFix\tmore'
+  make_statuses _others="foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t\nbaz\t1.0-1\tx\tJane\tunsigned\tFix\nqux\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\x1bit\ncorge\t1.0-1\t'"$c"$'\tJane\tunsigned\tFix\tmore'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tFix\nbar\t1.0-1\t'"$c"$'\t\t' ]
+  [ "$(cat "$TEST_TMPDIR/st/_others")" = "foo"$'\t1.0-1\t'"$c"$'\tJane Doe\tunsigned\tFix\nbar\t1.0-1\t'"$c"$'\t\tunsigned\t' ]
 }
 
 @test "clean_statuses: an _upstream of another form than newer or current and a version goes" {
@@ -6551,7 +6551,7 @@ others_commit() {
   others_commit "Jane Doe" jane@example.invalid "Add a patch"
   GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -2 --format=$'%H\t%an\t%s')" ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" log -2 --format=$'%H\t%an\tunsigned\t%s')" ]
   others_commit Owner owner@example.invalid "1.1.0 release from github-release"
   GIT_AUTHOR_NAME=Owner GIT_AUTHOR_EMAIL=owner@example.invalid run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
@@ -6573,7 +6573,7 @@ others_commit() {
   others_commit $'Jane\tDoe' jane@example.invalid "Fix"$'\t'"the"$'\x1b'"file"$'\xc2\x9b'"end"
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tFix the file end' ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tunsigned\tFix the file end' ]
 }
 
 # === aur_clone and aur_commit_push ===

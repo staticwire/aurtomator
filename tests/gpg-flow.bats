@@ -343,11 +343,11 @@ publish_others() {
   aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
 }
 
-# Helper: the lines that aur_others prints for the commits named
+# Helper: the lines that aur_others prints for pairs of a commit and its signature mark
 lines_of() {
-  local rev
-  for rev; do
-    git -C "$TEST_TMPDIR/others" log -1 --format=$'%H\t%an\t%s' "$rev"
+  while (($# > 1)); do
+    git -C "$TEST_TMPDIR/others" log -1 --format="%H%x09%an%x09${2//%/%%}%x09%s" "$1"
+    shift 2
   done
 }
 
@@ -362,7 +362,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD HEAD~1 HEAD~2)" ]
+  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 unsigned HEAD~2 "key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of others below a commit of a key of maintainers/" {
@@ -373,7 +373,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD~1)" ]
+  [ "$output" = "$(lines_of HEAD~1 "key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists nothing when keys of maintainers/ signed every commit above the own one" {
@@ -396,7 +396,7 @@ lines_of() {
   [ "${own: -16}" = "$NOPASS_MASTER_ID" ]
   run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD)" ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
 }
 
 @test "aur_others: trusts the keys of maintainers/ without GPG_KEY_ID" {
@@ -407,7 +407,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD)" ]
+  [ "$output" = "$(lines_of HEAD "key ${OTHER_FPR: -16}")" ]
 }
 
 @test "aur_others: lists the commits of a revoked and of an expired key of maintainers/" {
@@ -421,7 +421,7 @@ lines_of() {
   cp "$BATS_FILE_TMPDIR/expired.asc" "$TEST_TMPDIR/maintainers/$EXPIRED_FPR.asc"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD HEAD~1)" ]
+  [ "$output" = "$(lines_of HEAD "key ${EXPIRED_FPR: -16} expired" HEAD~1 "key ${REVOKED_FPR: -16} revoked")" ]
 }
 
 @test "aur_others: lists a commit of a key of maintainers/ whose signature does not match it" {
@@ -435,7 +435,7 @@ lines_of() {
   trust "$TRUSTED_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
-  [ "$output" = "$(lines_of HEAD)" ]
+  [ "$output" = "$(lines_of HEAD "bad signature")" ]
 }
 
 @test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
@@ -457,7 +457,7 @@ lines_of() {
     esac
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
-    [ "$output" = "$(lines_of HEAD~1)" ]
+    [ "$output" = "$(lines_of HEAD~1 "key ${TRUSTED_SUB: -16}")" ]
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
 }

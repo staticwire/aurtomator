@@ -169,7 +169,7 @@ moved_compare_counts() {
 others_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" release list
   release=$(_line_field "$dir/_others" "$pkg" 2)
-  list=$(awk -F'\t' -v p="$pkg" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s\n", substr($3, 1, 8), $4, $5 }
+  list=$(awk -F'\t' -v p="$pkg" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s  %s\n", substr($3, 1, 8), $4, $5, $6 }
     END { if (n > 20) printf "and %d more\n", n - 20 }' "$dir/_others")
   # The backticks are Markdown code
   # shellcheck disable=SC2016

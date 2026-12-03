@@ -136,9 +136,9 @@ _clean_moved() {
 }
 
 # Keep the lines of _others file $1 that name a package, the release of the push, a commit, an author
-# name and a subject, split by tabs, as check-all.sh writes them
+# name, a signature mark and a subject, split by tabs, as check-all.sh writes them
 _clean_others() {
-  local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t[^\t]+\t[0-9a-f]{40}\t[^\t]*\t[^\t]*$'
+  local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t[^\t]+\t[0-9a-f]{40}\t[^\t]*\t[^\t]+\t[^\t]*$'
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ ! "$line" =~ $re ]] || has_control "$line" || kept+="$line"$'\n'
   done <"$1"

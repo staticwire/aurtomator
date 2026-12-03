@@ -111,24 +111,29 @@ aur_signers() {
   printf '%s\n' "$own"
 }
 
-# Print the commits of others above the newest own commit from $2 (HEAD by default) of AUR clone $1: commit, author,
-# subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted; without own ones the AUR author is.
+# Print the commits of others above the newest own one from $2 of AUR clone $1: commit, author, signature mark, subject.
+# Good signatures on keyring $3 are own for fingerprint $4, else trusted; without own ones the AUR author is.
 aur_others() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
   (
     [[ -z "${3:-}" ]] || export GNUPGHOME="$3"
-    git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%an%x00%ae%x00%s' "${2:-HEAD}"
+    git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%ae%x00%s' "${2:-HEAD}"
   ) | NAME="$name" EMAIL="$email" KEY="${4:-}" LC_ALL=C awk -v RS='\0' '
-      { field[NR % 6] = $0 }
-      NR % 6 == 0 {
+      { field[NR % 7] = $0 }
+      NR % 7 == 0 {
         n++
         mine = ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
         if (!signed && mine && field[2] ~ /^[GU]$/) signed = n
-        if (!named && field[4] "" == ENVIRON["NAME"] "" && field[5] "" == ENVIRON["EMAIL"] "") named = n
+        if (!named && field[5] "" == ENVIRON["NAME"] "" && field[6] "" == ENVIRON["EMAIL"] "") named = n
         trusted[n] = !mine && field[2] ~ /^[GU]$/
-        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[4])
+        key = field[4]
+        gsub(/[^0-9A-F]/, "", key)
+        mark = field[2] == "N" ? "unsigned" : field[2] == "B" ? "bad signature" : key == "" ? "key" : "key " key
+        if (field[2] == "R") mark = mark " revoked"
+        if (field[2] ~ /^[XY]$/) mark = mark " expired"
+        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
-        line[n] = field[1] "\t" field[4] "\t" field[0] "\n"
+        line[n] = field[1] "\t" field[5] "\t" mark "\t" field[0] "\n"
       }
       END { own = signed ? signed : named; for (i = 1; i < own; i++) if (!trusted[i]) printf "%s", line[i] }'
 }
