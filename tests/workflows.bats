@@ -1842,6 +1842,31 @@ make_builder_inputs() {
   [ "$output" = "$KEYS_TAKEN" ]
 }
 
+# publish trusts the AUR commits of these keys
+@test "run-as-builder: gives builder the key files of maintainers/ named by their fingerprints within 64 KiB" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" good=0123456789ABCDEF0123456789ABCDEF01234567
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ws/maintainers/0000000000000000000000000000000000000000.asc" "$BATS_TEST_TMPDIR/keys"
+  echo key >"$ws/maintainers/$good.asc"
+  echo key >"$ws/maintainers/${good,,}.asc"
+  echo key >"$ws/maintainers/notes.txt"
+  truncate -s 65537 "$ws/maintainers/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$ws/maintainers/FEDCBA9876543210FEDCBA9876543210FEDCBA98.asc"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1" && find maintainers | LC_ALL=C sort' _ "$work"
+  [ "$output" = $'maintainers\nmaintainers/'"$good.asc" ]
+  [ "$(stat -c %a "$work/maintainers/$good.asc")" = 644 ]
+  rm -rf "$work"
+  mv "$ws/maintainers/$good.asc" "$BATS_TEST_TMPDIR/keys/"
+  rm -rf "$ws/maintainers"
+  ln -s "$BATS_TEST_TMPDIR/keys" "$ws/maintainers"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
+  [ "$status" -eq 0 ]
+  [ ! -e "$work/maintainers" ]
+}
+
 @test "run-as-builder: gives builder no key file of a package past 32 files or 256 KiB" {
   local work="$BATS_TEST_TMPDIR/work" handoff="$BATS_TEST_TMPDIR/data/handoff"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"

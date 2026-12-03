@@ -90,7 +90,7 @@ base=$(prepared_base "$PREPARED") || exit 1
 # check-all.sh hands to the issue of the run
 write_others() {
   local others line own
-  own=$(aur_signers "${tmp_dir}/signers") || return 1
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   others=$(aur_others "$aur_dir" "$base" "${tmp_dir}/signers" "$own") || return 1
   rm -f -- "${PREPARED}/others"
   [[ -n "$others" ]] || return 0

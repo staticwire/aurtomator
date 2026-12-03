@@ -82,11 +82,23 @@ aur_maintainer_key() {
   return 1
 }
 
-# Make keyring $1 for the signatures of AUR commits with the public key of GPG_KEY_ID, and print the
-# primary fingerprint of that key; prints nothing without GPG_KEY_ID
+# Make keyring $1 for the signatures of AUR commits with the keys of maintainers/ directory $2 and of GPG_KEY_ID,
+# and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
-  local own
+  local own path entry why
   _pgp_ring "$1" || return 1
+  if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
+    if [[ -L "$2" || ! -d "$2" ]]; then
+      log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
+    else
+      while IFS= read -r -d '' path; do
+        why=$(aur_maintainer_key "$1" "$path") && continue
+        entry=${path##*/}
+        ! has_control "$entry" || entry=${entry@Q}
+        log_warn "maintainers/$entry: $why, so the AUR commits of its key open the notice"
+      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0)
+    fi
+  fi
   [[ -n "${GPG_KEY_ID:-}" ]] || return 0
   own=$(gpg --batch --no-tty --with-colons --list-keys -- "$GPG_KEY_ID" 2>/dev/null |
     awk -F: '$1 == "pub" { keys++; want = 1; next } $1 == "fpr" && want { fpr = $10; want = 0 }
@@ -99,8 +111,8 @@ aur_signers() {
   printf '%s\n' "$own"
 }
 
-# Print the commits of others above the newest own commit from $2 (HEAD by default) of AUR clone $1, tab-split commit,
-# author and subject. Own commits carry a good signature of fingerprint $4 on keyring $3, else the AUR author.
+# Print the commits of others above the newest own commit from $2 (HEAD by default) of AUR clone $1: commit, author,
+# subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted; without own ones the AUR author is.
 aur_others() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
   (
@@ -110,13 +122,15 @@ aur_others() {
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
         n++
-        if (!signed && ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] "" && field[2] ~ /^[GU]$/) signed = n
+        mine = ENVIRON["KEY"] != "" && field[3] "" == ENVIRON["KEY"] ""
+        if (!signed && mine && field[2] ~ /^[GU]$/) signed = n
         if (!named && field[4] "" == ENVIRON["NAME"] "" && field[5] "" == ENVIRON["EMAIL"] "") named = n
+        trusted[n] = !mine && field[2] ~ /^[GU]$/
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[4])
         gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
         line[n] = field[1] "\t" field[4] "\t" field[0] "\n"
       }
-      END { own = signed ? signed : named; for (i = 1; i < own; i++) printf "%s", line[i] }'
+      END { own = signed ? signed : named; for (i = 1; i < own; i++) if (!trusted[i]) printf "%s", line[i] }'
 }
 
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY

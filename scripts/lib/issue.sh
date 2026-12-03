@@ -4,16 +4,22 @@
 #
 # Sourced by lib.sh.
 
+# Print the URL of section $2 of docs page $1: aurtomator.dev serves staticwire/aurtomator, and a fork
+# gets the page in its repository
+_docs_url() {
+  if [ "$AURTOMATOR_UPSTREAM" = staticwire/aurtomator ]; then
+    printf 'https://aurtomator.dev/%s/#%s\n' "$1" "$2"
+  else
+    printf 'https://github.com/%s/blob/main/site/src/content/docs/%s.md#%s\n' "$AURTOMATOR_UPSTREAM" "$1" "$2"
+  fi
+}
+
 # Body of the issue of a newer release of aurtomator, from _upstream file $1, for run URL $2
 upstream_issue_body() {
   local release setup
   release=$(<"$1")
   release="${release#newer: }"
-  # aurtomator.dev serves staticwire/aurtomator; a fork gets the page in its repository
-  setup="https://aurtomator.dev/setup/#the-calling-workflows"
-  if [ "$AURTOMATOR_UPSTREAM" != staticwire/aurtomator ]; then
-    setup="https://github.com/${AURTOMATOR_UPSTREAM}/blob/main/site/src/content/docs/setup.md#the-calling-workflows"
-  fi
+  setup=$(_docs_url setup the-calling-workflows)
   # shellcheck disable=SC2016
   printf 'aurtomator %s is out, and this repository runs %s.\n\nTo update: Insights > Dependency graph > Dependabot > Recent update jobs > Check for updates. Dependabot opens the pull request that moves the pin. The first run on the new pin also updates `aurtomator.sh` to this release.\n\nRelease notes: https://github.com/%s/releases/tag/v%s\nManual update: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once the pin of the calling workflows names this release, or once a newer release is out.\n' "$release" "$(aurtomator_version)" "$AURTOMATOR_UPSTREAM" "$release" "$setup" "$2"
 }
@@ -167,8 +173,8 @@ others_issue_body() {
     END { if (n > 20) printf "and %d more\n", n - 20 }' "$dir/_others")
   # The backticks are Markdown code
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n' \
-    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$pkg"
+  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nCommits signed by a key in `maintainers/` of this repository open no such issue: %s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n' \
+    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$(_docs_url features/issues commits-of-others-in-the-aur)" "$pkg"
 }
 
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
