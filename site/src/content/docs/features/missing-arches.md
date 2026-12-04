@@ -2,7 +2,7 @@
 title: Versions without some arches
 ---
 
-Packages that download one archive per arch cannot update when upstream releases a version without one of them: the [source check](/internals/update-process/#step-by-step) gets 404 and stops the update of every arch. When Temurin publishes an early access version without its aarch64 archive, `jdk-temurin-ea-bin` stays at the version before it on all four arches.
+Packages that download one archive per arch meet versions that upstream releases without one of them, and the [source check](/internals/update-process/#step-by-step) of such a version gets 404 for that arch. With `allow_missing_arch: false` or `pkgver_dash: ''`, the 404 stops the update of every arch: when Temurin publishes an early access version without its aarch64 archive, `jdk-temurin-ea-bin` stays at the version before it on all four arches.
 
 aurtomator waits 24 hours for the missing archive, publishes the version without that arch, and puts the arch back once its archive appears. To leave an arch out, the update changes one more line, `arch=(...)`: makepkg writes no checksums and no `.SRCINFO` lines for arches outside `arch=()`, and their `source_<arch>` arrays can stay.
 
