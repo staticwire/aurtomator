@@ -3378,6 +3378,43 @@ $2"
   done
 }
 
+# The AUR serves an empty repository for a name it lacks, so the runs of such a YAML fail in prepare
+@test "validate: refuses online a package base that the AUR lacks" {
+  create_test_package "gone" "github-release" "upstream:
+  project: o/gone"
+  echo gone >"$BATS_TEST_TMPDIR/names"
+  export MOCK_AUR_LACKS=gone
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" gone
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/gone.yml"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 1 ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tgone' ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+}
+
+# The info request of the AUR finds packages by pkgname, so a base that names none of its packages
+# passes by its repository
+@test "validate: asks the AUR for every package base in one request, and a split base by its repository" {
+  local split
+  create_test_package "alpha" "github-release" "upstream:
+  project: o/alpha"
+  create_test_package "beta" "github-release" "upstream:
+  project: o/beta"
+  create_test_package "split" "github-release" "upstream:
+  project: o/split"
+  split=$(printf 'pkgbase = split\n\tpkgver = 1.0\n\tpkgrel = 1\n\tarch = any\n\npkgname = split-cli\n')
+  printf '%s\n' "$split" >"$TEST_TMPDIR/split.SRCINFO"
+  aur_srcinfo_remote split "$TEST_TMPDIR/split.SRCINFO"
+  export MOCK_AUR_LACKS=split CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'aur.archlinux.org/rpc/v5/info' "$CURL_ARGS_LOG")" = 1 ]
+}
+
 # validate.yml reads the requirements of every package when the pins move, and the AUR metadata
 # file shows which packages have Python or Ruby in depends without a clone of each
 @test "validate --requirements: checks the packages whose AUR depends hold Python or Ruby" {

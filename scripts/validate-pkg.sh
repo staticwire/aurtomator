@@ -1129,6 +1129,54 @@ requirements_ok() {
   return 1
 }
 
+# Package bases that the info request of aur_bases found in the AUR
+declare -A AUR_BASES=()
+
+# Add to AUR_BASES the bases of the packages among names $@ that the AUR knows, with one info request
+# for each 100 names; the request finds packages by pkgname, and aur_base_ok checks the other names
+aur_bases() {
+  local query name answer base count=0
+  while ((count < $#)); do
+    query=""
+    for name in "${@:count+1:100}"; do
+      query+="&arg[]=${name//+/%2B}"
+    done
+    count=$((count + 100))
+    if ! answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/info?${query#&}"); then
+      log_warn "https://aur.archlinux.org/rpc/v5/info could not be read, so each package base gets a clone of its AUR repository"
+      continue
+    fi
+    while IFS= read -r base; do
+      [[ -z "$base" ]] || AUR_BASES[$base]=1
+    done < <(yq -p json -r '.results[]?.PackageBase // ""' <<<"$answer")
+  done
+}
+
+# Fail when the AUR has no package base of package file $1. Bases outside AUR_BASES get a clone of
+# their AUR repository, which the AUR serves empty for a name it lacks
+aur_base_ok() {
+  local name rc=0
+  local -x AURTOMATOR_RUN_CACHE
+  name=$(package_name "$1") || return 1
+  [[ -z "${AUR_BASES[$name]:-}" ]] || return 0
+  AURTOMATOR_RUN_CACHE=$(mktemp -d) || return 1
+  aur_srcinfo "$name" >/dev/null || rc=$?
+  rm -rf -- "$AURTOMATOR_RUN_CACHE"
+  if ((rc == 3)); then
+    log_err "$(shown_file "$1"): the AUR has no package base '$name', so its runs fail"
+  fi
+  ((rc == 0))
+}
+
+# Print the package names of package files $@
+file_names() {
+  local file
+  for file in "$@"; do
+    file=${file##*/}
+    printf '%s\n' "${file%.yml}"
+  done
+}
+
 # Run command $2 and its arguments under timeout $1, which ends its children as well
 bounded() {
   timeout --kill-after=30 "$1" "${@:2}"
@@ -1192,7 +1240,7 @@ check_package() {
   local rc=0
   case $2 in
     rules) rules_package "${CHECKED[$1]}" ;;
-    1) validate_pkg "${CHECKED[$1]}" && requirements_ok "${CHECKED[$1]}" ;;
+    1) validate_pkg "${CHECKED[$1]}" && aur_base_ok "${CHECKED[$1]}" && requirements_ok "${CHECKED[$1]}" ;;
     *) validate_pkg "${CHECKED[$1]}" ;;
   esac >"$CHECK_OUT/$1" 2>&1 || rc=$?
   printf '%s\n' "$rc" >"$CHECK_OUT/$1.rc.part"
@@ -1411,6 +1459,8 @@ if [[ "${1:-}" == --requirements ]]; then
   screened_count=${#CHECKED[@]}
   failed=0
   FAILED_FILES=() LATE_FILES=()
+  mapfile -t bases < <(file_names "${CHECKED[@]}")
+  aur_bases "${bases[@]}"
   check_files 8 1 "$budget"
   unchecked=("${CHECKED[@]:LAUNCHED}")
   for file in "${unchecked[@]}"; do
@@ -1484,6 +1534,8 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   if [[ "$1" == --all && "${2:-}" == --online ]]; then
     online=1
     CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
+    mapfile -t bases < <(file_names "${CHECKED[@]}")
+    aur_bases "${bases[@]}"
   fi
   FAILED_FILES=() LATE_FILES=()
   check_files "$(nproc)" "$online" ""
@@ -1513,7 +1565,8 @@ PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
 
-if validate_pkg "$PKG_FILE" && requirements_ok "$PKG_FILE" && rules_package "$PKG_FILE"; then
+aur_bases "$PKG_NAME"
+if validate_pkg "$PKG_FILE" && aur_base_ok "$PKG_FILE" && requirements_ok "$PKG_FILE" && rules_package "$PKG_FILE"; then
   log_ok "$PKG_NAME: valid"
 else
   exit 1

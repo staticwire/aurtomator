@@ -181,9 +181,10 @@ case "$url" in
       http_error 404
     fi
     ;;
-  # AUR RPC: the packages of aur-rpc.json whose Name an arg[] of the URL names
+  # AUR RPC: the packages of aur-rpc.json whose Name an arg[] of the URL names, then a package of
+  # each other named base with a YAML in packages/, unless MOCK_AUR_LACKS lists it
   *aur.archlinux.org/rpc/v5/info*)
-    names=""
+    names="" bases=""
     IFS='&' read -ra params <<<"${url#*\?}"
     for param in "${params[@]}"; do
       case $param in
@@ -193,14 +194,16 @@ case "$url" in
       value=${value//+/ }
       printf -v value '%b' "${value//%/\\x}"
       names+="$value"$'\n'
+      if [[ -f "${AURTOMATOR_DATA_DIR:-$TEST_TMPDIR}/packages/$value.yml" && " ${MOCK_AUR_LACKS:-} " != *" $value "* ]]; then
+        bases+="$value"$'\n'
+      fi
     done
-    if [[ -f "$MOCK_FILES_DIR/aur-rpc.json" ]]; then
-      # shellcheck disable=SC2016 # $n is a variable of yq
-      NAMES=$names yq -o json -I0 '[.[] | select(.Name as $n | strenv(NAMES) | split("\n") | any_c(. == $n))] |
-        {"version": 5, "type": "multiinfo", "resultcount": length, "results": .}' "$MOCK_FILES_DIR/aur-rpc.json"
-    else
-      echo '{"version": 5, "type": "multiinfo", "resultcount": 0, "results": []}'
-    fi
+    # shellcheck disable=SC2016 # $n is a variable of yq
+    { cat "$MOCK_FILES_DIR/aur-rpc.json" 2>/dev/null || echo '[]'; } |
+      NAMES=$names BASES=$bases yq -p json -o json -I0 '
+        . + (strenv(BASES) | split("\n") | map(select(. != "")) | map({"Name": ., "PackageBase": ., "Version": "1.0-1"})) |
+        unique_by(.Name) | [.[] | select(.Name as $n | strenv(NAMES) | split("\n") | any_c(. == $n))] |
+        {"version": 5, "type": "multiinfo", "resultcount": length, "results": .}'
     ;;
   # npm and GitHub: answers with an escaped slash and U+FFFE, which JSON allows and YAML does not
   *registry.npmjs.org/escaped-package/latest)
