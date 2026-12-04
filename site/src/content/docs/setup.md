@@ -328,3 +328,13 @@ New runs of the setup do not ask again for the values the file holds. Options ov
 ## Pull requests to your repository
 
 `Validate packages` checks the YAMLs of `packages/` and no other file of pull requests. Changes to `aurtomator.sh` run on your machine at your next `./aurtomator.sh` command after the checkout or the merge. Changes to calling workflows change what CI runs with your secrets: the `uses:` line of `check-updates.yml` names the workflow that gets `AUR_SSH_KEY` and `GPG_SIGNING_KEY`. Read these files in the diff before you merge. Job `pins` checks new pins, but pull requests run it with their own `aurtomator.sh` and workflows, so changes to them can skip the check.
+
+## Stop using aurtomator
+
+Runs stop once you delete `.github/workflows/check-updates.yml` and `.github/workflows/validate.yml` from your repository, or the repository itself. These stay until you remove them:
+
+- the secrets of the repository, under Settings > Secrets and variables > Actions, while the repository exists
+- the public key of `AUR_SSH_KEY` in your AUR account, under My Account > SSH Public Key on <https://aur.archlinux.org>, and the signing subkey of `GPG_SIGNING_KEY`, which you revoke or let expire, see [When a secret leaks](/project/security-model/#when-a-secret-leaks)
+- your packages on the AUR as the last push left them, with the `keys/pgp/<fingerprint>.asc` files that updates committed for `validpgpkeys`
+- the issues and labels that runs made, `stats/` and the package table of the README
+- on your machine, `.aurtomator.conf`, the SSH key file and the copies of aurtomator in `~/.cache/aurtomator/`, or in `$XDG_CACHE_HOME/aurtomator/`

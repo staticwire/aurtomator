@@ -38,6 +38,15 @@ aurtomator runs with the secrets and the token of the repository that calls it, 
 - Pull requests from forks: runs of their workflows get a read-only token and no secrets. Public repositories choose "Require approval for all external contributors" under "Approval for running fork pull request workflows from contributors", so changed workflows of other users run only after someone with write access approves them; approval for first-time contributors alone ends after one merged change of the user. Private repositories keep "Send write tokens to workflows from pull requests" and "Send secrets to workflows from pull requests" off under "Fork pull request workflows", since a pull request that changes `validate.yml` would otherwise get the secrets.
 - Secrets: the calling `check-updates.yml` passes `AUR_SSH_KEY`, `GPG_SIGNING_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` and the six `GITLAB_TOKEN_*` secrets by name to its job `check-updates`, and its jobs `pins` and `notify` and the calling `validate.yml` pass none, see [Permissions and container](/internals/workflow/#permissions-and-container). They stay repository secrets under Settings > Secrets and variables > Actions. Runs that Dependabot starts get only Dependabot secrets, and a token that is read-only unless the `permissions` key of the workflow or of a job asks for more. Its pull requests that move the pins need no secret, so the repository needs no Dependabot secret. Environment secrets reach only a job of the called workflow that names the environment, and `publish` names none: the rules of an environment do not guard these secrets, and a secret kept only in an environment reaches `publish` empty.
 
+## When a secret leaks
+
+Replace the leaked secret first, then check what its holder could change. The secrets live under Settings > Secrets and variables > Actions of your repository.
+
+- `AUR_SSH_KEY`: remove its public key under My Account > SSH Public Key on <https://aur.archlinux.org>, make a new key as [Manual setup](/setup/#1-generate-an-ssh-key-for-aur) describes, add its public key there and run `./aurtomator.sh setup --ssh-key <path> ssh secrets`. The key acts for your whole AUR account, so check each package of the account for co-maintainers, keywords and commits that you did not set or push, and look for packages that the account created, adopted or disowned.
+- `GPG_SIGNING_KEY`: revoke the subkey with `gpg --edit-key <master-key-fingerprint>`, then `key <n>` for the subkey, `revkey` and `save`, and publish the key again wherever others fetch it, so that they see the revocation. Make a new subkey as [GPG signing](/gpg-signing/#create-a-signing-subkey) describes and run `./aurtomator.sh setup --gpg-key <subkey-id> gpg secrets`. Your master key stays valid.
+- `GITLAB_TOKEN_*`: revoke the token on its GitLab instance and set a new one. With the scope `read_api`, the token reads what your GitLab account can read and changes nothing.
+- `AUR_GIT_NAME` and `AUR_GIT_EMAIL` name the author of the AUR commits and grant no access.
+
 ## Threat model
 
 | Threat | Comes from | Counter |
