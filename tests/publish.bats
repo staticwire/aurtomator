@@ -1480,6 +1480,49 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+# The run that pushed can end before its YAML commit and its notice
+@test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  rm "$PREPARED/others"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
+  # The YAML at the version lists nothing
+  rm "$PREPARED/others"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/others" ]
+}
+
+@test "publish-pkg: lists nothing under its own head when the YAML lags the AUR and no commit is of others" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$work" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/others" ]
+}
+
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
 # the pkgrel of the AUR
 @test "publish-pkg: refuses to lower the pkgrel of the version the AUR has" {
@@ -3543,6 +3586,14 @@ current: '1.0.0'"
   printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
   stub_script publish-pkg.sh 4
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  # Exit code 2 hands the list under an own push whose YAML commit is missing
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 2
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "up_to_date" ]
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
 }
 

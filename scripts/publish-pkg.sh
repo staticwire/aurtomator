@@ -6,7 +6,7 @@
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
 # 4 an earlier attempt of the run pushed the prepared files. <prepared-dir>/others lists the commits of
-# others in the AUR under a push
+# others in the AUR under a push, with 2 under an own push whose YAML commit is missing
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -87,17 +87,21 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 base=$(prepared_base "$PREPARED") || exit 1
 
 # Write to <prepared-dir>/others the commits of others under a push on the AUR head, at pkgrel $1,
-# which check-all.sh hands to the issue of the run
+# which check-all.sh hands to the issue of the run; with $2, under an own head alone
 write_others() {
-  local others line own from=$head
+  local others line own parent from=$head
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  # Own heads right on base are the push of an earlier attempt, which listed the commits under base
-  if [[ "$head" != "$base" && "$(git -C "$aur_dir" rev-parse "$head^")" == "$base" &&
-  "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
-    from=$base
+  rm -f -- "${PREPARED}/others"
+  # Own heads right on base are the push of an earlier attempt, and with $2 the push of a run that
+  # lost its YAML commit; both list the commits under their parent
+  if [[ -n "${2:-}" || "$head" != "$base" ]] && parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") &&
+    [[ (-n "${2:-}" || "$parent" == "$base") &&
+      "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
+    from=$parent
+  elif [[ -n "${2:-}" ]]; then
+    return 0
   fi
   others=$(aur_others "$aur_dir" "$from" "${tmp_dir}/signers" "$own") || return 1
-  rm -f -- "${PREPARED}/others"
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
   while IFS= read -r line; do
@@ -152,7 +156,9 @@ if ((handed_rc == 0)); then
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
   # The AUR got this version without a commit of this YAML, so the cooldown of the
   # next version starts today
+  lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
+    lags=1
     pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
@@ -165,7 +171,11 @@ if ((handed_rc == 0)); then
     mapfile -t lost_out < <(wait_out "$PKG_FILE" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD")
   fi
   arch_state_after "$PKG_FILE" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
-  [[ "$head" != "$base" ]] || exit 2
+  if [[ "$head" == "$base" ]]; then
+    # The run of an own push on the head can end before its YAML commit and its notice
+    [[ -z "$lags" ]] || write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" lost || exit 1
+    exit 2
+  fi
   # Heads past base hold the push of an earlier attempt, whose status job may not have run, so the
   # YAML takes what the push writes
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
