@@ -4667,6 +4667,17 @@ list_agent_keys() {
   [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
 }
 
+# ssh-add -l prints a line for an agent with no key too
+@test "check-updates: Setup AUR SSH fails when the agent holds no key" {
+  make_keys_dir
+  printf '%s\n' '#!/bin/sh' '[ "$1" != -q ] || { cat >/dev/null; exit 0; }' 'exec /usr/bin/ssh-add "$@"' \
+    >"$KEYS_DIR/bin/ssh-add"
+  chmod 0755 "$KEYS_DIR/bin/ssh-add"
+  run_setup_ssh_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
+}
+
 # Runs Find packages to push in $BATS_TEST_TMPDIR/ws and prints its outputs
 run_find_packages_step() {
   mkdir -p "$BATS_TEST_TMPDIR/ws" "$BATS_TEST_TMPDIR/data"
