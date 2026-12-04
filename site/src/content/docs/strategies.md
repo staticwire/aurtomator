@@ -15,7 +15,7 @@ aurtomator has 17 version detection strategies. Pick the one that reads the sour
 | `gitea-release` | Gitea and Forgejo Releases API | Codeberg, Gitea and Forgejo projects with releases | drafts and pre-releases left out |
 | `git-tag` | `git ls-remote` | projects on any HTTPS git host: sourcehut, kernel.org, Savannah | only `v1.2.3` tags by default |
 | `git-latest` | bare git clone | `-git` packages, which follow commits | none |
-| `pypi` | PyPI JSON API | Python packages | stable only |
+| `pypi` | PyPI JSON API | Python packages | stable only, or the latest pre-release of a project without a stable release |
 | `npm` | npm registry | Node.js packages | `latest` tag |
 | `crates` | crates.io sparse index | Rust crates | stable only, or `prerelease: true` |
 | `rubygems` | rubygems.org API | Ruby gems | stable only |
@@ -422,7 +422,7 @@ current: '1.30.0.r9.g03f21898'
 
 ### pypi
 
-**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release.
+**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release, or the latest pre-release of projects without a stable release.
 
 | Field | Required | Description |
 |---|---|---|
