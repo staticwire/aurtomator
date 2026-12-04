@@ -751,6 +751,32 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD^)" = "$jane" ]
 }
 
+# Tabs are IFS whitespace, so a split on them would put the mark in the place of an empty author name
+@test "update-pkg: warns of a commit of others with an empty author name in its fields" {
+  local work="$TEST_TMPDIR/aur-work-demo" commit
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0 release from github-nightly"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m "Fix the desktop file"
+  commit=$(git -C "$work" cat-file commit HEAD | sed 's/^author Jane Doe </author  </' |
+    git -C "$work" hash-object -t commit -w --literally --stdin)
+  git -C "$work" update-ref refs/heads/master "$commit"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  ${commit:0:12} , unsigned: Fix the desktop file"* ]]
+}
+
 # git add would pass the checked files through the attributes, and ident collapses $Id: ...$
 @test "update-pkg: commits the checked bytes whatever the attributes of the git config say" {
   create_test_package "demo" "github-nightly" "upstream:

@@ -381,9 +381,10 @@ warn_others() {
   others=$(aur_others "$aur_dir" HEAD "${tmp_dir}/signers" "$own") || return 1
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator, and this push builds on them:"
-  while IFS=$'\t' read -r hash author mark subject; do
+  # Tabs are IFS whitespace and drop an empty author name, and aur_others leaves no \037 in a field
+  while IFS=$'\037' read -r hash author mark subject; do
     log_warn "  ${hash:0:12} $author, $mark: $subject"
-  done <<<"$others"
+  done <<<"${others//$'\t'/$'\037'}"
 }
 warn_others || exit 1
 
