@@ -406,11 +406,19 @@ stub_git_latest() {
 }
 
 # The AUR answers an unknown name with an empty repository
-@test "draft: stops when the AUR has no such package" {
+@test "draft: stops when the AUR has no such package, and shows no git messages" {
   git init -q --bare "$TEST_TMPDIR/aur/demo.git"
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
   [[ "$output" == *"No AUR package demo"* ]]
+  [[ "$output" != *"warning:"* && "$output" != *"fatal:"* ]]
+  [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
+}
+
+@test "draft: shows the messages of git when the clone fails" {
+  run "$TEST_TMPDIR/scripts/draft.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fatal: "*"Failed to clone AUR repo https://aur.archlinux.org/demo.git after 3 attempts"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
 }
 
