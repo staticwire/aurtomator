@@ -5880,6 +5880,35 @@ moved_statuses() {
   [[ "$output" != *"John Doe"* && "$output" == *'Published version: `1.1.0-1`'* ]]
 }
 
+@test "others_comment: puts the commits of the package in a code block" {
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\t```\n' "$(printf '3%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  run others_comment "$TEST_TMPDIR/pkg" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\n````\n33333333  <Jane Doe>  unsigned  ```\n````\n'* && "$output" != *"John Doe"* ]]
+  [[ "$output" == *'`1.1.0-1`'* ]]
+}
+
+@test "others_key: ends the notice and its comments, one key for one set of commits of the package" {
+  local key body comment
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '3%.0s' {1..40})" "$(printf '5%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  key=$(others_key "$TEST_TMPDIR/pkg")
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]]
+  body=$(others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run)
+  comment=$(others_comment "$TEST_TMPDIR/pkg" https://example.invalid/run)
+  [ "$(tail -n 1 <<<"$body")" = "<!-- others: $key -->" ]
+  [ "$(tail -n 1 <<<"$comment")" = "<!-- others: $key -->" ]
+  # The order of the lines and the commits of other packages leave the key as it is
+  tac "$TEST_TMPDIR/_others" >"$TEST_TMPDIR/_others.new"
+  mv "$TEST_TMPDIR/_others.new" "$TEST_TMPDIR/_others"
+  [ "$(others_key "$TEST_TMPDIR/pkg")" = "$key" ]
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '6%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  [ "$(others_key "$TEST_TMPDIR/pkg")" != "$key" ]
+}
+
 # === upstream_issue_body ===
 
 @test "upstream_issue_body: names the release, the version of the repository, the notes, the setup page and the run" {

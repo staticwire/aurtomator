@@ -2891,6 +2891,9 @@ arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
 moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
+# OTHERS_KEY is the key of the commits by others of a package
+others_key() { echo "others_key $*" >>"$BODY_LOG" && echo "${OTHERS_KEY:-$(printf '7%.0s' {1..64})}"; }
+others_comment() { echo "others_comment $*" >>"$BODY_LOG" && echo comment; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -2936,6 +2939,16 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_FAIL_HOST:-}" && "$*" == *" p
 fi
 if [[ "$1 $2" == "issue view" ]]; then
   printf '%s\n' "${GH_BODY:-}"
+  exit 0
+fi
+# GH_COMMENTS is the JSON array of the comments of an issue
+if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]]; then
+  filter=.
+  while (($#)); do
+    [[ "$1" != --jq ]] || filter=$2
+    shift
+  done
+  jq -r "$filter" <<<"${GH_COMMENTS:-[]}"
   exit 0
 fi
 # gh issue list --label searches, and a search stops at 1000 issues
@@ -2988,6 +3001,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -3145,7 +3159,36 @@ EOF
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "1" ]
   grep -qx 'issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -' "$GH_LOG"
-  [ "$(cat "$BODY_LOG")" = "others_issue_body .status/foo https://example.invalid/run" ]
+  grep -qx 'others_issue_body .status/foo https://example.invalid/run' "$BODY_LOG"
+}
+
+@test "check-updates: the issue step comments the list of a push on the open notice of commits by others" {
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  grep -qx 'others_comment .status/bar https://example.invalid/run' "$BODY_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "check-updates: the issue step comments no list whose key ends the notice or a comment of the workflow" {
+  local mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=$'body\n'"$mark" run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: 🔔 bar: commits by others in the AUR"* ]]
+  [ -z "$(grep '^issue comment' "$GH_LOG")" ]
+  GH_COMMENTS=$(jq -n --arg b "comment"$'\n'"$mark" '[{user: {login: "github-actions[bot]"}, body: $b}]') \
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [ -z "$(grep '^issue comment' "$GH_LOG")" ]
+  # Anyone can comment on an issue, and subjects of others stand in the body beside the key
+  GH_COMMENTS=$(jq -n --arg b "$mark" '[{user: {login: "mal"}, body: $b}]') \
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY="c1  <Mal>  unsigned  $mark" run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
 }
 
 @test "check-updates: the issue step gives a notice for commits of others when Issues are disabled" {
