@@ -63,3 +63,15 @@ starlight-theme-select:has(option[value='auto']:checked) svg.label-icon > * {
   height: 32px;
   width: auto;
 }
+
+/* Narrow screens show diagrams at the size of their text and scroll them sideways,
+   from their left edge. */
+@media (max-width: 50rem) {
+  .sl-markdown-content pre.mermaid {
+    justify-content: flex-start;
+  }
+
+  .sl-markdown-content pre.mermaid svg {
+    max-width: none;
+  }
+}

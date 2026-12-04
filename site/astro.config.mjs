@@ -10,7 +10,8 @@ const repo = 'https://github.com/staticwire/aurtomator';
 export default defineConfig({
   site: 'https://aurtomator.dev',
   integrations: [
-    mermaid(),
+    // Flowcharts keep their own width, which narrow screens scroll, see custom.css
+    mermaid({ mermaidConfig: { flowchart: { useMaxWidth: false } } }),
     starlight({
       title: 'aurtomator',
       description: 'Automated AUR package updates',
