@@ -5412,7 +5412,7 @@ run_maintainers_step() {
   yq '.jobs.packages.steps[] | select(.name == "Check the keys of maintainers/") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
   rm -rf "$BATS_TEST_TMPDIR/work" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log" "$BATS_TEST_TMPDIR/args" "$BATS_TEST_TMPDIR/copy"
   run env -C "$ws" PATH="$bin:$PATH" GITHUB_WORKSPACE="$ws" WORK="$BATS_TEST_TMPDIR/work" TEST_RC="${TEST_RC:-0}" \
-    bash --noprofile --norc -eo pipefail "$BATS_TEST_TMPDIR/step.sh"
+    sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # gpg parses the keys of maintainers/, and builder runs it on copies that keep the kind of each entry
