@@ -530,13 +530,14 @@ stub_git_latest() {
   [[ "$output" == *"  source: local.patch?x"* ]]
 }
 
-@test "draft: keeps the file for an edit when the check fails" {
+# Upstreams that do not answer fail the check of a valid file, which a second draft would refuse
+@test "draft: keeps the file for an edit when the check fails, and names the check as the retry" {
   aur_package demo 1.0.0 'source = https://gitlab.example.org/group/demo/-/archive/v1.0.0/demo-v1.0.0.tar.gz'
-  run "$TEST_TMPDIR/scripts/draft.sh" demo
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
   expect_yaml demo 'name: demo' 'strategy: gitlab-tag' 'upstream:' '  host: gitlab.example.org' '  project: group/demo' 'current: 1.0.0'
   [[ "$output" == *"demo: valid"* ]]
-  [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
+  [[ "$output" == *"./aurtomator.sh check-update demo"* ]]
 }
 
 @test "draft: runs no check of a YAML that validate-pkg refuses" {
@@ -546,5 +547,6 @@ stub_git_latest() {
   [[ "$output" == *"'upstream.path' must be a directory on download.kde.org"* ]]
   [[ "$output" != *"Checking demo"* ]]
   [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
+  [[ "$output" != *"check-update"* ]]
   [ -e "$TEST_TMPDIR/packages/demo.yml" ]
 }

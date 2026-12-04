@@ -228,7 +228,17 @@ mv "$tmp/draft.yml" "$FILE"
 log_ok "packages/${NAME}.yml: $STRATEGY from $(shown "$origin")"
 sed 's/^/  /' "$FILE" >&2
 
-if ! "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" "$NAME" || ! "${AURTOMATOR_DIR}/scripts/check-update.sh" "$NAME"; then
+if ! "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" "$NAME"; then
   log_err "Fix packages/${NAME}.yml, or delete it"
+  exit 1
+fi
+# A second draft stops at the file, so an upstream that did not answer needs the check alone
+if ! "${AURTOMATOR_DIR}/scripts/check-update.sh" "$NAME"; then
+  log_err "The check of packages/${NAME}.yml failed: fix its upstream fields, or delete it"
+  if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
+    log_info "When the upstream did not answer, check the file again later: $AURTOMATOR_RUNNER check-update ${NAME}"
+  else
+    log_info "When the upstream did not answer, check the file again later: ${AURTOMATOR_DIR}/scripts/check-update.sh ${NAME}"
+  fi
   exit 1
 fi
