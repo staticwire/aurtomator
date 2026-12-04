@@ -86,29 +86,37 @@ aur_maintainer_key() {
   return 1
 }
 
-# gpg reads at most this many entries of maintainers/
+# gpg reads the keys of at most this many key files of maintainers/, and validate-pkg.sh --maintainers
+# refuses more entries
 AUR_MAINTAINERS_MAX=256
 
 # Make keyring $1 for the signatures of AUR commits with the keys of maintainers/ directory $2 and of GPG_KEY_ID,
 # and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
-  local own path entry why
-  local -a paths
+  local own path why others=0
+  local -a keys=()
   _pgp_ring "$1" || return 1
   if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
-      mapfile -d '' paths < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
-      if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
-        log_warn "maintainers/ holds ${#paths[@]} entries, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
-        paths=("${paths[@]:0:AUR_MAINTAINERS_MAX}")
+      # publish gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
+      while IFS= read -r -d '' path; do
+        if [[ "${path##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$path" && ! -L "$path" ]]; then
+          keys+=("$path")
+        else
+          others=$((others + 1))
+        fi
+      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+      if ((others > 0)); then
+        log_warn "maintainers/ holds $others entries that are no regular file named <fingerprint>.asc, so the AUR commits of their keys open the notice"
       fi
-      for path in "${paths[@]}"; do
-        why=$(aur_maintainer_key "$1" "$path") && continue
-        entry=${path##*/}
-        ! has_control "$entry" || entry=${entry@Q}
-        log_warn "maintainers/$entry: $why, so the AUR commits of its key open the notice"
+      if ((${#keys[@]} > AUR_MAINTAINERS_MAX)); then
+        log_warn "maintainers/ holds ${#keys[@]} key files, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
+      fi
+      for path in "${keys[@]:0:AUR_MAINTAINERS_MAX}"; do
+        why=$(aur_maintainer_key "$1" "$path") ||
+          log_warn "maintainers/${path##*/}: $why, so the AUR commits of its key open the notice"
       done
     fi
   fi

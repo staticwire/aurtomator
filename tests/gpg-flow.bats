@@ -573,7 +573,11 @@ EOF
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
     [ "$output" = "$(lines_of HEAD~1 "unverified key ${TRUSTED_SUB: -16}")" ]
-    [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
+    if [[ "$kind" == link ]]; then
+      [[ "$stderr" == *"maintainers/ holds 1 entries that are no regular file named <fingerprint>.asc"* ]]
+    else
+      [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
+    fi
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
   [ "$(stat -c %s "$BATS_FILE_TMPDIR/trusted-big.asc")" -gt 65536 ]
@@ -599,9 +603,10 @@ EOF
   [ -n "$stderr" ]
 }
 
-# Entries named .1 to .256 sort before every fingerprint, and find lists them in reverse order of names
-@test "aur_signers: takes the keys of the first 256 entries of maintainers/ by name" {
-  local i
+# Key files of fingerprints 0...1 to 0...100 in hex and the entries of other kinds sort before the key, and
+# find lists them in reverse order of names; run-as-builder hands publish the first 256 key files alone
+@test "aur_signers: takes the keys of the first 256 key files of maintainers/ by name" {
+  local i dir="$TEST_TMPDIR/maintainers"
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '#!/bin/sh\n/usr/bin/find "$@" | LC_ALL=C sort -rz\n' >"$TEST_TMPDIR/mock-bin/find"
   chmod +x "$TEST_TMPDIR/mock-bin/find"
@@ -609,16 +614,19 @@ EOF
   sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
   trust "$TRUSTED_FPR"
   for ((i = 1; i < 256; i++)); do
-    mkdir "$TEST_TMPDIR/maintainers/.$i"
+    printf 'key\n' >"$dir/$(printf '%040X' "$i").asc"
   done
+  mkdir "$dir/.1" "$dir/.2"
+  ln -s "$TRUSTED_FPR.asc" "$dir/$(printf '%040X' 0).asc"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  mkdir "$TEST_TMPDIR/maintainers/.256"
+  [[ "$stderr" == *"maintainers/ holds 3 entries that are no regular file named <fingerprint>.asc"* ]]
+  printf 'key\n' >"$dir/$(printf '%040X' 256).asc"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
-  [[ "$stderr" == *"maintainers/ holds 257 entries"* ]]
+  [[ "$stderr" == *"maintainers/ holds 257 key files"* ]]
 }
 
 @test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {
