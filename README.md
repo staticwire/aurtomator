@@ -24,7 +24,7 @@ aurtomator does the routine work of AUR maintainers: it finds new upstream versi
   <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-quick-start-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/button-quick-start-light.svg"><img alt="Quick start" src="assets/button-quick-start-light.svg"></picture></a>
   <a href="https://aurtomator.dev/setup/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-setup-guide-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/button-setup-guide-light.svg"><img alt="Setup guide" src="assets/button-setup-guide-light.svg"></picture></a>
   <a href="https://aurtomator.dev/supported-packages/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-supported-packages-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/button-supported-packages-light.svg"><img alt="Supported packages" src="assets/button-supported-packages-light.svg"></picture></a>
-  <a href="https://aurtomator.dev/overview/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-workflow-reference-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/button-workflow-reference-light.svg"><img alt="Workflow reference" src="assets/button-workflow-reference-light.svg"></picture></a>
+  <a href="https://aurtomator.dev/internals/workflow/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/button-workflow-reference-dark.svg"><source media="(prefers-color-scheme: light)" srcset="assets/button-workflow-reference-light.svg"><img alt="Workflow reference" src="assets/button-workflow-reference-light.svg"></picture></a>
 </p>
 
 ## How it works
