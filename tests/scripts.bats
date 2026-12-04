@@ -2241,6 +2241,13 @@ check_gem_holds() {
   [ "$output" = $'~> 0.21|1\n~> 0.21|\n~> 0.21, < 1.0|' ]
 }
 
+@test "gemver.sh: gem_bump raises numbers past the integers of bash" {
+  run bash -c 'source "$0/scripts/lib.sh"; for v in 99999999999999999999 1.99 0.9.9 1.0.rc1; do gem_bump "$v"; done' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'100000000000000000000\n2\n0.10\n2' ]
+  check_gem_holds "99999999999999999999.5|~> 99999999999999999999.0|0" "100000000000000000000.1|~> 99999999999999999999.0|1"
+}
+
 @test "gemver.sh: gem_prerelease names versions with a letter" {
   run bash -c 'source "$0/scripts/lib.sh"; for v in 4.0.0.rc1 4.0.0 1.0-1; do gem_prerelease "$v" && echo "$v: pre" || echo "$v: release"; done' "$TEST_TMPDIR"
   [ "$output" = $'4.0.0.rc1: pre\n4.0.0: release\n1.0-1: pre' ]
