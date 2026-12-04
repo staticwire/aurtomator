@@ -9,8 +9,14 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
-readonly NEW_VERSION="${2:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
+# The other options are those of the CI jobs
+if [[ -z "${1:-}" || -z "${2:-}" ]]; then
+  usage_line update-pkg "<package-name> <new-version> [--dry-run]" \
+    "<package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]" >&2
+  exit 1
+fi
+readonly PKG_NAME="$1"
+readonly NEW_VERSION="$2"
 shift 2
 DRY_RUN=""
 PREPARE_DIR=""

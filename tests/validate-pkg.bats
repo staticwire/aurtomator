@@ -3365,14 +3365,17 @@ $2"
   [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
+  [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/validate-pkg.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh validate-pkg <package-name> | --all [--online]" ]
   local args
   for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
     "--requirements a --rules-later" "--requirements a b --rules-later c" --rules "--rules a b c"; do
     # shellcheck disable=SC2086
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" $args
     [ "$status" -eq 1 ]
-    [[ "$output" == *"Usage: validate-pkg.sh"* ]] || {
+    [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh"* ]] || {
       echo "taken: $args"
       return 1
     }

@@ -46,6 +46,16 @@ require_cmd() {
   fi
 }
 
+# Print the usage of command $1 of aurtomator.sh with arguments $2 when aurtomator.sh runs the
+# script, which names itself in AURTOMATOR_RUNNER, and with arguments $3, by default $2, otherwise
+usage_line() {
+  if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
+    printf 'Usage: %s %s %s\n' "$AURTOMATOR_RUNNER" "$1" "$2"
+  else
+    printf 'Usage: %s %s\n' "$0" "${3:-$2}"
+  fi
+}
+
 # === YAML (via yq) ===
 
 # Read a field of a YAML file

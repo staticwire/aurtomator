@@ -1383,7 +1383,9 @@ result_lines() {
 
 # === MAIN ===
 
-USAGE="Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"
+# The other modes are those of the CI jobs
+USAGE=$(usage_line validate-pkg "<package-name> | --all [--online]" \
+  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]")
 rules_later=""
 if [[ "${1:-}" == --requirements && $# -eq 4 && "$4" == --rules-later ]]; then
   rules_later=1
@@ -1564,7 +1566,11 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   exit 0
 fi
 
-readonly PKG_NAME="${1:?$USAGE}"
+if [[ -z "${1:-}" ]]; then
+  echo "$USAGE" >&2
+  exit 1
+fi
+readonly PKG_NAME="$1"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1

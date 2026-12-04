@@ -10,7 +10,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 require_cmd vercmp
 
-readonly PKG_NAME="${1:?Usage: check-update.sh <package-name>}"
+if [[ -z "${1:-}" ]]; then
+  usage_line check-update "<package-name>" >&2
+  exit 1
+fi
+readonly PKG_NAME="$1"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 

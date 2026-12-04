@@ -6450,10 +6450,14 @@ EOF
 
 # === check-update.sh: additional coverage ===
 
+# aurtomator.sh names itself in AURTOMATOR_RUNNER, and the usage takes that form without a line of bash
 @test "check-update: fails without arguments" {
   run "$TEST_TMPDIR/scripts/check-update.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage:"* ]]
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: $TEST_TMPDIR/scripts/check-update.sh <package-name>" ]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/check-update.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh check-update <package-name>" ]
 }
 
 @test "check-update: fails when strategy not executable" {
@@ -6911,10 +6915,14 @@ current: '1.0.0'"
 
 # === update-pkg.sh: argument validation ===
 
+# The usage by aurtomator.sh names the options of the documentation, without those of the CI jobs
 @test "update-pkg: fails without arguments" {
   run "$TEST_TMPDIR/scripts/update-pkg.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage:"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "Usage: $TEST_TMPDIR/scripts/update-pkg.sh <package-name> <new-version> "*"--prepare <dir>]" ]]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/update-pkg.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh update-pkg <package-name> <new-version> [--dry-run]" ]
 }
 
 @test "update-pkg: fails without version argument" {
