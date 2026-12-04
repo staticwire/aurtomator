@@ -7765,6 +7765,19 @@ EOF
   [ "$(cat "$TEST_TMPDIR/.status/pkg-down-upd")" = "downgrade: 2.0.0" ]
 }
 
+@test "check-all: --prepare prints the output of update-pkg.sh in the order it came" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  printf 'new_version: 2.0.0\n' >"$TEST_TMPDIR/.status/pkg"
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\necho first >&2\necho second\necho third >&2\n' >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'first\nsecond\nthird\n'* ]]
+}
+
 @test "update-readme: renders downgrade icon" {
   create_test_package "pkg-down" "github-release" "upstream:
   project: owner/repo

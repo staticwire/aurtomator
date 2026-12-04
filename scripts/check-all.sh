@@ -1256,7 +1256,8 @@ run_package() {
 
   err_file=$(mktemp)
   update_rc=0
-  bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" || update_rc=$?
+  # The output of makepkg and git shares the file, so the log keeps the order of the lines
+  bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
   update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT")
   shown_text <"$err_file" >&2
   rm -f "$err_file"
