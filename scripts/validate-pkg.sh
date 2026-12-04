@@ -385,8 +385,12 @@ validate_pkg() {
   FILE_KEYS=()
 
   # --- YAML syntax ---
-  if ! yq '.' "$file" >/dev/null 2>&1; then
-    log_err "Invalid YAML syntax: $shown"
+  # yq reads stdin, so the first line of its error names no file, and holds the line and the reason
+  local error
+  if ! error=$(yq '.' 2>&1 >/dev/null <"$file"); then
+    error=${error%%$'\n'*}
+    error=${error#"Error: bad file '-': "}
+    log_err "Invalid YAML syntax: $shown${error:+: ${error//[[:cntrl:]]/?}}"
     return 1
   fi
   if [[ $(pkg_get "$file" 'tag') != "!!map" ]]; then

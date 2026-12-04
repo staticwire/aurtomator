@@ -1037,7 +1037,8 @@ alerts:
   echo "name: [" >"$TEST_TMPDIR/packages/mypkg.yml"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" mypkg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml"* ]]
+  # The error of the parser names the reason
+  [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml: "*"did not find expected node content"* ]]
 }
 
 @test "validate: a key made of two known names rejected" {
