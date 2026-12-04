@@ -835,6 +835,23 @@ EOF
   [[ "$output" == *"missing required field 'name'"* ]]
 }
 
+# yq prints the string "null" as it prints a null
+@test "validate: checks the name and the strategy \"null\" as values" {
+  create_test_package a '"null"' "upstream:
+  project: owner/repo"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown strategy 'null'"* ]]
+  [[ "$output" != *"missing required field"* ]]
+  create_test_package a github-release "upstream:
+  project: owner/repo"
+  sed -i 's/^name: a$/name: "null"/' "$TEST_TMPDIR/packages/a.yml"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/a.yml: name 'null' must equal the file name 'a'"* ]]
+  [[ "$output" != *"missing required field"* ]]
+}
+
 # check-all.sh finds a package by its name, so a file under another name
 # is never checked
 @test "validate: fails on a name other than the file name" {

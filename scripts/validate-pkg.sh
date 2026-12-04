@@ -434,6 +434,7 @@ validate_pkg() {
     return 1
   fi
 
+  # yq prints null as nothing here, and the string "null" as a value
   local name strategy
   name=$(pkg_get "$file" '.name // ""')
   strategy=$(pkg_get "$file" '.strategy // ""')
@@ -442,7 +443,7 @@ validate_pkg() {
   # check-all.sh finds a package by its name, never by its file
   local stem="${file##*/}"
   stem="${stem%.yml}"
-  if [[ -z "$name" || "$name" == "null" ]]; then
+  if [[ -z "$name" ]]; then
     log_err "$shown: missing required field 'name'"
     ((errors++))
   elif [[ ! "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]; then
@@ -453,7 +454,7 @@ validate_pkg() {
     ((errors++))
   fi
 
-  if [[ -z "$strategy" || "$strategy" == "null" ]]; then
+  if [[ -z "$strategy" ]]; then
     log_err "$shown: missing required field 'strategy'"
     ((errors++))
     # Strategy-specific fields cannot be checked without a strategy
