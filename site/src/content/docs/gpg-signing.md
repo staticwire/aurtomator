@@ -45,7 +45,7 @@ Or run the GPG step and answer `y` to "Enable GPG commit signing? (y/N)":
 
 ## Passphrase stripping (3 pinentry dialogs)
 
-CI needs keys without a passphrase. When your subkey has one, the setup script makes a copy without it in a temporary keyring, and three pinentry dialogs open:
+CI needs keys without a passphrase. The setup script checks for one with a signature of the subkey without pinentry. Before it, `gpgconf --reload gpg-agent` flushes every passphrase that your `gpg-agent` caches, and the agent keeps running. When your subkey has one, the setup script makes a copy without it in a temporary keyring, and three pinentry dialogs open:
 
 | Dialog | Enter | Purpose |
 |---|---|---|

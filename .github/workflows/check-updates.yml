@@ -904,7 +904,8 @@ jobs:
             echo "::error::'ssh-add' could not load 'AUR_SSH_KEY', a key with a passphrase cannot load in CI"
             exit 1
           fi
-          if [[ "$(sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -l | wc -l)" -ne 1 ]]; then
+          # ssh-add -l prints a line for each key, and for an agent with no key a line and exit code 1
+          if ! keys=$(sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -l) || [[ "$(wc -l <<<"$keys")" -ne 1 ]]; then
             echo "::error::The agent of 'builder' holds other than one key"
             exit 1
           fi
@@ -1655,13 +1656,33 @@ jobs:
             done <"$STATUS_DIR/_without"
           fi
 
-          # Pushes over commits of others in the AUR give one notice a package, which the next run closes
+          # Pushes over commits of others in the AUR give one notice a package, which the next run closes; later pushes
+          # comment their list on it, unless the notice or a comment of this workflow ends with the key of the list
+          others_notice() {
+            local title="🔔 $1: commits by others in the AUR" key listed number old body
+            if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
+              create_issue update-notice "$title" "$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")"
+              return 0
+            fi
+            key=$(lib others_key "$STATUS_DIR/$1")
+            listed=$(lib open_issues update-notice)
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            old=$(gh issue view "$number" --json body --jq .body)
+            old+=$'\n'$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
+              echo "Issue already open: $title"
+              return 0
+            fi
+            body=$(lib others_comment "$STATUS_DIR/$1" "$RUN_URL")
+            printf '%s' "$body" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+          }
           if [[ -s "$STATUS_DIR/_others" ]]; then
+            use_label update-notice 1d76db "Published update needs a hand edit"
             others=$(cut -f 1 "$STATUS_DIR/_others" | sort -u)
             while read -r pkg_name; do
               [[ -n "$pkg_name" ]] || continue
-              open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: commits by others in the AUR" \
-                others_issue_body "$STATUS_DIR/$pkg_name"
+              others_notice "$pkg_name"
             done <<<"$others"
           fi
 

@@ -751,6 +751,32 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD^)" = "$jane" ]
 }
 
+# Tabs are IFS whitespace, so a split on them would put the mark in the place of an empty author name
+@test "update-pkg: warns of a commit of others with an empty author name in its fields" {
+  local work="$TEST_TMPDIR/aur-work-demo" commit
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0 release from github-nightly"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m "Fix the desktop file"
+  commit=$(git -C "$work" cat-file commit HEAD | sed 's/^author Jane Doe </author  </' |
+    git -C "$work" hash-object -t commit -w --literally --stdin)
+  git -C "$work" update-ref refs/heads/master "$commit"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  ${commit:0:12} , unsigned: Fix the desktop file"* ]]
+}
+
 # git add would pass the checked files through the attributes, and ident collapses $Id: ...$
 @test "update-pkg: commits the checked bytes whatever the attributes of the git config say" {
   create_test_package "demo" "github-nightly" "upstream:
@@ -1478,6 +1504,49 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+# The run that pushed can end before its YAML commit and its notice
+@test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  rm "$PREPARED/others"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
+  # The YAML at the version lists nothing
+  rm "$PREPARED/others"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/others" ]
+}
+
+@test "publish-pkg: lists nothing under its own head when the YAML lags the AUR and no commit is of others" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$work" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/others" ]
 }
 
 # Without the check, a run that finds the version the AUR has would push it with pkgrel 1 over
@@ -3543,6 +3612,14 @@ current: '1.0.0'"
   printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
   stub_script publish-pkg.sh 4
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  # Exit code 2 hands the list under an own push whose YAML commit is missing
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 2
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "up_to_date" ]
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
 }
 
@@ -5829,6 +5906,35 @@ moved_statuses() {
   [[ "$output" != *"John Doe"* && "$output" == *'Published version: `1.1.0-1`'* ]]
 }
 
+@test "others_comment: puts the commits of the package in a code block" {
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\t```\n' "$(printf '3%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  run others_comment "$TEST_TMPDIR/pkg" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\n````\n33333333  <Jane Doe>  unsigned  ```\n````\n'* && "$output" != *"John Doe"* ]]
+  [[ "$output" == *'`1.1.0-1`'* ]]
+}
+
+@test "others_key: ends the notice and its comments, one key for one set of commits of the package" {
+  local key body comment
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '3%.0s' {1..40})" "$(printf '5%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  printf 'other\t2.0-1\t%s\tJohn Doe\tunsigned\tElse\n' "$(printf '4%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  key=$(others_key "$TEST_TMPDIR/pkg")
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]]
+  body=$(others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run)
+  comment=$(others_comment "$TEST_TMPDIR/pkg" https://example.invalid/run)
+  [ "$(tail -n 1 <<<"$body")" = "<!-- others: $key -->" ]
+  [ "$(tail -n 1 <<<"$comment")" = "<!-- others: $key -->" ]
+  # The order of the lines and the commits of other packages leave the key as it is
+  tac "$TEST_TMPDIR/_others" >"$TEST_TMPDIR/_others.new"
+  mv "$TEST_TMPDIR/_others.new" "$TEST_TMPDIR/_others"
+  [ "$(others_key "$TEST_TMPDIR/pkg")" = "$key" ]
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '6%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
+  [ "$(others_key "$TEST_TMPDIR/pkg")" != "$key" ]
+}
+
 # === upstream_issue_body ===
 
 @test "upstream_issue_body: names the release, the version of the repository, the notes, the setup page and the run" {
@@ -6648,6 +6754,22 @@ others_commit() {
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
   [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tunsigned\tFix the file end' ]
+}
+
+# Format characters of Unicode such as U+202E reorder the line on the screen; their neighbors stay
+@test "aur_others: puts a space for each format character and line or paragraph separator of names and subjects" {
+  local -a texts
+  mapfile -t texts < <(python3 -I -c 'import unicodedata as u
+blank = {i for i in range(128, 0x110000) if u.category(chr(i)) in ("Cf", "Zl", "Zp")}
+cps = sorted(blank | {i + d for i in blank for d in (-1, 1)})
+print("x".join(map(chr, cps)))
+print("x".join(" " if i in blank else chr(i) for i in cps))')
+  [ "${#texts[@]}" -eq 2 ]
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  others_commit "Jane${texts[0]}Doe" jane@example.invalid "Fix${texts[0]}end"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[1]}Doe"$'\tunsigned\t'"Fix${texts[1]}end" ]
 }
 
 # === aur_clone and aur_commit_push ===

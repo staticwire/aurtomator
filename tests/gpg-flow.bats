@@ -236,6 +236,25 @@ EOF
   gpgconf --kill gpg-agent
 }
 
+# The agent of the user can hold SSH keys and a smartcard session as well, so setup flushes its cache alone
+@test "setup gpg: flushes the passphrases that the agent caches and keeps the agent running" {
+  local pid
+  use_fake_pinentry
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+  ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
+  gpg --batch --pinentry-mode loopback --passphrase testpass123 --sign --local-user "$WITHPASS_SUBKEY_ID!" <<<test >/dev/null
+  gpg --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID!" <<<test >/dev/null
+  pid=$(gpg-connect-agent 'getinfo pid' /bye | sed -n 's/^D //p')
+  [ -n "$pid" ]
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+    "$TEST_TMPDIR/scripts/setup.sh" gpg secrets --gpg-key "$WITHPASS_SUBKEY_ID" --ssh-key "$TEST_TMPDIR/aur" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"passphrase-free copy created for CI"* ]]
+  [ "$(gpg-connect-agent 'getinfo pid' /bye | sed -n 's/^D //p')" = "$pid" ]
+  gpgconf --kill gpg-agent
+}
+
 # The key gets a second secret subkey without a passphrase, which gpg would export beside the copy
 @test "setup gpg secrets: gh gets the secret of the named subkey alone" {
   local packets enc grip
@@ -487,6 +506,19 @@ EOF
   [ "$(wc -l <"$TEST_TMPDIR/gpg-verify")" -lt 40 ]
 }
 
+@test "aur_others: lists the commits of others when git config sets log.showSignature" {
+  local expected
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  expected=$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 unsigned)
+  git -C "$TEST_TMPDIR/others" config log.showSignature true
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+}
+
 # The key ID that gpg reports for a key outside the keyring is the one the signature claims
 @test "aur_others: marks an SSH signature and two signatures in one block as unverified" {
   local dir="$TEST_TMPDIR/others" commit
@@ -505,6 +537,8 @@ EOF
   git -C "$dir" update-ref refs/heads/master "$commit"
   sig_commit "Co Author" co@example.invalid "Fix the desktop file" "$OTHER_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  # bats prints this when an assertion below fails
+  printf 'status %s\nstdout:\n%s\nstderr:\n%s\n' "$status" "$output" "$stderr"
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 "unverified signature" HEAD~2 "unverified signature")" ]
   [ -z "$stderr" ]
@@ -558,7 +592,11 @@ EOF
     GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
     [ "$status" -eq 0 ]
     [ "$output" = "$(lines_of HEAD~1 "unverified key ${TRUSTED_SUB: -16}")" ]
-    [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
+    if [[ "$kind" == link ]]; then
+      [[ "$stderr" == *"maintainers/ holds 1 entries that are no regular file named <fingerprint>.asc"* ]]
+    else
+      [[ "$stderr" == *"maintainers/$TRUSTED_FPR.asc: "* || "$stderr" == *"maintainers/$TRUSTED_SUB.asc: "* ]]
+    fi
     rm -f "$dir/$TRUSTED_FPR.asc" "$dir/$TRUSTED_SUB.asc"
   done
   [ "$(stat -c %s "$BATS_FILE_TMPDIR/trusted-big.asc")" -gt 65536 ]
@@ -584,24 +622,30 @@ EOF
   [ -n "$stderr" ]
 }
 
-# Entries named .1 to .256 sort before every fingerprint
-@test "aur_signers: takes the keys of the first 256 entries of maintainers/ by name" {
-  local i
+# Key files of fingerprints 0...1 to 0...100 in hex and the entries of other kinds sort before the key, and
+# find lists them in reverse order of names; run-as-builder hands publish the first 256 key files alone
+@test "aur_signers: takes the keys of the first 256 key files of maintainers/ by name" {
+  local i dir="$TEST_TMPDIR/maintainers"
   source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '#!/bin/sh\n/usr/bin/find "$@" | LC_ALL=C sort -rz\n' >"$TEST_TMPDIR/mock-bin/find"
+  chmod +x "$TEST_TMPDIR/mock-bin/find"
   own_commit 1.0.0
   sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
   trust "$TRUSTED_FPR"
   for ((i = 1; i < 256; i++)); do
-    mkdir "$TEST_TMPDIR/maintainers/.$i"
+    printf 'key\n' >"$dir/$(printf '%040X' "$i").asc"
   done
+  mkdir "$dir/.1" "$dir/.2"
+  ln -s "$TRUSTED_FPR.asc" "$dir/$(printf '%040X' 0).asc"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  mkdir "$TEST_TMPDIR/maintainers/.256"
+  [[ "$stderr" == *"maintainers/ holds 3 entries that are no regular file named <fingerprint>.asc"* ]]
+  printf 'key\n' >"$dir/$(printf '%040X' 256).asc"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD "unverified key ${TRUSTED_SUB: -16}")" ]
-  [[ "$stderr" == *"maintainers/ holds 257 entries"* ]]
+  [[ "$stderr" == *"maintainers/ holds 257 key files"* ]]
 }
 
 @test "aur_signers: prints no key when the keyring lacks the key of GPG_KEY_ID" {

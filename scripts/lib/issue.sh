@@ -164,17 +164,40 @@ moved_compare_counts() {
   fi
 }
 
+# Print the commits by others under the push of status file $1, from the lines of its package in _others
+# beside it: 20 at most, and the count of the rest
+others_issue_list() {
+  awk -F'\t' -v p="${1##*/}" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s  %s\n", substr($3, 1, 8), $4, $5, $6 }
+    END { if (n > 20) printf "and %d more\n", n - 20 }' "${1%/*}/_others"
+}
+
+# Print the SHA-256 of the sorted hashes of the commits by others under the push of status file $1; the notice
+# and its comments end with it in an HTML comment, which subjects in a code block cannot hold as a line of their own
+others_key() {
+  awk -F'\t' -v p="${1##*/}" '$1 "" == p "" { print $3 }' "${1%/*}/_others" | LC_ALL=C sort -u | sha256sum | cut -d ' ' -f 1
+}
+
+# Comment on the open notice of the commits by others for the push of status file $1 in run URL $2
+others_comment() {
+  local dir="${1%/*}" pkg="${1##*/}"
+  # The backticks are Markdown code
+  # shellcheck disable=SC2016
+  printf 'Version %s of `%s` in %s builds on these commits by others in the AUR:\n\n%s\n\n<!-- others: %s -->\n' \
+    "$(_code_span "$(_line_field "$dir/_others" "$pkg" 2)")" "$pkg" "$2" "$(_code_block "$(others_issue_list "$1")" 60000)" \
+    "$(others_key "$1")"
+}
+
 # Body of the issue of the commits by others under the push of status file $1, from the lines of its package in
 # _others beside it, for run URL $2; names and subjects come from other people, so they go into a code block
 others_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" release list
   release=$(_line_field "$dir/_others" "$pkg" 2)
-  list=$(awk -F'\t' -v p="$pkg" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s  %s\n", substr($3, 1, 8), $4, $5, $6 }
-    END { if (n > 20) printf "and %d more\n", n - 20 }' "$dir/_others")
+  list=$(others_issue_list "$1")
   # The backticks are Markdown code
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nCommits signed by a key in `maintainers/` of this repository open no such issue: %s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n' \
-    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$(_docs_url features/issues commits-of-others-in-the-aur)" "$pkg"
+  printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nCommits signed by a key in `maintainers/` of this repository open no such issue: %s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n\n<!-- others: %s -->\n' \
+    "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$(_docs_url features/issues commits-of-others-in-the-aur)" "$pkg" \
+    "$(others_key "$1")"
 }
 
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes

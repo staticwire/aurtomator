@@ -65,10 +65,11 @@ run_blocks() {
   [ "$count" -eq 4 ]
 }
 
-# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings
+# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings and of the env
+# of the workflow, with the steps it takes by alias, which .. of yq does not follow
 job_expressions() {
-  yq ".jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
-  yq ".jobs[\"$2\"] | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
+  yq "explode(.) | .jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
+  yq "explode(.) | (.env, .jobs[\"$2\"]) | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
 }
 
 @test "workflows: prepare, rules and verify get no permission but read and none" {
@@ -88,6 +89,34 @@ job_expressions() {
     done
   done
   [ "$count" -eq 4 ]
+}
+
+# Jobs of the reusable workflows get the permissions they need and no more, and new jobs get a row here
+@test "workflows: every job of the reusable workflows has exactly its permissions" {
+  local entry workflow job expected
+  local -A want=(
+    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read"}'
+    ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
+    ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
+    ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
+    ["validate.yml:image"]='{"contents":"read"}' ["validate.yml:packages"]='{"contents":"read"}'
+    ["validate.yml:rules"]='{"contents":"read"}' ["validate.yml:result"]='{}'
+    ["notify-failure.yml:notify"]='{"actions":"read","issues":"write"}'
+  )
+  for workflow in check-updates.yml validate.yml notify-failure.yml; do
+    run yq '.jobs | keys | .[]' "$GITHUB_DIR/workflows/$workflow"
+    [ "$status" -eq 0 ]
+    for job in "${lines[@]}"; do
+      entry="$workflow:$job"
+      [ -n "${want[$entry]:-}" ]
+    done
+  done
+  for entry in "${!want[@]}"; do
+    workflow=${entry%%:*} job=${entry#*:} expected=${want[$entry]}
+    echo "$entry"
+    [ "$(yq -o=json -I=0 "(.jobs[\"$job\"].permissions // .permissions) | to_entries | sort_by(.key) | from_entries" \
+      "$GITHUB_DIR/workflows/$workflow")" = "$expected" ]
+  done
 }
 
 # Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
@@ -2891,6 +2920,9 @@ arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
 moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
+# OTHERS_KEY is the key of the commits by others of a package
+others_key() { echo "others_key $*" >>"$BODY_LOG" && echo "${OTHERS_KEY:-$(printf '7%.0s' {1..64})}"; }
+others_comment() { echo "others_comment $*" >>"$BODY_LOG" && echo comment; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -2936,6 +2968,16 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_FAIL_HOST:-}" && "$*" == *" p
 fi
 if [[ "$1 $2" == "issue view" ]]; then
   printf '%s\n' "${GH_BODY:-}"
+  exit 0
+fi
+# GH_COMMENTS is the JSON array of the comments of an issue
+if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]]; then
+  filter=.
+  while (($#)); do
+    [[ "$1" != --jq ]] || filter=$2
+    shift
+  done
+  jq -r "$filter" <<<"${GH_COMMENTS:-[]}"
   exit 0
 fi
 # gh issue list --label searches, and a search stops at 1000 issues
@@ -2988,6 +3030,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -3145,7 +3188,36 @@ EOF
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "1" ]
   grep -qx 'issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -' "$GH_LOG"
-  [ "$(cat "$BODY_LOG")" = "others_issue_body .status/foo https://example.invalid/run" ]
+  grep -qx 'others_issue_body .status/foo https://example.invalid/run' "$BODY_LOG"
+}
+
+@test "check-updates: the issue step comments the list of a push on the open notice of commits by others" {
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  grep -qx 'others_comment .status/bar https://example.invalid/run' "$BODY_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "check-updates: the issue step comments no list whose key ends the notice or a comment of the workflow" {
+  local mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=$'body\n'"$mark" run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: 🔔 bar: commits by others in the AUR"* ]]
+  [ -z "$(grep '^issue comment' "$GH_LOG")" ]
+  GH_COMMENTS=$(jq -n --arg b "comment"$'\n'"$mark" '[{user: {login: "github-actions[bot]"}, body: $b}]') \
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [ -z "$(grep '^issue comment' "$GH_LOG")" ]
+  # Anyone can comment on an issue, and subjects of others stand in the body beside the key
+  GH_COMMENTS=$(jq -n --arg b "$mark" '[{user: {login: "mal"}, body: $b}]') \
+  GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY="c1  <Mal>  unsigned  $mark" run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
 }
 
 @test "check-updates: the issue step gives a notice for commits of others when Issues are disabled" {
@@ -4595,6 +4667,17 @@ list_agent_keys() {
   [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
 }
 
+# ssh-add -l prints a line for an agent with no key too
+@test "check-updates: Setup AUR SSH fails when the agent holds no key" {
+  make_keys_dir
+  printf '%s\n' '#!/bin/sh' '[ "$1" != -q ] || { cat >/dev/null; exit 0; }' 'exec /usr/bin/ssh-add "$@"' \
+    >"$KEYS_DIR/bin/ssh-add"
+  chmod 0755 "$KEYS_DIR/bin/ssh-add"
+  run_setup_ssh_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::The agent of 'builder' holds other than one key" ]
+}
+
 # Runs Find packages to push in $BATS_TEST_TMPDIR/ws and prints its outputs
 run_find_packages_step() {
   mkdir -p "$BATS_TEST_TMPDIR/ws" "$BATS_TEST_TMPDIR/data"
@@ -5340,7 +5423,7 @@ run_maintainers_step() {
   yq '.jobs.packages.steps[] | select(.name == "Check the keys of maintainers/") | .run' "$VALIDATE" >"$BATS_TEST_TMPDIR/step.sh"
   rm -rf "$BATS_TEST_TMPDIR/work" "$BATS_TEST_TMPDIR/sudo.log" "$BATS_TEST_TMPDIR/chown.log" "$BATS_TEST_TMPDIR/args" "$BATS_TEST_TMPDIR/copy"
   run env -C "$ws" PATH="$bin:$PATH" GITHUB_WORKSPACE="$ws" WORK="$BATS_TEST_TMPDIR/work" TEST_RC="${TEST_RC:-0}" \
-    bash --noprofile --norc -eo pipefail "$BATS_TEST_TMPDIR/step.sh"
+    sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # gpg parses the keys of maintainers/, and builder runs it on copies that keep the kind of each entry
@@ -5362,8 +5445,9 @@ l maintainers/B.asc:/nonexistent" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::notice title=forged::text" ]
-  [ "${lines[2]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[2]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 4 ]
   TEST_RC=1 run_maintainers_step
   [ "$status" -eq 1 ]
 }
@@ -5405,10 +5489,10 @@ l maintainers/B.asc:/nonexistent" ]
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
 # Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
-# with exit code TEST_X_RC for sudo -u builder test and no run of the kill of builder, and a chown that
-# logs to chown.log
+# with exit code TEST_X_RC for sudo -u builder test and, for the kill of builder, a line on stdout in place
+# of the kill, and a chown that logs to chown.log
 builder_stubs() {
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || exit 0\nshift 2\nexec "$@"\n' \
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || { echo "sudo $*"; exit 0; }\nshift 2\nexec "$@"\n' \
     "$BATS_TEST_TMPDIR" >"$1/sudo"
   printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
   chmod +x "$1/sudo" "$1/chown"
@@ -5421,8 +5505,8 @@ builder_stubs() {
 # changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
 # with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
-# the files of --changed or the word all for --all.
-# Root of the job does not own the checkout of the runner, which
+# the files of --changed or the word all for --all. RESULTS_FORM link or big makes its results a link
+# or a file of 16 MiB and a byte. Root of the job does not own the checkout of the runner, which
 # git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo and chown come from builder_stubs, and the outputs
 # of the step go to runner-temp/step-output.
 run_changed_step() {
@@ -5480,6 +5564,10 @@ if [ -n "${RESULTS:-}" ]; then
   printf "%%s\\n" "$RESULTS" >>"$3"
   rc=1
 fi
+case "${RESULTS_FORM:-}" in
+  link) mv "$3" "$3.real" && ln -s "$3.real" "$3" ;;
+  big) truncate -s 16777217 "$3" ;;
+esac
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/checked" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
@@ -5497,7 +5585,7 @@ exit "$rc"
   moved=$(sed -n 's/^moved=//p' "$temp/output")
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" ALL="$all" \
     MOVED="$moved" RUNNER_TEMP="$temp" TEST_X_RC="${TEST_X_RC:-0}" FAIL="${FAIL-b}" NO_RESULTS="${NO_RESULTS:-}" \
-    RESULTS="${RESULTS:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    RESULTS="${RESULTS:-}" RESULTS_FORM="${RESULTS_FORM:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # Prints the output $1 of the last run_changed_step
@@ -5626,6 +5714,19 @@ step_output() {
   [[ "$output" != *"::warning file="* ]]
 }
 
+# Root reads the results of builder, and a link or a file without end would make it read what builder
+# chose or fill the memory of the runner
+@test "validate: the requirements step fails on results of builder that are a link or past 16 MiB" {
+  local form
+  for form in link big; do
+    echo "$form"
+    FAIL=b PIN=abcdef0123456789abcdef0123456789abcdef01 RESULTS_FORM=$form run_changed_step
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"::warning file="* ]]
+    rm -rf "$BATS_TEST_TMPDIR/repo"
+  done
+}
+
 # actions/checkout trusts the checkout in a git config of its own, and root of the job packages does
 # not own it; the image job lists tags before its checkout, outside a container
 @test "validate: git in the steps trusts the checkout of the runner" {
@@ -5653,7 +5754,7 @@ step_output() {
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder cat -- $work/results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder head -c 16777216 -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -5666,8 +5767,9 @@ step_output() {
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::warning::from a" ]
   [ "${lines[2]}" = "::warning::from d" ]
-  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 5 ]
 }
 
 # The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as
@@ -5722,8 +5824,8 @@ step_output() {
 # Runs the step Time the requires rules of validate.yml in a repository with packages a, b and c and
 # a link l.yml to a YAML outside it, with NAMES, CHANGED and MOVED from PIN_MOVED, by default "a b", a and true, and a
 # validate-pkg.sh that logs each name of --rules with the copy it reads and writes the line
-# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS; builder_stubs
-# gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
+# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS, with RESULTS_FORM as
+# run_changed_step reads it; builder_stubs gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
 run_rules_step() {
   local repo="$BATS_TEST_TMPDIR/rules-repo" bin="$BATS_TEST_TMPDIR/bin" name
   rm -rf "$repo"
@@ -5752,6 +5854,10 @@ if [ -n "${RESULTS:-}" ]; then
   printf "%%s\\n" "$RESULTS" >>"$3"
   rc=1
 fi
+case "${RESULTS_FORM:-}" in
+  link) mv "$3" "$3.real" && ln -s "$3.real" "$3" ;;
+  big) truncate -s 16777217 "$3" ;;
+esac
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/ruled" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
@@ -5761,7 +5867,19 @@ exit "$rc"
   [[ -n "${KEEP_WORK:-}" ]] || rm -rf "$BATS_TEST_TMPDIR/work"
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" NAMES="${NAMES-a b}" \
     CHANGED="${CHANGED-a}" MOVED="${PIN_MOVED-true}" FAIL="${FAIL:-}" KIND="${KIND:-late}" RESULTS="${RESULTS:-}" \
-    TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+    RESULTS_FORM="${RESULTS_FORM:-}" TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+}
+
+# Root reads the results of builder, and a link or a file without end would make it read what builder
+# chose or fill the memory of the runner
+@test "validate: the rules job fails on results of builder that are a link or past 16 MiB" {
+  local form
+  for form in link big; do
+    echo "$form"
+    FAIL=b RESULTS_FORM=$form run_rules_step
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"::warning file="* ]]
+  done
 }
 
 # upstream.pin_from of a package reads the YAMLs of the others, and text of an upstream cannot act as a
@@ -5782,8 +5900,9 @@ exit "$rc"
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::warning::from a" ]
   [ "${lines[2]}" = "::warning::from b" ]
-  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 5 ]
 }
 
 # Packages that a pin move leaves alone met the rules of the release before it, and their check publishes

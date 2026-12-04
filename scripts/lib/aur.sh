@@ -86,29 +86,37 @@ aur_maintainer_key() {
   return 1
 }
 
-# gpg reads at most this many entries of maintainers/
+# gpg reads the keys of at most this many key files of maintainers/, and validate-pkg.sh --maintainers
+# refuses more entries
 AUR_MAINTAINERS_MAX=256
 
 # Make keyring $1 for the signatures of AUR commits with the keys of maintainers/ directory $2 and of GPG_KEY_ID,
 # and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
-  local own path entry why
-  local -a paths
+  local own path why others=0
+  local -a keys=()
   _pgp_ring "$1" || return 1
   if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
-      mapfile -d '' paths < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
-      if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
-        log_warn "maintainers/ holds ${#paths[@]} entries, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
-        paths=("${paths[@]:0:AUR_MAINTAINERS_MAX}")
+      # publish gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
+      while IFS= read -r -d '' path; do
+        if [[ "${path##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$path" && ! -L "$path" ]]; then
+          keys+=("$path")
+        else
+          others=$((others + 1))
+        fi
+      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+      if ((others > 0)); then
+        log_warn "maintainers/ holds $others entries that are no regular file named <fingerprint>.asc, so the AUR commits of their keys open the notice"
       fi
-      for path in "${paths[@]}"; do
-        why=$(aur_maintainer_key "$1" "$path") && continue
-        entry=${path##*/}
-        ! has_control "$entry" || entry=${entry@Q}
-        log_warn "maintainers/$entry: $why, so the AUR commits of its key open the notice"
+      if ((${#keys[@]} > AUR_MAINTAINERS_MAX)); then
+        log_warn "maintainers/ holds ${#keys[@]} key files, so the AUR commits of the keys past the first $AUR_MAINTAINERS_MAX by name open the notice"
+      fi
+      for path in "${keys[@]:0:AUR_MAINTAINERS_MAX}"; do
+        why=$(aur_maintainer_key "$1" "$path") ||
+          log_warn "maintainers/${path##*/}: $why, so the AUR commits of its key open the notice"
       done
     fi
   fi
@@ -131,7 +139,7 @@ aur_own_commit() {
   local -a list chunk
   local i j own="" named=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
-  mapfile -d '' list < <(git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  mapfile -d '' list < <(pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
     [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
       named=${list[i]}
@@ -162,6 +170,13 @@ aur_others() {
   [[ -n "$own" ]] || return 0
   pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" --not "$own" |
     LC_ALL=C awk -v RS='\0' '
+      BEGIN {
+        # Controls, and the format characters and separators of Unicode, such as U+202E and U+2028
+        blank = "[\001-\037\177]|\302[\200-\237\255]|\330[\200-\205\234]|\333\235|\334\217|\340\242[\220\221]|" \
+          "\340\243\242|\341\240\216|\342\200[\213-\217\250-\256]|\342\201[\240-\244\246-\257]|\357\273\277|" \
+          "\357\277[\271-\273]|\360\221\202\275|\360\221\203\215|\360\223\220[\260-\277]|\360\233\262[\240-\243]|" \
+          "\360\235\205[\263-\272]|\363\240\200[\201\240-\277]|\363\240\201[\200-\277]"
+      }
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
         if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
@@ -172,8 +187,8 @@ aur_others() {
         else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
         else if (key == "") mark = "unverified signature"
         else mark = field[2] == "B" ? "bad signature" : "unverified key " key
-        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
-        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
+        gsub(blank, " ", field[5])
+        gsub(blank, " ", field[0])
         printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
       }'
 }
