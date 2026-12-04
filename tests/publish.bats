@@ -797,6 +797,43 @@ current: '1.0.0'"
   cmp <(git -C "$AUR_REMOTE" cat-file blob HEAD:.SRCINFO) "$TEST_TMPDIR/new.SRCINFO"
 }
 
+# git runs GIT_SSH_COMMAND through sh, so sh splits it as git does
+@test "update-pkg: pushes with the SSH key that setup saved" {
+  local key="$TEST_TMPDIR/it's aur key"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
+
+  run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/clone-urls")" = "ssh://aur@aur.archlinux.org/demo.git" ]
+  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
+}
+
+@test "update-pkg: keeps the GIT_SSH_COMMAND of the user" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  printf "AUR_SSH_KEY='%s'\n" "$TEST_TMPDIR/aur_ed25519" >"$TEST_TMPDIR/.aurtomator.conf"
+
+  GIT_SSH_COMMAND="ssh -F $TEST_TMPDIR/ssh_config" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
+}
+
 @test "update-pkg --dry-run: shows the PKGBUILD diff and pushes nothing" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
@@ -810,6 +847,7 @@ current: '1.0.0'"
 
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --dry-run
   [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/clone-urls")" = "https://aur.archlinux.org/demo.git" ]
   [[ "$output" == *"[DRY RUN] Would push demo 1.1.0 to AUR"* ]]
   [[ "$output" == *"-pkgver=1.0.0"*"+pkgver=1.1.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]

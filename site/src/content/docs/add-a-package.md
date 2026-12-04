@@ -51,7 +51,7 @@ It runs the strategy and prints the latest upstream version.
 ./aurtomator.sh update-pkg my-package 1.2.3 --dry-run
 ```
 
-It clones the AUR repository, sets `pkgver`, regenerates checksums and `.SRCINFO`, runs `namcap` when it is installed, and shows the PKGBUILD diff without a push. It changes no file of your repository.
+It clones the AUR repository over HTTPS, sets `pkgver`, regenerates checksums and `.SRCINFO`, runs `namcap` when it is installed, and shows the PKGBUILD diff without a push. It changes no file of your repository.
 
 The dry run runs AUR PKGBUILD on your machine: the audit, the source URL check, `namcap`, `makepkg --printsrcinfo`, `updpkgsums` and `makepkg --verifysource` source it, with your SSH key in reach of its code. When others can push to the AUR package, read its PKGBUILD first.
 
