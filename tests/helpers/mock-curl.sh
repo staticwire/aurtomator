@@ -81,7 +81,7 @@ case "$url" in
   *pypi.org/pypi/pin-gone/json)
     http_error 404
     ;;
-  # PyPI: the newest release of zensical on 2026-11-23
+  # PyPI: zensical with 0.1.3 as its newest release
   *pypi.org/pypi/zensical/json)
     echo '{"info": {"version": "0.1.3"}}'
     ;;

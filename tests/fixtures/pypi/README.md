@@ -1,6 +1,6 @@
 # PyPI fixtures
 
-Answers of PyPI read on 2026-11-24. The files of `simple/` hold `meta`, `name`, `versions` and the files of the releases the tests read, each with `filename`, `url`, `hashes`, `core-metadata`, `size` and `yanked`. The files of `metadata/` end after the headers, the blank line and two lines of the body, and `core-metadata` in `simple/` holds the sha256 of these shortened files.
+Answers of PyPI to the URLs below, kept as files so that new releases change no test. The files of `simple/` hold `meta`, `name`, `versions` and the files of the releases the tests read, each with `filename`, `url`, `hashes`, `core-metadata`, `size` and `yanked`. The files of `metadata/` end after the headers, the blank line and two lines of the body, and `core-metadata` in `simple/` holds the sha256 of these shortened files.
 
 - `simple/aws-xray-sdk.json`: https://pypi.org/simple/aws-xray-sdk/ with `Accept: application/vnd.pypi.simple.v1+json`
 - `simple/black.json`: https://pypi.org/simple/black/ with `Accept: application/vnd.pypi.simple.v1+json`
