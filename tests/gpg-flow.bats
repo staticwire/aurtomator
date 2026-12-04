@@ -597,10 +597,12 @@ EOF
   [ -n "$stderr" ]
 }
 
-# Entries named .1 to .256 sort before every fingerprint
+# Entries named .1 to .256 sort before every fingerprint, and find lists them in reverse order of names
 @test "aur_signers: takes the keys of the first 256 entries of maintainers/ by name" {
   local i
   source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '#!/bin/sh\n/usr/bin/find "$@" | LC_ALL=C sort -rz\n' >"$TEST_TMPDIR/mock-bin/find"
+  chmod +x "$TEST_TMPDIR/mock-bin/find"
   own_commit 1.0.0
   sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
   trust "$TRUSTED_FPR"
