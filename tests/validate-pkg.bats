@@ -3640,6 +3640,14 @@ rules_env() {
   [ ! -s "$BATS_TEST_TMPDIR/results" ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
   [ "$status" -eq 0 ]
+  # Packages that no rule applies to get a line too, in this mode alone
+  requires_package 1.1.0 'python: none' bash python python-yaml
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: no 'requires' rule applies"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"no 'requires' rule applies"* ]]
 }
 
 # The check publishes such a package with a note, and a package that a pull request adds has to fit

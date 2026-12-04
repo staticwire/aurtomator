@@ -4801,6 +4801,7 @@ current: '1.0.0'"
   echo "new_version: 1.1.0" >"$TEST_TMPDIR/.status/kube-diagrams"
   run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
   [ "$status" -eq 0 ]
+  [[ "$output" == *"'requires' rules of kube-diagrams 1.1.0: 2 line(s)"* ]]
   [ "$(head -n 1 "$TEST_TMPDIR/rules/kube-diagrams")" = $'version\t1.1.0' ]
   grep -qxF $'notice\tadds graphviz2drawio' "$TEST_TMPDIR/rules/kube-diagrams"
   grep -qxF $'notice\tgraphviz2drawio: not in depends' "$TEST_TMPDIR/rules/kube-diagrams"

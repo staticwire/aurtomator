@@ -394,6 +394,9 @@ if [[ "$MODE" == rules ]]; then
       status_text "error"$'\n'"$rules_err" >"${WORK_DIR}/${pkg_name}"
     else
       printf 'version\t%s\n%s' "$version" "${lines:+$lines$'\n'}" >"${WORK_DIR}/${pkg_name}"
+      rule_lines=0
+      [[ -z "$lines" ]] || rule_lines=$(wc -l <<<"$lines")
+      log_info "'requires' rules of $pkg_name $version: $rule_lines line(s)"
     fi
     rm -f "$err_file"
   done

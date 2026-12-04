@@ -1205,7 +1205,10 @@ rules_package() {
   rm -rf -- "$err" "$AURTOMATOR_RUN_CACHE"
   case $rc in
     0) [[ -z "$errors" ]] || printf '%s\n' "$errors" >&2 ;;
-    4) return 0 ;;
+    4)
+      [[ -n "$RULES_WARN" ]] || log_info "$shown: no 'requires' rule applies"
+      return 0
+      ;;
     124 | 137)
       log_err "$shown: 'requires' rules: timed out after $CHECK_TIMEOUT s"
       return 1
@@ -1401,7 +1404,7 @@ if [[ "${1:-}" == --online || ("${1:-}" == --all && $# -gt 1 && "${2:-}" != --on
 fi
 
 # Modes other than --rules run on the machine of a person, where slow rules and a missing files database
-# of pacman give warnings
+# of pacman give warnings; --rules names the packages that no rule applies to
 RULES_WARN=1
 
 # The jobs of the matrix of validate.yml: the requires rules of the packages that file $2 names, one at a
