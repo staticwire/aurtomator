@@ -90,7 +90,11 @@ def evaluate(test):
         left, right = operand(test.left), operand(test.comparators[0])
         if left is UNKNOWN or right is UNKNOWN or type(left) is not type(right):
             return None
-        return COMPARE[type(test.ops[0])](left, right)
+        # Tuples of the same type can hold an int and a str at one place, which Python does not order
+        try:
+            return COMPARE[type(test.ops[0])](left, right)
+        except TypeError:
+            return None
     if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute) and test.func.attr == "startswith":
         text = operand(test.func.value)
         prefixes = operand(test.args[0]) if len(test.args) == 1 else UNKNOWN

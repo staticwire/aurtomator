@@ -3151,6 +3151,14 @@ run_py_imports() {
     'maybe	optional' 'other	optional')" ]
 }
 
+@test "py_imports.py: reads both branches of a comparison of tuples with other element types as optional" {
+  py_file mod.py 'import sys' 'if sys.version_info < (3, "x"):' '    import tomli' 'if sys.version_info[:2] >= ("3", 8):' \
+    '    import six' 'else:' '    import seven'
+  run_py_imports mod.py
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'import\tmod.py\t%s\n' 'sys	module' 'tomli	optional' 'six	optional' 'seven	optional')" ]
+}
+
 # jinja2 tests t.TYPE_CHECKING after import typing as t, and requests imports simplejson under a
 # flag that a try sets
 @test "py_imports.py: reads any TYPE_CHECKING as typing and the branches of an unknown test as optional" {
