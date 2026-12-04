@@ -47,6 +47,17 @@ bats tests/ --recursive
 
 CI runs the suite under bashcov, which passes `errexit`, `nounset` and `pipefail` to every script a test starts, so mocks have to work under `set -euo pipefail`. `ci.yml` also calls `validate.yml` and `check-updates.yml` of the same commit, with aurtomator itself as the package repository, see [Validate and pipeline jobs](https://aurtomator.dev/develop/ci/#validate-and-pipeline-jobs). Pull requests from forks get a read-only token, so job `pipeline` runs only for pushes and for pull requests from aurtomator branches.
 
+## The documentation site
+
+The pages of aurtomator.dev are the Markdown files in `site/src/content/docs/`, built with Astro and Starlight. With Node.js and npm installed, these commands in `site/` serve the site at `http://localhost:4321/`, where each saved page shows at once:
+
+```sh
+npm ci
+npm run dev
+```
+
+`npm run build` builds the site into `site/dist/` and fails on a link to a page or a heading that does not exist. Pull requests that change `site/`, `assets/` or `VERSION` run the same build in `.github/workflows/docs.yml`.
+
 ## PR workflow
 
 PRs are squash-merged, so the PR title becomes the commit subject on `main` and follows Conventional Commits with a scope, as `fix(strategy): handle empty release list from github-release`. One PR holds one logical change, and unrelated refactors go into another PR.
@@ -68,7 +79,7 @@ Job `sign` of the workflow then attaches `aurtomator-X.Y.Z.tar.gz`, an archive o
 1. Create `strategies/<name>.sh` from the closest strategy. It takes the package name as its only argument, reads its settings with `pkg_get`, prints one version on stdout and exits non-zero on failure, see [Custom strategies](https://aurtomator.dev/custom-strategies/).
 2. In `scripts/validate-pkg.sh`, add a line to `UPSTREAM_KEYS` with the `upstream` keys of the strategy, at its place in the strategy table of `README.md`, and the checks of its required fields.
 3. Add tests to `tests/strategies.bats` and the API fixtures to `tests/helpers/mock-curl.sh`.
-4. Describe the strategy in the table of `README.md` and in `site/src/content/docs/strategies.md`.
+4. Describe the strategy in the table of `README.md` and in `site/src/content/docs/strategies.md`, see [The documentation site](#the-documentation-site).
 5. Run the full check before opening the PR.
 
 ## Reporting bugs
