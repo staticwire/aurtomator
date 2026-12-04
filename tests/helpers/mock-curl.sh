@@ -47,7 +47,7 @@ case "$url" in
   # The same page in front of a registry or of archlinux.org
   *registry.npmjs.org/gated-pkg/latest | *pypi.org/pypi/gated-pkg/json | *rubygems.org/api/v1/versions/gated-pkg.json | \
     *index.crates.io/ga/te/gated-pkg | *repology.org/api/v1/project/gated-pkg | \
-    *archlinux.org/packages/search/json/?name=gated-pkg)
+    *archlinux.org/api/v1/packages/search/?name=gated-pkg)
     host="${url#https://}"
     effective_url="https://${host%%/*}/402.html"
     echo '<!DOCTYPE html><html><body><h1>Are you Human?</h1></body></html>'
@@ -245,44 +245,44 @@ case "$url" in
     echo '[]'
     ;;
   # Arch repos: empty results
-  *archlinux.org/packages/search/json*name=no-such-pkg*)
+  *archlinux.org/api/v1/packages/search*name=no-such-pkg*)
     echo '{"results": []}'
     ;;
   # Arch repos: an entry without pkgver
-  *archlinux.org/packages/search/json*name=no-pkgver*)
+  *archlinux.org/api/v1/packages/search*name=no-pkgver*)
     echo '{"results": [{"repo": "extra", "pkgname": "no-pkgver"}]}'
     ;;
   # Arch repos: an entry with an epoch, as ffmpeg 2:9.0.2-2
-  *archlinux.org/packages/search/json*name=ffmpeg*)
+  *archlinux.org/api/v1/packages/search*name=ffmpeg*)
     echo '{"results": [{"repo": "extra", "epoch": 2, "pkgver": "9.0.2", "pkgrel": "2"}]}'
     ;;
   # Arch repos: a testing build listed before the stable one, as amd-ucode
-  *archlinux.org/packages/search/json*name=arch-split*)
+  *archlinux.org/api/v1/packages/search*name=arch-split*)
     echo '{"results": [{"repo": "core-testing", "epoch": 0, "pkgver": "2.0", "pkgrel": "1"}, {"repo": "core", "epoch": 0, "pkgver": "1.0", "pkgrel": "1"}]}'
     ;;
   # Arch repos: a testing build older than the stable one, and a newer
   # build in kde-unstable
-  *archlinux.org/packages/search/json*name=arch-stale*)
+  *archlinux.org/api/v1/packages/search*name=arch-stale*)
     echo '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "3.0", "pkgrel": "1"}, {"repo": "extra-testing", "epoch": 0, "pkgver": "2.9", "pkgrel": "1"}, {"repo": "kde-unstable", "epoch": 0, "pkgver": "9.0", "pkgrel": "1"}]}'
     ;;
   # Arch repos: a package in a testing repository only
-  *archlinux.org/packages/search/json*name=arch-testing-only*)
+  *archlinux.org/api/v1/packages/search*name=arch-testing-only*)
     echo '{"results": [{"repo": "multilib-testing", "epoch": 0, "pkgver": "5.0", "pkgrel": "1"}]}'
     ;;
   # Arch repos: the epoch of the testing build makes it the newer one
-  *archlinux.org/packages/search/json*name=arch-epoch*)
+  *archlinux.org/api/v1/packages/search*name=arch-epoch*)
     echo '{"results": [{"repo": "extra", "epoch": 1, "pkgver": "2.0", "pkgrel": "1"}, {"repo": "extra-testing", "epoch": 2, "pkgver": "1.0", "pkgrel": "1"}]}'
     ;;
   # Arch repos: a package of multilib
-  *archlinux.org/packages/search/json*name=arch-multilib*)
+  *archlinux.org/api/v1/packages/search*name=arch-multilib*)
     echo '{"results": [{"repo": "multilib", "epoch": 0, "pkgver": "4.0", "pkgrel": "1"}]}'
     ;;
   # Arch repos: the server reads a + in the query as a space, so only %2B
   # finds libsigc++
-  *archlinux.org/packages/search/json*name=libsigc%2B%2B*)
+  *archlinux.org/api/v1/packages/search*name=libsigc%2B%2B*)
     echo '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "2.12.2", "pkgrel": "1"}]}'
     ;;
-  *archlinux.org/packages/search/json*name=libsigc++*)
+  *archlinux.org/api/v1/packages/search*name=libsigc++*)
     echo '{"results": []}'
     ;;
   # KDE tarball: no versions in listing
@@ -681,7 +681,7 @@ case "$url" in
     echo '[{"status": "newest", "version": "5.0.0"}, {"status": "outdated", "version": "4.0.0"}]'
     ;;
   # Arch repos API
-  *archlinux.org/packages/search/json*)
+  *archlinux.org/api/v1/packages/search*)
     echo '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "6.10.2", "pkgrel": "1"}]}'
     ;;
   # KDE tarball directory listing

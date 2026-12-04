@@ -543,7 +543,7 @@ upstream:
 
 ### archpkg
 
-**Upstream:** the Arch Linux package search, `https://archlinux.org/packages/search/json/?name={name}`. Use it for AUR packages that follow the `pkgver` of an official package, such as addons released with it.
+**Upstream:** the Arch Linux package search, `https://archlinux.org/api/v1/packages/search/?name={name}`. Use it for AUR packages that follow the `pkgver` of an official package, such as addons released with it.
 
 | Field | Required | Description |
 |---|---|---|
