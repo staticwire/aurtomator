@@ -5871,6 +5871,9 @@ moved_statuses() {
   grep -q "^api repos/owner/repo/compare/$old...03009a88dd1a8dc55604bc82506e16f8032d01a8 --jq " "$TEST_TMPDIR/gh.args"
   GH_FILES=2 run moved_compare_counts "$TEST_TMPDIR/pkg"
   [ "$output" = "2 files, +3 -1" ]
+  # GitHub lists 300 files of a compare at most, so the lines count only those
+  GH_FILES=300 run moved_compare_counts "$TEST_TMPDIR/pkg"
+  [ "$output" = "300 files or more" ]
   # Without a recorded commit nothing asks GitHub
   rm "$TEST_TMPDIR/gh.args"
   moved_statuses 1 x "" v1 owner/repo

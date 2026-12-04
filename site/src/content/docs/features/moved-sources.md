@@ -30,7 +30,7 @@ Runs that cannot read the tag or the release log `<package>: the sources of <ver
 
 ## The issue
 
-The issue names the source whose checksum differs, the checksum of the AUR and that of the download, the tag and its commit, and for release assets the asset. With a commit in `current_source`, it links the comparison of the two commits on GitHub with the count of changed files and lines. Its last lines are the `accept_moved` lines for the package YAML, with a link that opens the YAML in the GitHub editor of the default branch. Runs that find other sources write the body anew.
+The issue names the source whose checksum differs, the checksum of the AUR and that of the download, the tag and its commit, and for release assets the asset. With a commit in `current_source`, it links the comparison of the two commits on GitHub with the count of changed files and lines. GitHub lists 300 files of a comparison at most, so a larger change reads `300 files or more`, without lines. Its last lines are the `accept_moved` lines for the package YAML, with a link that opens the YAML in the GitHub editor of the default branch. Runs that find other sources write the body anew.
 
 ## Accepting the new sources
 

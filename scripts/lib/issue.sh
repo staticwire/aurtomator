@@ -157,7 +157,10 @@ moved_compare_counts() {
     return 0
   IFS=$'\t' read -r files plus minus <<<"$counts"
   [[ "$files" =~ ^[0-9]+$ && "$plus" =~ ^[0-9]+$ && "$minus" =~ ^[0-9]+$ ]] || return 0
-  if ((files == 1)); then
+  # The compare lists 300 files at most, and the lines of the others stay uncounted
+  if ((files >= 300)); then
+    printf '300 files or more\n'
+  elif ((files == 1)); then
     printf '1 file, +%s -%s\n' "$plus" "$minus"
   else
     printf '%s files, +%s -%s\n' "$files" "$plus" "$minus"
