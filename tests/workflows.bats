@@ -91,6 +91,34 @@ job_expressions() {
   [ "$count" -eq 4 ]
 }
 
+# Jobs of the reusable workflows get the permissions they need and no more, and new jobs get a row here
+@test "workflows: every job of the reusable workflows has exactly its permissions" {
+  local entry workflow job expected
+  local -A want=(
+    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read"}'
+    ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
+    ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
+    ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
+    ["validate.yml:image"]='{"contents":"read"}' ["validate.yml:packages"]='{"contents":"read"}'
+    ["validate.yml:rules"]='{"contents":"read"}' ["validate.yml:result"]='{}'
+    ["notify-failure.yml:notify"]='{"actions":"read","issues":"write"}'
+  )
+  for workflow in check-updates.yml validate.yml notify-failure.yml; do
+    run yq '.jobs | keys | .[]' "$GITHUB_DIR/workflows/$workflow"
+    [ "$status" -eq 0 ]
+    for job in "${lines[@]}"; do
+      entry="$workflow:$job"
+      [ -n "${want[$entry]:-}" ]
+    done
+  done
+  for entry in "${!want[@]}"; do
+    workflow=${entry%%:*} job=${entry#*:} expected=${want[$entry]}
+    echo "$entry"
+    [ "$(yq -o=json -I=0 "(.jobs[\"$job\"].permissions // .permissions) | to_entries | sort_by(.key) | from_entries" \
+      "$GITHUB_DIR/workflows/$workflow")" = "$expected" ]
+  done
+}
+
 # Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
 # needs in the words job=result of $2. It knows a || of contains(needs.*.result, '<result>') and
 # needs.<job>.result == or != '<result>', and fails on other forms
