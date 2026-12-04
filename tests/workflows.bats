@@ -5405,8 +5405,9 @@ l maintainers/B.asc:/nonexistent" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::notice title=forged::text" ]
-  [ "${lines[2]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[2]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 4 ]
   TEST_RC=1 run_maintainers_step
   [ "$status" -eq 1 ]
 }
@@ -5448,10 +5449,10 @@ l maintainers/B.asc:/nonexistent" ]
 OLD_PIN=1234567890abcdef1234567890abcdef12345678
 
 # Writes into directory $1 a sudo that logs its calls to $BATS_TEST_TMPDIR/sudo.log and runs the command,
-# with exit code TEST_X_RC for sudo -u builder test and no run of the kill of builder, and a chown that
-# logs to chown.log
+# with exit code TEST_X_RC for sudo -u builder test and, for the kill of builder, a line on stdout in place
+# of the kill, and a chown that logs to chown.log
 builder_stubs() {
-  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || exit 0\nshift 2\nexec "$@"\n' \
+  printf '#!/bin/sh\necho "$*" >>"%s/sudo.log"\n[ "$1 $2 $3" != "-u builder test" ] || exit "${TEST_X_RC:-0}"\n[ "$1 $2 $3" != "-u builder kill" ] || { echo "sudo $*"; exit 0; }\nshift 2\nexec "$@"\n' \
     "$BATS_TEST_TMPDIR" >"$1/sudo"
   printf '#!/bin/sh\necho "$*" >>"%s/chown.log"\n' "$BATS_TEST_TMPDIR" >"$1/chown"
   chmod +x "$1/sudo" "$1/chown"
@@ -5709,8 +5710,9 @@ step_output() {
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::warning::from a" ]
   [ "${lines[2]}" = "::warning::from d" ]
-  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 5 ]
 }
 
 # The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as
@@ -5825,8 +5827,9 @@ exit "$rc"
   [[ "${lines[0]}" =~ ^::stop-commands::([0-9a-f]{32})$ ]]
   [ "${lines[1]}" = "::warning::from a" ]
   [ "${lines[2]}" = "::warning::from b" ]
-  [ "${lines[3]}" = "::${BASH_REMATCH[1]}::" ]
-  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
+  [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
+  [ "${#lines[@]}" -eq 5 ]
 }
 
 # Packages that a pin move leaves alone met the rules of the release before it, and their check publishes
