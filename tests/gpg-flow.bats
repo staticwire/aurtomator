@@ -236,6 +236,25 @@ EOF
   gpgconf --kill gpg-agent
 }
 
+# The agent of the user can hold SSH keys and a smartcard session as well, so setup flushes its cache alone
+@test "setup gpg: flushes the passphrases that the agent caches and keeps the agent running" {
+  local pid
+  use_fake_pinentry
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+  ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
+  gpg --batch --pinentry-mode loopback --passphrase testpass123 --sign --local-user "$WITHPASS_SUBKEY_ID!" <<<test >/dev/null
+  gpg --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID!" <<<test >/dev/null
+  pid=$(gpg-connect-agent 'getinfo pid' /bye | sed -n 's/^D //p')
+  [ -n "$pid" ]
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+    "$TEST_TMPDIR/scripts/setup.sh" gpg secrets --gpg-key "$WITHPASS_SUBKEY_ID" --ssh-key "$TEST_TMPDIR/aur" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"passphrase-free copy created for CI"* ]]
+  [ "$(gpg-connect-agent 'getinfo pid' /bye | sed -n 's/^D //p')" = "$pid" ]
+  gpgconf --kill gpg-agent
+}
+
 # The key gets a second secret subkey without a passphrase, which gpg would export beside the copy
 @test "setup gpg secrets: gh gets the secret of the named subkey alone" {
   local packets enc grip

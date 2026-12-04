@@ -123,7 +123,7 @@ exit 0
 MOCKEOF
   chmod +x "$MOCK_DIR/gpg"
 
-  # Mock gpgconf (for kill agent)
+  # Mock gpgconf (for the reload of the agent)
   cat >"$MOCK_DIR/gpgconf" <<'MOCKEOF'
 #!/usr/bin/env bash
 exit 0

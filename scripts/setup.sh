@@ -215,10 +215,10 @@ setup_ssh() {
   fi
 }
 
-# Signs with subkey $1 alone, as ! asks, without pinentry and after a flush of the agent cache:
-# signing fails when the subkey has a passphrase
+# Signs with subkey $1 alone, as ! asks, without pinentry and after a reload that flushes the cached
+# passphrases of the agent: signing fails when the subkey has a passphrase
 gpg_key_has_passphrase() {
-  gpgconf --kill gpg-agent 2>/dev/null || true
+  gpgconf --reload gpg-agent 2>/dev/null || true
   ! echo "test" | gpg --batch --pinentry-mode error --sign --local-user "$1!" >/dev/null 2>&1
 }
 
