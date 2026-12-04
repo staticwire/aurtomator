@@ -117,7 +117,8 @@ gem_holds() {
   local LC_ALL=C clause op x rc=0 upper_only=1 failed=""
   local -a clauses
   GEM_FAILED="" GEM_TILDE_UPPER=""
-  [[ -n "${2//[[:blank:]]/}" ]] || return 0
+  # Gem::Requirement reads no clause as >= 0, which pre-releases of 0 fail
+  [[ -n "${2//[[:blank:]]/}" ]] || set -- "$1" ">= 0"
   gem_version_valid "$1" || return 2
   [[ "$2" != *,,* && "$2" != ,* && "$2" != *, ]] || return 2
   IFS=, read -ra clauses <<<"$2"

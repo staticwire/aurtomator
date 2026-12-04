@@ -2248,6 +2248,10 @@ check_gem_holds() {
   check_gem_holds "99999999999999999999.5|~> 99999999999999999999.0|0" "100000000000000000000.1|~> 99999999999999999999.0|1"
 }
 
+@test "gemver.sh: gem_holds reads an empty requirement as >= 0" {
+  check_gem_holds "0.a||1" "0.0.a| |1" "0||0" "2.0||0" "1.0.rc1||0"
+}
+
 @test "gemver.sh: gem_prerelease names versions with a letter" {
   run bash -c 'source "$0/scripts/lib.sh"; for v in 4.0.0.rc1 4.0.0 1.0-1; do gem_prerelease "$v" && echo "$v: pre" || echo "$v: release"; done' "$TEST_TMPDIR"
   [ "$output" = $'4.0.0.rc1: pre\n4.0.0: release\n1.0-1: pre' ]
