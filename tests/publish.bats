@@ -6148,6 +6148,14 @@ EOF
   [ -z "$output" ]
 }
 
+@test "requirements_issue_body: a fork links the alerts page in its own repository" {
+  printf 'foo\tpython\n' >"$TEST_TMPDIR/req"
+  AURTOMATOR_UPSTREAM=someone/aurtomator
+  run requirements_issue_body "$TEST_TMPDIR/req"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
+}
+
 # === failure_issue_body ===
 
 @test "failure_issue_body: puts the error in a code block" {

@@ -2905,7 +2905,7 @@ run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
   mkdir -p "$ws/.status" "$ws/aurtomator/scripts" "$bin"
-  printf 'set -euo pipefail\nsource %q\n' "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" >"$ws/aurtomator/scripts/lib.sh"
+  printf 'set -euo pipefail\nsource %q\nsource %q\n' "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh >"$ws/aurtomator/scripts/lib.sh"
   cat >>"$ws/aurtomator/scripts/lib.sh" <<'EOF'
 failure_issue_body() { echo "failure_issue_body $*" >>"$BODY_LOG" && echo body; }
 alert_issue_body() { echo "alert_issue_body $*" >>"$BODY_LOG" && echo body; }
@@ -3043,7 +3043,7 @@ EOF
   grep -qxF "issue create --title $title --label missing-key --body-file -" "$GH_LOG"
   # An open issue with the same list stays as it is
   printf 'foo\tpython\n' >"$BATS_TEST_TMPDIR/req"
-  body=$(bash -c 'source "$1" && requirements_issue_body "$2"' _ "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" "$BATS_TEST_TMPDIR/req")
+  body=$(bash -c 'source "$1" && source "$2" && requirements_issue_body "$3"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$BATS_TEST_TMPDIR/req")
   GH_BODY=$body GH_TITLES="$title" run_issue_step _requirements=$'foo\tpython'
   [ "$status" -eq 0 ]
   no_call '^issue create'
@@ -3451,7 +3451,7 @@ run_close_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
   mkdir -p "$ws/.status" "$ws/aurtomator/scripts" "$bin"
-  printf 'set -euo pipefail\nsource %q\n' "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" >"$ws/aurtomator/scripts/lib.sh"
+  printf 'set -euo pipefail\nsource %q\nsource %q\n' "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh >"$ws/aurtomator/scripts/lib.sh"
   cat >>"$ws/aurtomator/scripts/lib.sh" <<'EOF'
 close_comment() { echo "close_comment $*" >>"$BODY_LOG" && echo comment; }
 arch_close_comment() { echo "arch_close_comment $*" >>"$BODY_LOG" && echo comment; }

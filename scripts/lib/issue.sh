@@ -487,7 +487,7 @@ _issue_items_left() {
 requirements_issue_body() {
   local line entry head foot items="" kept=0 left=0 LC_ALL=C.UTF-8 re=$'^([a-z0-9][a-z0-9.+_-]*)\t(python|ruby)$'
   head=$'The YAML of each package below names no source of its requirements, so the requires rules cannot read them and the check of its next version fails:\n\n'
-  foot=$'\nSee https://aurtomator.dev/features/update-alerts/\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
+  foot=$'\nSee '"$(_docs_url features/update-alerts python-packages)"$'\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ $re ]] || continue
     # shellcheck disable=SC2016 # Markdown code, not expansions
