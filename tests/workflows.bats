@@ -65,10 +65,11 @@ run_blocks() {
   [ "$count" -eq 4 ]
 }
 
-# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings
+# Prints the expressions of job $2 of workflow $1: each if, and each ${{ ... }} of its strings, with the
+# steps it takes by alias, which .. of yq does not follow
 job_expressions() {
-  yq ".jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
-  yq ".jobs[\"$2\"] | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
+  yq "explode(.) | .jobs[\"$2\"] | .. | select(tag == \"!!map\" and has(\"if\")) | .if" "$1"
+  yq "explode(.) | .jobs[\"$2\"] | .. | select(tag == \"!!str\")" "$1" | grep -zoP '\$\{\{[\s\S]*?\}\}' | tr '\0' '\n' || true
 }
 
 @test "workflows: prepare, rules and verify get no permission but read and none" {
