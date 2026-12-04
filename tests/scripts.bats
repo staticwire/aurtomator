@@ -6337,7 +6337,7 @@ load_config_values() {
   bash -c 'source "$1/scripts/lib.sh" && load_config && printf "%s\n" "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL" "$GPG_KEY_ID" "$AUR_SSH_KEY"' _ "$TEST_TMPDIR"
 }
 
-# setup.sh writes single quotes, and files edited by hand can hold double quotes
+# setup.sh writes single quotes, and the reader takes that form alone
 @test "lib.sh: load_config reads the four values as data" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<'EOF'
 # written by hand
@@ -6345,7 +6345,7 @@ GIT_AUTHOR_NAME='Jane $(touch PWNED) `id` Doe'
 
 GIT_AUTHOR_EMAIL='it'\''s@example.com'
 GPG_KEY_ID=''
-AUR_SSH_KEY="/srv/keys/aur key"
+AUR_SSH_KEY='/srv/keys/aur key'
 EOF
   run --keep-empty-lines load_config_values
   [ "$status" -eq 0 ]
@@ -6360,6 +6360,11 @@ EOF
   run --keep-empty-lines load_config_values
   [ "$status" -eq 0 ]
   [ "${lines[2]}" = "KEY9" ]
+
+  printf '%s\n' "GIT_AUTHOR_NAME='a'" 'AUR_SSH_KEY="/srv/keys/aur"' >"$TEST_TMPDIR/.aurtomator.conf"
+  run load_config_values
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"line 2 is not NAME='value'"* ]]
 }
 
 # git puts a tracked file in place of the ignored one at a checkout or a merge

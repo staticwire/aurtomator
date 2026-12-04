@@ -180,8 +180,8 @@ add_subkey() {
 
 # Writes .aurtomator.conf with key ID $1
 write_gpg_config() {
-  printf '%s\n' 'GIT_AUTHOR_NAME="Test"' 'GIT_AUTHOR_EMAIL="test@test.com"' "GPG_KEY_ID=\"$1\"" \
-    "AUR_SSH_KEY=\"$TEST_TMPDIR/ssh/aur.pem\"" >"$TEST_TMPDIR/.aurtomator.conf"
+  printf '%s\n' "GIT_AUTHOR_NAME='Test'" "GIT_AUTHOR_EMAIL='test@test.com'" "GPG_KEY_ID='$1'" \
+    "AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'" >"$TEST_TMPDIR/.aurtomator.conf"
 }
 
 # The pinentry of the user answers the three dialogs of setup_gpg: the passphrase twice, then no
@@ -793,9 +793,9 @@ EOF
 
 @test "gpg-real: full setup with no-passphrase key" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<EOF
-GIT_AUTHOR_NAME="Test"
-GIT_AUTHOR_EMAIL="test@test.com"
-AUR_SSH_KEY="$TEST_TMPDIR/ssh/aur.pem"
+GIT_AUTHOR_NAME='Test'
+GIT_AUTHOR_EMAIL='test@test.com'
+AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'
 EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg \
@@ -807,9 +807,9 @@ EOF
 
 @test "gpg-real: config clears GPG_KEY_ID when passphrase key skipped" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<EOF
-GIT_AUTHOR_NAME="Test"
-GIT_AUTHOR_EMAIL="test@test.com"
-AUR_SSH_KEY="$TEST_TMPDIR/ssh/aur.pem"
+GIT_AUTHOR_NAME='Test'
+GIT_AUTHOR_EMAIL='test@test.com'
+AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'
 EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" gpg \
