@@ -5494,8 +5494,8 @@ builder_stubs() {
 # changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
 # with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
-# the files of --changed or the word all for --all.
-# Root of the job does not own the checkout of the runner, which
+# the files of --changed or the word all for --all. RESULTS_FORM link or big makes its results a link
+# or a file of 16 MiB and a byte. Root of the job does not own the checkout of the runner, which
 # git learns from GIT_TEST_ASSUME_DIFFERENT_OWNER. sudo and chown come from builder_stubs, and the outputs
 # of the step go to runner-temp/step-output.
 run_changed_step() {
@@ -5553,6 +5553,10 @@ if [ -n "${RESULTS:-}" ]; then
   printf "%%s\\n" "$RESULTS" >>"$3"
   rc=1
 fi
+case "${RESULTS_FORM:-}" in
+  link) mv "$3" "$3.real" && ln -s "$3.real" "$3" ;;
+  big) truncate -s 16777217 "$3" ;;
+esac
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/checked" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
@@ -5570,7 +5574,7 @@ exit "$rc"
   moved=$(sed -n 's/^moved=//p' "$temp/output")
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" ALL="$all" \
     MOVED="$moved" RUNNER_TEMP="$temp" TEST_X_RC="${TEST_X_RC:-0}" FAIL="${FAIL-b}" NO_RESULTS="${NO_RESULTS:-}" \
-    RESULTS="${RESULTS:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    RESULTS="${RESULTS:-}" RESULTS_FORM="${RESULTS_FORM:-}" GITHUB_OUTPUT="$temp/step-output" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # Prints the output $1 of the last run_changed_step
@@ -5699,6 +5703,19 @@ step_output() {
   [[ "$output" != *"::warning file="* ]]
 }
 
+# Root reads the results of builder, and a link or a file without end would make it read what builder
+# chose or fill the memory of the runner
+@test "validate: the requirements step fails on results of builder that are a link or past 16 MiB" {
+  local form
+  for form in link big; do
+    echo "$form"
+    FAIL=b PIN=abcdef0123456789abcdef0123456789abcdef01 RESULTS_FORM=$form run_changed_step
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"::warning file="* ]]
+    rm -rf "$BATS_TEST_TMPDIR/repo"
+  done
+}
+
 # actions/checkout trusts the checkout in a git config of its own, and root of the job packages does
 # not own it; the image job lists tags before its checkout, outside a container
 @test "validate: git in the steps trusts the checkout of the runner" {
@@ -5726,7 +5743,7 @@ step_output() {
   run_changed_step
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/checked")" = "a name: a cwd=$work"$'\n'"d name: d cwd=$work" ]
-  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder cat -- $work/results" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/sudo.log")" = "-u builder test -x $script"$'\n'"-u builder $script --requirements names results --rules-later"$'\n'"-u builder kill -KILL -1"$'\n'"-u builder head -c 16777216 -- $work/results" ]
   [ "$(cat "$BATS_TEST_TMPDIR/chown.log")" = "-R builder:builder $work" ]
   [ "$(stat -c %a "$work")" = 700 ]
   [ "$(cat "$work/names")" = $'a\nd' ]
@@ -5796,8 +5813,8 @@ step_output() {
 # Runs the step Time the requires rules of validate.yml in a repository with packages a, b and c and
 # a link l.yml to a YAML outside it, with NAMES, CHANGED and MOVED from PIN_MOVED, by default "a b", a and true, and a
 # validate-pkg.sh that logs each name of --rules with the copy it reads and writes the line
-# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS; builder_stubs
-# gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
+# "$KIND<tab><name>", late by default, for each name of FAIL and the lines of RESULTS, with RESULTS_FORM as
+# run_changed_step reads it; builder_stubs gives sudo and chown, and KEEP_WORK keeps the directory work of an earlier run
 run_rules_step() {
   local repo="$BATS_TEST_TMPDIR/rules-repo" bin="$BATS_TEST_TMPDIR/bin" name
   rm -rf "$repo"
@@ -5826,6 +5843,10 @@ if [ -n "${RESULTS:-}" ]; then
   printf "%%s\\n" "$RESULTS" >>"$3"
   rc=1
 fi
+case "${RESULTS_FORM:-}" in
+  link) mv "$3" "$3.real" && ln -s "$3.real" "$3" ;;
+  big) truncate -s 16777217 "$3" ;;
+esac
 exit "$rc"
 ' "$BATS_TEST_TMPDIR/ruled" >"$repo/aurtomator/scripts/validate-pkg.sh"
   chmod +x "$repo/aurtomator/scripts/validate-pkg.sh"
@@ -5835,7 +5856,19 @@ exit "$rc"
   [[ -n "${KEEP_WORK:-}" ]] || rm -rf "$BATS_TEST_TMPDIR/work"
   run env -C "$repo" PATH="$bin:$PATH" GITHUB_WORKSPACE="$repo" WORK="$BATS_TEST_TMPDIR/work" NAMES="${NAMES-a b}" \
     CHANGED="${CHANGED-a}" MOVED="${PIN_MOVED-true}" FAIL="${FAIL:-}" KIND="${KIND:-late}" RESULTS="${RESULTS:-}" \
-    TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+    RESULTS_FORM="${RESULTS_FORM:-}" TEST_X_RC="${TEST_X_RC:-0}" sh -e "$BATS_TEST_TMPDIR/rules.sh"
+}
+
+# Root reads the results of builder, and a link or a file without end would make it read what builder
+# chose or fill the memory of the runner
+@test "validate: the rules job fails on results of builder that are a link or past 16 MiB" {
+  local form
+  for form in link big; do
+    echo "$form"
+    FAIL=b RESULTS_FORM=$form run_rules_step
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"::warning file="* ]]
+  done
 }
 
 # upstream.pin_from of a package reads the YAMLs of the others, and text of an upstream cannot act as a

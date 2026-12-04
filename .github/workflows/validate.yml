@@ -275,9 +275,13 @@ jobs:
             exit "$rc"
           ) 2>&1 | cat || fail=1
           echo "::$token::"
-          # builder writes the results, so root reads them as builder and takes the names it asked for alone.
-          # Pin moves warn of the packages they do not change, which met the rules of the release before.
-          if ! results=$(sudo -u builder cat -- "$WORK/results"); then
+          # builder writes the results, so root reads at most 16 MiB of a regular file as builder and takes the names
+          # it asked for alone. Pin moves warn of the packages they do not change, which met the rules of the release the base pins.
+          results_max=16777216
+          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || (($(stat -c %s -- "$WORK/results") > results_max)); then
+            echo "::error::$WORK/results of builder is missing, a link, no regular file or larger than $results_max bytes"
+            results="" fail=1
+          elif ! results=$(sudo -u builder head -c "$results_max" -- "$WORK/results"); then
             results="" fail=1
           fi
           rules=() bad=0 warned=0
@@ -427,8 +431,14 @@ jobs:
           ) 2>&1 | cat || fail=1
           echo "::$token::"
           ((fail)) || exit 0
-          # builder writes the results, so root reads them as builder and takes the names it asked for alone
-          results=$(sudo -u builder cat -- "$WORK/results") || exit 1
+          # builder writes the results, so root reads at most 16 MiB of a regular file as builder and takes the names
+          # it asked for alone
+          results_max=16777216
+          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || (($(stat -c %s -- "$WORK/results") > results_max)); then
+            echo "::error::$WORK/results of builder is missing, a link, no regular file or larger than $results_max bytes"
+            exit 1
+          fi
+          results=$(sudo -u builder head -c "$results_max" -- "$WORK/results") || exit 1
           [[ -n "$results" ]] || exit 1
           fail=0
           while IFS=$'\t' read -r kind name; do
