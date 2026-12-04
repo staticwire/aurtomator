@@ -1390,7 +1390,7 @@ rest_left() {
   [[ -n "${REST_FILES[$1]:-}" ]] || return 0
   if ((REST_SINCE >= 10)); then
     REST_SINCE=0
-    REST_LEFT=$(github_api https://api.github.com/rate_limit 2>/dev/null | yq -r '.resources.core.remaining // ""' 2>/dev/null) ||
+    REST_LEFT=$(github_api https://api.github.com/rate_limit 2>/dev/null | yq -p json -r '.resources.core.remaining // ""' 2>/dev/null) ||
       REST_LEFT=""
     # Failed reads belong to no package
     if host_memory; then

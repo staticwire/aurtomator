@@ -28,11 +28,11 @@ tag="" commit="" release=""
 # github_prefetch keeps the latest release of github-release packages with the commit of its tag
 if [[ -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
   cached=$(<"$(_github_cached "${api}/releases/latest")")
-  tag=$(yq -r '.tag_name // ""' <<<"$cached")
+  tag=$(yq -p json -r '.tag_name // ""' <<<"$cached")
   if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") &&
     [[ -n "$version" && "$(to_pkgver "$version" "$dash" "$format")" == "$PKGVER" ]]; then
-    commit=$(yq -r '.tag_commit // ""' <<<"$cached")
-    [[ $(yq -r '.assets | tag' <<<"$cached") != "!!seq" ]] || release=$cached
+    commit=$(yq -p json -r '.tag_commit // ""' <<<"$cached")
+    [[ $(yq -p json -r '.assets | tag' <<<"$cached") != "!!seq" ]] || release=$cached
   fi
 fi
 
@@ -66,7 +66,7 @@ if [[ -z "$release" ]]; then
   fi
 fi
 
-fingerprint=$(yq -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release" | source_fingerprint) || {
+fingerprint=$(yq -p json -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release" | source_fingerprint) || {
   log_err "Failed to read the assets of release ${tag} of ${project}"
   exit 1
 }

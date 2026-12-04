@@ -18,7 +18,7 @@ aurtomator_version() {
 # on a tag other than vX.Y.Z, since the version goes into the README and an issue
 latest_aurtomator_release() {
   local tag
-  tag=$(github_api "https://api.github.com/repos/${AURTOMATOR_UPSTREAM}/releases/latest" | yq -r '.tag_name // ""') || return 1
+  tag=$(github_api "https://api.github.com/repos/${AURTOMATOR_UPSTREAM}/releases/latest" | yq -p json -r '.tag_name // ""') || return 1
   if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     log_err "The latest aurtomator release has the tag ${tag@Q}, not vX.Y.Z"
     return 1

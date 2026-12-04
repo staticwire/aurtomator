@@ -693,7 +693,7 @@ python_source() {
       # shellcheck disable=SC2034 # fired_alerts reads it
       PY_NEWEST=1
       json=$(http_get_json "https://pypi.org/pypi/$value/json") || return 1
-      PY_VERSION=$(yq -r '.info.version // ""' <<<"$json")
+      PY_VERSION=$(yq -p json -r '.info.version // ""' <<<"$json")
       if [[ ! "$PY_VERSION" =~ ^[A-Za-z0-9._+!-]+$ ]]; then
         log_err "https://pypi.org/pypi/$value/json names no version"
         return 1

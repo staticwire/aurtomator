@@ -32,7 +32,7 @@ while IFS= read -r version; do
   if [[ -z "$best" ]] || { gem_cmp "$version" "$best" && ((GEM_ORDER > 0)); }; then
     best=$version
   fi
-done < <(yq -r '.[] | select(.prerelease == false and .platform == "ruby") | .number | select(tag == "!!str")' <<<"$json")
+done < <(yq -p json -r '.[] | select(.prerelease == false and .platform == "ruby") | .number | select(tag == "!!str")' <<<"$json")
 
 if [[ -z "$best" ]]; then
   echo "No stable version of ${registry} on rubygems.org" >&2

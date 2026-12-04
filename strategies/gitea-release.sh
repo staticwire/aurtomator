@@ -26,14 +26,14 @@ if [[ -z "$tag_version_regex" ]]; then
   if ! release=$(http_get_json "${api}/releases/latest"); then
     if ! releases=$(http_get_json "${api}/releases?limit=1"); then
       echo "Failed to fetch the latest release of ${project}" >&2
-    elif [[ "$(yq 'length' <<<"$releases")" == 0 ]]; then
+    elif [[ "$(yq -p json 'length' <<<"$releases")" == 0 ]]; then
       echo "${project} has no releases; gitea-tag reads its tags" >&2
     else
       echo "${project} has no release outside drafts and pre-releases" >&2
     fi
     exit 1
   fi
-  tag=$(yq -r '.tag_name' <<<"$release")
+  tag=$(yq -p json -r '.tag_name' <<<"$release")
   echo "${tag#v}"
   exit 0
 fi
@@ -47,10 +47,10 @@ for page in {1..10}; do
     echo "Failed to fetch the releases of ${project}" >&2
     exit 1
   }
-  count=$(yq 'length' <<<"$releases")
+  count=$(yq -p json 'length' <<<"$releases")
   ((count > 0)) || break
   total=$((total + count))
-  tags+=$(yq -r '.[] | select(.draft != true and .prerelease != true) | .tag_name' <<<"$releases")$'\n'
+  tags+=$(yq -p json -r '.[] | select(.draft != true and .prerelease != true) | .tag_name' <<<"$releases")$'\n'
 done
 
 if ((total == 0)); then

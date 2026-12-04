@@ -420,7 +420,7 @@ _json_answer() {
   local lead
   lead=${2#"${2%%[![:space:]]*}"}
   if [[ "${lead:0:1}" != "{" && "${lead:0:1}" != "[" ]] ||
-    [[ ! "$(yq 'tag' <<<"$2" 2>/dev/null)" =~ ^!!(map|seq)$ ]]; then
+    [[ ! "$(yq -p json 'tag' <<<"$2" 2>/dev/null)" =~ ^!!(map|seq)$ ]]; then
     printf '%s: the answer is not JSON\n' "$1" >&2
     return 1
   fi
@@ -671,7 +671,7 @@ github_prefetch() {
 _release_matches() {
   local rows row
   local -a lines
-  rows=$(yq -r ".[] | $3 | [.published_at, .tag_name] | @tsv" <<<"$1") || return 1
+  rows=$(yq -p json -r ".[] | $3 | [.published_at, .tag_name] | @tsv" <<<"$1") || return 1
   mapfile -t lines <<<"$rows"
   for row in "${lines[@]}"; do
     if [[ "${row#*$'\t'}" =~ $2 ]]; then printf '%s\n' "$row"; fi
@@ -751,7 +751,7 @@ github_release_matching() {
     json=$(github_api "$1/releases?per_page=100&page=${page}") || return 1
     pages+=("$json")
     matches+=$(_release_matches "$json" "$2" "$filter")$'\n' || return 1
-    if (($(yq 'length' <<<"$json") < 100)); then
+    if (($(yq -p json 'length' <<<"$json") < 100)); then
       break
     fi
   done
@@ -759,7 +759,7 @@ github_release_matching() {
   # Releases created between two reads repeat the last release of a page on
   # the next one, so the loop looks the tag up in every page
   for json in "${pages[@]}"; do
-    release=$(TAG="$tag" yq -r '[.[] | select(.tag_name == strenv(TAG))][0]' <<<"$json")
+    release=$(TAG="$tag" yq -p json -o json -I0 -r '[.[] | select(.tag_name == strenv(TAG))][0]' <<<"$json")
     if [[ "$release" != null ]]; then
       printf '%s\n' "$release"
       return 0

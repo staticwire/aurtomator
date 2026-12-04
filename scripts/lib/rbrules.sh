@@ -83,7 +83,7 @@ gem_release() {
     return 1
   fi
   rm -f "$err"
-  if [[ "$(yq -r '.platform // ""' <<<"$json")" != ruby ]]; then
+  if [[ "$(yq -p json -r '.platform // ""' <<<"$json")" != ruby ]]; then
     log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: the answer is not the release for the platform 'ruby'"
     return 1
   fi
@@ -94,11 +94,11 @@ gem_release() {
       return 1
     fi
     GEM_RUNTIME+="$name"$'\t'"$req"$'\n'
-  done < <(yq -r '.dependencies.runtime // [] | .[] | [.name, .requirements] | join("\t")' <<<"$json")
+  done < <(yq -p json -r '.dependencies.runtime // [] | .[] | [.name, .requirements] | join("\t")' <<<"$json")
   GEM_RUNTIME=${GEM_RUNTIME%$'\n'}
-  GEM_RUBY=$(yq -r '.ruby_version // ""' <<<"$json")
-  GEM_SHA=$(yq -r '.sha // ""' <<<"$json")
-  GEM_URI=$(yq -r '.gem_uri // ""' <<<"$json")
+  GEM_RUBY=$(yq -p json -r '.ruby_version // ""' <<<"$json")
+  GEM_SHA=$(yq -p json -r '.sha // ""' <<<"$json")
+  GEM_URI=$(yq -p json -r '.gem_uri // ""' <<<"$json")
   if [[ ! "$GEM_RUBY" =~ ^[=!\<\>~\ 0-9A-Za-z.,-]*$ || ! "$GEM_SHA" =~ ^[0-9a-f]{64}$ ||
     "$GEM_URI" != "https://rubygems.org/gems/$1-$2.gem" ]]; then
     log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"

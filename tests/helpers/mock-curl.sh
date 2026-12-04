@@ -202,6 +202,13 @@ case "$url" in
       echo '{"version": 5, "type": "multiinfo", "resultcount": 0, "results": []}'
     fi
     ;;
+  # npm and GitHub: answers with an escaped slash and U+FFFE, which JSON allows and YAML does not
+  *registry.npmjs.org/escaped-package/latest)
+    echo '{"version": "4.1.0", "homepage": "https:\/\/example.com\/￾"}'
+    ;;
+  *api.github.com/repos/escaped-owner/escaped-repo/releases/latest)
+    echo '{"tag_name": "v2.1.0", "body": "https:\/\/example.com\/￾"}'
+    ;;
   # npm: null version
   *registry.npmjs.org/null-package/latest)
     echo '{"version": null}'

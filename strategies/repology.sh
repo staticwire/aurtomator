@@ -31,16 +31,16 @@ if ! entries=$(http_get_json "https://repology.org/api/v1/project/${repology_nam
   exit 1
 fi
 
-if [[ $(yq -r 'length' <<<"$entries") == 0 ]]; then
+if [[ $(yq -p json -r 'length' <<<"$entries") == 0 ]]; then
   echo "Project ${repology_name} not found on Repology" >&2
   exit 1
 fi
 
 # The AUR entries hold the version of this package, so they are left out; without a newest
 # entry elsewhere, the highest outdated entry is what the other repositories have
-version=$(yq -r '[.[] | select(.repo != "aur" and .status == "newest")] | .[0].version' <<<"$entries")
+version=$(yq -p json -r '[.[] | select(.repo != "aur" and .status == "newest")] | .[0].version' <<<"$entries")
 if [[ "$version" == "null" ]]; then
-  version=$(yq -r '.[] | select(.repo != "aur" and .status == "outdated") | .version' <<<"$entries" | newest_version)
+  version=$(yq -p json -r '.[] | select(.repo != "aur" and .status == "outdated") | .version' <<<"$entries" | newest_version)
 fi
 
 if [[ -z "$version" || "$version" == "null" ]]; then

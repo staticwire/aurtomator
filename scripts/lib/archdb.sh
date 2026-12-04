@@ -209,11 +209,11 @@ aur_packages() {
       query+="&arg[]=${name//@/%40}"
     done
     answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/info?${query#&}") || return 1
-    if [[ "$(yq -r '.type' <<<"$answer")" != multiinfo ]]; then
-      log_err "https://aur.archlinux.org/rpc/v5/info: $(yq -r '.error // "the answer holds no packages"' <<<"$answer")"
+    if [[ "$(yq -p json -r '.type' <<<"$answer")" != multiinfo ]]; then
+      log_err "https://aur.archlinux.org/rpc/v5/info: $(yq -p json -r '.error // "the answer holds no packages"' <<<"$answer")"
       return 1
     fi
-    lines=$(yq -r '.results[] | [.Name, .Version, ((.Provides // []) | map(sub("[<>=].*$"; "")) | join(","))] | join("\t")' <<<"$answer") ||
+    lines=$(yq -p json -r '.results[] | [.Name, .Version, ((.Provides // []) | map(sub("[<>=].*$"; "")) | join(","))] | join("\t")' <<<"$answer") ||
       return 1
     out=""
     while IFS=$'\t' read -r name version provides; do
