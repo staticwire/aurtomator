@@ -91,7 +91,8 @@ BEGIN {
 $1 ~ /^(pushes|packages|added|failed)$/ { n[$1, 1] = $2; n[$1, 2] = $3; n[$1, 3] = $4 }
 $1 == "failing" { failing = $2 }
 $1 == "first" { first = $2 }
-$1 == "day" { on[$2] = $3 / $4 }
+# Days that end with no tracked package draw as days without pushes
+$1 == "day" && $4 > 0 { on[$2] = $3 / $4 }
 END {
   if (first == "") first = 0
   # Levels 1 to 4 split the shown days with pushes at the quartiles of their pushes per package

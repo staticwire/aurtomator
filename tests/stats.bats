@@ -811,6 +811,16 @@ pushes() {
   [ "$(cells "$svg" '#1793d1')" = $'x="621" y="310"\nx="632" y="288"' ]
 }
 
+@test "stats-card: a day with pushes and no package tracked at its end draws as a day without pushes" {
+  journal '2026-11-01T10:00:00Z,solo,tracked,1.0,,1' '2026-11-03T10:00:00Z,solo,updated,1.1,1.0,2' \
+    '2026-11-03T18:00:00Z,solo,removed,1.1,,3'
+  card 2026-11-04
+  [ "$status" -eq 0 ]
+  local svg="$TEST_TMPDIR/card/card.svg"
+  [ -z "$(cells "$svg" '#c4e3f5')$(cells "$svg" '#74bde6')$(cells "$svg" '#1793d1')$(cells "$svg" '#0e6a9e')" ]
+  [ "$(cells "$svg" '#eff2f5' | wc -l)" -eq 4 ]
+}
+
 @test "stats-card: every day with pushes takes level 1 when the quartiles are equal" {
   journal '2026-10-28T10:00:00Z,p0,tracked,1.0,,1' '2026-10-28T10:00:00Z,p1,tracked,1.0,,1'
   pushes 2026-11-02 1
