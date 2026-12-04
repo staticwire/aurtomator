@@ -208,7 +208,7 @@ It runs five steps in order:
 4. `secrets`: sets `AUR_SSH_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` and, with GPG, `GPG_SIGNING_KEY` in your GitHub repository. Missing keys, and keys with a passphrase, stop it before it sets any secret
 5. `verify`: checks the identity, SSH access to the AUR with the saved key alone, as CI has it, GPG signing, the secrets, Issues and the two calling workflows
 
-The setup works on the repository that holds `aurtomator.sh` and prints it as `Data directory:`. `secrets` sets the secrets of the `origin` repository and prints it as `Target repo:`, or asks for `owner/repo` when `origin` is no repository on github.com. The SSH key pushes all of your AUR packages, so interactive runs ask before they set the secrets. The setup saves your answers to `.aurtomator.conf` after each step, and failed steps keep the answers of the steps before them.
+The setup works on the repository that holds `aurtomator.sh` and prints it as `Data directory:`. `secrets` sets the secrets of the `origin` repository and prints it as `Target repo:`, or asks for `owner/repo` when `origin` is no repository on github.com. The SSH key acts for your AUR account: it pushes to every package of the account, creates packages, adopts orphans, disowns packages and sets their co-maintainers, and the AUR gives SSH keys no narrower scope, see [Security model](/project/security-model/#what-aurtomator-does-not-protect-against). Interactive runs ask before they set the secrets. The setup saves your answers to `.aurtomator.conf` after each step, and failed steps keep the answers of the steps before them.
 
 The `# Maintainer:` line of your PKGBUILD stays yours. aurtomator does not change it and warns when it is missing.
 

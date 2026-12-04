@@ -24,7 +24,7 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 - Flaws in git and gpg. In `publish`, git reads the AUR repository of each package and gpg checks the signatures of its commits, both as `builder` while the agents hold the keys. Content that someone with push access to one AUR repository crafts against such a flaw can then push to every package of your AUR account and, with a signing subkey set, sign with it.
 - aurtomator relies on GitHub, the runners of GitHub Actions, the Arch Linux base image and the tools it calls, such as makepkg, curl, git, yq, gpg and ssh. Every job of the called workflows runs on `ubuntu-latest`, a runner that GitHub hosts. aurtomator cannot stop a compromise of any of them.
 - Calling workflows that pin a commit other than a release run the code of that commit, and no signed release archive covers it.
-- Anyone who holds your GitHub account, the secrets of your repository or your AUR key can publish packages in your name, and aurtomator cannot tell them from you.
+- Anyone who holds your GitHub account, the secrets of your repository or your AUR key can publish packages in your name, and aurtomator cannot tell them from you. The AUR gives SSH keys no narrower scope than the account, so the AUR key also creates packages, adopts orphans, disowns packages, sets co-maintainers and keywords, restores deleted packages, flags packages and votes. aurtomator uses it only to push.
 - Local runs of `./aurtomator.sh check-all`, `validate-pkg` and `update-pkg` download and parse releases as your user, next to your AUR key, with none of the jobs and users that keep them apart in the workflow.
 
 ## Settings of your repository
