@@ -57,6 +57,17 @@ The temporary keyring asks through the `pinentry-program` of your `gpg-agent.con
 
 The copy exists only while the script runs, so run the two steps together: `./aurtomator.sh setup gpg secrets`. Run alone, `secrets` does not set `GPG_SIGNING_KEY` for keys with a passphrase and prints that command.
 
+## Extend the subkey
+
+Runs that push an update read the end of the signing key in the step `Setup GPG` of job `publish`. From 30 days before that day, the step warns in its log, and job `issues` opens `⚠️ signing key expires on <date>`. From that day on, `Setup GPG` fails with the date of the end, and no update reaches the AUR. This gives the subkey another year:
+
+```bash
+gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>
+./aurtomator.sh setup gpg secrets
+```
+
+The second command sets the secret again, since CI holds the earlier copy of the key. The next run that pushes an update closes the issue.
+
 ## Keys of co-maintainers
 
 Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 hex digits in upper case as gpg prints them, and the file holds that key and no other, as one armored public key block with no bytes before or after it. Files of a secret key or of a binary export count as other entries. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:

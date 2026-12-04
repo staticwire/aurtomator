@@ -4882,9 +4882,26 @@ run_setup_gpg_step() {
   block=${block//"$keys"/"$KEYS_DIR/run"}
   printf '%s\n' "${block//"$gnupg"/"$KEYS_DIR/gnupg"}" >"$step"
   : >"$BATS_TEST_TMPDIR/env"
+  : >"$BATS_TEST_TMPDIR/gpg-output"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL -u GNUPGHOME \
-    PATH="$KEYS_DIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env" GPG_SIGNING_KEY="$1" \
-    sh -e "$step"
+    PATH="$KEYS_DIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env" \
+    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/gpg-output" GPG_SIGNING_KEY="$1" sh -e "$step"
+}
+
+# Prints the armored secret subkeys of a new key $1 whose signing subkey expires after $2, made at
+# the time $3 of --faked-system-time, or at the time of the call without $3
+make_gpg_subkey() {
+  local dir="$BATS_TEST_TMPDIR/keys-$1" fpr faked=() rc=0
+  mkdir -m 0700 "$dir"
+  [[ -z "${3:-}" ]] || faked=(--faked-system-time "$3")
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert never >/dev/null 2>&1 || rc=$?
+  fpr=$(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
+    --quick-add-key "$fpr" ed25519 sign "$2" >/dev/null 2>&1 || rc=$?
+  GNUPGHOME="$dir" gpg --batch --armor --export-secret-subkeys || rc=$?
+  end_gpg_agent "$dir"
+  return "$rc"
 }
 
 # Prints the armored key $2 of a new key: secret, public or protected
@@ -5031,6 +5048,124 @@ EOF
   [[ "$output" == *"::error::'gpg-agent' opened no socket at $KEYS_DIR/run/S.gpg-agent.extra" ]]
   [[ "$output" != *"holds no secret key"* ]]
   [ ! -s "$BATS_TEST_TMPDIR/env" ]
+}
+
+@test "check-updates: Setup GPG warns of a signing key that expires within 30 days and hands over its date" {
+  local key ends
+  key=$(make_gpg_subkey near 10d)
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  ends=$(gpg --homedir "$KEYS_DIR/run/gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "ssb" { print $7 }')
+  ends=$(date -u -d "@$ends" +%F)
+  [[ "$output" == *"::warning::"*"$ends"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=$ends" ]
+}
+
+@test "check-updates: Setup GPG hands over the end of a key further away without a warning" {
+  local key ends
+  key=$(make_gpg_subkey far 60d)
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"::warning::"* ]]
+  ends=$(gpg --homedir "$KEYS_DIR/run/gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "ssb" { print $7 }')
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=$(date -u -d "@$ends" +%F)" ]
+  key=$(make_gpg_key secret)
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=never" ]
+}
+
+@test "check-updates: Setup GPG names the day an expired signing key ended" {
+  local key
+  key=$(make_gpg_subkey expired 1d 20200101T000000)
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"2020-01-02"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/env" ]
+  [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
+}
+
+@test "check-updates: Setup GPG without a key hands over none" {
+  run_setup_gpg_step ""
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=none" ]
+}
+
+@test "check-updates: publish hands the end of the signing key to the step of the issues job" {
+  run yq '.jobs.publish.outputs["key-expires"]' "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.gpg.outputs.key-expires }}' ]
+  run yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .id' "$CHECK_UPDATES"
+  [ "$output" = gpg ]
+  run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .if' "$CHECK_UPDATES"
+  [ "$output" = "always() && needs.publish.outputs.key-expires != ''" ]
+  run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
+  [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
+}
+
+# Runs the step Warn of the end of the signing key with KEY_EXPIRES=$1, the open issues of GH_OPEN
+# and a gh that logs its calls to gh.log
+run_signing_step() {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$ws" "$bin"
+  ln -sfn "$BATS_TEST_DIRNAME/.." "$ws/aurtomator"
+  cat >"$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+case "$*" in
+  "api repos/owner/fork --jq .has_issues") echo "${GH_HAS_ISSUES:-true}" ;;
+  "api repos/owner/fork/issues?labels=signing-key&state=open&per_page=100 --paginate --jq "*) printf '%s\n' "${GH_OPEN:-}" ;;
+  "api rate_limit "*) echo 5000 ;;
+esac
+EOF
+  chmod +x "$bin/gh"
+  step_run issues "Warn of the end of the signing key" >"$BATS_TEST_TMPDIR/step.sh"
+  : >"$BATS_TEST_TMPDIR/gh.log"
+  rm -f "$BATS_TEST_TMPDIR/issue-writes"
+  run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork \
+    RUNNER_TEMP="$BATS_TEST_TMPDIR" ISSUE_WRITE_PAUSE_MS=0 RUN_URL=https://example.invalid/run KEY_EXPIRES="$1" \
+    sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+@test "check-updates: the signing step opens one issue for a key that expires within 30 days" {
+  local ends
+  ends=$(date -u -d "+10 days" +%F)
+  run_signing_step "$ends"
+  [ "$status" -eq 0 ]
+  grep -qxF "issue create --title ⚠️ signing key expires on $ends --label signing-key --body-file -" "$BATS_TEST_TMPDIR/gh.log"
+  GH_OPEN="7 ⚠️ signing key expires on $ends" run_signing_step "$ends"
+  [ "$status" -eq 0 ]
+  run grep -c -e '^issue create' -e '^issue close' "$BATS_TEST_TMPDIR/gh.log"
+  [ "$output" = 0 ]
+}
+
+@test "check-updates: the signing step closes the issue of another date" {
+  local value near later
+  near=$(date -u -d "+10 days" +%F)
+  later=$(date -u -d "+20 days" +%F)
+  for value in "$(date -u -d "+90 days" +%F)" never none; do
+    echo "$value"
+    GH_OPEN="7 ⚠️ signing key expires on $near" run_signing_step "$value"
+    [ "$status" -eq 0 ]
+    grep -q '^issue close 7 --comment ' "$BATS_TEST_TMPDIR/gh.log"
+    run grep -c '^issue create' "$BATS_TEST_TMPDIR/gh.log"
+    [ "$output" = 0 ]
+  done
+  GH_OPEN="7 ⚠️ signing key expires on $near" run_signing_step "$later"
+  [ "$status" -eq 0 ]
+  grep -q '^issue close 7 --comment ' "$BATS_TEST_TMPDIR/gh.log"
+  grep -qxF "issue create --title ⚠️ signing key expires on $later --label signing-key --body-file -" "$BATS_TEST_TMPDIR/gh.log"
+}
+
+@test "check-updates: the signing step writes nothing without Issues or a date" {
+  GH_HAS_ISSUES=false run_signing_step "$(date -u -d "+10 days" +%F)"
+  [ "$status" -eq 0 ]
+  run grep -c '^issue ' "$BATS_TEST_TMPDIR/gh.log"
+  [ "$output" = 0 ]
+  run_signing_step 2026-13-01
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/gh.log" ]
 }
 
 # Runs Stop the key agents with AGENT_PID=$1, /run/aurtomator in KEYS_DIR and a wait of $2
