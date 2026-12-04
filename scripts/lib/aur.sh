@@ -162,6 +162,13 @@ aur_others() {
   [[ -n "$own" ]] || return 0
   pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" --not "$own" |
     LC_ALL=C awk -v RS='\0' '
+      BEGIN {
+        # Controls, and the format characters and separators of Unicode, such as U+202E and U+2028
+        blank = "[\001-\037\177]|\302[\200-\237\255]|\330[\200-\205\234]|\333\235|\334\217|\340\242[\220\221]|" \
+          "\340\243\242|\341\240\216|\342\200[\213-\217\250-\256]|\342\201[\240-\244\246-\257]|\357\273\277|" \
+          "\357\277[\271-\273]|\360\221\202\275|\360\221\203\215|\360\223\220[\260-\277]|\360\233\262[\240-\243]|" \
+          "\360\235\205[\263-\272]|\363\240\200[\201\240-\277]|\363\240\201[\200-\277]"
+      }
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
         if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
@@ -172,8 +179,8 @@ aur_others() {
         else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
         else if (key == "") mark = "unverified signature"
         else mark = field[2] == "B" ? "bad signature" : "unverified key " key
-        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[5])
-        gsub(/[\001-\037\177]|\302[\200-\237]/, " ", field[0])
+        gsub(blank, " ", field[5])
+        gsub(blank, " ", field[0])
         printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
       }'
 }

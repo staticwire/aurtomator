@@ -6730,6 +6730,22 @@ others_commit() {
   [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tJane Doe\tunsigned\tFix the file end' ]
 }
 
+# Format characters of Unicode such as U+202E reorder the line on the screen; their neighbors stay
+@test "aur_others: puts a space for each format character and line or paragraph separator of names and subjects" {
+  local -a texts
+  mapfile -t texts < <(python3 -I -c 'import unicodedata as u
+blank = {i for i in range(128, 0x110000) if u.category(chr(i)) in ("Cf", "Zl", "Zp")}
+cps = sorted(blank | {i + d for i in blank for d in (-1, 1)})
+print("x".join(map(chr, cps)))
+print("x".join(" " if i in blank else chr(i) for i in cps))')
+  [ "${#texts[@]}" -eq 2 ]
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  others_commit "Jane${texts[0]}Doe" jane@example.invalid "Fix${texts[0]}end"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[1]}Doe"$'\tunsigned\t'"Fix${texts[1]}end" ]
+}
+
 # === aur_clone and aur_commit_push ===
 
 # Helper: a sleep on PATH that logs its argument to $TEST_TMPDIR/sleeps, and
