@@ -27,14 +27,14 @@ alerts:
 
 Rules fire once at each crossing, when the new version meets their condition and `current` does not. `from` rules can stay in the file after their release, and `when: major` rules fire again at the next major. Versions are compared in `pkgver` form, as `current` holds them, with `vercmp` for `from` and by the first number for `when: major`, so `9 → 10` is a new major. Packages without `current` fire no `when`, `from`, `match` or `requires: changed` rule in the check. The update itself applies the rules with `hold: true` to the step from `pkgver` of the AUR `.SRCINFO`, and such a rule that fires there fails the update with its note, so the package gets `update_failed` and no `held`. Downgrades and version jumps that the package does not allow are skipped first, see [Downgrades and version jumps](/features/downgrades/).
 
-With `hold: true`, `check-all.sh` writes `held: <version>`, logs the first line below and pushes nothing, and the README shows `✋ 29+1 held`. The maintainer makes the edit, publishes the version by hand with the `.SRCINFO` of `makepkg --printsrcinfo` and sets `current` to it, and the rule no longer fires. Pushes whose `.SRCINFO` keeps the old version stop the next update, see [Downgrades and version jumps](/features/downgrades/). Without `hold`, the update goes on and the log gets the second line. Each rule that fires logs its own line, so held updates show the notes of the other rules too.
+With `hold: true`, `check-all.sh` writes `held: <version>`, logs the first line below and pushes nothing, and the README shows `✋ 29+1 held`. The maintainer makes the edit, publishes the version by hand with the `.SRCINFO` of `makepkg --printsrcinfo` and sets `current` to it, and the rule does not fire for that version. Pushes whose `.SRCINFO` keeps the old version stop the next update, see [Downgrades and version jumps](/features/downgrades/). Without `hold`, the update goes on and the log gets the second line. Each rule that fires logs its own line, so held updates show the notes of the other rules too.
 
 ```text
 ⚠️  myjdk-ea: update 28+25 → 29+1 held: Raise makedepends java-environment to 28
 ⚠️  myjdk-ea-bin: update 28+25 → 29+1 notice: Create the package for the old major
 ```
 
-Held updates get the issue `✋ <package>: update held` with the notes of every rule that fired, since rules without `hold` no longer fire after the hand publish. The run closes it once the version is in the AUR. Published updates with notes get the issue `🔔 <package>: <version> notice`, and the maintainer closes it after the edit, see [Issues](/features/issues/). Held updates do not count as failures on the [statistics](/features/statistics/) card.
+Held updates get the issue `✋ <package>: update held` with the notes of every rule that fired, since rules without `hold` do not fire after the hand publish. The run closes it once the version is in the AUR. Published updates with notes get the issue `🔔 <package>: <version> notice`, and the maintainer closes it after the edit, see [Issues](/features/issues/). Held updates do not count as failures on the [statistics](/features/statistics/) card.
 
 ## Python packages
 

@@ -232,7 +232,7 @@ if ! "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" "$NAME"; then
   log_err "Fix packages/${NAME}.yml, or delete it"
   exit 1
 fi
-# A second draft stops at the file, so an upstream that did not answer needs the check alone
+# Second drafts stop at the file, so an upstream that did not answer needs the check alone
 if ! "${AURTOMATOR_DIR}/scripts/check-update.sh" "$NAME"; then
   log_err "The check of packages/${NAME}.yml failed: fix its upstream fields, or delete it"
   if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
