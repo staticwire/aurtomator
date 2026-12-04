@@ -15,7 +15,8 @@ if [[ -z "${1:-}" || -z "${2:-}" ]]; then
     "<package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]" >&2
   exit 1
 fi
-readonly PKG_NAME="$1"
+PKG_NAME=$(package_arg "$1") || exit 1
+readonly PKG_NAME
 readonly NEW_VERSION="$2"
 shift 2
 DRY_RUN=""

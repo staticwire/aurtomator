@@ -827,6 +827,33 @@ current: '2.0.0'"
   [[ "$output" == *"Package not found: "*"/packages/nonexistent.yml"* ]]
 }
 
+# Shells complete packages/<name>.yml, and the commands take that path for the name
+@test "check-update, update-pkg and validate-pkg: take the path of a package YAML" {
+  create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  mkdir "$TEST_TMPDIR/elsewhere"
+  cp "$TEST_TMPDIR/packages/mypkg.yml" "$TEST_TMPDIR/elsewhere/"
+  cd "$TEST_TMPDIR"
+  result=$("$TEST_TMPDIR/scripts/check-update.sh" packages/mypkg.yml 2>/dev/null)
+  [ "$result" = "2.0.0" ]
+  result=$("$TEST_TMPDIR/scripts/check-update.sh" "$TEST_TMPDIR/packages/./mypkg.yml" 2>/dev/null)
+  [ "$result" = "2.0.0" ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" packages/mypkg.yml
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"mypkg: valid"* ]]
+  # Files outside packages/ name no package
+  local script
+  for script in check-update validate-pkg; do
+    run "$TEST_TMPDIR/scripts/$script.sh" elsewhere/mypkg.yml
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'elsewhere/mypkg.yml' names no package YAML in packages/ of $TEST_TMPDIR"* ]]
+  done
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" elsewhere/mypkg.yml 2.0.0 --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'elsewhere/mypkg.yml' names no package YAML"* ]]
+}
+
 # Helper: a curl that appends its arguments to curl.args, one per line,
 # before it answers
 record_curl() {

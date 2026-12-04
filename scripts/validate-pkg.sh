@@ -1570,7 +1570,8 @@ if [[ -z "${1:-}" ]]; then
   echo "$USAGE" >&2
   exit 1
 fi
-readonly PKG_NAME="$1"
+PKG_NAME=$(package_arg "$1") || exit 1
+readonly PKG_NAME
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1

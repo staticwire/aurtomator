@@ -164,6 +164,23 @@ pkg_file() {
 }
 
 # Succeeds when $1 starts with a-z or 0-9 and holds only a-z, 0-9 and . _ + -
+# Print the package name of argument $1 of a command: the argument itself, or for a path, which
+# shells complete, the name of the package YAML it names in packages/ of the data directory
+package_arg() {
+  local base="${1##*/}" dir
+  if [[ "$1" != */* ]]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  if [[ "$base" == ?*.yml ]] && dir=$(realpath -e -- "${1%/*}/." 2>/dev/null) &&
+    [[ "$dir" == "$(realpath -e -- "${AURTOMATOR_DATA_DIR}/packages" 2>/dev/null)" ]]; then
+    printf '%s\n' "${base%.yml}"
+    return 0
+  fi
+  log_err "'$1' names no package YAML in packages/ of ${AURTOMATOR_DATA_DIR}"
+  return 1
+}
+
 is_package_name() {
   # UTF-8 locales other than C.UTF-8 let [a-z] take letters such as é
   local LC_ALL=C
