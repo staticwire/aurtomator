@@ -59,6 +59,10 @@ The dry run runs AUR PKGBUILD on your machine: the audit, the source URL check, 
 
 Commit the package YAML and push it to your repository. Pushes to `main` run `Validate packages`. `Check AUR Package Updates` runs on the schedule `17 * * * *` of `.github/workflows/check-updates.yml`, and GitHub decides how many of those runs start, with no number promised: a repository with this schedule gets one to five runs a day. Actions > Check AUR Package Updates > Run workflow starts a run at once. Runs started by hand on a branch other than the default one read the package YAMLs of that branch, push their updates to the AUR and commit their results to that branch. The schedule runs on the default branch alone.
 
+## Remove a package
+
+Packages that leave your AUR account need their YAML deleted: `git rm packages/my-package.yml`, then a commit and a push. Runs read every YAML in `packages/`, so the update to a new upstream version of such a package fails in every run, and the issue `❌ my-package: update failed` stays open: with `No 'PKGBUILD' found in AUR repo` when the AUR deleted the package, and with `git push to AUR failed after 3 attempts` when it is an orphan or belongs to another account, see [Troubleshooting](/help/troubleshooting/#update-pkgsh-fails-no-pkgbuild-found).
+
 ## Draft a package
 
 ```bash
