@@ -8,6 +8,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd git
 require_cmd yq
+# check-update.sh checks the file at the end and needs vercmp
+require_cmd vercmp
 
 # aurtomator.sh of the template sets AURTOMATOR_RUNNER to the path it was run by
 if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then

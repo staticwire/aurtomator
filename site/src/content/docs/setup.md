@@ -6,7 +6,7 @@ title: Setup
 
 Required:
 
-- Arch Linux, or Arch-based systems with `makepkg` and `updpkgsums`
+- Arch Linux, or Arch-based systems with `makepkg`, `vercmp` and `updpkgsums`
 - `git`, `curl`, and `ssh-keygen` from `openssh`
 - `yq` 4.40.1 or newer, the [Go version by mikefarah](https://github.com/mikefarah/yq). The Python `yq` around `jq` does not work
 - AUR account at <https://aur.archlinux.org> with at least one package you maintain

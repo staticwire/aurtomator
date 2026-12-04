@@ -60,6 +60,19 @@ stub_git_latest() {
   [[ "$output" == *"demo: update available 1.0.0 → 2.0.0"* ]]
 }
 
+# check-update.sh needs vercmp of pacman, so systems without it get no file
+@test "draft: stops before the file without vercmp" {
+  aur_package demo 1.0.0 'url = https://demo.example.org' \
+    'source = demo-1.0.0.tar.gz::https://github.com/o/demo/releases/download/v1.0.0/demo-1.0.0.tar.gz'
+  mkdir "$TEST_TMPDIR/usr-bin"
+  ln -s /usr/bin/* "$TEST_TMPDIR/usr-bin/"
+  rm -f "$TEST_TMPDIR/usr-bin/vercmp"
+  run env PATH="$MOCK_DIR:$TEST_TMPDIR/usr-bin" "$TEST_TMPDIR/scripts/draft.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"vercmp"*"pacman"* ]]
+  [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
+}
+
 # validate-pkg.sh reads what the requires rules of each new version need, so the draft fails at once
 @test "draft: a package with Python in depends and no source of its requirements fails" {
   aur_package demo 1.0.0 'url = https://demo.example.org' \

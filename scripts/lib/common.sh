@@ -25,9 +25,13 @@ resolve_data_dir
 # === DEPENDENCY CHECK ===
 
 require_cmd() {
-  local cmd="$1" version
+  local cmd="$1" version from=""
   if ! command -v "$cmd" &>/dev/null; then
-    log_err "Required command not found: $cmd"
+    case "$cmd" in
+      vercmp) from=pacman ;;
+      updpkgsums) from=pacman-contrib ;;
+    esac
+    log_err "Required command not found: $cmd${from:+, which comes with $from of Arch Linux}"
     exit 1
   fi
   # The yq of Arch extra is a jq wrapper with another expression syntax
