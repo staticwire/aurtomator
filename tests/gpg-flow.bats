@@ -487,6 +487,19 @@ EOF
   [ "$(wc -l <"$TEST_TMPDIR/gpg-verify")" -lt 40 ]
 }
 
+@test "aur_others: lists the commits of others when git config sets log.showSignature" {
+  local expected
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Jane Doe" jane@example.invalid "Fix the desktop file"
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  expected=$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 unsigned)
+  git -C "$TEST_TMPDIR/others" config log.showSignature true
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+}
+
 # The key ID that gpg reports for a key outside the keyring is the one the signature claims
 @test "aur_others: marks an SSH signature and two signatures in one block as unverified" {
   local dir="$TEST_TMPDIR/others" commit

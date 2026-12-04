@@ -131,7 +131,7 @@ aur_own_commit() {
   local -a list chunk
   local i j own="" named=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
-  mapfile -d '' list < <(git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  mapfile -d '' list < <(pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
     [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
       named=${list[i]}
