@@ -518,6 +518,8 @@ EOF
   git -C "$dir" update-ref refs/heads/master "$commit"
   sig_commit "Co Author" co@example.invalid "Fix the desktop file" "$OTHER_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  # bats prints this when an assertion below fails
+  printf 'status %s\nstdout:\n%s\nstderr:\n%s\n' "$status" "$output" "$stderr"
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD "unverified key ${OTHER_FPR: -16}" HEAD~1 "unverified signature" HEAD~2 "unverified signature")" ]
   [ -z "$stderr" ]
