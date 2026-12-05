@@ -5808,14 +5808,41 @@ current: '1.0.0'"
 
 # builder of check writes _alerts, so a mention or a link in it does not
 # render
-@test "alert_issue_body: lists every note of a held update in a code block" {
+@test "alert_issue_body: lists every note of a held update as code" {
   echo "held: 29+1" >"$TEST_TMPDIR/demo"
   printf '%s\t%s\t%s\n' demo notice "Create the package for the old major" other hold "Not this one" \
     demo hold "Raise makedepends to 28 @octocat [x](https://example.invalid)" >"$TEST_TMPDIR/_alerts"
   run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://github.com/owner/repo/actions/runs/1
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "${lines[@]:0:3}")" = $'Package: `demo`\nHeld version: `29+1`\nRun: https://github.com/owner/repo/actions/runs/1' ]
-  [ "$(printf '%s\n' "${lines[@]:4:4}")" = $'```\nCreate the package for the old major\nRaise makedepends to 28 @octocat [x](https://example.invalid)\n```' ]
+  [ "$(printf '%s\n' "${lines[@]:4:2}")" = $'- `Create the package for the old major`\n- `Raise makedepends to 28 @octocat [x](https://example.invalid)`' ]
+  [[ "$output" != *'```'* ]]
+}
+
+@test "alert_issue_body: gives each note with backticks a span of its own" {
+  echo "held: 29+1" >"$TEST_TMPDIR/demo"
+  printf '%s\t%s\t%s\n' demo hold 'Raise `makedepends` to 28' demo hold 'Ends with `' >"$TEST_TMPDIR/_alerts"
+  run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "${lines[@]:4:2}")" = $'- ``Raise `makedepends` to 28``\n- `` Ends with ` ``' ]
+}
+
+@test "alert_issue_body: keeps the first notes within 4000 characters and counts the rest" {
+  local long
+  long=$(printf 'n%.0s' {1..1500})
+  echo "held: 29+1" >"$TEST_TMPDIR/demo"
+  printf 'demo\thold\t%s%s\n' 1 "$long" 2 "$long" 3 "$long" 4 "$long" >"$TEST_TMPDIR/_alerts"
+  run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "${lines[@]:4:4}")" = "- \`1$long\`"$'\n'"- \`2$long\`"$'\n- [2 more notes cut]' ]
+}
+
+@test "alert_issue_body: lists the wait of a held package beside its own note" {
+  echo "held: 0.0.43" >"$TEST_TMPDIR/demo"
+  printf '%s\t%s\t%s\n' demo wait "Waits for the held update of main" demo hold "Own note" >"$TEST_TMPDIR/_alerts"
+  run --keep-empty-lines alert_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "${lines[@]:4:2}")" = $'- `Waits for the held update of main`\n- `Own note`' ]
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100
