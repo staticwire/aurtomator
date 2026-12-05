@@ -206,6 +206,18 @@ others_comment() {
     "$(others_key "$1")"
 }
 
+# Comment on the open issue of the held update of status file $1 whose body names held version $2, or none, in
+# run URL $3; the next runs read the new version from its last line
+held_comment() {
+  local version
+  version=$(<"$1")
+  version=${version#held: }
+  # The backticks are Markdown code
+  # shellcheck disable=SC2016
+  printf 'The held version of `%s` changed%s to %s in %s.\n\n<!-- held: %s -->\n' \
+    "${1##*/}" "${2:+ from $(_code_span "$2")}" "$(_code_span "$version")" "$3" "$version"
+}
+
 # Body of the issue of the commits by others under the push of status file $1, from the lines of its package in
 # _others beside it, for run URL $2; names and subjects come from other people, so they go into a code block
 others_issue_body() {

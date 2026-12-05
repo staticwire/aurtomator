@@ -5845,6 +5845,19 @@ current: '1.0.0'"
   [ "$(printf '%s\n' "${lines[@]:4:3}")" = $'```\nCreate the package for the old major\n```' ]
 }
 
+@test "held_comment: names the package, the old and the new held version, and ends with the key of the new one" {
+  echo "held: 29+2" >"$TEST_TMPDIR/demo"
+  run held_comment "$TEST_TMPDIR/demo" 29+1 https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`demo`'*'`29+1`'*'`29+2`'*https://example.invalid/run* ]]
+  [ "${lines[-1]}" = "<!-- held: 29+2 -->" ]
+  # Bodies without the Held version line give no old version
+  run held_comment "$TEST_TMPDIR/demo" "" https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`29+2`'* && "$output" != *'``'* ]]
+  [ "${lines[-1]}" = "<!-- held: 29+2 -->" ]
+}
+
 # === moved_issue_body ===
 
 # Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1 and source $2,
