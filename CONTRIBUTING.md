@@ -64,7 +64,7 @@ PRs are squash-merged, so the PR title becomes the commit subject on `main` and 
 
 ## AI tools
 
-AI tools are allowed. Each commit made with such a tool names the tool and the model in a `Co-Authored-By` trailer, as in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and the PR description names them in one line. Authors understand every line they submit and answer the review themselves. The full check of [Running the full check locally](#running-the-full-check-locally) holds for every PR. As with any change beyond a typo, an issue or a draft PR is the place to agree on the direction first, see [Before opening a PR](#before-opening-a-pr).
+AI tools are allowed. Each commit made with such a tool names the tool and the model in a `Co-Authored-By` trailer, as in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and the PR description names the tool in one line. Authors understand every line they submit and answer the review themselves. The full check of [Running the full check locally](#running-the-full-check-locally) holds for every PR. As with any change beyond a typo, an issue or a draft PR is the place to agree on the direction first, see [Before opening a PR](#before-opening-a-pr).
 
 ## Releases
 
