@@ -3198,10 +3198,11 @@ no_issue_write() {
     run_issue_step foo="held: 29+2" _alerts="$notes"
   [ "$status" -eq 0 ]
   [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = "issue edit 41 --body-file -" ]
-  # The same notes as a list in place of the code block
+  # The same notes in a code block in place of the list
   body=$(held_body "held: 29+2" "$notes" https://example.invalid/old)
-  body=$(awk '/^```$/ { inside = !inside; next } inside { print "- `" $0 "`"; next } 1' <<<"$body")
-  [[ "$body" == *$'\n- `Create the old major`\n'* ]]
+  body=$(awk '/^- `.*`$/ { if (!inside) print "```"; inside = 1; print substr($0, 4, length($0) - 4); next }
+    inside { print "```"; inside = 0 } 1' <<<"$body")
+  [[ "$body" == *$'\n```\nRaise makedepends\nCreate the old major\n```\n'* ]]
   GH_TITLES=$'✋ foo: update held' GH_BODY=$body run_issue_step foo="held: 29+2" _alerts="$notes"
   [ "$status" -eq 0 ]
   [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = "issue edit 41 --body-file -" ]

@@ -40,17 +40,19 @@ signing_close_comment() {
   esac
 }
 
-# Body of the issue of a held update, or of a published one with a notice. The notes come from
-# _alerts, which builder writes, so they go into a code block; clean_statuses checked the version
-# Args: $1=status file in .status/, named after the package, $2=URL of the run
-# The backticks are Markdown code
+# Body of the issue of a held or published update with notes, for status file $1, whose version clean_statuses
+# checked, and run URL $2; builder writes _alerts, so one note goes into a code block and several into code spans
 # shellcheck disable=SC2016
 alert_issue_body() {
   local status package notes state=Published footer="Close it once the edit is done."
   status=$(<"$1")
   package="${1##*/}"
   notes=$(awk -F'\t' -v p="$package" '$1 "" == p "" { sub(/^[^\t]*\t[^\t]*\t/, ""); print }' "${1%/*}/_alerts" 2>/dev/null) || true
-  [[ -z "$notes" ]] || notes=$(_code_block "$notes")
+  if [[ "$notes" == *$'\n'* ]]; then
+    notes=$(_code_list "$notes")
+  elif [[ -n "$notes" ]]; then
+    notes=$(_code_block "$notes")
+  fi
   if [[ "$status" == held:* ]]; then
     state=Held
     footer='Publish the version by hand after the edit and set `current` in the package YAML to it. The next run closes this issue.'
@@ -89,6 +91,24 @@ _code_span() {
   done
   [[ "$1" != '`'* && "$1" != *'`' ]] || pad=" "
   printf '%s%s%s%s%s' "$fence" "$pad" "$1" "$pad" "$fence"
+}
+
+# Print the lines of text $1 as a Markdown list of code spans. The first lines within 4000 characters
+# stay, and the last item counts the others.
+_code_list() {
+  local line kept=0 cut=0 noun=notes
+  # In the C locale of the job containers, bash counts bytes
+  local LC_ALL=C.UTF-8
+  while IFS= read -r line; do
+    if ((cut == 0 && kept + ${#line} <= 4000)); then
+      kept=$((kept + ${#line}))
+      printf -- '- %s\n' "$(_code_span "$line")"
+    else
+      cut=$((cut + 1))
+    fi
+  done <<<"$1"
+  ((cut != 1)) || noun=note
+  ((cut == 0)) || printf -- '- [%s more %s cut]\n' "$cut" "$noun"
 }
 
 # Print field $3 of the line of package $2 in file $1, whose fields tabs split
