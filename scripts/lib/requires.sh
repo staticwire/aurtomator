@@ -310,11 +310,11 @@ pypi_release() {
     _PYPI_SIMPLE[$norm]=$page
   fi
   page=${_PYPI_SIMPLE[$norm]}
-  if [[ "$(yq '.versions | tag' <<<"$page")" != '!!seq' ]]; then
+  if [[ "$(yq -p json '.versions | tag' <<<"$page")" != '!!seq' ]]; then
     log_err "https://pypi.org/simple/$norm/: the answer lists no versions"
     return 1
   fi
-  mapfile -t versions < <(yq -r '.versions[] | select(tag == "!!str")' <<<"$page")
+  mapfile -t versions < <(yq -p json -r '.versions[] | select(tag == "!!str")' <<<"$page")
   for version in "${versions[@]}"; do
     if [[ "$version" == "$2" ]]; then
       found=$version
@@ -335,7 +335,7 @@ pypi_release() {
   fi
   # shellcheck disable=SC2034 # callers read it
   PYPI_RELEASE=$found
-  mapfile -t rows < <(yq -r '.files[] | select((.yanked // false) == false) | [.filename, .url, (.hashes.sha256 // "-"),
+  mapfile -t rows < <(yq -p json -r '.files[] | select((.yanked // false) == false) | [.filename, .url, (.hashes.sha256 // "-"),
     ((."core-metadata" | select(tag == "!!map") | .sha256) // "-"), (.size // 0 | tostring)] | join("\t")' <<<"$page")
   for line in "${rows[@]}"; do
     IFS=$'\t' read -r name url sha core size <<<"$line"

@@ -93,8 +93,21 @@ gem_bump() {
   IFS=. read -ra parts <<<"$release"
   ((${#parts[@]} < 2)) || unset 'parts[${#parts[@]}-1]'
   last=${parts[${#parts[@]} - 1]}
-  parts[${#parts[@]} - 1]=$((10#$last + 1))
+  parts[${#parts[@]} - 1]=$(_gem_inc "$last")
   (IFS=. && printf '%s\n' "${parts[*]}")
+}
+
+# Print digit string $1 plus one, added as text since it can exceed bash integers
+_gem_inc() {
+  local n=${1#"${1%%[!0]*}"} zeros="" i
+  for ((i = ${#n} - 1; i >= 0; i--)); do
+    if [[ "${n:i:1}" != 9 ]]; then
+      printf '%s%s%s\n' "${n:0:i}" "$((${n:i:1} + 1))" "$zeros"
+      return 0
+    fi
+    zeros+="0"
+  done
+  printf '1%s\n' "$zeros"
 }
 
 # Succeed when version $1 meets the requirements $2, as "~> 1.1, >= 1.2"; return 1 with the failed ones in
@@ -104,7 +117,8 @@ gem_holds() {
   local LC_ALL=C clause op x rc=0 upper_only=1 failed=""
   local -a clauses
   GEM_FAILED="" GEM_TILDE_UPPER=""
-  [[ -n "${2//[[:blank:]]/}" ]] || return 0
+  # Gem::Requirement reads no clause as >= 0, which pre-releases of 0 fail
+  [[ -n "${2//[[:blank:]]/}" ]] || set -- "$1" ">= 0"
   gem_version_valid "$1" || return 2
   [[ "$2" != *,,* && "$2" != ,* && "$2" != *, ]] || return 2
   IFS=, read -ra clauses <<<"$2"

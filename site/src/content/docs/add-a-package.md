@@ -31,7 +31,7 @@ upstream:
 ./aurtomator.sh validate-pkg my-package
 ```
 
-It checks YAML syntax, required fields and strategy fields. Online, it also reads what the requires rules of each new version need, as the check reads them: the `.SRCINFO` of the package on the AUR, the `python` or `ruby` key of a package with Python or Ruby in `depends`, and the requirements of the release of `current` on PyPI or rubygems.org, see [Update alerts](/features/update-alerts/). It fails when a rule could not read them, and when the network fails.
+It checks YAML syntax, required fields and strategy fields. Online, it fails when the AUR has no package base of the name, because every run of the package would fail. It asks the AUR about all packages in one request, and clones the AUR repository of package bases whose packages all have other names. It also reads what the requires rules of each new version need, as the check reads them: the `.SRCINFO` of the package on the AUR, the `python` or `ruby` key of a package with Python or Ruby in `depends`, and the requirements of the release of `current` on PyPI or rubygems.org, see [Update alerts](/features/update-alerts/). It fails when a rule could not read them, and when the network fails.
 
 Then it runs the requires rules of the package on that release, as the check of a new version runs them, and prints their time and notes, as in `packages/my-package.yml: 'requires' rules in 4.2 s`. The check gives the rules of a package 120 seconds, and `imports` stops 10 seconds before that with a note. Packages whose `imports` stops there fail, since the check of their new versions would read none of their imports. `python.skip` leaves out directories of a Python release that the package does not install, see [Python packages](/features/update-alerts/#python-packages). `./aurtomator.sh validate-pkg --all --online` runs the rules of every package, as many at a time as the machine has cores.
 
@@ -51,13 +51,17 @@ It runs the strategy and prints the latest upstream version.
 ./aurtomator.sh update-pkg my-package 1.2.3 --dry-run
 ```
 
-It clones the AUR repository, sets `pkgver`, regenerates checksums and `.SRCINFO`, runs `namcap` when it is installed, and shows the PKGBUILD diff without a push. It changes no file of your repository.
+It clones the AUR repository over HTTPS, sets `pkgver`, regenerates checksums and `.SRCINFO`, runs `namcap` when it is installed, and shows the PKGBUILD diff without a push. It changes no file of your repository.
 
 The dry run runs AUR PKGBUILD on your machine: the audit, the source URL check, `namcap`, `makepkg --printsrcinfo`, `updpkgsums` and `makepkg --verifysource` source it, with your SSH key in reach of its code. When others can push to the AUR package, read its PKGBUILD first.
 
 ## 6. Push
 
-Commit the package YAML and push it to your repository. Pushes to `main` run `Validate packages`. `Check AUR Package Updates` runs on the schedule `17 * * * *` of `.github/workflows/check-updates.yml`, and GitHub starts only part of those runs: a repository with this schedule gets one to five runs a day. Actions > Check AUR Package Updates > Run workflow starts a run at once. Runs started by hand on a branch other than the default one read the package YAMLs of that branch, push their updates to the AUR and commit their results to that branch. The schedule runs on the default branch alone.
+Commit the package YAML and push it to your repository. Pushes to `main` run `Validate packages`. `Check AUR Package Updates` runs on the schedule `17 * * * *` of `.github/workflows/check-updates.yml`, and GitHub decides how many of those runs start, with no number promised: a repository with this schedule gets one to five runs a day. Actions > Check AUR Package Updates > Run workflow starts a run at once. Runs started by hand on a branch other than the default one read the package YAMLs of that branch, push their updates to the AUR and commit their results to that branch. The schedule runs on the default branch alone.
+
+## Remove a package
+
+Packages that leave your AUR account need their YAML deleted: `git rm packages/my-package.yml`, then a commit and a push. Runs read every YAML in `packages/`, so the update to a new upstream version of such a package fails in every run, and the issue `❌ my-package: update failed` stays open: with `No 'PKGBUILD' found in AUR repo` when the AUR deleted the package, and with `git push to AUR failed after 3 attempts` when it is an orphan or belongs to another account, see [Troubleshooting](/help/troubleshooting/#update-pkgsh-fails-no-pkgbuild-found).
 
 ## Draft a package
 
@@ -91,4 +95,4 @@ The first source that a rule matches decides. Rules read the URL after the `<fil
 
 When no source matches, the package `url` decides: `https://github.com/<owner>/<repo>` gives `github-tag`, `https://gitlab.com/<group>/<project>` gives `gitlab-tag`, `https://codeberg.org/<owner>/<repo>` gives `gitea-tag`, and `https://rubygems.org/gems/<name>` gives `rubygems`. When that fails too, the command prints the `url`, every source it read and the command that writes the file from the sample, and exits with status 1.
 
-The file holds `name`, `strategy`, the `upstream` fields, and `current` from `pkgver`. Each value is written as a string, so quotes or `$(...)` from `.SRCINFO` stay text. `pkgver` values that `current` cannot hold, control characters other than tabs in `.SRCINFO`, and `.SRCINFO` files larger than 1 MiB stop the command before it writes the file. With `epoch` other than 0, it prints the PKGBUILD audit warning. Then it runs `validate-pkg.sh` and `check-update.sh` on the file, which shows strategies that read another version than `current`. When either fails, the file stays for an edit, and the command exits with status 1. `-git` packages whose `pkgver` has the form of `git describe` fail `validate-pkg` until `upstream.describe` is set, see [git-latest](/strategies/#git-latest).
+The file holds `name`, `strategy`, the `upstream` fields, and `current` from `pkgver`. Each value is written as a string, so quotes or `$(...)` from `.SRCINFO` stay text. `pkgver` values that `current` cannot hold, control characters other than tabs in `.SRCINFO`, and `.SRCINFO` files larger than 1 MiB stop the command before it writes the file. With `epoch` other than 0, it prints the PKGBUILD audit warning. Then it runs `validate-pkg.sh` and `check-update.sh` on the file, which shows strategies that read another version than `current`. When either fails, the file stays for an edit, and the command exits with status 1. Failed checks also print the `check-update` command for the file, which checks it again once the upstream answers: `draft` stops at a file that exists. `-git` packages whose `pkgver` has the form of `git describe` fail `validate-pkg` until `upstream.describe` is set, see [git-latest](/strategies/#git-latest).

@@ -15,7 +15,7 @@ aurtomator has 17 version detection strategies. Pick the one that reads the sour
 | `gitea-release` | Gitea and Forgejo Releases API | Codeberg, Gitea and Forgejo projects with releases | drafts and pre-releases left out |
 | `git-tag` | `git ls-remote` | projects on any HTTPS git host: sourcehut, kernel.org, Savannah | only `v1.2.3` tags by default |
 | `git-latest` | bare git clone | `-git` packages, which follow commits | none |
-| `pypi` | PyPI JSON API | Python packages | stable only |
+| `pypi` | PyPI JSON API | Python packages | stable only, or the latest pre-release of a project without a stable release |
 | `npm` | npm registry | Node.js packages | `latest` tag |
 | `crates` | crates.io sparse index | Rust crates | stable only, or `prerelease: true` |
 | `rubygems` | rubygems.org API | Ruby gems | stable only |
@@ -221,7 +221,7 @@ upstream:
 | `upstream.date_format` | no | `date` format for `tag_date`, `published_date` and `\p`, `%Y.%m.%d` by default; at most 32 characters, with no field width such as `%10d` |
 | `upstream.channel` | for pattern D | text that the release name contains |
 
-`tag_date` takes the `YYYY-MM-DD` date in the tag and `published_date` the UTC date of `published_at`, and the two can differ: the servo release `2026-10-21` was published at `2026-10-22T00:25:00Z`. Packages whose `pkgver` has the form `20251213` need `date_format: '%Y%m%d'`, because `vercmp` ranks `20251213` above `2026.10.21`:
+`tag_date` takes the `YYYY-MM-DD` date in the tag and `published_date` the UTC date of `published_at`, and the two can differ: the servo release `2026-10-21` has the `published_at` `2026-10-22T00:25:00Z`. Packages whose `pkgver` has the form `20251213` need `date_format: '%Y%m%d'`, because `vercmp` ranks `20251213` above `2026.10.21`:
 
 ```yaml
 name: servo-nightly-bin
@@ -422,7 +422,7 @@ current: '1.30.0.r9.g03f21898'
 
 ### pypi
 
-**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release.
+**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release, or the latest pre-release of projects without a stable release.
 
 | Field | Required | Description |
 |---|---|---|
@@ -543,7 +543,7 @@ upstream:
 
 ### archpkg
 
-**Upstream:** the Arch Linux package search, `https://archlinux.org/packages/search/json/?name={name}`. Use it for AUR packages that follow the `pkgver` of an official package, such as addons released with it.
+**Upstream:** the Arch Linux package search, `https://archlinux.org/api/v1/packages/search/?name={name}`. Use it for AUR packages that follow the `pkgver` of an official package, such as addons released with it.
 
 | Field | Required | Description |
 |---|---|---|

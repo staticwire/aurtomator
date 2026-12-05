@@ -2482,6 +2482,21 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
   [[ "$output" == *"No version found"* ]]
 }
 
+@test "npm and github-release read answers with escapes that YAML refuses" {
+  create_test_package "test-npm" "npm" "upstream:
+  registry: escaped-package"
+  run "$TEST_TMPDIR/strategies/npm.sh" "test-npm"
+  [ "$status" -eq 0 ]
+  [ "$output" = "4.1.0" ]
+
+  create_test_package "test-gh-release" "github-release" "upstream:
+  type: github
+  project: escaped-owner/escaped-repo"
+  run "$TEST_TMPDIR/strategies/github-release.sh" "test-gh-release"
+  [ "$status" -eq 0 ]
+  [ "$output" = "2.1.0" ]
+}
+
 @test "npm: fails on null version" {
   create_test_package "test-null" "npm" "upstream:
   registry: null-package"

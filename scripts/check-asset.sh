@@ -71,10 +71,10 @@ if ! release=$(github_api "${api}/releases/tags/$(url_path "$tag")" 2>"$err_file
   # carries the time of the tag
   object="" date=""
   if ref=$(github_api "${api}/git/ref/tags/$(url_path "$tag")"); then
-    object=$(yq -r '.object.type + " " + .object.sha' <<<"$ref")
+    object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
     if [[ "$object" =~ ^tag\ ([0-9a-f]{40})$ ]] && ref=$(github_api "${api}/git/tags/${BASH_REMATCH[1]}"); then
-      object=$(yq -r '.object.type + " " + .object.sha' <<<"$ref")
-      date=$(yq -r '.tagger.date // ""' <<<"$ref")
+      object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
+      date=$(yq -p json -r '.tagger.date // ""' <<<"$ref")
     fi
   fi
   if [[ ! "$object" =~ ^commit\ ([0-9a-f]{40})$ ]]; then
@@ -86,13 +86,13 @@ if ! release=$(github_api "${api}/releases/tags/$(url_path "$tag")" 2>"$err_file
       log_err "Failed to read the commit of tag ${tag} of ${project}"
       exit 1
     fi
-    date=$(yq -r '.committer.date // ""' <<<"$commit")
+    date=$(yq -p json -r '.committer.date // ""' <<<"$commit")
   fi
   wait_or_fail "$date" "tag ${tag} has no release"
 fi
 
-published=$(yq -r '.published_at // ""' <<<"$release")
-mapfile -t names < <(yq -r '.assets[].name' <<<"$release")
+published=$(yq -p json -r '.published_at // ""' <<<"$release")
+mapfile -t names < <(yq -p json -r '.assets[].name' <<<"$release")
 matches=()
 values=()
 for name in "${names[@]}"; do

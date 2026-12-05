@@ -20,7 +20,7 @@ registry=$(pkg_get "$pkg_file" .upstream.registry)
 pin_from=$(pkg_get "$pkg_file" '.upstream.pin_from // ""')
 
 if [[ -n "$pin_from" ]]; then
-  newest=$(http_get_json "https://pypi.org/pypi/${pin_from}/json" | yq -r '.info.version') || {
+  newest=$(http_get_json "https://pypi.org/pypi/${pin_from}/json" | yq -p json -r '.info.version') || {
     echo "Failed to fetch PyPI info for ${pin_from}" >&2
     exit 1
   }
@@ -34,7 +34,7 @@ if [[ -n "$pin_from" ]]; then
   exit 0
 fi
 
-version=$(http_get_json "https://pypi.org/pypi/${registry}/json" | yq -r '.info.version') || {
+version=$(http_get_json "https://pypi.org/pypi/${registry}/json" | yq -p json -r '.info.version') || {
   echo "Failed to fetch PyPI info for ${registry}" >&2
   exit 1
 }

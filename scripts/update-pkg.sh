@@ -9,8 +9,15 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
-readonly NEW_VERSION="${2:?Usage: update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]}"
+# The other options are those of the CI jobs
+if [[ -z "${1:-}" || -z "${2:-}" ]]; then
+  usage_line update-pkg "<package-name> <new-version> [--dry-run]" \
+    "<package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]" >&2
+  exit 1
+fi
+PKG_NAME=$(package_arg "$1") || exit 1
+readonly PKG_NAME
+readonly NEW_VERSION="$2"
 shift 2
 DRY_RUN=""
 PREPARE_DIR=""
@@ -84,11 +91,15 @@ tmp_dir=$(mktemp -d)
 trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
-# The job that prepares an update has no SSH key
-if [[ -n "$PREPARE_DIR" ]]; then
+# Prepared and dry runs push nothing, and the job that prepares an update has no SSH key
+if [[ -n "$PREPARE_DIR" || -n "$DRY_RUN" ]]; then
   aur_url="https://aur.archlinux.org/${PKG_NAME}.git"
 else
   aur_url="ssh://aur@aur.archlinux.org/${PKG_NAME}.git"
+  # git runs the command through sh, so the path goes in single quotes
+  if [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]]; then
+    export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+  fi
 fi
 log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "$aur_url" "$aur_dir" || exit 1

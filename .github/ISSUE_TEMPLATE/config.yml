@@ -3,9 +3,9 @@ contact_links:
   - name: Setup help
     url: https://aurtomator.dev/setup/
     about: "First-time configuration: identity, SSH, GPG, GitHub Secrets."
-  - name: Workflow and strategies reference
+  - name: Overview
     url: https://aurtomator.dev/overview/
-    about: Strategy details, update process, CI pipeline, local testing.
+    about: How a run works, the design, and the steps of an update.
   - name: Supported packages
     url: https://aurtomator.dev/supported-packages/
     about: What works, what does not, safety rules.

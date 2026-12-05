@@ -746,6 +746,7 @@ jobs:
       contents: write # commits README.md, packages/, stats/ and aurtomator.sh
     outputs:
       published-id: ${{ steps.upload.outputs.artifact-id }}
+      key-expires: ${{ steps.gpg.outputs.key-expires }}
 
     steps:
       - name: Install dependencies
@@ -910,13 +911,16 @@ jobs:
             exit 1
           fi
 
+      # Hands the end of the signing key to the issues job: a date, never, or none without a key
       - name: Setup GPG
+        id: gpg
         if: steps.handoff.outputs.packages == 'true'
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
         run: |
           if [[ -z "$GPG_SIGNING_KEY" ]]; then
             echo "No GPG key configured, skipping signing"
+            echo "key-expires=none" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           KEYS="/run/aurtomator"
@@ -934,10 +938,19 @@ jobs:
           keys=$(gpg --batch --with-colons --list-secret-keys)
           GPG_KEY_ID=$(awk -F: '$1 == "sec" { print $5; exit }' <<<"$keys")
           # Public key blocks import with no secret key, and expired keys or keys with a
-          # passphrase cannot sign in batch mode
+          # passphrase cannot sign in batch mode. The status line SIG_CREATED names the key that signed.
           if [[ ! "$GPG_KEY_ID" =~ ^[0-9A-F]{16}$ ]] ||
-            ! printf 'aurtomator\n' | gpg --batch --local-user "$GPG_KEY_ID" --sign >/dev/null; then
-            echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
+            ! signed=$(printf 'aurtomator\n' | gpg --batch --status-fd 3 --local-user "$GPG_KEY_ID" --sign 3>&1 >/dev/null); then
+            # Keys whose signing keys all expired name the last end
+            ended=$(awk -F: '($1 == "sec" || $1 == "ssb") && $12 ~ /s/ {
+              if ($2 != "e" && $2 != "r") live = 1
+              else if ($2 == "e" && $7 ~ /^[0-9]+$/ && $7 + 0 > last + 0) last = $7
+            } END { if (!live && last) print last }' <<<"$keys")
+            if [[ -n "$ended" ]]; then
+              echo "::error::The GPG signing key of 'GPG_SIGNING_KEY' expired on $(date -u -d "@$ended" +%F)"
+            else
+              echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
+            fi
             exit 1
           fi
           if [[ ! -S "$KEYS/S.gpg-agent.extra" ]]; then
@@ -961,6 +974,19 @@ jobs:
           if [[ -n "$(sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --export-secret-subkeys 2>/dev/null)" ]]; then
             echo "::error::'builder' can export the GPG key"
             exit 1
+          fi
+          signer=$(sed -n 's/^\[GNUPG:\] SIG_CREATED \([^ ]* \)\{5\}\([0-9A-F]*\)$/\2/p' <<<"$signed")
+          ends=$(awk -F: -v fpr="$signer" '$1 == "sec" || $1 == "ssb" { e = $7 }
+            $1 == "fpr" && $10 == fpr && fpr != "" { print (e == "" ? "never" : e); exit }' <<<"$keys")
+          if [[ "$ends" == never ]]; then
+            echo "key-expires=never" >>"$GITHUB_OUTPUT"
+          elif [[ "$ends" =~ ^[0-9]+$ ]]; then
+            until=$(date -u -d "@$ends" +%F)
+            # The issues job opens its issue from the same day on
+            if (($(date -u -d "$until" +%s) - $(date +%s) < 30 * 86400)); then
+              echo "::warning::The GPG signing key of 'GPG_SIGNING_KEY' expires on $until"
+            fi
+            echo "key-expires=$until" >>"$GITHUB_OUTPUT"
           fi
           echo "GPG_KEY_ID=$GPG_KEY_ID" >>"$GITHUB_ENV"
           sudo -u builder git config --global user.signingkey "$GPG_KEY_ID"
@@ -1732,4 +1758,44 @@ jobs:
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
             create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
+          fi
+
+      # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
+      # that day, and closes once a run signs with a key of another end or with none.
+      - name: Warn of the end of the signing key
+        if: always() && needs.publish.outputs.key-expires != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          KEY_EXPIRES: ${{ needs.publish.outputs.key-expires }}
+        run: |
+          ends=""
+          if [[ "$KEY_EXPIRES" != never && "$KEY_EXPIRES" != none ]]; then
+            if [[ ! "$KEY_EXPIRES" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! ends=$(date -u -d "$KEY_EXPIRES" +%s); then
+              echo "::warning::'publish' handed over no date for the end of the signing key"
+              exit 0
+            fi
+          fi
+          has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
+          [[ "$has_issues" != "false" ]] || exit 0
+
+          lib() {
+            bash -c 'source ./aurtomator/scripts/lib.sh && "$@"' _ "$@"
+          }
+          export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
+          title=""
+          if [[ -n "$ends" ]] && ((ends - $(date +%s) < 30 * 86400)); then
+            title="⚠️ signing key expires on $KEY_EXPIRES"
+          fi
+          # sh -e loses the status of a command left of a pipe, so the list goes into a variable first
+          listed=$(lib open_issues signing-key)
+          while read -r number open_title; do
+            [[ -n "$number" && "$open_title" != "$title" ]] || continue
+            comment=$(lib signing_close_comment "$KEY_EXPIRES" "$RUN_URL")
+            lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
+          done <<<"$listed"
+          if [[ -n "$title" ]] && ! cut -d ' ' -f 2- <<<"$listed" | grep -qxF -e "$title"; then
+            lib issue_write label create signing-key --color fbca04 --description "GPG signing key needs a new end" 2>/dev/null || true
+            body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL")
+            printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))
           fi

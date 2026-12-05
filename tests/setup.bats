@@ -209,10 +209,10 @@ teardown() {
 # Helper: pre-populate full config for steps that need it
 write_full_config() {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<EOF
-GIT_AUTHOR_NAME="Test User"
-GIT_AUTHOR_EMAIL="test@test.com"
-GPG_KEY_ID="${1:-}"
-AUR_SSH_KEY="$TEST_TMPDIR/ssh/aur.pem"
+GIT_AUTHOR_NAME='Test User'
+GIT_AUTHOR_EMAIL='test@test.com'
+GPG_KEY_ID='${1:-}'
+AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'
 EOF
 }
 
@@ -582,7 +582,7 @@ EOF
 
 @test "setup ssh: --ssh-key overrides saved path" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<EOF
-AUR_SSH_KEY="/nonexistent/path/key.pem"
+AUR_SSH_KEY='/nonexistent/path/key.pem'
 EOF
 
   run "$TEST_TMPDIR/scripts/setup.sh" ssh \
@@ -676,7 +676,7 @@ EOF
 
 @test "setup verify: counts every failed check" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<EOF
-AUR_SSH_KEY="$TEST_TMPDIR/ssh/aur.pem"
+AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'
 EOF
   mock_ssh_denied
 

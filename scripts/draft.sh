@@ -8,6 +8,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 require_cmd git
 require_cmd yq
+# check-update.sh checks the file at the end and needs vercmp
+require_cmd vercmp
 
 # aurtomator.sh of the template sets AURTOMATOR_RUNNER to the path it was run by
 if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
@@ -31,15 +33,19 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export GIT_TERMINAL_PROMPT=0
-# Checkouts would apply the attributes and filters of the AUR repository
-aur_clone "https://aur.archlinux.org/${NAME}.git" "$tmp/aur" --depth 1 --no-checkout -q >&2 || exit 1
-aur_export "$tmp/aur" "$tmp/files" || exit 1
-info_file="$tmp/files/.SRCINFO"
-# The AUR answers an unknown name with an empty repository
-if [[ ! -e "$info_file" && ! -L "$info_file" ]]; then
+# Checkouts would apply the attributes and filters of the AUR repository. git warns of the empty
+# repository that the AUR serves for an unknown name, so its messages show when the clone fails
+if ! aur_clone "https://aur.archlinux.org/${NAME}.git" "$tmp/aur" --depth 1 --no-checkout -q \
+  >"$tmp/clone.log" 2>&1; then
+  cat "$tmp/clone.log" >&2
+  exit 1
+fi
+if ! git -C "$tmp/aur" rev-parse -q --verify HEAD >/dev/null; then
   log_err "No AUR package $NAME"
   exit 1
 fi
+aur_export "$tmp/aur" "$tmp/files" || exit 1
+info_file="$tmp/files/.SRCINFO"
 if [[ -L "$info_file" || ! -f "$info_file" ]]; then
   log_err "The '.SRCINFO' of $NAME is no regular file"
   exit 1
@@ -226,7 +232,17 @@ mv "$tmp/draft.yml" "$FILE"
 log_ok "packages/${NAME}.yml: $STRATEGY from $(shown "$origin")"
 sed 's/^/  /' "$FILE" >&2
 
-if ! "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" "$NAME" || ! "${AURTOMATOR_DIR}/scripts/check-update.sh" "$NAME"; then
+if ! "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" "$NAME"; then
   log_err "Fix packages/${NAME}.yml, or delete it"
+  exit 1
+fi
+# Second drafts stop at the file, so an upstream that did not answer needs the check alone
+if ! "${AURTOMATOR_DIR}/scripts/check-update.sh" "$NAME"; then
+  log_err "The check of packages/${NAME}.yml failed: fix its upstream fields, or delete it"
+  if [[ -n "${AURTOMATOR_RUNNER:-}" ]]; then
+    log_info "When the upstream did not answer, check the file again later: $AURTOMATOR_RUNNER check-update ${NAME}"
+  else
+    log_info "When the upstream did not answer, check the file again later: ${AURTOMATOR_DIR}/scripts/check-update.sh ${NAME}"
+  fi
   exit 1
 fi

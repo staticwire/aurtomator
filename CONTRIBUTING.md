@@ -47,28 +47,39 @@ bats tests/ --recursive
 
 CI runs the suite under bashcov, which passes `errexit`, `nounset` and `pipefail` to every script a test starts, so mocks have to work under `set -euo pipefail`. `ci.yml` also calls `validate.yml` and `check-updates.yml` of the same commit, with aurtomator itself as the package repository, see [Validate and pipeline jobs](https://aurtomator.dev/develop/ci/#validate-and-pipeline-jobs). Pull requests from forks get a read-only token, so job `pipeline` runs only for pushes and for pull requests from aurtomator branches.
 
+## The documentation site
+
+The pages of aurtomator.dev are the Markdown files in `site/src/content/docs/`, built with Astro and Starlight. With Node.js and npm installed, these commands in `site/` serve the site at `http://localhost:4321/`, where each saved page shows at once:
+
+```sh
+npm ci
+npm run dev
+```
+
+`npm run build` builds the site into `site/dist/` and fails on a link to a page or a heading that does not exist. Pull requests that change `site/`, `assets/` or `VERSION` run the same build in `.github/workflows/docs.yml`.
+
 ## PR workflow
 
 PRs are squash-merged, so the PR title becomes the commit subject on `main` and follows Conventional Commits with a scope, as `fix(strategy): handle empty release list from github-release`. One PR holds one logical change, and unrelated refactors go into another PR.
 
 ## AI tools
 
-AI tools are allowed. Each commit made with such a tool names the tool and the model in a `Co-Authored-By` trailer, as in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and the PR description names them in one line. Authors understand every line they submit and answer the review themselves. The full check of [Running the full check locally](#running-the-full-check-locally) holds for every PR. As with any change beyond a typo, an issue or a draft PR is the place to agree on the direction first, see [Before opening a PR](#before-opening-a-pr).
+AI tools are allowed. Each commit made with such a tool names the tool and the model in a `Co-Authored-By` trailer, as in `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, and the PR description names the tool in one line. Authors understand every line they submit and answer the review themselves. The full check of [Running the full check locally](#running-the-full-check-locally) holds for every PR. As with any change beyond a typo, an issue or a draft PR is the place to agree on the direction first, see [Before opening a PR](#before-opening-a-pr).
 
 ## Releases
 
-aurtomator follows semantic versioning, and `VERSION` holds the version of the code. After every merge to `main`, release-please (`.github/workflows/release-please.yml`) opens or updates a release PR, since its notes come from GitHub and list every merged PR. The commit types since the last release set the number: `fix` raises the patch number, `feat` the minor one, and before 1.0.0 breaking changes, marked with `!` as in `feat(workflow)!: run as a reusable workflow`, raise the minor one too. Other types, such as `docs`, `ci`, `chore`, `test` and the `build(deps)` commits of Dependabot, raise the patch number, and the maintainer merges a release PR that holds only them once a `fix` or a `feat` is in it. The release PR writes `VERSION`, and its merge tags `vX.Y.Z` and creates a draft release with the notes GitHub generates. `Release-As: X.Y.Z` lines in the body of a squash commit set another number.
+aurtomator follows semantic versioning, and `VERSION` holds the version of the code. After every merge to `main`, release-please (`.github/workflows/release-please.yml`) opens or updates a release PR, since its notes come from GitHub and list every merged PR. The commit types after the last release set the number: `fix` raises the patch number, `feat` the minor one, and breaking changes, marked with `!` as in `feat(workflow)!: run as a reusable workflow`, raise the minor one too while the version is below 1.0.0. Other types, such as `docs`, `ci`, `chore`, `test` and the `build(deps)` commits of Dependabot, raise the patch number, and the maintainer merges a release PR that holds only them once a `fix` or a `feat` is in it. The release PR writes `VERSION`, and its merge tags `vX.Y.Z` and creates a draft release with the notes GitHub generates. `Release-As: X.Y.Z` lines in the body of a squash commit set another number.
 
 release-please runs with the token of a GitHub App of the repository, which reads and writes contents, issues and pull requests, made from the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY` of environment `release`. The branch rule of the environment lets only runs on `main` read the key, and the job sets `deployment: false`, so its runs add no deployments. With the workflow token, GitHub would run the CI of the release PR only after an approval.
 
-Job `sign` of the workflow then attaches `aurtomator-X.Y.Z.tar.gz`, an archive of the release commit that `actions/attest` signs with a Sigstore certificate of the workflow, to the draft. Two files beside it hold that attestation: `aurtomator-X.Y.Z.tar.gz.sigstore.json` is its Sigstore bundle, and `aurtomator-X.Y.Z.tar.gz.intoto.jsonl` holds its SLSA provenance as an in-toto bundle. The job publishes the release last, since the repository keeps releases immutable: GitHub locks the tag and the files of a published release and adds a release attestation of its own. Only the run of the release commit builds the archive, and a rerun of that run attaches the files again while the release is a draft. The job fails before the upload when the draft holds a file other than these three, since GitHub would publish and lock that file with the release, and when more than one draft carries the tag. Runs of later commits fail while the release is still a draft and name the run of the release commit, whose rerun publishes it.
+Job `sign` of the workflow then attaches `aurtomator-X.Y.Z.tar.gz`, an archive of the release commit that `actions/attest` signs with a Sigstore certificate of the workflow, to the draft. Two files beside it hold that attestation: `aurtomator-X.Y.Z.tar.gz.sigstore.json` is its Sigstore bundle, and `aurtomator-X.Y.Z.tar.gz.intoto.jsonl` holds its SLSA provenance as an in-toto bundle. The job publishes the release last, since the repository keeps releases immutable: GitHub locks the tag and the files of a published release and adds a release attestation of its own. Only the run of the release commit builds the archive, and a rerun of that run attaches the files again while the release is a draft. The job fails before the upload when the draft holds a file other than these three, since GitHub would publish and lock that file with the release, and when more than one draft carries the tag. Runs of later commits fail while the release is a draft and name the run of the release commit, whose rerun publishes it.
 
 ## Adding a new strategy
 
 1. Create `strategies/<name>.sh` from the closest strategy. It takes the package name as its only argument, reads its settings with `pkg_get`, prints one version on stdout and exits non-zero on failure, see [Custom strategies](https://aurtomator.dev/custom-strategies/).
 2. In `scripts/validate-pkg.sh`, add a line to `UPSTREAM_KEYS` with the `upstream` keys of the strategy, at its place in the strategy table of `README.md`, and the checks of its required fields.
 3. Add tests to `tests/strategies.bats` and the API fixtures to `tests/helpers/mock-curl.sh`.
-4. Describe the strategy in the table of `README.md` and in `site/src/content/docs/strategies.md`.
+4. Describe the strategy in the table of `README.md` and in `site/src/content/docs/strategies.md`, see [The documentation site](#the-documentation-site).
 5. Run the full check before opening the PR.
 
 ## Reporting bugs

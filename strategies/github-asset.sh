@@ -31,7 +31,7 @@ release=$(github_api "https://api.github.com/repos/${owner_repo}/releases/tags/$
   exit 1
 }
 
-if [[ $(echo "$release" | yq -r '.assets | tag') != "!!seq" ]]; then
+if [[ $(echo "$release" | yq -p json -r '.assets | tag') != "!!seq" ]]; then
   echo "No release found for tag '${tag}' in ${owner_repo}" >&2
   exit 1
 fi
@@ -40,7 +40,7 @@ fi
 # name cannot break the expression.
 newest=0
 for asset in "${assets[@]}"; do
-  updated=$(echo "$release" | ASSET="$asset" yq -r '.assets[] | select(.name == strenv(ASSET)) | .updated_at')
+  updated=$(echo "$release" | ASSET="$asset" yq -p json -r '.assets[] | select(.name == strenv(ASSET)) | .updated_at')
   if [[ -z "$updated" || "$updated" == "null" ]]; then
     echo "Asset '${asset}' not found in release '${tag}' of ${owner_repo}" >&2
     exit 1

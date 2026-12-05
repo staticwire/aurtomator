@@ -17,6 +17,10 @@ release=0.19.0 # x-release-please-version
 #
 # The first run of a pin fetches aurtomator at that commit into
 # ~/.cache/aurtomator/<sha>, or $XDG_CACHE_HOME/aurtomator/<sha>.
+#
+# Copyright (c) 2026, staticwire
+# SPDX-License-Identifier: BSD-3-Clause
+# https://github.com/staticwire/aurtomator/blob/main/LICENSE
 
 set -euo pipefail
 

@@ -240,7 +240,7 @@ aurtomator does not change `source=()`, so new URL schemes upstream, such as a m
 
 ### Packages with changing dependencies
 
-aurtomator does not change `depends`, `makedepends` or `optdepends`. New versions that need a library the 'PKGBUILD' does not list fail at run time for their users.
+aurtomator does not change `depends`, `makedepends` or `optdepends`. New versions that need a library the PKGBUILD does not list fail at run time for their users.
 
 ### Packages requiring epoch
 

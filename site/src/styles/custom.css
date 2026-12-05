@@ -63,3 +63,56 @@ starlight-theme-select:has(option[value='auto']:checked) svg.label-icon > * {
   height: 32px;
   width: auto;
 }
+
+/* The landing page keeps no space around its hero and hides its footer, which is empty.
+   The hero crops the empty bands above and below the drawing of the icon. */
+.hero {
+  padding-block: 0;
+}
+
+.hero > img {
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.hero ~ footer {
+  display: none;
+}
+
+/* Wide screens stretch the landing page to the window below the header: the logos go to the
+   bottom, a quarter of the free height above the hero and the rest around the text. */
+@media (min-width: 50rem) {
+  .sl-container:has(> .hero) {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - var(--sl-nav-height) - 3rem - 3vh);
+  }
+
+  .sl-container:has(> .hero)::before {
+    content: '';
+    flex-grow: 1;
+  }
+
+  .sl-container:has(> .hero) > .sl-markdown-content {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 3;
+  }
+
+  .sl-container:has(> .hero) > .sl-markdown-content > p {
+    margin-block: auto;
+  }
+}
+
+/* Narrow screens show diagrams at the size of their text and scroll them sideways,
+   from their left edge. */
+@media (max-width: 50rem) {
+  .sl-markdown-content pre.mermaid {
+    justify-content: flex-start;
+  }
+
+  .sl-markdown-content pre.mermaid svg {
+    flex: none;
+    max-width: none;
+  }
+}

@@ -22,12 +22,12 @@ title: Troubleshooting
 
 ## GPG: No secret key / unusable secret key
 
-**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
+**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or with `The GPG signing key of 'GPG_SIGNING_KEY' expired on <date>`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
 
 **Causes:**
 
 1. The key ID is wrong, or the secret holds a subkey without `[S]`, such as the encryption subkey `[E]`. `gpg --list-secret-keys --keyid-format long` lists your keys with their flags, and the setup script refuses subkeys without `[S]`.
-2. The subkey expired. `gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>` extends it, and `./aurtomator.sh setup gpg secrets` sets the secret again, since CI holds the earlier copy.
+2. The subkey expired. `gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>` extends it, and `./aurtomator.sh setup gpg secrets` sets the secret again, since CI holds the earlier copy, see [Extend the subkey](/gpg-signing/#extend-the-subkey).
 3. The key is in another keyring, such as one of another `GNUPGHOME`.
 4. The secret `GPG_SIGNING_KEY` holds the public key block, or a key with a passphrase. `./aurtomator.sh setup gpg secrets` sets a copy without the passphrase, see [GPG signing](/gpg-signing/).
 
@@ -78,7 +78,16 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 **Symptom:** the clone succeeds, and the script reports `No 'PKGBUILD' found in AUR repo`.
 
-**Cause:** the package does not exist on the AUR yet. aurtomator updates existing packages, so push the first PKGBUILD by hand.
+**Causes:**
+
+1. The package does not exist on the AUR yet. aurtomator updates existing packages, so push the first PKGBUILD by hand.
+2. The AUR deleted the package. Delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
+
+## Push fails: "git push to AUR failed after 3 attempts"
+
+**Symptom:** `publish` logs the refusal of the AUR above `git push to AUR failed after 3 attempts`, and the package gets the issue `❌ <package>: update failed`.
+
+**Cause:** the account of `AUR_SSH_KEY` cannot push to the package: it is an orphan, or it belongs to another account that has not made yours a co-maintainer. Adopt the package on the AUR, ask its maintainer to add your account as a co-maintainer, or delete its YAML, see [Remove a package](/add-a-package/#remove-a-package). With `Permission denied (publickey)` in the log, the AUR does not know the key, see [SSH: Permission denied (publickey)](#ssh-permission-denied-publickey).
 
 ## updpkgsums fails
 

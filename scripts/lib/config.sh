@@ -4,18 +4,12 @@
 #
 # Sourced by lib.sh and by setup.sh.
 
-# Print the value of a text in single quotes, as setup.sh writes it, or of one
-# in double quotes without $, ` and \, as older versions of the setup wrote it
+# Print the value of a text in single quotes, as setup.sh writes it
 _config_value() {
-  local single="^'[^']*('\\\\''[^']*)*'\$" double='^"([^"$`\]*)"$' body
-  if [[ "$1" =~ $double ]]; then
-    printf '%s' "${BASH_REMATCH[1]}"
-  elif [[ "$1" =~ $single ]]; then
-    body="${1:1:${#1}-2}"
-    printf '%s' "${body//"'\\''"/"'"}"
-  else
-    return 1
-  fi
+  local single="^'[^']*('\\\\''[^']*)*'\$" body
+  [[ "$1" =~ $single ]] || return 1
+  body="${1:1:${#1}-2}"
+  printf '%s' "${body//"'\\''"/"'"}"
 }
 
 # Set the four values of the .aurtomator.conf of AURTOMATOR_DATA_DIR. The

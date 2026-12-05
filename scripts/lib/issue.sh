@@ -24,6 +24,22 @@ upstream_issue_body() {
   printf 'aurtomator %s is out, and this repository runs %s.\n\nTo update: Insights > Dependency graph > Dependabot > Recent update jobs > Check for updates. Dependabot opens the pull request that moves the pin. The first run on the new pin also updates `aurtomator.sh` to this release.\n\nRelease notes: https://github.com/%s/releases/tag/v%s\nManual update: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once the pin of the calling workflows names this release, or once a newer release is out.\n' "$release" "$(aurtomator_version)" "$AURTOMATOR_UPSTREAM" "$release" "$setup" "$2"
 }
 
+# Body of the issue of a signing key that expires on day $1, for run URL $2
+signing_issue_body() {
+  # shellcheck disable=SC2016
+  printf 'The GPG signing key of the secret `GPG_SIGNING_KEY` expires on %s. From that day the runs that push an update fail at the step `Setup GPG`.\n\nTo extend the key, run on the machine that holds your primary key:\n\n```bash\ngpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>\n./aurtomator.sh setup gpg secrets\n```\n\nThe second command sets the secret again, since CI holds the earlier copy of the key.\n\nDetails: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once a run that pushes an update signs with a key of another end.\n' "$1" "$(_docs_url gpg-signing extend-the-subkey)" "$2"
+}
+
+# Comment that closes the issue of a signing key, for end $1 of the key of run URL $2: a day,
+# never or none
+signing_close_comment() {
+  case "$1" in
+    never) printf 'The signing key of %s does not expire.\n' "$2" ;;
+    none) printf 'Run %s signs with no GPG key.\n' "$2" ;;
+    *) printf 'The signing key of %s expires on %s.\n' "$2" "$1" ;;
+  esac
+}
+
 # Body of the issue of a held update, or of a published one with a notice. The notes come from
 # _alerts, which builder writes, so they go into a code block; clean_statuses checked the version
 # Args: $1=status file in .status/, named after the package, $2=URL of the run
@@ -157,7 +173,10 @@ moved_compare_counts() {
     return 0
   IFS=$'\t' read -r files plus minus <<<"$counts"
   [[ "$files" =~ ^[0-9]+$ && "$plus" =~ ^[0-9]+$ && "$minus" =~ ^[0-9]+$ ]] || return 0
-  if ((files == 1)); then
+  # The compare lists 300 files at most, and the lines of the others stay uncounted
+  if ((files >= 300)); then
+    printf '300 files or more\n'
+  elif ((files == 1)); then
     printf '1 file, +%s -%s\n' "$plus" "$minus"
   else
     printf '%s files, +%s -%s\n' "$files" "$plus" "$minus"
@@ -468,7 +487,7 @@ _issue_items_left() {
 requirements_issue_body() {
   local line entry head foot items="" kept=0 left=0 LC_ALL=C.UTF-8 re=$'^([a-z0-9][a-z0-9.+_-]*)\t(python|ruby)$'
   head=$'The YAML of each package below names no source of its requirements, so the requires rules cannot read them and the check of its next version fails:\n\n'
-  foot=$'\nSee https://aurtomator.dev/features/update-alerts/\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
+  foot=$'\nSee '"$(_docs_url features/update-alerts python-packages)"$'\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ $re ]] || continue
     # shellcheck disable=SC2016 # Markdown code, not expansions

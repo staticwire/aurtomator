@@ -394,6 +394,9 @@ if [[ "$MODE" == rules ]]; then
       status_text "error"$'\n'"$rules_err" >"${WORK_DIR}/${pkg_name}"
     else
       printf 'version\t%s\n%s' "$version" "${lines:+$lines$'\n'}" >"${WORK_DIR}/${pkg_name}"
+      rule_lines=0
+      [[ -z "$lines" ]] || rule_lines=$(wc -l <<<"$lines")
+      log_info "'requires' rules of $pkg_name $version: $rule_lines line(s)"
     fi
     rm -f "$err_file"
   done
@@ -1253,7 +1256,8 @@ run_package() {
 
   err_file=$(mktemp)
   update_rc=0
-  bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" || update_rc=$?
+  # The output of makepkg and git shares the file, so the log keeps the order of the lines
+  bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
   update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT")
   shown_text <"$err_file" >&2
   rm -f "$err_file"
@@ -1390,7 +1394,7 @@ rest_left() {
   [[ -n "${REST_FILES[$1]:-}" ]] || return 0
   if ((REST_SINCE >= 10)); then
     REST_SINCE=0
-    REST_LEFT=$(github_api https://api.github.com/rate_limit 2>/dev/null | yq -r '.resources.core.remaining // ""' 2>/dev/null) ||
+    REST_LEFT=$(github_api https://api.github.com/rate_limit 2>/dev/null | yq -p json -r '.resources.core.remaining // ""' 2>/dev/null) ||
       REST_LEFT=""
     # Failed reads belong to no package
     if host_memory; then

@@ -2,7 +2,7 @@
 title: Roadmap
 ---
 
-This page lists what aurtomator intends to do and not to do until the end of 2027. Plans can change, and this page changes with them.
+This page lists what aurtomator intends to do and not to do, for the next year and beyond. Plans can change, and this page changes with them.
 
 ## Planned
 

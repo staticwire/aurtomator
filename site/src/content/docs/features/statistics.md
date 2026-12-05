@@ -42,6 +42,8 @@ Up-to-date packages whose `current` changed without a push of the run, by a hand
 
 Runs only add lines. Lines that a hand edit broke stay in the file, count for nothing and get a warning with their line number in the log. When the first line is not the header, the journal stops until the header is back.
 
+The card reads the rows of the last 53 weeks and, of the older rows, the last one of each package. Runs read the whole file and add to it, so older rows can be cut by hand: with the header, the rows of the last 53 weeks and the last older row of each package left, the card stays the same. Packages that lose every row get an `added` row in the next run, and the card counts them as new packages.
+
 ## The card
 
 `stats/card.svg` and `stats/card-dark.svg` show the journal on the day of the run, in the colors of the GitHub light and dark themes:

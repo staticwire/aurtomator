@@ -827,6 +827,33 @@ current: '2.0.0'"
   [[ "$output" == *"Package not found: "*"/packages/nonexistent.yml"* ]]
 }
 
+# Shells complete packages/<name>.yml, and the commands take that path for the name
+@test "check-update, update-pkg and validate-pkg: take the path of a package YAML" {
+  create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  mkdir "$TEST_TMPDIR/elsewhere"
+  cp "$TEST_TMPDIR/packages/mypkg.yml" "$TEST_TMPDIR/elsewhere/"
+  cd "$TEST_TMPDIR"
+  result=$("$TEST_TMPDIR/scripts/check-update.sh" packages/mypkg.yml 2>/dev/null)
+  [ "$result" = "2.0.0" ]
+  result=$("$TEST_TMPDIR/scripts/check-update.sh" "$TEST_TMPDIR/packages/./mypkg.yml" 2>/dev/null)
+  [ "$result" = "2.0.0" ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" packages/mypkg.yml
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"mypkg: valid"* ]]
+  # Files outside packages/ name no package
+  local script
+  for script in check-update validate-pkg; do
+    run "$TEST_TMPDIR/scripts/$script.sh" elsewhere/mypkg.yml
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'elsewhere/mypkg.yml' names no package YAML in packages/ of $TEST_TMPDIR"* ]]
+  done
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" elsewhere/mypkg.yml 2.0.0 --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'elsewhere/mypkg.yml' names no package YAML"* ]]
+}
+
 # Helper: a curl that appends its arguments to curl.args, one per line,
 # before it answers
 record_curl() {
@@ -2241,6 +2268,17 @@ check_gem_holds() {
   [ "$output" = $'~> 0.21|1\n~> 0.21|\n~> 0.21, < 1.0|' ]
 }
 
+@test "gemver.sh: gem_bump raises numbers past the integers of bash" {
+  run bash -c 'source "$0/scripts/lib.sh"; for v in 99999999999999999999 1.99 0.9.9 1.0.rc1; do gem_bump "$v"; done' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'100000000000000000000\n2\n0.10\n2' ]
+  check_gem_holds "99999999999999999999.5|~> 99999999999999999999.0|0" "100000000000000000000.1|~> 99999999999999999999.0|1"
+}
+
+@test "gemver.sh: gem_holds reads an empty requirement as >= 0" {
+  check_gem_holds "0.a||1" "0.0.a| |1" "0||0" "2.0||0" "1.0.rc1||0"
+}
+
 @test "gemver.sh: gem_prerelease names versions with a letter" {
   run bash -c 'source "$0/scripts/lib.sh"; for v in 4.0.0.rc1 4.0.0 1.0-1; do gem_prerelease "$v" && echo "$v: pre" || echo "$v: release"; done' "$TEST_TMPDIR"
   [ "$output" = $'4.0.0.rc1: pre\n4.0.0: release\n1.0-1: pre' ]
@@ -3138,6 +3176,14 @@ run_py_imports() {
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf 'import\tmod.py\t%s\n' 'sys	module' 'os	module' 'platform	module' 'tomllib	module' 'fcntl	module' \
     'maybe	optional' 'other	optional')" ]
+}
+
+@test "py_imports.py: reads both branches of a comparison of tuples with other element types as optional" {
+  py_file mod.py 'import sys' 'if sys.version_info < (3, "x"):' '    import tomli' 'if sys.version_info[:2] >= ("3", 8):' \
+    '    import six' 'else:' '    import seven'
+  run_py_imports mod.py
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'import\tmod.py\t%s\n' 'sys	module' 'tomli	optional' 'six	optional' 'seven	optional')" ]
 }
 
 # jinja2 tests t.TYPE_CHECKING after import typing as t, and requests imports simplejson under a
@@ -4755,6 +4801,7 @@ current: '1.0.0'"
   echo "new_version: 1.1.0" >"$TEST_TMPDIR/.status/kube-diagrams"
   run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
   [ "$status" -eq 0 ]
+  [[ "$output" == *"'requires' rules of kube-diagrams 1.1.0: 2 line(s)"* ]]
   [ "$(head -n 1 "$TEST_TMPDIR/rules/kube-diagrams")" = $'version\t1.1.0' ]
   grep -qxF $'notice\tadds graphviz2drawio' "$TEST_TMPDIR/rules/kube-diagrams"
   grep -qxF $'notice\tgraphviz2drawio: not in depends' "$TEST_TMPDIR/rules/kube-diagrams"
@@ -6318,7 +6365,7 @@ load_config_values() {
   bash -c 'source "$1/scripts/lib.sh" && load_config && printf "%s\n" "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL" "$GPG_KEY_ID" "$AUR_SSH_KEY"' _ "$TEST_TMPDIR"
 }
 
-# setup.sh writes single quotes, and files edited by hand can hold double quotes
+# setup.sh writes single quotes, and the reader takes that form alone
 @test "lib.sh: load_config reads the four values as data" {
   cat >"$TEST_TMPDIR/.aurtomator.conf" <<'EOF'
 # written by hand
@@ -6326,7 +6373,7 @@ GIT_AUTHOR_NAME='Jane $(touch PWNED) `id` Doe'
 
 GIT_AUTHOR_EMAIL='it'\''s@example.com'
 GPG_KEY_ID=''
-AUR_SSH_KEY="/srv/keys/aur key"
+AUR_SSH_KEY='/srv/keys/aur key'
 EOF
   run --keep-empty-lines load_config_values
   [ "$status" -eq 0 ]
@@ -6341,6 +6388,11 @@ EOF
   run --keep-empty-lines load_config_values
   [ "$status" -eq 0 ]
   [ "${lines[2]}" = "KEY9" ]
+
+  printf '%s\n' "GIT_AUTHOR_NAME='a'" 'AUR_SSH_KEY="/srv/keys/aur"' >"$TEST_TMPDIR/.aurtomator.conf"
+  run load_config_values
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"line 2 is not NAME='value'"* ]]
 }
 
 # git puts a tracked file in place of the ignored one at a checkout or a merge
@@ -6426,10 +6478,14 @@ EOF
 
 # === check-update.sh: additional coverage ===
 
+# aurtomator.sh names itself in AURTOMATOR_RUNNER, and the usage takes that form without a line of bash
 @test "check-update: fails without arguments" {
   run "$TEST_TMPDIR/scripts/check-update.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage:"* ]]
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: $TEST_TMPDIR/scripts/check-update.sh <package-name>" ]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/check-update.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh check-update <package-name>" ]
 }
 
 @test "check-update: fails when strategy not executable" {
@@ -6887,10 +6943,14 @@ current: '1.0.0'"
 
 # === update-pkg.sh: argument validation ===
 
+# The usage by aurtomator.sh names the options of the documentation, without those of the CI jobs
 @test "update-pkg: fails without arguments" {
   run "$TEST_TMPDIR/scripts/update-pkg.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"Usage:"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == "Usage: $TEST_TMPDIR/scripts/update-pkg.sh <package-name> <new-version> "*"--prepare <dir>]" ]]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/update-pkg.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh update-pkg <package-name> <new-version> [--dry-run]" ]
 }
 
 @test "update-pkg: fails without version argument" {
@@ -7703,6 +7763,19 @@ EOF
   "$TEST_TMPDIR/scripts/check-all.sh" --update 2>/dev/null || true
   [ -f "$TEST_TMPDIR/.status/pkg-down-upd" ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-down-upd")" = "downgrade: 2.0.0" ]
+}
+
+@test "check-all: --prepare prints the output of update-pkg.sh in the order it came" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  printf 'new_version: 2.0.0\n' >"$TEST_TMPDIR/.status/pkg"
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\necho first >&2\necho second\necho third >&2\n' >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'first\nsecond\nthird\n'* ]]
 }
 
 @test "update-readme: renders downgrade icon" {

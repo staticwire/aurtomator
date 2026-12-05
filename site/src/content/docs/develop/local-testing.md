@@ -41,7 +41,7 @@ Up-to-date packages leave stdout empty:
 ./aurtomator.sh update-pkg my-package 2.0.0 --dry-run
 ```
 
-It runs the steps of [Step-by-step](/internals/update-process/#step-by-step) up to the `PKGBUILD` and `.SRCINFO` check, prints the PKGBUILD diff and pushes nothing. These steps run AUR PKGBUILD on your machine, with your SSH key in reach of its code, so read the PKGBUILD first when others can push to the package.
+It clones the AUR repository over HTTPS, runs the steps of [Step-by-step](/internals/update-process/#step-by-step) up to the `PKGBUILD` and `.SRCINFO` check, prints the PKGBUILD diff and pushes nothing. These steps run AUR PKGBUILD on your machine, with your SSH key in reach of its code, so read the PKGBUILD first when others can push to the package.
 
 ## Push an update
 
@@ -49,7 +49,7 @@ It runs the steps of [Step-by-step](/internals/update-process/#step-by-step) up 
 ./aurtomator.sh update-pkg my-package 2.0.0
 ```
 
-It runs the whole update, `git push` to the AUR with your SSH key included.
+It runs the whole update and pushes to the AUR over SSH with the key that `setup` saved in `.aurtomator.conf`. `GIT_SSH_COMMAND` of your environment takes the place of that key.
 
 ## Check all packages
 

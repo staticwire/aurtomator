@@ -60,6 +60,19 @@ stub_git_latest() {
   [[ "$output" == *"demo: update available 1.0.0 → 2.0.0"* ]]
 }
 
+# check-update.sh needs vercmp of pacman, so systems without it get no file
+@test "draft: stops before the file without vercmp" {
+  aur_package demo 1.0.0 'url = https://demo.example.org' \
+    'source = demo-1.0.0.tar.gz::https://github.com/o/demo/releases/download/v1.0.0/demo-1.0.0.tar.gz'
+  mkdir "$TEST_TMPDIR/usr-bin"
+  ln -s /usr/bin/* "$TEST_TMPDIR/usr-bin/"
+  rm -f "$TEST_TMPDIR/usr-bin/vercmp"
+  run env PATH="$MOCK_DIR:$TEST_TMPDIR/usr-bin" "$TEST_TMPDIR/scripts/draft.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"vercmp"*"pacman"* ]]
+  [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
+}
+
 # validate-pkg.sh reads what the requires rules of each new version need, so the draft fails at once
 @test "draft: a package with Python in depends and no source of its requirements fails" {
   aur_package demo 1.0.0 'url = https://demo.example.org' \
@@ -393,11 +406,19 @@ stub_git_latest() {
 }
 
 # The AUR answers an unknown name with an empty repository
-@test "draft: stops when the AUR has no such package" {
+@test "draft: stops when the AUR has no such package, and shows no git messages" {
   git init -q --bare "$TEST_TMPDIR/aur/demo.git"
   run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
   [[ "$output" == *"No AUR package demo"* ]]
+  [[ "$output" != *"warning:"* && "$output" != *"fatal:"* ]]
+  [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
+}
+
+@test "draft: shows the messages of git when the clone fails" {
+  run "$TEST_TMPDIR/scripts/draft.sh" demo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fatal: "*"Failed to clone AUR repo https://aur.archlinux.org/demo.git after 3 attempts"* ]]
   [ ! -e "$TEST_TMPDIR/packages/demo.yml" ]
 }
 
@@ -517,13 +538,14 @@ stub_git_latest() {
   [[ "$output" == *"  source: local.patch?x"* ]]
 }
 
-@test "draft: keeps the file for an edit when the check fails" {
+# Upstreams that do not answer fail the check of a valid file, which a second draft would refuse
+@test "draft: keeps the file for an edit when the check fails, and names the check as the retry" {
   aur_package demo 1.0.0 'source = https://gitlab.example.org/group/demo/-/archive/v1.0.0/demo-v1.0.0.tar.gz'
-  run "$TEST_TMPDIR/scripts/draft.sh" demo
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/draft.sh" demo
   [ "$status" -eq 1 ]
   expect_yaml demo 'name: demo' 'strategy: gitlab-tag' 'upstream:' '  host: gitlab.example.org' '  project: group/demo' 'current: 1.0.0'
   [[ "$output" == *"demo: valid"* ]]
-  [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
+  [[ "$output" == *"./aurtomator.sh check-update demo"* ]]
 }
 
 @test "draft: runs no check of a YAML that validate-pkg refuses" {
@@ -533,5 +555,6 @@ stub_git_latest() {
   [[ "$output" == *"'upstream.path' must be a directory on download.kde.org"* ]]
   [[ "$output" != *"Checking demo"* ]]
   [[ "$output" == *"Fix packages/demo.yml, or delete it"* ]]
+  [[ "$output" != *"check-update"* ]]
   [ -e "$TEST_TMPDIR/packages/demo.yml" ]
 }

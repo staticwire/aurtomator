@@ -835,6 +835,23 @@ EOF
   [[ "$output" == *"missing required field 'name'"* ]]
 }
 
+# yq prints the string "null" as it prints a null
+@test "validate: checks the name and the strategy \"null\" as values" {
+  create_test_package a '"null"' "upstream:
+  project: owner/repo"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown strategy 'null'"* ]]
+  [[ "$output" != *"missing required field"* ]]
+  create_test_package a github-release "upstream:
+  project: owner/repo"
+  sed -i 's/^name: a$/name: "null"/' "$TEST_TMPDIR/packages/a.yml"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/a.yml: name 'null' must equal the file name 'a'"* ]]
+  [[ "$output" != *"missing required field"* ]]
+}
+
 # check-all.sh finds a package by its name, so a file under another name
 # is never checked
 @test "validate: fails on a name other than the file name" {
@@ -1037,7 +1054,8 @@ alerts:
   echo "name: [" >"$TEST_TMPDIR/packages/mypkg.yml"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" mypkg
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml"* ]]
+  # The error of the parser names the reason
+  [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml: "*"did not find expected node content"* ]]
 }
 
 @test "validate: a key made of two known names rejected" {
@@ -3364,18 +3382,58 @@ $2"
   [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Usage: validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
+  [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
+  AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/validate-pkg.sh"
+  [ "$status" -eq 1 ]
+  [ "$output" = "Usage: ./aurtomator.sh validate-pkg <package-name> | --all [--online]" ]
   local args
   for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
     "--requirements a --rules-later" "--requirements a b --rules-later c" --rules "--rules a b c"; do
     # shellcheck disable=SC2086
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" $args
     [ "$status" -eq 1 ]
-    [[ "$output" == *"Usage: validate-pkg.sh"* ]] || {
+    [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh"* ]] || {
       echo "taken: $args"
       return 1
     }
   done
+}
+
+# The AUR serves an empty repository for a name it lacks, so the runs of such a YAML fail in prepare
+@test "validate: refuses online a package base that the AUR lacks" {
+  create_test_package "gone" "github-release" "upstream:
+  project: o/gone"
+  echo gone >"$BATS_TEST_TMPDIR/names"
+  export MOCK_AUR_LACKS=gone
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" gone
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/gone.yml"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 1 ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --requirements "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tgone' ]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+}
+
+# The info request of the AUR finds packages by pkgname, so a base that names none of its packages
+# passes by its repository
+@test "validate: asks the AUR for every package base in one request, and a split base by its repository" {
+  local split
+  create_test_package "alpha" "github-release" "upstream:
+  project: o/alpha"
+  create_test_package "beta" "github-release" "upstream:
+  project: o/beta"
+  create_test_package "split" "github-release" "upstream:
+  project: o/split"
+  split=$(printf 'pkgbase = split\n\tpkgver = 1.0\n\tpkgrel = 1\n\tarch = any\n\npkgname = split-cli\n')
+  printf '%s\n' "$split" >"$TEST_TMPDIR/split.SRCINFO"
+  aur_srcinfo_remote split "$TEST_TMPDIR/split.SRCINFO"
+  export MOCK_AUR_LACKS=split CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all --online
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'aur.archlinux.org/rpc/v5/info' "$CURL_ARGS_LOG")" = 1 ]
 }
 
 # validate.yml reads the requirements of every package when the pins move, and the AUR metadata
@@ -3582,6 +3640,14 @@ rules_env() {
   [ ! -s "$BATS_TEST_TMPDIR/results" ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
   [ "$status" -eq 0 ]
+  # Packages that no rule applies to get a line too, in this mode alone
+  requires_package 1.1.0 'python: none' bash python python-yaml
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"packages/demo.yml: no 'requires' rule applies"* ]]
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"no 'requires' rule applies"* ]]
 }
 
 # The check publishes such a package with a note, and a package that a pull request adds has to fit
