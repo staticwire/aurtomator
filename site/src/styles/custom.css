@@ -72,6 +72,7 @@ starlight-theme-select:has(option[value='auto']:checked) svg.label-icon > * {
   }
 
   .sl-markdown-content pre.mermaid svg {
+    flex: none;
     max-width: none;
   }
 }
