@@ -2905,10 +2905,13 @@ run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
   mkdir -p "$ws/.status" "$ws/aurtomator/scripts" "$bin"
-  printf 'set -euo pipefail\nsource %q\nsource %q\n' "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh >"$ws/aurtomator/scripts/lib.sh"
+  printf 'set -euo pipefail\nsource %q\nsource %q\nissue_lib=%q\n' "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh \
+    "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" >"$ws/aurtomator/scripts/lib.sh"
   cat >>"$ws/aurtomator/scripts/lib.sh" <<'EOF'
 failure_issue_body() { echo "failure_issue_body $*" >>"$BODY_LOG" && echo body; }
-alert_issue_body() { echo "alert_issue_body $*" >>"$BODY_LOG" && echo body; }
+# The step compares the body of a held update with the body of its open issue
+alert_issue_body() { echo "alert_issue_body $*" >>"$BODY_LOG" && (source "$issue_lib" && alert_issue_body "$@"); }
+held_comment() { echo "held_comment $*" >>"$BODY_LOG" && echo comment; }
 upstream_issue_body() { echo "upstream_issue_body $*" >>"$BODY_LOG" && echo body; }
 # BIG_BODY writes 60000 characters of three bytes each
 host_issue_body() {
@@ -2960,6 +2963,10 @@ fi
 # failed packages past the writes comes after a pause
 if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_LIMIT:-}" && "$*" != *" failed packages of run "* ]]; then
   printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
+  exit 1
+fi
+if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
+  printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
   exit 1
 fi
 if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_FAIL_HOST:-}" && "$*" == *" packages failed to check "* ]]; then
@@ -3028,7 +3035,7 @@ EOF
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
     GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
-    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" \
+    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
@@ -3157,11 +3164,95 @@ EOF
   grep -qx 'issue create --title ✋ bar: update held --label update-held --body-file -' "$GH_LOG"
 }
 
-@test "check-updates: an open issue of a held update holds back another one" {
-  GH_TITLES=$'❌ bar: check failed\n✋ foo: update held' run_issue_step foo="held: 29+2"
+# Prints the body of the held issue of package foo with status $1 and the lines $2 of _alerts for run URL $3
+held_body() {
+  local dir="$BATS_TEST_TMPDIR/held"
+  mkdir -p "$dir"
+  printf '%s\n' "$1" >"$dir/foo"
+  printf '%s\n' "$2" >"$dir/_alerts"
+  bash -c 'source "$1" && source "$2" && alert_issue_body "$3" "$4"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$dir/foo" "$3"
+}
+
+# Fails when the step wrote to an issue
+no_issue_write() {
+  no_call '^issue create' && no_call '^issue comment' && no_call '^issue edit'
+}
+
+@test "check-updates: the open issue of a held update at the version and notes of the run gets no write" {
+  local notes=$'foo\thold\tRaise makedepends'
+  GH_TITLES=$'❌ bar: check failed\n✋ foo: update held' GH_BODY=$(held_body "held: 29+2" "$notes" https://example.invalid/run) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
   [ "$status" -eq 0 ]
-  run grep -c '^issue create' "$GH_LOG"
-  [ "$output" = "0" ]
+  [[ "$output" == *"Issue already open: ✋ foo: update held"* ]]
+  no_issue_write
+  # The Run line names the run that wrote the body
+  GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+2" "$notes" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  no_issue_write
+}
+
+@test "check-updates: the open issue of a held update at the version of the run takes other notes into its body alone" {
+  local old=$'foo\thold\tRaise makedepends' notes=$'foo\thold\tRaise makedepends\nfoo\tnotice\tCreate the old major' body
+  GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+2" "$old" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = "issue edit 41 --body-file -" ]
+  # The same notes as a list in place of the code block
+  body=$(held_body "held: 29+2" "$notes" https://example.invalid/old)
+  body=$(awk '/^```$/ { inside = !inside; next } inside { print "- `" $0 "`"; next } 1' <<<"$body")
+  [[ "$body" == *$'\n- `Create the old major`\n'* ]]
+  GH_TITLES=$'✋ foo: update held' GH_BODY=$body run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = "issue edit 41 --body-file -" ]
+}
+
+@test "check-updates: a new held version comments the old and the new version on the open issue before the edit of its body" {
+  local notes=$'foo\thold\tRaise makedepends'
+  GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+1" "$notes" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = $'issue comment 41 --body-file -\nissue edit 41 --body-file -' ]
+  grep -qx 'held_comment .status/foo 29+1 https://example.invalid/run' "$BODY_LOG"
+  no_call '^issue create'
+  # Bodies without the Held version line name no old version
+  GH_TITLES=$'✋ foo: update held' GH_BODY=body run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = $'issue comment 41 --body-file -\nissue edit 41 --body-file -' ]
+  grep -qx 'held_comment .status/foo  https://example.invalid/run' "$BODY_LOG"
+}
+
+@test "check-updates: a new held version that the newest held key of the workflow names edits the body alone" {
+  local notes=$'foo\thold\tRaise makedepends' bot='"user": {"login": "github-actions[bot]"}'
+  GH_COMMENTS="[{$bot, \"body\": \"comment\n\n<!-- held: 29+2 -->\"}]" GH_TITLES=$'✋ foo: update held' \
+    GH_BODY=$(held_body "held: 29+1" "$notes" https://example.invalid/old) run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = "issue edit 41 --body-file -" ]
+  # The versions 29+2, 29+3 and back to 29+2 give three comments
+  GH_COMMENTS="[{$bot, \"body\": \"comment\n\n<!-- held: 29+2 -->\"}, {$bot, \"body\": \"comment\n\n<!-- held: 29+3 -->\"}]" \
+    GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+3" "$notes" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = $'issue comment 41 --body-file -\nissue edit 41 --body-file -' ]
+  # Anyone can comment on an issue
+  GH_COMMENTS='[{"user": {"login": "mal"}, "body": "<!-- held: 29+2 -->"}]' GH_TITLES=$'✋ foo: update held' \
+    GH_BODY=$(held_body "held: 29+1" "$notes" https://example.invalid/old) run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue [a-z]* 41 --body-file' "$GH_LOG")" = $'issue comment 41 --body-file -\nissue edit 41 --body-file -' ]
+}
+
+# The next run finds the old version in the body and writes both
+@test "check-updates: a refused comment of a new held version skips the edit of the body" {
+  local notes=$'foo\thold\tRaise makedepends'
+  ISSUE_WRITE_MAX=1 GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+1" "$notes" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  GH_COMMENT_LIMIT=1 GH_TITLES=$'✋ foo: update held' GH_BODY=$(held_body "held: 29+1" "$notes" https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts="$notes"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue edit'
 }
 
 @test "check-updates: the issue step opens an issue for a notice of a published update" {

@@ -1597,6 +1597,43 @@ jobs:
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
+          # Opens the issue of the held update of package $1 with status file $2, or writes the body of this run into the
+          # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
+          held_issue() {
+            local title="✋ $1: update held" body listed number old version new comments newest comment rc=0
+            use_label update-held fbca04 "Update waits for a hand edit"
+            body=$(lib alert_issue_body "$2" "$RUN_URL")
+            if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
+              create_issue update-held "$title" "$body"
+              return 0
+            fi
+            listed=$(lib open_issues update-held)
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            old=$(gh issue view "$number" --json body --jq .body)
+            new=$(<"$2")
+            new=${new#held: }
+            version=$(awk 'sub(/^Held version: `/, "") && sub(/`$/, "") && /^[^`]+$/ { print; exit }' <<<"$old")
+            if [[ "$version" == "$new" ]]; then
+              # The first Run line names the run that wrote the body
+              if [[ "$(awk '!/^Run: / || seen++' <<<"$old")" == "$(awk '!/^Run: / || seen++' <<<"$body")" ]]; then
+                echo "Issue already open: $title"
+                return 0
+              fi
+            else
+              comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+                --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+              newest=$(awk 'sub(/^<!-- held: /, "") && sub(/ -->$/, "") { v = $0 } END { print v }' <<<"$comments")
+              if [[ "$newest" != "$new" ]]; then
+                comment=$(lib held_comment "$2" "$version" "$RUN_URL")
+                printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || rc=$?
+                # The next run finds the old version in the body and writes both
+                ((rc != 3)) || return 0
+                ((rc == 0)) || return "$rc"
+              fi
+            fi
+            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
+          }
+
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=()
@@ -1654,7 +1691,7 @@ jobs:
                   echo "$pkg_name waits for a held package and gets no issue"
                   continue
                 fi
-                open_issue update-held fbca04 "Update waits for a hand edit" "✋ $pkg_name: update held" alert_issue_body "$status_file"
+                held_issue "$pkg_name" "$status_file"
                 ;;
               "moved: "*)
                 moved_issue "$pkg_name" "$status_file"
