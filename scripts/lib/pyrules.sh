@@ -273,17 +273,19 @@ _python_imports_read() {
   # pyproject.toml names entry points in [project.scripts] and [project.gui-scripts]
   [[ -z "$toml" ]] || include+=(--include "$toml")
   # The listing takes the members that the extraction takes, within 16 MiB, where an ignored SIGXFSZ
-  # makes a write past it fail; numeric owners keep names with spaces from shifting the size column
-  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tvf "$work/archive" --numeric-owner "${include[@]}" >"$work/list" 2>"$work/errors")
+  # makes a write past it fail
+  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/archive" "${include[@]}" >"$work/list" 2>"$work/errors")
   if _bsdtar_failed "$work/errors" || (($(stat -c %s "$work/list") >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list %s, not read\n' "$name"
     return 0
   fi
-  read -r count size < <(awk '{ n++ } /^-/ { sum += $5 } END { printf "%d %d\n", n, sum }' "$work/list")
+  count=$(wc -l <"$work/list")
   if ((count > 20000)); then
     printf 'notice\timports: the release holds more than 20000 Python files and scripts, not read\n'
     return 0
   fi
+  # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
+  size=$( (trap '' PIPE && bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
     printf 'notice\timports: the release holds more than 20 MB of Python files, not read\n'
     return 0

@@ -389,17 +389,18 @@ _ruby_imports_read() {
   else
     bindir="" exes=()
   fi
-  # Owner names with spaces would shift the size column
-  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tvf "$work/data.tar.gz" --numeric-owner "${include[@]}" >"$work/list" 2>"$work/errors")
+  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/data.tar.gz" "${include[@]}" >"$work/list" 2>"$work/errors")
   if _rb_bsdtar_failed "$work/errors" || (($(stat -c %s "$work/list") >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list the files of %s, not read\n' "$name"
     return 0
   fi
-  read -r count size < <(awk '{ n++ } /^-/ { sum += $5 } END { printf "%d %d\n", n, sum }' "$work/list")
+  count=$(wc -l <"$work/list")
   if ((count > 20000)); then
     printf 'notice\timports: the release holds more than 20000 Ruby files and executables, not read\n'
     return 0
   fi
+  # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
+  size=$( (trap '' PIPE && bsdtar -xOf "$work/data.tar.gz" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
     printf 'notice\timports: the release holds more than 20 MB of Ruby files, not read\n'
     return 0

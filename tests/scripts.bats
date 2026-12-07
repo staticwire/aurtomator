@@ -3500,6 +3500,29 @@ pypi_fake_wheel() {
   pypi_fake_file "$1" "$2" "$wheel" false
 }
 
+# Helper: writes zip $1 on a stream, so each size follows the data, with members $3... of $2 MiB of
+# line breaks each, and cuts its end record
+zip_stream() {
+  python3 -I -c '
+import io, sys, zipfile
+class Stream(io.RawIOBase):
+    def __init__(self):
+        self.data = bytearray()
+    def writable(self):
+        return True
+    def write(self, b):
+        self.data += b
+        return len(b)
+stream = Stream()
+with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+    for name in sys.argv[3:]:
+        with archive.open(name, "w") as member:
+            member.write(b"\n" * (int(sys.argv[2]) << 20))
+with open(sys.argv[1], "wb") as out:
+    out.write(bytes(stream.data)[:-22])
+' "$@"
+}
+
 # Helper: the owners of modules in the files database: tqdm, numba, pandas, the json of python,
 # pygraphviz, yaml and diagrams
 imports_env() {
@@ -3752,7 +3775,7 @@ mock_bsdtar() {
   cat >"$MOCK_DIR/bsdtar" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" -tvf "*) [[ -z "\${BSDTAR_LIST_BIG:-}" ]] || { head -c \$((16384 * 1024)) /dev/zero | tr '\0' a; exit 0; } ;;
+  *" -tf "*) [[ -z "\${BSDTAR_LIST_BIG:-}" ]] || { head -c \$((16384 * 1024)) /dev/zero | tr '\0' a; exit 0; } ;;
   *" -xf "*) [[ -z "\${BSDTAR_EXTRACT_FAIL:-}" ]] || { echo "bsdtar: demo/x.py: Can't create 'demo/x.py'" >&2; exit 1; } ;;
 esac
 exec "$real" "\$@"
@@ -3835,6 +3858,17 @@ EOF
   mkdir -p "$TEST_TMPDIR/wheel/demo"
   truncate -s 21M "$TEST_TMPDIR/wheel/demo/__init__.py"
   pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+}
+
+# Zip streams list each member as 0 bytes
+@test "pyrules.sh: python_imports reads no zip stream past 20 MB of Python files" {
+  imports_env
+  zip_stream "$MOCK_FILES_DIR/demo-1.0-py3-none-any.whl" 8 demo/a.py demo/b.py demo/c.py
+  pypi_fake_file demo 1.0 "$MOCK_FILES_DIR/demo-1.0-py3-none-any.whl" false
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
@@ -5228,6 +5262,7 @@ gem_build() {
   mkdir -p "$work"
   mapfile -t entries < <(ls -A "$3")
   bsdtar -czf "$work/data.tar.gz" ${GEM_TAR_ARGS[@]+"${GEM_TAR_ARGS[@]}"} -C "$3" "${entries[@]}"
+  [[ -z "${GEM_DATA:-}" ]] || gzip -c "$GEM_DATA" >"$work/data.tar.gz"
   printf '%s' "$4" | gzip -c >"$work/metadata.gz"
   bsdtar -cf "$MOCK_FILES_DIR/$1-$2.gem" -C "$work" metadata.gz data.tar.gz
   gem_v2 "$1" "$2" '>= 3.2' "${@:5}"
@@ -5321,6 +5356,20 @@ run_ruby_imports() {
       return 1
     }
   done
+}
+
+# Zip streams list each member as 0 bytes
+@test "rbrules.sh: ruby_imports reads no zip stream past 20 MB of Ruby files" {
+  gems_env 1.3.2
+  mkdir -p "$TEST_TMPDIR/stream/lib"
+  : >"$TEST_TMPDIR/stream/lib/bashcov.rb"
+  zip_stream "$TEST_TMPDIR/data.zip" 8 lib/a.rb lib/b.rb lib/c.rb
+  GEM_DATA="$TEST_TMPDIR/data.zip" gem_build bashcov 4.0.3 "$TEST_TMPDIR/stream" $'name: bashcov\nrequire_paths:\n- lib\n' \
+    'simplecov|~> 1.1'
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ]
 }
 
 @test "rbrules.sh: ruby_imports reads no release of more than 20000 Ruby files" {
