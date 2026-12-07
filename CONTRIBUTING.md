@@ -9,11 +9,13 @@ For anything beyond a typo or a one-line fix, open an issue or a draft PR first 
 ## Development setup
 
 ```sh
-sudo pacman -S --needed git bash shellcheck shfmt actionlint zizmor bats go-yq jq openssh python ruby
+sudo pacman -S --needed git bash shellcheck shfmt actionlint zizmor bats go-yq jq openssh parallel python ruby
 git clone https://github.com/staticwire/aurtomator.git
 cd aurtomator
-bats tests/ --recursive
+bats --jobs "$(nproc)" tests/ --recursive
 ```
+
+The suite holds about 2500 tests, and `--jobs`, which needs `parallel`, runs them side by side: 16 jobs on 12 CPU threads take 4 min 24 s.
 
 `namcap` is optional: two tests skip without it, unless `CI` is set. Six tests of locales skip without their locale, unless `CI` is set: five need `en_US.UTF-8` and one the source of `tr_TR` in `/usr/share/i18n/locales/`. Eight tests of `tests/coverage.bats` skip without the coverage tools, unless `CI` is set: seven need `bashcov`, one of them also `ruby-simplecov-cobertura`, both from the AUR, and two need `python-coverage`.
 

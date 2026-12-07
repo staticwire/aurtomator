@@ -7,7 +7,7 @@ title: Local testing
 ```bash
 sudo pacman -S --needed git curl go-yq pacman-contrib namcap
 # For tests and linting:
-sudo pacman -S --needed bats jq openssh shellcheck shfmt actionlint zizmor python ruby
+sudo pacman -S --needed bats jq openssh parallel shellcheck shfmt actionlint zizmor python ruby
 ```
 
 The commands of the next four sections and of [Draft a package](/add-a-package/#draft-a-package) run in your repository through `aurtomator.sh`, at the commit the calling workflows pin, so local runs use the strategies and checks of CI, see [The aurtomator.sh script](/setup/#the-aurtomatorsh-script).
@@ -70,12 +70,14 @@ The last line counts the packages:
 Tests and linters check aurtomator itself and run in the root of an aurtomator clone:
 
 ```bash
-bats tests/ --recursive --timing
+bats --jobs "$(nproc)" tests/ --recursive --timing
 bats tests/scripts.bats
 
 # Coverage report in coverage/, as CI makes it
 bashcov -- tests/helpers/bashcov-bats.sh tests/ --recursive
 ```
+
+`--jobs` needs `parallel` and runs the tests side by side: the suite of about 2500 tests takes 4 min 24 s with 16 jobs on 12 CPU threads.
 
 `bashcov` and `ruby-simplecov-cobertura` come from the AUR. With `ruby-simplecov-cobertura` and `python-coverage` installed, the report also covers `scripts/lib/rb_requires.rb` and `scripts/lib/py_imports.py`.
 
