@@ -815,14 +815,21 @@ EOF
   [[ "$output" != *"gpg --export-secret-subkeys"* ]]
 }
 
-@test "setup secrets: manual path prints the export command for a key without passphrase" {
+@test "setup secrets: manual path writes the key without passphrase to a file of mode 600" {
   mock_gh_unavailable
   write_full_config "600D000000000123"
+  mkdir "$TEST_TMPDIR/tmp"
 
-  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"gpg --export-secret-subkeys --armor '600D000000000123!'"* ]]
   [[ "$output" != *"has a passphrase"* ]]
+  [[ "$output" != *"mocked-clean"* ]]
+  grep -q -- '--export-secret-subkeys --armor 600D000000000123!$' "$TEST_TMPDIR/gpg.args"
+  local file
+  file=$(echo "$TEST_TMPDIR"/tmp/GPG_SIGNING_KEY.*)
+  [[ "$output" == *"$file"* ]]
+  [ "$(stat -c %a "$file")" = 600 ]
+  [[ "$(cat "$file")" == *"mocked-clean"* ]]
 }
 
 @test "setup secrets: gh stores only the signing subkey" {
@@ -909,18 +916,25 @@ EOF
   [ -z "$(ls -A "$TEST_TMPDIR/tmp")" ]
 }
 
-@test "setup gpg secrets: manual path prints the passphrase-free copy" {
+@test "setup gpg secrets: manual path writes the passphrase-free copy to a file of mode 600" {
   mock_gh_unavailable
   mock_gpg_strip_flow
   write_full_config "9A55000000000003"
+  mkdir "$TEST_TMPDIR/tmp"
 
   # Answer "y" to "Proceed? (Y/n)"
-  run "$TEST_TMPDIR/scripts/setup.sh" gpg secrets <<<"y"
+  TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg secrets <<<"y"
   [ "$status" -eq 0 ]
   [[ "$output" == *"passphrase-free copy created for CI"* ]]
-  [[ "$output" == *"mocked-passphrase-free"* ]]
+  [[ "$output" != *"mocked-passphrase-free"* ]]
   [[ "$output" != *"mocked-encrypted"* ]]
   [[ "$output" != *"gpg --export-secret-subkeys"* ]]
+  local file
+  file=$(echo "$TEST_TMPDIR"/tmp/GPG_SIGNING_KEY.*)
+  [[ "$output" == *"$file"* ]]
+  [ "$(stat -c %a "$file")" = 600 ]
+  [[ "$(cat "$file")" == *"mocked-passphrase-free"* ]]
+  [[ "$(cat "$file")" != *"mocked-encrypted"* ]]
 }
 
 @test "setup gpg secrets: gh stores the passphrase-free copy" {

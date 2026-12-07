@@ -53,9 +53,9 @@ CI needs keys without a passphrase. The setup script checks for one with a signa
 | 2nd | your passphrase again | unlocks the key in the temporary keyring, whose GPG agent has no cached passphrase |
 | 3rd | nothing, press OK | sets an empty passphrase on the copy |
 
-The temporary keyring asks through the `pinentry-program` of your `gpg-agent.conf`, so the three dialogs come from the same pinentry. The passphrase goes through pinentry alone and never appears in shell variables, arguments, the environment or pipes. Your key stays as it is. With `gh`, the copy becomes the secret `GPG_SIGNING_KEY`, and without `gh` the script prints it for you to paste. The script deletes the temporary keyring right after, and also when it stops early, on errors, on `Ctrl-C` or when its terminal closes.
+The temporary keyring asks through the `pinentry-program` of your `gpg-agent.conf`, so the three dialogs come from the same pinentry. The passphrase goes through pinentry alone and never appears in shell variables, arguments, the environment or pipes. Your key stays as it is. With `gh`, the copy becomes the secret `GPG_SIGNING_KEY`. Without `gh`, the script writes it to a file of mode 600 in the temporary directory and prints the path of that file: paste its contents as the secret, then delete the file. The script deletes the temporary keyring right after, and also when it stops early, on errors, on `Ctrl-C` or when its terminal closes.
 
-The copy exists only while the script runs, so run the two steps together: `./aurtomator.sh setup gpg secrets`. Run alone, `secrets` does not set `GPG_SIGNING_KEY` for keys with a passphrase and prints that command.
+The script holds the copy in memory between the two steps, so run them together: `./aurtomator.sh setup gpg secrets`. Run alone, `secrets` does not set `GPG_SIGNING_KEY` for keys with a passphrase and prints that command.
 
 ## Extend the subkey
 
