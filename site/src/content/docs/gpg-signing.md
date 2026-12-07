@@ -59,7 +59,7 @@ The script holds the copy in memory between the two steps, so run them together:
 
 ## Extend the subkey
 
-Runs that push an update read the end of the signing key in the step `Setup GPG` of job `publish`. From 30 days before that day, the step warns in its log, and job `issues` opens `⚠️ signing key expires on <date>`. From that day on, `Setup GPG` fails with the date of the end, and no update reaches the AUR. This gives the subkey another year:
+Runs that push an update read the end of the signing key in the step `Setup GPG` of job `publish`. From 30 days before that day, the step warns in its log, and job `status` opens `⚠️ signing key expires on <date>`. From that day on, `Setup GPG` fails with the date of the end, and no update reaches the AUR. This gives the subkey another year:
 
 ```bash
 gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>

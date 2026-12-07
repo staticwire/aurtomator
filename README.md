@@ -38,7 +38,7 @@ graph LR
     V --> C[publish job<br/>check the prepared files<br/>git push to AUR]
     K -->|README or statistics change only| C
     C --> E[update-readme.sh, record-events.sh<br/>commit badges, statistics + package table]
-    K -->|every run| D[issues job<br/>open and close GitHub Issues]
+    K -->|every run| D[status job<br/>open and close GitHub Issues]
     C --> D
 ```
 
