@@ -24,6 +24,25 @@ release=0.20.0 # x-release-please-version
 
 set -euo pipefail
 
+# The documented commands. Another script of scripts/ is a step of the CI
+# jobs and runs after a warning.
+commands=(setup draft sample validate-pkg check-update update-pkg check-all pin check-pins version)
+cmd="${1:-}"
+usage() {
+  echo "Usage: $0 <command> [argument...]" >&2
+  echo "Commands: ${commands[*]}" >&2
+  exit 1
+}
+# Words that can name no script need no yq, pin or network for the usage; [a-z] takes other
+# letters in other locales, and tr_TR leaves out i
+command_word() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[a-z]+(-[a-z]+)*$ ]]
+}
+if [[ "$cmd" == help ]] || ! command_word "$cmd"; then
+  usage
+fi
+
 if ! command -v yq >/dev/null; then
   echo "$0 needs 'yq': https://github.com/mikefarah/yq" >&2
   exit 1
@@ -478,10 +497,6 @@ fi
 # it fetched long ago when a new pin cleans the cache
 touch -c -- "$copy" 2>/dev/null || true
 
-# The documented commands. Another script of scripts/ is a step of the CI
-# jobs and runs after a warning.
-commands=(setup draft sample validate-pkg check-update update-pkg check-all pin check-pins version)
-cmd="${1:-}"
 if [[ "$cmd" == sample ]]; then
   exec cat "$copy/packages/example.yml.sample"
 fi
@@ -494,11 +509,7 @@ if [[ "$cmd" == version ]]; then
   printf 'aurtomator.sh %s\ncheck-updates.yml %s\n' "$release" "$pinned"
   exit 0
 fi
-if [[ ! "$cmd" =~ ^[a-z]+(-[a-z]+)*$ || ! -x "$copy/scripts/$cmd.sh" ]]; then
-  echo "Usage: $0 <command> [argument...]" >&2
-  echo "Commands: ${commands[*]}" >&2
-  exit 1
-fi
+[[ -x "$copy/scripts/$cmd.sh" ]] || usage
 if [[ " ${commands[*]} " != *" $cmd "* ]]; then
   echo "Warning: '$cmd' is a step of the CI jobs, not a documented command" >&2
 fi
