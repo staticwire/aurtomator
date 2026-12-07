@@ -9,3 +9,6 @@ logs/
 
 # Coverage reports
 coverage/
+
+# Python bytecode
+__pycache__/
