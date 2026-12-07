@@ -318,7 +318,7 @@ jobs:
           for f in "${!changed[@]}"; do
             name=${f#packages/}
             name=${name%.yml}
-            [[ -z "${seen[$name]:-}" ]] || changed_names+="${changed_names:+ }$name"
+            [[ "$f" != packages/*.yml || -z "${seen[$name]:-}" ]] || changed_names+="${changed_names:+ }$name"
           done
           echo "batches=[$batches]" >>"$GITHUB_OUTPUT"
           echo "changed=$changed_names" >>"$GITHUB_OUTPUT"

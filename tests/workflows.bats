@@ -5834,8 +5834,8 @@ builder_stubs() {
 # Runs the step Find changed packages of validate.yml and then the step $STEP, by default the one that
 # checks the requirements of changed packages, in a repository whose
 # first commit holds packages a, b and c and a workflow whose job validate calls validate.yml at
-# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d and the packages of $MORE,
-# changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
+# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d, the packages of $MORE and the
+# files of $OTHER, changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
 # with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
 # the files of --changed or the word all for --all. RESULTS_FORM link or big makes its results a link
@@ -5863,6 +5863,9 @@ run_changed_step() {
   fi
   for name in ${MORE:-}; do
     echo "name: $name" >"$repo/packages/$name.yml"
+  done
+  for name in ${OTHER:-}; do
+    echo "name: $name" >"$repo/$name"
   done
   echo "current: '2'" >>"$repo/packages/a.yml"
   if [[ -n "${RENAME:-}" ]]; then
@@ -6103,6 +6106,12 @@ step_output() {
   [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
   [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
   [ "${#lines[@]}" -eq 5 ]
+}
+
+@test "validate: names as changed the packages whose packages/<name>.yml changes, and no other file" {
+  FAIL="" PIN=abcdef0123456789abcdef0123456789abcdef01 OTHER=packages/b run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
 }
 
 # The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as
