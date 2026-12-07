@@ -958,17 +958,16 @@ github_tags() {
 }
 
 # Print the newest version on stdin by vercmp, which splits off pkgrel at a dash.
-# The comparison drops a dash before a letter and turns any other dash into a dot.
+# The comparison drops the dashes before a letter and turns any other dash into a dot.
 newest_version() {
+  local version key newest="" newest_key="" i
+  local -a versions keys
+  mapfile -t versions
   # [A-Za-z] takes the letters of the locale, and CI runs in C.UTF-8
-  local LC_ALL=C version key newest="" newest_key=""
-  while IFS= read -r version; do
+  mapfile -t keys < <(printf '%s\n' "${versions[@]}" | LC_ALL=C sed -E 's/-+([A-Za-z])/\1/g; s/-/./g')
+  for i in "${!versions[@]}"; do
+    version=${versions[i]} key=${keys[i]}
     [[ -n "$version" ]] || continue
-    key=$version
-    while [[ "$key" =~ ^(.*)-([A-Za-z].*)$ ]]; do
-      key=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
-    done
-    key=${key//-/.}
     if [[ -z "$newest" ]] || (($(vercmp "$key" "$newest_key") > 0)); then
       newest=$version
       newest_key=$key

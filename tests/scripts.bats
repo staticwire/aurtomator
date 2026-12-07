@@ -174,6 +174,27 @@ $flag: \"false\""
   [ "$output" = "1.3" ]
 }
 
+@test "lib.sh: newest_version drops each run of dashes before a letter" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run newest_version <<<$'1--a\n1-b'
+  [ "$output" = "1-b" ]
+  run newest_version <<<$'1-2-a\n1.2a'
+  [ "$output" = "1-2-a" ]
+}
+
+# git takes refs of up to 64 KB, and a check stops after 120 s
+@test "lib.sh: newest_version reads a tag of 8000 dashes before letters within 5 seconds" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local version start
+  printf -v version '%*s' 8000 ''
+  version=1${version// /-a}
+  start=${EPOCHREALTIME/[.,]/}
+  run newest_version <<<"$version"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$version" ]
+  [ $((${EPOCHREALTIME/[.,]/} - start)) -lt 5000000 ]
+}
+
 # === audit_pkgbuild ===
 
 @test "audit_pkgbuild: passes normal binary package" {
