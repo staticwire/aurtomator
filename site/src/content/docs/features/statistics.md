@@ -49,7 +49,7 @@ The card reads the rows of the last 53 weeks and, of the older rows, the last on
 `stats/card.svg` and `stats/card-dark.svg` show the journal on the day of the run, in the colors of the GitHub light and dark themes:
 
 - repository, number of packages in `packages/`, number of failing packages, green at 0 and red otherwise, and the card date, so cards that no run redrew show their age
-- over the last 7, 30 and 365 days: packages updated, pushes to the AUR, new packages and failed checks. Columns older than the journal are headed `since <month> <day>`
+- over the last 7, 30 and 365 days: packages updated, pushes to the AUR, new packages and failures of a check or of an update. Columns older than the journal are headed `since <month> <day>`
 - heatmap of daily pushes over the last 53 weeks, one column per week from Sunday, as on GitHub profiles. The card divides the pushes of each day by the packages of the repository at the end of that day, so 2 pushes among 2 packages and 20 among 20 get the same shade. The four shades split the days with pushes on the card at the quartiles of that ratio: the faintest goes up to the first quartile and the darkest above the third. When the first and third quartiles are equal, every day with pushes gets the faintest shade. Days before the first row have an outline only
 
 Days are UTC days. The first run of each day commits the new card, as `chore: update package statistics [skip ci]` when nothing else changed. In the README the card follows the reader's theme, and clicking it opens the journal.

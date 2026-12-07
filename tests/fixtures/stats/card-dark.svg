@@ -23,7 +23,7 @@
 <text x="546" y="176" font-size="16" font-weight="600" text-anchor="end" fill="#3fb950">2</text>
 <text x="656" y="176" font-size="16" font-weight="600" text-anchor="end" fill="#3fb950">4</text>
 <line x1="24" x2="656" y1="186" y2="186" stroke="#3d444d" stroke-width="0.5"/>
-<text x="24" y="204" font-size="14" fill="#f0f6fc">Failed checks</text>
+<text x="24" y="204" font-size="14" fill="#f0f6fc">Failures</text>
 <text x="436" y="204" font-size="16" font-weight="600" text-anchor="end" fill="#f85149">2</text>
 <text x="546" y="204" font-size="16" font-weight="600" text-anchor="end" fill="#f85149">4</text>
 <text x="656" y="204" font-size="16" font-weight="600" text-anchor="end" fill="#f85149">26</text>
