@@ -77,6 +77,8 @@ bats tests/scripts.bats
 bashcov -- tests/helpers/bashcov-bats.sh tests/ --recursive
 ```
 
+`bashcov` and `ruby-simplecov-cobertura` come from the AUR. With `ruby-simplecov-cobertura` and `python-coverage` installed, the report also covers `scripts/lib/rb_requires.rb` and `scripts/lib/py_imports.py`.
+
 `tests/helpers/setup.sh` gives every test a temporary directory with links to the scripts and strategies, with `tests/helpers/mock-curl.sh` as the first `curl` in `PATH` and `tests/helpers/mock-aur-git.sh` as `git` after it. That `git` answers clones of `https://aur.archlinux.org/` URLs with an empty repository in the test directory, as the AUR answers for a package it lacks, and runs the real `git` for every other command. Tests that need `git`, `ssh` or `gh` to answer otherwise write their own mocks into `$MOCK_DIR`, the first directory in `PATH`. `setup.sh` also exports `GIT_ALLOW_PROTOCOL=file`, so `git` refuses every remote but a local path. Only the listing of tags, the fetch of a git source and the bare clone of `git-latest` set the variable themselves, and the tests answer all three with mocks. The suite sends no request to the network and never touches a real AUR repository.
 
 ## Linting locally

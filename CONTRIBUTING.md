@@ -15,7 +15,7 @@ cd aurtomator
 bats tests/ --recursive
 ```
 
-`namcap` is optional: two tests skip without it, unless `CI` is set. Five tests of locales skip without the `en_US.UTF-8` locale or the source of `tr_TR` in `/usr/share/i18n/locales/`, unless `CI` is set.
+`namcap` is optional: two tests skip without it, unless `CI` is set. Six tests of locales skip without their locale, unless `CI` is set: five need `en_US.UTF-8` and one the source of `tr_TR` in `/usr/share/i18n/locales/`. Eight tests of `tests/coverage.bats` skip without the coverage tools, unless `CI` is set: seven need `bashcov`, one of them also `ruby-simplecov-cobertura`, both from the AUR, and two need `python-coverage`.
 
 ## Conventions
 
