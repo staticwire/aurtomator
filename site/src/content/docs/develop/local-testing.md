@@ -24,7 +24,7 @@ The log goes to stderr, and a new version to stdout:
 
 ```text
 ℹ️  Checking my-package (strategy: github-release, current: 1.0.0)
-⚠️  my-package: update available 1.0.0 → 2.0.0
+✨ my-package: update available 1.0.0 → 2.0.0
 2.0.0
 ```
 
