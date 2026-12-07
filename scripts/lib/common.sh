@@ -961,12 +961,12 @@ github_tags() {
 # The comparison drops the dashes before a letter and turns any other dash into a dot.
 newest_version() {
   local version key newest="" newest_key="" i
-  local -a versions keys
-  mapfile -t versions
+  local -a all_versions keys
+  mapfile -t all_versions
   # [A-Za-z] takes the letters of the locale, and CI runs in C.UTF-8
-  mapfile -t keys < <(printf '%s\n' "${versions[@]}" | LC_ALL=C sed -E 's/-+([A-Za-z])/\1/g; s/-/./g')
-  for i in "${!versions[@]}"; do
-    version=${versions[i]} key=${keys[i]}
+  mapfile -t keys < <(printf '%s\n' "${all_versions[@]}" | LC_ALL=C sed -E 's/-+([A-Za-z])/\1/g; s/-/./g')
+  for i in "${!all_versions[@]}"; do
+    version=${all_versions[i]} key=${keys[i]}
     [[ -n "$version" ]] || continue
     if [[ -z "$newest" ]] || (($(vercmp "$key" "$newest_key") > 0)); then
       newest=$version
