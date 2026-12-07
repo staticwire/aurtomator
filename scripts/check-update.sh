@@ -78,7 +78,7 @@ else
   if [[ "$cmp" -gt 0 ]]; then
     log_warn "$PKG_NAME: DOWNGRADE $current → $latest"
   else
-    log_warn "$PKG_NAME: update available $current → $latest"
+    log_new "$PKG_NAME: update available $current → $latest"
   fi
 fi
 
