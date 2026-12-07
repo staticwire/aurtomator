@@ -64,6 +64,8 @@ jobs:
       id-token: write # actions/attest gets an OIDC token for the Sigstore certificate
       attestations: write # actions/attest stores the attestation
       actions: read # finds the run of a draft that no run published
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,6 +110,7 @@ jobs:
             echo "::error::More than one draft release carries the tag v$version; delete all drafts of v$version but one, then rerun the job"
             exit 1
           fi
+          echo "tag=v$version" >>"$GITHUB_OUTPUT"
           draft=$(gh release view "v$version" -R "$REPO" --json isDraft --jq .isDraft)
           if [[ "$draft" != true ]]; then
             echo "v$version is published"
@@ -154,3 +157,88 @@ jobs:
           done <<<"$names"
           gh release upload "v$VERSION" "$archive" "$archive.sigstore.json" "$archive.intoto.jsonl" -R "$REPO" --clobber
           gh release edit "v$VERSION" -R "$REPO" --draft=false
+
+  # Opens the pull request that moves the template to the release once sign publishes it:
+  # check pins of the template fails on a pin whose release is a draft
+  template:
+    name: template
+    needs: sign
+    if: needs.sign.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: read
+
+    steps:
+      # The pins are lines of workflow files, which only a token with the workflows permission changes
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: staticwire
+          repositories: aurtomator-seed
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: aurtomator
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: staticwire/aurtomator-seed
+          path: seed
+          persist-credentials: false
+
+      - name: Move the pins and copy aurtomator.sh
+        working-directory: seed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.sign.outputs.tag }}
+        run: |
+          install -m 755 ../aurtomator/aurtomator.sh aurtomator.sh
+          ./aurtomator.sh pin "$TAG"
+          ./aurtomator.sh check-pins
+
+      # The Git Data API commits the files without a push, so the token stays out of git
+      - name: Open the pull request of the template
+        working-directory: seed
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SEED: staticwire/aurtomator-seed
+          TAG: ${{ needs.sign.outputs.tag }}
+        run: |
+          changed=$(git diff --name-only)
+          if [[ -z "$changed" ]]; then
+            echo "The template holds the pins and 'aurtomator.sh' of $TAG"
+            exit 0
+          fi
+          mapfile -t files <<<"$changed"
+          branch="chore/bump-$TAG"
+          open=$(gh pr list -R "$SEED" --head "$branch" --state open --json url --jq '.[0].url // ""')
+          if [[ -n "$open" ]]; then
+            echo "$open moves the template to $TAG"
+            exit 0
+          fi
+          base=$(git rev-parse HEAD)
+          for file in "${files[@]}"; do
+            mode=100644
+            [[ ! -x "$file" ]] || mode=100755
+            jq -n --arg path "$file" --arg mode "$mode" --rawfile content "$file" '{$path, $mode, type: "blob", $content}'
+          done >"$RUNNER_TEMP/entries.json"
+          jq -s --arg base "$base" '{base_tree: $base, tree: .}' "$RUNNER_TEMP/entries.json" >"$RUNNER_TEMP/tree.json"
+          tree=$(gh api "repos/$SEED/git/trees" --input "$RUNNER_TEMP/tree.json" --jq .sha)
+          commit=$(gh api "repos/$SEED/git/commits" -f message="chore: bump $TAG" -f tree="$tree" -f "parents[]=$base" --jq .sha)
+          # Runs that stop before the pull request leave their branch, which the rerun moves
+          if gh api "repos/$SEED/git/ref/heads/$branch" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/$SEED/git/refs/heads/$branch" -f sha="$commit" -F force=true --silent
+          else
+            gh api "repos/$SEED/git/refs" -f ref="refs/heads/$branch" -f sha="$commit" --silent
+          fi
+          gh pr create -R "$SEED" --base main --head "$branch" --title "chore: bump $TAG" --body "\`aurtomator.sh\` is the copy from release $TAG."

@@ -741,7 +741,7 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
 @test "release-please: the find step names the draft release of the commit of the run" {
   MANIFEST=0.13.1 TAG_SHA=abc123 run_release_step "Find the release to sign"
   [ "$status" -eq 0 ]
-  [ "$(<"$BATS_TEST_TMPDIR/output")" = "version=0.13.1" ]
+  [ "$(<"$BATS_TEST_TMPDIR/output")" = $'tag=v0.13.1\nversion=0.13.1' ]
   grep -qxF 'api repos/owner/repo/git/ref/tags/v0.13.1 --jq .object.type + " " + .object.sha' "$GH_LOG"
   grep -qxF 'release view v0.13.1 -R owner/repo --json isDraft --jq .isDraft' "$GH_LOG"
   grep -qxF 'api repos/owner/repo/releases?per_page=100 --paginate --jq .[] | select(.draft and .tag_name == "v0.13.1") | .id' "$GH_LOG"
@@ -756,14 +756,14 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
   [ ! -s "$BATS_TEST_TMPDIR/output" ]
   MANIFEST=0.13.1 TAG_SHA=abc123 DRAFT_IDS=11 run_release_step "Find the release to sign"
   [ "$status" -eq 0 ]
-  [ "$(<"$BATS_TEST_TMPDIR/output")" = "version=0.13.1" ]
+  [ "$(<"$BATS_TEST_TMPDIR/output")" = $'tag=v0.13.1\nversion=0.13.1' ]
 }
 
 # commits/<ref> also resolves a branch of that name, which accounts with push access can make
 @test "release-please: the find step reads the commit of an annotated tag through its tag object" {
   MANIFEST=0.13.1 TAG_TYPE=tag TAG_SHA=fff999 PEELED=abc123 run_release_step "Find the release to sign"
   [ "$status" -eq 0 ]
-  [ "$(<"$BATS_TEST_TMPDIR/output")" = "version=0.13.1" ]
+  [ "$(<"$BATS_TEST_TMPDIR/output")" = $'tag=v0.13.1\nversion=0.13.1' ]
   grep -qxF 'api repos/owner/repo/git/tags/fff999 --jq .object.sha' "$GH_LOG"
   run grep -c '/commits/' "$GH_LOG"
   [ "$output" = "0" ]
@@ -814,7 +814,7 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
 @test "release-please: the find step leaves a published release" {
   MANIFEST=0.13.1 TAG_SHA=abc123 DRAFT=false run_release_step "Find the release to sign"
   [ "$status" -eq 0 ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [ "$(<"$BATS_TEST_TMPDIR/output")" = "tag=v0.13.1" ]
 }
 
 @test "release-please: the find step stops on a manifest without a version" {
@@ -879,6 +879,96 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
   [ "$status" -ne 0 ]
   run grep -c . "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Makes a clone of the template in $SEED_DIR with an executable aurtomator.sh and a calling workflow
+make_seed() {
+  SEED_DIR="$BATS_TEST_TMPDIR/seed"
+  mkdir -p "$SEED_DIR/.github/workflows"
+  printf '%s\n' '#!/usr/bin/env bash' 'release=0.20.0 # x-release-please-version' >"$SEED_DIR/aurtomator.sh"
+  chmod 755 "$SEED_DIR/aurtomator.sh"
+  printf '%s\n' 'jobs:' '  check:' '    uses: owner/aurtomator/.github/workflows/check-updates.yml@aaa # v0.20.0' \
+    >"$SEED_DIR/.github/workflows/check-updates.yml"
+  git -C "$SEED_DIR" init -q
+  git -C "$SEED_DIR" add -A
+  git -C "$SEED_DIR" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init
+}
+
+# Runs the step that opens the pull request of the template in $SEED_DIR for v0.21.0, with a gh
+# that prints $OPEN_PR for the open pull requests of the branch and finds the branch when $BRANCH is set
+run_template_step() {
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin" "$BATS_TEST_TMPDIR/temp"
+  cat >"$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+case "$*" in
+  "pr list "*) printf '%s\n' "${OPEN_PR:-}" ;;
+  "api repos/owner/seed/git/trees "*) echo tree123 ;;
+  "api repos/owner/seed/git/commits "*) echo commit456 ;;
+  "api repos/owner/seed/git/ref/heads/"*) [[ -n "${BRANCH:-}" ]] ;;
+esac
+EOF
+  chmod +x "$bin/gh"
+  yq '.jobs.template.steps[] | select(.name == "Open the pull request of the template") | .run' "$RELEASE" >"$BATS_TEST_TMPDIR/step.sh"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
+  : >"$GH_LOG"
+  cd "$SEED_DIR"
+  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" SEED=owner/seed TAG=v0.21.0 OPEN_PR="${OPEN_PR:-}" \
+    BRANCH="${BRANCH:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/temp" bash -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Reruns of the release run, and releases synced by hand, reach a template that holds the release
+@test "release-please: template opens no pull request for a template that holds the release" {
+  make_seed
+  run_template_step
+  [ "$status" -eq 0 ]
+  [ ! -s "$GH_LOG" ]
+}
+
+@test "release-please: template leaves the open pull request of the release" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  OPEN_PR=https://github.com/owner/seed/pull/8 run_template_step
+  [ "$status" -eq 0 ]
+  [ "$(<"$GH_LOG")" = 'pr list -R owner/seed --head chore/bump-v0.21.0 --state open --json url --jq .[0].url // ""' ]
+}
+
+# One commit holds the pins and the copy, since a new repository commits the aurtomator.sh of its pins
+@test "release-please: template commits the changed files on the branch of the release and opens the pull request" {
+  local base tree="$BATS_TEST_TMPDIR/temp/tree.json"
+  make_seed
+  base=$(git -C "$SEED_DIR" rev-parse HEAD)
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  sed -i 's/@aaa # v0.20.0/@bbb # v0.21.0/' "$SEED_DIR/.github/workflows/check-updates.yml"
+  run_template_step
+  [ "$status" -eq 0 ]
+  run jq -c --arg base "$base" '.base_tree == $base, [.tree[] | [.path, .mode, .type]]' "$tree"
+  [ "${lines[0]}" = true ]
+  [ "${lines[1]}" = '[[".github/workflows/check-updates.yml","100644","blob"],["aurtomator.sh","100755","blob"]]' ]
+  cmp <(jq -j '.tree[] | select(.path == "aurtomator.sh") | .content' "$tree") "$SEED_DIR/aurtomator.sh"
+  cmp <(jq -j '.tree[] | select(.path == ".github/workflows/check-updates.yml") | .content' "$tree") \
+    "$SEED_DIR/.github/workflows/check-updates.yml"
+  run sed -n '2,5p' "$GH_LOG"
+  [ "$output" = "$(printf '%s\n' \
+    "api repos/owner/seed/git/trees --input $tree --jq .sha" \
+    "api repos/owner/seed/git/commits -f message=chore: bump v0.21.0 -f tree=tree123 -f parents[]=$base --jq .sha" \
+    'api repos/owner/seed/git/ref/heads/chore/bump-v0.21.0 --silent' \
+    'api repos/owner/seed/git/refs -f ref=refs/heads/chore/bump-v0.21.0 -f sha=commit456 --silent')" ]
+  run tail -n 1 "$GH_LOG"
+  [[ "$output" == "pr create -R owner/seed --base main --head chore/bump-v0.21.0 --title chore: bump v0.21.0 --body "* ]]
+}
+
+@test "release-please: template moves the branch of a stopped run" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  BRANCH=1 run_template_step
+  [ "$status" -eq 0 ]
+  grep -qxF 'api -X PATCH repos/owner/seed/git/refs/heads/chore/bump-v0.21.0 -f sha=commit456 -F force=true --silent' "$GH_LOG"
+  run grep -c '^api repos/owner/seed/git/refs ' "$GH_LOG"
+  [ "$output" = "0" ]
+  run grep -c '^pr create ' "$GH_LOG"
+  [ "$output" = "1" ]
 }
 
 # === check-updates.yml: who decides what ===
