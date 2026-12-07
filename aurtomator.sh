@@ -88,7 +88,7 @@ check_shape() {
     exit 1
   fi
 }
-# Tagged values show no plain uses: line, and GitHub runs no workflow with one today
+# Tagged values show no plain uses: line, and GitHub runs no workflow with one
 check_tags() {
   local tags
   tags=$(yq -r 'explode(.) | [.jobs[] | (.uses, .steps[]?.uses) | select(. != null) | tag | select(. != "!!str")] | unique | join(" ")' "$root/$1")

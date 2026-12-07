@@ -1550,7 +1550,7 @@ commit_pins() {
   done
 }
 
-# GitHub refuses a workflow with such a tag today, and the check does not rest on that
+# GitHub refuses a workflow with such a tag, and the check does not rest on that
 @test "runner: check-pins refuses a uses: value with a tag" {
   local tag
   for tag in '!foo' '!'; do

@@ -1700,7 +1700,7 @@ exec "%s" "$@"
   [[ "$output" != *"packages valid"* ]]
 }
 
-# The checks end with 0 or 1 today, and a code above 1 is a failure as well
+# The checks end with 0 or 1, and a code above 1 is a failure as well
 @test "validate --all: counts a check that ends with a code above 1 as failed" {
   local real bin="$BATS_TEST_TMPDIR/bin"
   real=$(command -v mv)

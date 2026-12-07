@@ -257,4 +257,4 @@ aurtomator does not touch `.install` files. Versions that need migration steps i
 3. Watch the issues of your repository: packages that start failing get one, and so do failed runs.
 4. Build and install each new package by hand once before you add it.
 5. Automate packages with patches only when the patches apply across versions.
-6. Build your packages with `makepkg -si` now and then after automated pushes.
+6. Build your packages with `makepkg -si` after some of their automated pushes.
