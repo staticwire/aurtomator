@@ -87,7 +87,7 @@ pkgver=2.50
 source=("https://www.csie.ntu.edu.tw/~cjlin/$pkgbase/$pkgbase-$pkgver.tar.gz")
 ```
 
-`pkgver`, `pkgrel`, sources and checksums belong to `pkgbase`, so the update is that of a single package, and `name` in the package YAML is the `pkgbase`. Lines of one package in `.SRCINFO` follow the rule of every line: `depends = foo=1.2.3` from `depends=("foo=$pkgver")` takes the new version. New or dropped packages in the `pkgname` array go unnoticed, as new dependencies do, see [Packages with changing dependencies](#packages-with-changing-dependencies).
+`pkgver`, `pkgrel`, sources and checksums belong to `pkgbase`, so the update is that of a single package, and `name` in the package YAML is the `pkgbase`. Lines of one package in `.SRCINFO` follow the rule of every line: `depends = foo=1.2.3` from `depends=("foo=$pkgver")` takes the new version. New or dropped packages in the `pkgname` array go unnoticed, and so do new dependencies outside Python and Ruby, see [Packages with changing dependencies](#packages-with-changing-dependencies).
 
 ## Not supported (blocked or detected)
 
@@ -228,7 +228,7 @@ PKGBUILDs with `epoch` other than 0. The audit warns. Updates keep `epoch`, and 
 
 ## Not supported (not detected)
 
-aurtomator cannot detect these cases, and the maintainer watches for them. When the version that needs a hand edit is known in advance, such as new JDK majors that need a newer boot JDK in `makedepends`, alerts hold the update at that version or report it, see [Update alerts](/features/update-alerts/).
+aurtomator cannot detect these cases, apart from the dependencies of Python and Ruby packages, and the maintainer watches for them. When the version that needs a hand edit is known in advance, such as new JDK majors that need a newer boot JDK in `makedepends`, alerts hold the update at that version or report it, see [Update alerts](/features/update-alerts/).
 
 ### Packages needing a pkgrel bump
 
@@ -240,7 +240,7 @@ aurtomator does not change `source=()`, so new URL schemes upstream, such as a m
 
 ### Packages with changing dependencies
 
-aurtomator does not change `depends`, `makedepends` or `optdepends`. New versions that need a library the PKGBUILD does not list fail at run time for their users.
+aurtomator does not change `depends`, `makedepends` or `optdepends`. For packages with Python or Ruby in `depends`, the `requires` rules report the requirements that a new version adds or drops, the requirements that `depends` does not meet and the imports whose package is not in `depends`, see [Update alerts](/features/update-alerts/#the-requires-rules). Changes to other dependencies go unnoticed, and new versions that need a library the PKGBUILD does not list fail at run time for their users.
 
 ### Packages requiring epoch
 
