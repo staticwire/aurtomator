@@ -163,7 +163,7 @@ if ((${#leaving[@]} == 0)); then
   finish "${staying[*]}"
 fi
 if [[ " ${leaving[*]} " == *" x86_64 "* ]] || ((${#leaving[@]} == ${#arches[@]})); then
-  log_warn "$PKG_NAME $VERSION: without 'x86_64' or without every arch there is no update"
+  log_warn "$PKG_NAME $VERSION: without 'x86_64' or without every arch no arch leaves, and the update fails at the source check"
   finish "${dropped[*]}"
 fi
 
