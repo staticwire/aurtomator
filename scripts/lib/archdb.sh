@@ -118,7 +118,8 @@ files_index_python() {
 # Print pkgname<TAB>path for each path of the files database that matches regex $1; fail when pacman
 # fails, which exits 1 for no match as for an error and writes error: only for the latter
 files_index_owner() {
-  local LC_ALL=C pkg path out err rc=0
+  local -x LC_ALL=C
+  local pkg path out err rc=0
   out=$(mktemp) || return 1
   if ! err=$(mktemp); then
     rm -f "$out"

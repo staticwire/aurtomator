@@ -30,8 +30,13 @@ esac
 # the path without regard to case and splits the fields of an answer by NUL
 if [[ "$1" == -Fx ]]; then
   # pacman exits 1 for an error as for no match, and the shell 126 for an argument past its limit
+  # With MOCK_PACMAN_TRANSLATED set, the error is German outside LC_ALL=C
   if [[ -n "${MOCK_PACMAN_FX_EXIT:-}" ]]; then
-    [[ "$MOCK_PACMAN_FX_EXIT" != 1 ]] || echo "error: failed to read file 'extra.files'" >&2
+    if [[ "$MOCK_PACMAN_FX_EXIT" == 1 && -n "${MOCK_PACMAN_TRANSLATED:-}" && "${LC_ALL:-}" != C ]]; then
+      echo "Fehler: Datei 'extra.files' konnte nicht gelesen werden" >&2
+    elif [[ "$MOCK_PACMAN_FX_EXIT" == 1 ]]; then
+      echo "error: failed to read file 'extra.files'" >&2
+    fi
     exit "$MOCK_PACMAN_FX_EXIT"
   fi
   if [[ -n "${MOCK_PACMAN_NO_FILES:-}" ]]; then

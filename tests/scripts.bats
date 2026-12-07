@@ -3009,6 +3009,15 @@ python_files_db() {
   [[ "$output" == *"pacman -Fx exits 126" ]]
 }
 
+# Maintainers run the rules under their own locale, where pacman translates error:
+@test "archdb.sh: files_index_owner fails on an error of pacman under a translated locale" {
+  python_files_db
+  unset LC_ALL
+  MOCK_PACMAN_FX_EXIT=1 MOCK_PACMAN_TRANSLATED=1 run_archdb 'files_index_owner "^usr/"'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pacman -Fx exits 1: error: failed to read file 'extra.files'" ]]
+}
+
 # Modules that a failed query left out would have no owner for the rest of the run, and Linux
 # takes no argument past 128 KiB
 @test "pyrules.sh: _python_owners_index asks again after a failed query and splits long queries" {
