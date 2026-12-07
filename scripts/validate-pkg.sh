@@ -1389,7 +1389,7 @@ result_lines() {
 
 # The other modes are those of the CI jobs
 USAGE=$(usage_line validate-pkg "<package-name> | --all [--online]" \
-  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]")
+  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>] | --maintainers [<dir>]")
 rules_later=""
 if [[ "${1:-}" == --requirements && $# -eq 4 && "$4" == --rules-later ]]; then
   rules_later=1
