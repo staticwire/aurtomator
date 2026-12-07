@@ -213,21 +213,22 @@ EOF
 
 # === Passphrase strip of setup.sh ===
 
-# Without gh, setup.sh prints the copy for the secret
+# Without gh, setup.sh writes the copy for the secret to a file
 @test "setup gpg: makes a copy of a subkey with a passphrase that signs without one" {
-  local verify="$TEST_TMPDIR/verify" key
+  local verify="$TEST_TMPDIR/verify" file
   use_fake_pinentry
   printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/gh"
   chmod +x "$MOCK_DIR/gh"
   ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
+  mkdir "$TEST_TMPDIR/tmp"
   # Should a dialog reach /usr/bin/pinentry, it takes the curses one, which fails without a terminal
-  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE TMPDIR="$TEST_TMPDIR/tmp" \
     "$TEST_TMPDIR/scripts/setup.sh" gpg secrets --gpg-key "$WITHPASS_SUBKEY_ID" --ssh-key "$TEST_TMPDIR/aur" <<<y
   [ "$status" -eq 0 ]
   [[ "$output" == *"passphrase-free copy created for CI"* ]]
-  key=$(sed -n '/^-----BEGIN PGP PRIVATE KEY BLOCK-----$/,/^-----END PGP PRIVATE KEY BLOCK-----$/p' <<<"$output")
+  file=$(echo "$TEST_TMPDIR"/tmp/GPG_SIGNING_KEY.*)
   mkdir -m 0700 "$verify"
-  gpg --homedir "$verify" --batch --import <<<"$key"
+  gpg --homedir "$verify" --batch --import "$file"
   gpg --homedir "$verify" --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID" <<<test >/dev/null
   end_ring "$verify"
   # The key of the user keeps its passphrase
@@ -247,7 +248,8 @@ EOF
   gpg --batch --pinentry-mode error --sign --local-user "$WITHPASS_SUBKEY_ID!" <<<test >/dev/null
   pid=$(gpg-connect-agent 'getinfo pid' /bye | sed -n 's/^D //p')
   [ -n "$pid" ]
-  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+  mkdir "$TEST_TMPDIR/tmp"
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE TMPDIR="$TEST_TMPDIR/tmp" \
     "$TEST_TMPDIR/scripts/setup.sh" gpg secrets --gpg-key "$WITHPASS_SUBKEY_ID" --ssh-key "$TEST_TMPDIR/aur" <<<y
   [ "$status" -eq 0 ]
   [[ "$output" == *"passphrase-free copy created for CI"* ]]
