@@ -159,8 +159,8 @@ upstream:
 
 **Upstream:** the GitHub releases of nightly builds, in 4 patterns that the fields select:
 
-- A, fixed tag, the default: `nightly_tag` names one tag that moves, as in neovim, ghostty and yazi.
-- B, dated tags: `nightly_tag` is a prefix with a dash, such as `nightly-`, and of the first 20 releases the first whose tag contains it wins, as for ruffle. With `nightly_tag_regex` in place of `nightly_tag`, the release published last among up to 300 whose tag matches the ERE wins, as for servo.
+- A, fixed tag, the default: `nightly_tag` without a dash names one tag that moves, as in neovim, ghostty and yazi.
+- B, dated tags: `nightly_tag` with a dash is a prefix, such as `nightly-`, and of the first 20 releases the first whose tag contains it wins, as for ruffle. With `nightly_tag_regex` in place of `nightly_tag`, the release published last among up to 300 whose tag matches the ERE wins, as for servo.
 - C, separate nightly repository: `nightly_tag: latest` reads `/releases/latest` of the build repository, as for yt-dlp.
 - D, channel: of the first 20 releases the first whose name contains `channel` wins, as for brave.
 
@@ -212,7 +212,7 @@ upstream:
 | Field | Required | Description |
 |---|---|---|
 | `upstream.project` | yes | `owner/repo` |
-| `upstream.nightly_tag` | no | tag or its prefix, `nightly` by default, `latest` for pattern C |
+| `upstream.nightly_tag` | no | tag, or with a dash its prefix, `nightly` by default, `latest` for pattern C |
 | `upstream.nightly_tag_regex` | no | ERE for the tag of pattern B, in place of `nightly_tag` and `channel` |
 | `upstream.version_source` | no | `tag` (default), `release_body`, `tag_date` or `published_date` |
 | `upstream.version_pattern` | for `release_body` | Perl regex for the version in the release body. Dashes in the match become `+` |
