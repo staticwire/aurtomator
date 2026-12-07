@@ -61,7 +61,7 @@ Commit the package YAML and push it to your repository. Pushes to `main` run `Va
 
 ## Remove a package
 
-Packages that leave your AUR account need their YAML deleted: `git rm packages/my-package.yml`, then a commit and a push. Runs read every YAML in `packages/`, so the update to a new upstream version of such a package fails in every run, and the issue `❌ my-package: update failed` stays open: with `No 'PKGBUILD' found in AUR repo` when the AUR deleted the package, and with `git push to AUR failed after 3 attempts` when it is an orphan or belongs to another account, see [Troubleshooting](/help/troubleshooting/#update-pkgsh-fails-no-pkgbuild-found).
+Packages that leave your AUR account need their YAML deleted: `git rm packages/my-package.yml`, then a commit and a push. Runs read every YAML in `packages/`, so the update to a new upstream version of such a package fails in every run, and the issue `❌ my-package: update failed` stays open with `git push to AUR failed after 3 attempts`. The refusal of the AUR above that line reads `my-package was deleted; pushing does not restore it` when the AUR deleted the package, see [Troubleshooting](/help/troubleshooting/#push-fails-git-push-to-aur-failed-after-3-attempts).
 
 ## Draft a package
 

@@ -78,16 +78,18 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 **Symptom:** the clone succeeds, and the script reports `No 'PKGBUILD' found in AUR repo`.
 
-**Causes:**
-
-1. The package does not exist on the AUR yet. aurtomator updates existing packages, so push the first PKGBUILD by hand.
-2. The AUR deleted the package. Delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
+**Cause:** the package does not exist on the AUR yet. aurtomator updates existing packages, so push the first PKGBUILD by hand.
 
 ## Push fails: "git push to AUR failed after 3 attempts"
 
 **Symptom:** `publish` logs the refusal of the AUR above `git push to AUR failed after 3 attempts`, and the package gets the issue `❌ <package>: update failed`.
 
-**Cause:** the account of `AUR_SSH_KEY` cannot push to the package: it is an orphan, or it belongs to another account that has not made yours a co-maintainer. Adopt the package on the AUR, ask its maintainer to add your account as a co-maintainer, or delete its YAML, see [Remove a package](/add-a-package/#remove-a-package). With `Permission denied (publickey)` in the log, the AUR does not know the key, see [SSH: Permission denied (publickey)](#ssh-permission-denied-publickey).
+**Causes:**
+
+1. The account of `AUR_SSH_KEY` cannot push to the package: it is an orphan, or it belongs to another account that has not made yours a co-maintainer. Adopt the package on the AUR, ask its maintainer to add your account as a co-maintainer, or delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
+2. The AUR deleted the package, and the refusal reads `<package> was deleted; pushing does not restore it`. Delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
+
+With `Permission denied (publickey)` in the log, the AUR does not know the key, see [SSH: Permission denied (publickey)](#ssh-permission-denied-publickey).
 
 ## updpkgsums fails
 
