@@ -106,7 +106,7 @@ if ((${#matches[@]} > 1)); then
   exit 1
 fi
 if ((${#matches[@]} == 0)); then
-  wait_or_fail "$published" "no asset of release ${tag} matches upstream.asset_regex; its assets: ${names[*]}"
+  wait_or_fail "$published" "no asset of release ${tag} matches 'upstream.asset_regex'; its assets: ${names[*]}"
 fi
 validate_asset_value "${values[0]}" || exit 1
 printf '%s\n' "${values[0]}"

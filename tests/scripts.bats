@@ -8547,7 +8547,7 @@ pkgver_dash: ''"
   liquidsoap_package
   MOCK_ASSETS="" MOCK_RELEASE_AGE=2 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc1
   [ "$status" -eq 3 ]
-  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches upstream.asset_regex"* ]]
+  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches 'upstream.asset_regex'"* ]]
 }
 
 @test "check-asset: fails for a release older than a day without the asset" {
@@ -8555,7 +8555,7 @@ pkgver_dash: ''"
   MOCK_ASSETS="liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_riscv64.deb other.txt" \
     run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches upstream.asset_regex"* ]]
+  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches 'upstream.asset_regex'"* ]]
   [[ "$output" == *"liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_riscv64.deb other.txt"* ]]
 }
 
