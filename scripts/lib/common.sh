@@ -163,7 +163,6 @@ pkg_file() {
   echo "$file"
 }
 
-# Succeeds when $1 starts with a-z or 0-9 and holds only a-z, 0-9 and . _ + -
 # Print the package name of argument $1 of a command: the argument itself, or for a path, which
 # shells complete, the name of the package YAML it names in packages/ of the data directory
 package_arg() {
@@ -181,6 +180,7 @@ package_arg() {
   return 1
 }
 
+# Succeeds when $1 starts with a-z or 0-9 and holds only a-z, 0-9 and . _ + -
 is_package_name() {
   # UTF-8 locales other than C.UTF-8 let [a-z] take letters such as é
   local LC_ALL=C

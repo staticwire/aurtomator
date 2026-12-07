@@ -145,8 +145,8 @@ _clean_others() {
   printf '%s' "$kept" >"$1"
 }
 
-# Keep the lines of _hosts file $1 that name a package and a host, split by a tab, as
-# check-all.sh writes them
+# Keep the lines of _requirements file $1 that name a package and python or ruby, split by a
+# tab, as check-all.sh writes them
 _clean_requirements() {
   local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t(python|ruby)$'
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -154,6 +154,9 @@ _clean_requirements() {
   done <"$1"
   printf '%s' "$kept" >"$1"
 }
+
+# Keep the lines of _hosts file $1 that name a package and a host, split by a tab, as
+# check-all.sh writes them
 _clean_hosts() {
   local line kept="" LC_ALL=C re=$'^[a-z0-9][a-z0-9.+_-]*\t[a-z0-9.-]+$'
   while IFS= read -r line || [[ -n "$line" ]]; do
