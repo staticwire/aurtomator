@@ -6037,6 +6037,18 @@ moved_statuses() {
   [[ "$output" == *$'\nManual update: https://github.com/someone/aurtomator/blob/main/site/src/content/docs/setup.md#the-calling-workflows\n'* ]]
 }
 
+# === signing_issue_body ===
+
+@test "signing_issue_body: names the command for the key that ends first" {
+  run signing_issue_body 2027-01-01 https://example.invalid/run subkey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>\n'* ]]
+  run signing_issue_body 2027-01-01 https://example.invalid/run primary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y\n'* ]]
+  [[ "$output" != *"<subkey-fingerprint>"* ]]
+}
+
 # === issue_write ===
 
 # GitHub allows 80 writes of content a minute and 500 an hour, and the run keeps the rest of the hour

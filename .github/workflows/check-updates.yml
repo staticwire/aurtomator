@@ -747,6 +747,7 @@ jobs:
     outputs:
       published-id: ${{ steps.upload.outputs.artifact-id }}
       key-expires: ${{ steps.gpg.outputs.key-expires }}
+      key-ending: ${{ steps.gpg.outputs.key-ending }}
 
     steps:
       - name: Install dependencies
@@ -911,7 +912,8 @@ jobs:
             exit 1
           fi
 
-      # Hands the end of the signing key to the issues job: a date, never, or none without a key
+      # Hands the end of the signing key to the issues job: a date with the key that ends then,
+      # never, or none without a key
       - name: Setup GPG
         id: gpg
         if: steps.handoff.outputs.packages == 'true'
@@ -976,17 +978,26 @@ jobs:
             exit 1
           fi
           signer=$(sed -n 's/^\[GNUPG:\] SIG_CREATED \([^ ]* \)\{5\}\([0-9A-F]*\)$/\2/p' <<<"$signed")
-          ends=$(awk -F: -v fpr="$signer" '$1 == "sec" || $1 == "ssb" { e = $7 }
-            $1 == "fpr" && $10 == fpr && fpr != "" { print (e == "" ? "never" : e); exit }' <<<"$keys")
+          # Subkeys sign only until their primary key ends, so the earlier end of the two counts
+          read -r ends ending <<<"$(awk -F: -v fpr="$signer" '$1 == "sec" { p = $7 }
+            $1 == "sec" || $1 == "ssb" { e = $7; kind = $1 }
+            $1 == "fpr" && $10 == fpr && fpr != "" {
+              if (kind == "sec" || (p != "" && (e == "" || p + 0 <= e + 0))) { e = p; kind = "primary" } else kind = "subkey"
+              print (e == "" ? "never" : e), kind
+              exit
+            }' <<<"$keys")"
           if [[ "$ends" == never ]]; then
             echo "key-expires=never" >>"$GITHUB_OUTPUT"
           elif [[ "$ends" =~ ^[0-9]+$ ]]; then
             until=$(date -u -d "@$ends" +%F)
             # The issues job opens its issue from the same day on
             if (($(date -u -d "$until" +%s) - $(date +%s) < 30 * 86400)); then
-              echo "::warning::The GPG signing key of 'GPG_SIGNING_KEY' expires on $until"
+              key="signing key"
+              [[ "$ending" != primary ]] || key="primary key"
+              echo "::warning::The GPG $key of 'GPG_SIGNING_KEY' expires on $until"
             fi
             echo "key-expires=$until" >>"$GITHUB_OUTPUT"
+            echo "key-ending=$ending" >>"$GITHUB_OUTPUT"
           fi
           echo "GPG_KEY_ID=$GPG_KEY_ID" >>"$GITHUB_ENV"
           sudo -u builder git config --global user.signingkey "$GPG_KEY_ID"
@@ -1805,6 +1816,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           KEY_EXPIRES: ${{ needs.publish.outputs.key-expires }}
+          KEY_ENDING: ${{ needs.publish.outputs.key-ending }}
         run: |
           ends=""
           if [[ "$KEY_EXPIRES" != never && "$KEY_EXPIRES" != none ]]; then
@@ -1833,6 +1845,6 @@ jobs:
           done <<<"$listed"
           if [[ -n "$title" ]] && ! cut -d ' ' -f 2- <<<"$listed" | grep -qxF -e "$title"; then
             lib issue_write label create signing-key --color fbca04 --description "GPG signing key needs a new end" 2>/dev/null || true
-            body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL")
+            body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL" "$KEY_ENDING")
             printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))
           fi
