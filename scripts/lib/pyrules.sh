@@ -864,6 +864,8 @@ _toml_project() {
       c = substr(t, pos, 1)
       if (c == "\"" || c == "\047") {
         s = text()
+        # The caller reads one value a line
+        if (name != "" && index(s, "\n")) fail("a value holds a line break")
         if (name != "") print name "\t" s
         return
       }

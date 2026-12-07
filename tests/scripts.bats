@@ -4212,6 +4212,21 @@ python:
   [[ "$stderr" == *"python.pyproject reads no static dependencies from pyproject.toml: demo-1.1.0/pyproject.toml holds more than 256 KiB"* ]]
 }
 
+# The rules take one value a line
+@test "pyrules.sh: python_source refuses a value of pyproject.toml with a line break" {
+  local toml
+  for toml in $'[project]\nname = "demo"\ndependencies = [\n  "requests",\n  """\nhidden-dep""",\n]\n' \
+    $'[project]\nname = "demo"\ndependencies = [\'\'\'click\nrich\'\'\']\n' $'[project]\nname = """de\nmo"""\ndependencies = []\n'; do
+    pyproject_env "$toml" pyproject.toml
+    run_source $'python:\n  pyproject: pyproject.toml'
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"python.pyproject reads no static dependencies from pyproject.toml: a value holds a line break"* ]] || {
+      echo "taken: ${toml@Q}"
+      return 1
+    }
+  done
+}
+
 @test "pyrules.sh: python_source takes upstream.registry, python.pypi with its release, or none" {
   unmet_env
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" demo python
