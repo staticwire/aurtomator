@@ -4556,7 +4556,7 @@ current: '1.0.0'"
   key_a=$(printf '%s' 'https://gitlab.com/api/v4/projects/group%2Fa/repository/tags?per_page=100' | sha256sum)
   key_k=$(printf '%s' 'https://invent.kde.org/api/v4/projects/group%2Fk/repository/tags?per_page=100' | sha256sum)
   [ "$(ls -A "$TEST_TMPDIR/answers" | sort)" = "$(printf '%s\n' "${key_a%% *}" "${key_k%% *}" | sort)" ]
-  [ "$(cat "$TEST_TMPDIR/answers/${key_a%% *}")" = '[{"name": "v3.1.0"}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]' ]
+  [ "$(cat "$TEST_TMPDIR/answers/${key_a%% *}")" = '[{"name": "v3.1.0", "commit": {"web_url": "https:\/\/example.com\/"}}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]' ]
   # curl reads each header from stdin, for no project with a part . or ..
   [ "$(grep -c -- ' -H @- ' "$CURL_ARGS_LOG")" = 3 ]
   [ "$(wc -l <"$CURL_ARGS_LOG")" = 3 ]
