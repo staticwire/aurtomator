@@ -251,7 +251,7 @@ _python_imports_read() {
     --include '*entry_points.txt')
   # python.pyproject reads the tree of the source archive that python_source fetched
   if [[ "${PY_SOURCE:-}" == pyproject ]]; then
-    name=${PY_TREE_ARCHIVE##*/} kind=tree toml=$PY_TREE_TOML
+    name=$PY_TREE_URL kind=tree toml=$PY_TREE_TOML
     cp "$PY_TREE_ARCHIVE" "$work/archive" || return 1
   else
     _python_imports_archive "$3" "$4" || return 1
@@ -677,7 +677,7 @@ _python_join() {
 # PY_SOURCE (pypi, pyproject or none), PY_PROJECT, PY_VERSION, and PY_HEADERS for pyproject
 python_source() {
   local tag value json
-  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_TOP="" PY_TREE_TOML=""
+  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_URL="" PY_TREE_TOP="" PY_TREE_TOML=""
   tag=$(pkg_get "$1" '.python | tag')
   if [[ "$tag" == "!!str" && "$(pkg_get "$1" .python)" == none ]]; then
     PY_SOURCE=none
@@ -794,7 +794,7 @@ _python_pyproject() {
   for value in "${deps[@]}"; do
     PY_HEADERS+=$'\n'"Requires-Dist: $value"
   done
-  PY_TREE_ARCHIVE="$dir/archive"
+  PY_TREE_ARCHIVE="$dir/archive" PY_TREE_URL=$url
   PY_TREE_TOML="$top/$path"
   PY_TREE_TOP=$top
   [[ "$path" != */* ]] || PY_TREE_TOP+="/${path%/*}"

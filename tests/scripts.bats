@@ -4153,6 +4153,19 @@ python:
   [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
 }
 
+@test "pyrules.sh: python_imports names the URL of the python.pyproject archive in its notes" {
+  pyproject_env "$TOML" pyproject.toml
+  mock_bsdtar
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml"
+  BSDTAR_EXTRACT_FAIL=1 run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0 "$2" &&
+    python_imports "$1" "$2" "$PY_PROJECT" "$PY_VERSION"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: bsdtar cannot extract https://files.pythonhosted.org/packages/src/demo-1.1.0.tar.gz, not read' ]
+}
+
 @test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_format" {
   pyproject_env "$TOML" pyproject.toml
   sed -i 's/^\tpkgver = 1\.0\.0$/\tpkgver = 4.1.0.0/' "$TEST_TMPDIR/demo.SRCINFO"
