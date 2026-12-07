@@ -251,7 +251,7 @@ _python_imports_read() {
     --include '*entry_points.txt')
   # python.pyproject reads the tree of the source archive that python_source fetched
   if [[ "${PY_SOURCE:-}" == pyproject ]]; then
-    name=${PY_TREE_ARCHIVE##*/} kind=tree toml=$PY_TREE_TOML
+    name=$PY_TREE_URL kind=tree toml=$PY_TREE_TOML
     cp "$PY_TREE_ARCHIVE" "$work/archive" || return 1
   else
     _python_imports_archive "$3" "$4" || return 1
@@ -273,17 +273,19 @@ _python_imports_read() {
   # pyproject.toml names entry points in [project.scripts] and [project.gui-scripts]
   [[ -z "$toml" ]] || include+=(--include "$toml")
   # The listing takes the members that the extraction takes, within 16 MiB, where an ignored SIGXFSZ
-  # makes a write past it fail; numeric owners keep names with spaces from shifting the size column
-  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tvf "$work/archive" --numeric-owner "${include[@]}" >"$work/list" 2>"$work/errors")
+  # makes a write past it fail
+  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/archive" "${include[@]}" >"$work/list" 2>"$work/errors")
   if _bsdtar_failed "$work/errors" || (($(stat -c %s "$work/list") >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list %s, not read\n' "$name"
     return 0
   fi
-  read -r count size < <(awk '{ n++ } /^-/ { sum += $5 } END { printf "%d %d\n", n, sum }' "$work/list")
+  count=$(wc -l <"$work/list")
   if ((count > 20000)); then
     printf 'notice\timports: the release holds more than 20000 Python files and scripts, not read\n'
     return 0
   fi
+  # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
+  size=$( (trap '' PIPE && bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
     printf 'notice\timports: the release holds more than 20 MB of Python files, not read\n'
     return 0
@@ -675,7 +677,7 @@ _python_join() {
 # PY_SOURCE (pypi, pyproject or none), PY_PROJECT, PY_VERSION, and PY_HEADERS for pyproject
 python_source() {
   local tag value json
-  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_TOP="" PY_TREE_TOML=""
+  PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_URL="" PY_TREE_TOP="" PY_TREE_TOML=""
   tag=$(pkg_get "$1" '.python | tag')
   if [[ "$tag" == "!!str" && "$(pkg_get "$1" .python)" == none ]]; then
     PY_SOURCE=none
@@ -792,7 +794,7 @@ _python_pyproject() {
   for value in "${deps[@]}"; do
     PY_HEADERS+=$'\n'"Requires-Dist: $value"
   done
-  PY_TREE_ARCHIVE="$dir/archive"
+  PY_TREE_ARCHIVE="$dir/archive" PY_TREE_URL=$url
   PY_TREE_TOML="$top/$path"
   PY_TREE_TOP=$top
   [[ "$path" != */* ]] || PY_TREE_TOP+="/${path%/*}"
@@ -862,6 +864,8 @@ _toml_project() {
       c = substr(t, pos, 1)
       if (c == "\"" || c == "\047") {
         s = text()
+        # The caller reads one value a line
+        if (name != "" && index(s, "\n")) fail("a value holds a line break")
         if (name != "") print name "\t" s
         return
       }

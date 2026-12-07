@@ -5071,13 +5071,14 @@ run_setup_gpg_step() {
 }
 
 # Prints the armored secret subkeys of a new key $1 whose signing subkey expires after $2, made at
-# the time $3 of --faked-system-time, or at the time of the call without $3
+# the time $3 of --faked-system-time, or at the time of the call without $3; the primary key
+# expires after $4, or never without $4
 make_gpg_subkey() {
   local dir="$BATS_TEST_TMPDIR/keys-$1" fpr faked=() rc=0
   mkdir -m 0700 "$dir"
   [[ -z "${3:-}" ]] || faked=(--faked-system-time "$3")
   GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
-    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert never >/dev/null 2>&1 || rc=$?
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert "${4:-never}" >/dev/null 2>&1 || rc=$?
   fpr=$(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
   GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
     --quick-add-key "$fpr" ed25519 sign "$2" >/dev/null 2>&1 || rc=$?
@@ -5240,7 +5241,18 @@ EOF
   ends=$(gpg --homedir "$KEYS_DIR/run/gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "ssb" { print $7 }')
   ends=$(date -u -d "@$ends" +%F)
   [[ "$output" == *"::warning::"*"$ends"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=$ends" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$ends"$'\nkey-ending=subkey' ]
+}
+
+@test "check-updates: Setup GPG hands over the end of a primary key that ends before the signing subkey" {
+  local key ends
+  key=$(make_gpg_subkey primary 60d "" 10d)
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  ends=$(gpg --homedir "$KEYS_DIR/run/gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" { print $7 }')
+  ends=$(date -u -d "@$ends" +%F)
+  [[ "$output" == *"::warning::"*"$ends"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$ends"$'\nkey-ending=primary' ]
 }
 
 @test "check-updates: Setup GPG hands over the end of a key further away without a warning" {
@@ -5250,7 +5262,7 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" != *"::warning::"* ]]
   ends=$(gpg --homedir "$KEYS_DIR/run/gnupg" --batch --with-colons --list-secret-keys | awk -F: '$1 == "ssb" { print $7 }')
-  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=$(date -u -d "@$ends" +%F)" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$(date -u -d "@$ends" +%F)"$'\nkey-ending=subkey' ]
   key=$(make_gpg_key secret)
   run_setup_gpg_step "$key"
   [ "$status" -eq 0 ]
@@ -5283,10 +5295,14 @@ EOF
   [ "$output" = "always() && needs.publish.outputs.key-expires != ''" ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
   [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
+  run yq '.jobs.publish.outputs["key-ending"]' "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.gpg.outputs.key-ending }}' ]
+  run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_ENDING' "$CHECK_UPDATES"
+  [ "$output" = '${{ needs.publish.outputs.key-ending }}' ]
 }
 
-# Runs the step Warn of the end of the signing key with KEY_EXPIRES=$1, the open issues of GH_OPEN
-# and a gh that logs its calls to gh.log
+# Runs the step Warn of the end of the signing key with KEY_EXPIRES=$1, KEY_ENDING=$2, the open
+# issues of GH_OPEN and a gh that logs its calls to gh.log
 run_signing_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$ws" "$bin"
@@ -5306,7 +5322,7 @@ EOF
   rm -f "$BATS_TEST_TMPDIR/issue-writes"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork \
     RUNNER_TEMP="$BATS_TEST_TMPDIR" ISSUE_WRITE_PAUSE_MS=0 RUN_URL=https://example.invalid/run KEY_EXPIRES="$1" \
-    sh -e "$BATS_TEST_TMPDIR/step.sh"
+    KEY_ENDING="${2:-}" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 @test "check-updates: the signing step opens one issue for a key that expires within 30 days" {
@@ -5818,8 +5834,8 @@ builder_stubs() {
 # Runs the step Find changed packages of validate.yml and then the step $STEP, by default the one that
 # checks the requirements of changed packages, in a repository whose
 # first commit holds packages a, b and c and a workflow whose job validate calls validate.yml at
-# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d and the packages of $MORE,
-# changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
+# $OLD_PIN, followed by the text of $BASE_JOBS, and whose second adds d, the packages of $MORE and the
+# files of $OTHER, changes a, deletes c, or renames it to e with $RENAME, and pins $PIN, with $BASE as the base and a
 # validate-pkg.sh that logs each name of --requirements
 # with the copy it reads and fails for b, writes rules lines for the others with --rules-later, and logs
 # the files of --changed or the word all for --all. RESULTS_FORM link or big makes its results a link
@@ -5847,6 +5863,9 @@ run_changed_step() {
   fi
   for name in ${MORE:-}; do
     echo "name: $name" >"$repo/packages/$name.yml"
+  done
+  for name in ${OTHER:-}; do
+    echo "name: $name" >"$repo/$name"
   done
   echo "current: '2'" >>"$repo/packages/a.yml"
   if [[ -n "${RENAME:-}" ]]; then
@@ -6087,6 +6106,12 @@ step_output() {
   [ "${lines[3]}" = "sudo -u builder kill -KILL -1" ]
   [ "${lines[4]}" = "::${BASH_REMATCH[1]}::" ]
   [ "${#lines[@]}" -eq 5 ]
+}
+
+@test "validate: names as changed the packages whose packages/<name>.yml changes, and no other file" {
+  FAIL="" PIN=abcdef0123456789abcdef0123456789abcdef01 OTHER=packages/b run_changed_step
+  [ "$status" -eq 0 ]
+  [ "$(step_output changed | tr ' ' '\n' | sort | paste -sd ' ')" = "a d" ]
 }
 
 # The packages whose requirements were read go to the jobs of the rules matrix, 8 to a job, as many as

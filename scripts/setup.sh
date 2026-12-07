@@ -566,13 +566,20 @@ setup_secrets() {
     printf "  %sAUR_SSH_KEY%s\n" "$BOLD" "$RESET"
     printf "    Contents of: %s\n\n" "$AUR_SSH_KEY"
 
-    if [[ "$gpg_source" == "copy" ]]; then
+    # The key goes to a file that only the user reads, never to the terminal and its scrollback
+    if [[ -n "$gpg_source" ]]; then
+      local key_file
+      key_file=$(mktemp -t GPG_SIGNING_KEY.XXXXXX) || return 1
+      if [[ "$gpg_source" == "copy" ]]; then
+        printf '%s\n' "$GPG_CLEAN_KEY" >"$key_file"
+      elif ! gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" >"$key_file" 2>/dev/null || [[ ! -s "$key_file" ]] ||
+        ! gpg_export_is_subkey <"$key_file"; then
+        rm -f "$key_file"
+        fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone"
+        return 1
+      fi
       printf "  %sGPG_SIGNING_KEY%s\n" "$BOLD" "$RESET"
-      printf "    Value, the passphrase-free copy, BEGIN and END lines included:\n\n"
-      printf "%s\n\n" "$GPG_CLEAN_KEY"
-    elif [[ "$gpg_source" == "key" ]]; then
-      printf "  %sGPG_SIGNING_KEY%s\n" "$BOLD" "$RESET"
-      printf "    Run: gpg --export-secret-subkeys --armor '%s!'\n\n" "$GPG_KEY_ID"
+      printf "    Contents of: %s, BEGIN and END lines included; delete the file once the secret is set\n\n" "$key_file"
     fi
   fi
 }

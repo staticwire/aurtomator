@@ -174,6 +174,27 @@ $flag: \"false\""
   [ "$output" = "1.3" ]
 }
 
+@test "lib.sh: newest_version drops each run of dashes before a letter" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run newest_version <<<$'1--a\n1-b'
+  [ "$output" = "1-b" ]
+  run newest_version <<<$'1-2-a\n1.2a'
+  [ "$output" = "1-2-a" ]
+}
+
+# git takes refs of up to 64 KB, and a check stops after 120 s
+@test "lib.sh: newest_version reads a tag of 8000 dashes before letters within 5 seconds" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local version start
+  printf -v version '%*s' 8000 ''
+  version=1${version// /-a}
+  start=${EPOCHREALTIME/[.,]/}
+  run newest_version <<<"$version"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$version" ]
+  [ $((${EPOCHREALTIME/[.,]/} - start)) -lt 5000000 ]
+}
+
 # === audit_pkgbuild ===
 
 @test "audit_pkgbuild: passes normal binary package" {
@@ -3009,6 +3030,15 @@ python_files_db() {
   [[ "$output" == *"pacman -Fx exits 126" ]]
 }
 
+# Maintainers run the rules under their own locale, where pacman translates error:
+@test "archdb.sh: files_index_owner fails on an error of pacman under a translated locale" {
+  python_files_db
+  unset LC_ALL
+  MOCK_PACMAN_FX_EXIT=1 MOCK_PACMAN_TRANSLATED=1 run_archdb 'files_index_owner "^usr/"'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pacman -Fx exits 1: error: failed to read file 'extra.files'" ]]
+}
+
 # Modules that a failed query left out would have no owner for the rest of the run, and Linux
 # takes no argument past 128 KiB
 @test "pyrules.sh: _python_owners_index asks again after a failed query and splits long queries" {
@@ -3500,6 +3530,29 @@ pypi_fake_wheel() {
   pypi_fake_file "$1" "$2" "$wheel" false
 }
 
+# Helper: writes zip $1 on a stream, so each size follows the data, with members $3... of $2 MiB of
+# line breaks each, and cuts its end record
+zip_stream() {
+  python3 -I -c '
+import io, sys, zipfile
+class Stream(io.RawIOBase):
+    def __init__(self):
+        self.data = bytearray()
+    def writable(self):
+        return True
+    def write(self, b):
+        self.data += b
+        return len(b)
+stream = Stream()
+with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+    for name in sys.argv[3:]:
+        with archive.open(name, "w") as member:
+            member.write(b"\n" * (int(sys.argv[2]) << 20))
+with open(sys.argv[1], "wb") as out:
+    out.write(bytes(stream.data)[:-22])
+' "$@"
+}
+
 # Helper: the owners of modules in the files database: tqdm, numba, pandas, the json of python,
 # pygraphviz, yaml and diagrams
 imports_env() {
@@ -3752,7 +3805,7 @@ mock_bsdtar() {
   cat >"$MOCK_DIR/bsdtar" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" -tvf "*) [[ -z "\${BSDTAR_LIST_BIG:-}" ]] || { head -c \$((16384 * 1024)) /dev/zero | tr '\0' a; exit 0; } ;;
+  *" -tf "*) [[ -z "\${BSDTAR_LIST_BIG:-}" ]] || { head -c \$((16384 * 1024)) /dev/zero | tr '\0' a; exit 0; } ;;
   *" -xf "*) [[ -z "\${BSDTAR_EXTRACT_FAIL:-}" ]] || { echo "bsdtar: demo/x.py: Can't create 'demo/x.py'" >&2; exit 1; } ;;
 esac
 exec "$real" "\$@"
@@ -3835,6 +3888,17 @@ EOF
   mkdir -p "$TEST_TMPDIR/wheel/demo"
   truncate -s 21M "$TEST_TMPDIR/wheel/demo/__init__.py"
   pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+}
+
+# Zip streams list each member as 0 bytes
+@test "pyrules.sh: python_imports reads no zip stream past 20 MB of Python files" {
+  imports_env
+  zip_stream "$MOCK_FILES_DIR/demo-1.0-py3-none-any.whl" 8 demo/a.py demo/b.py demo/c.py
+  pypi_fake_file demo 1.0 "$MOCK_FILES_DIR/demo-1.0-py3-none-any.whl" false
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
@@ -4089,6 +4153,19 @@ python:
   [ "$output" = $'notice\timport tqdm: python-tqdm not in depends' ]
 }
 
+@test "pyrules.sh: python_imports names the URL of the python.pyproject archive in its notes" {
+  pyproject_env "$TOML" pyproject.toml
+  mock_bsdtar
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml"
+  BSDTAR_EXTRACT_FAIL=1 run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0 "$2" &&
+    python_imports "$1" "$2" "$PY_PROJECT" "$PY_VERSION"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: bsdtar cannot extract https://files.pythonhosted.org/packages/src/demo-1.1.0.tar.gz, not read' ]
+}
+
 @test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_format" {
   pyproject_env "$TOML" pyproject.toml
   sed -i 's/^\tpkgver = 1\.0\.0$/\tpkgver = 4.1.0.0/' "$TEST_TMPDIR/demo.SRCINFO"
@@ -4133,6 +4210,21 @@ python:
   run_source $'python:\n  pyproject: pyproject.toml'
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"python.pyproject reads no static dependencies from pyproject.toml: demo-1.1.0/pyproject.toml holds more than 256 KiB"* ]]
+}
+
+# The rules take one value a line
+@test "pyrules.sh: python_source refuses a value of pyproject.toml with a line break" {
+  local toml
+  for toml in $'[project]\nname = "demo"\ndependencies = [\n  "requests",\n  """\nhidden-dep""",\n]\n' \
+    $'[project]\nname = "demo"\ndependencies = [\'\'\'click\nrich\'\'\']\n' $'[project]\nname = """de\nmo"""\ndependencies = []\n'; do
+    pyproject_env "$toml" pyproject.toml
+    run_source $'python:\n  pyproject: pyproject.toml'
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"python.pyproject reads no static dependencies from pyproject.toml: a value holds a line break"* ]] || {
+      echo "taken: ${toml@Q}"
+      return 1
+    }
+  done
 }
 
 @test "pyrules.sh: python_source takes upstream.registry, python.pypi with its release, or none" {
@@ -4492,7 +4584,7 @@ current: '1.0.0'"
   key_a=$(printf '%s' 'https://gitlab.com/api/v4/projects/group%2Fa/repository/tags?per_page=100' | sha256sum)
   key_k=$(printf '%s' 'https://invent.kde.org/api/v4/projects/group%2Fk/repository/tags?per_page=100' | sha256sum)
   [ "$(ls -A "$TEST_TMPDIR/answers" | sort)" = "$(printf '%s\n' "${key_a%% *}" "${key_k%% *}" | sort)" ]
-  [ "$(cat "$TEST_TMPDIR/answers/${key_a%% *}")" = '[{"name": "v3.1.0"}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]' ]
+  [ "$(cat "$TEST_TMPDIR/answers/${key_a%% *}")" = '[{"name": "v3.1.0", "commit": {"web_url": "https:\/\/example.com\/"}}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]' ]
   # curl reads each header from stdin, for no project with a part . or ..
   [ "$(grep -c -- ' -H @- ' "$CURL_ARGS_LOG")" = 3 ]
   [ "$(wc -l <"$CURL_ARGS_LOG")" = 3 ]
@@ -5228,6 +5320,7 @@ gem_build() {
   mkdir -p "$work"
   mapfile -t entries < <(ls -A "$3")
   bsdtar -czf "$work/data.tar.gz" ${GEM_TAR_ARGS[@]+"${GEM_TAR_ARGS[@]}"} -C "$3" "${entries[@]}"
+  [[ -z "${GEM_DATA:-}" ]] || gzip -c "$GEM_DATA" >"$work/data.tar.gz"
   printf '%s' "$4" | gzip -c >"$work/metadata.gz"
   bsdtar -cf "$MOCK_FILES_DIR/$1-$2.gem" -C "$work" metadata.gz data.tar.gz
   gem_v2 "$1" "$2" '>= 3.2' "${@:5}"
@@ -5321,6 +5414,20 @@ run_ruby_imports() {
       return 1
     }
   done
+}
+
+# Zip streams list each member as 0 bytes
+@test "rbrules.sh: ruby_imports reads no zip stream past 20 MB of Ruby files" {
+  gems_env 1.3.2
+  mkdir -p "$TEST_TMPDIR/stream/lib"
+  : >"$TEST_TMPDIR/stream/lib/bashcov.rb"
+  zip_stream "$TEST_TMPDIR/data.zip" 8 lib/a.rb lib/b.rb lib/c.rb
+  GEM_DATA="$TEST_TMPDIR/data.zip" gem_build bashcov 4.0.3 "$TEST_TMPDIR/stream" $'name: bashcov\nrequire_paths:\n- lib\n' \
+    'simplecov|~> 1.1'
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ]
 }
 
 @test "rbrules.sh: ruby_imports reads no release of more than 20000 Ruby files" {
@@ -6857,7 +6964,7 @@ current: '1.0.0'"
   [ "${block[1]}" = '<a href="stats/events.csv">' ]
   [ "${block[2]}" = '<picture>' ]
   [ "${block[3]}" = '  <source media="(prefers-color-scheme: dark)" srcset="stats/card-dark.svg">' ]
-  [ "${block[4]}" = '  <img width="100%" alt="Packages updated, pushes to AUR, new packages and failed checks over 7, 30 and 365 days" src="stats/card.svg">' ]
+  [ "${block[4]}" = '  <img width="100%" alt="Packages updated, pushes to AUR, new packages and failures over 7, 30 and 365 days" src="stats/card.svg">' ]
   [ "${block[5]}" = '</picture>' ]
   [ "${block[6]}" = '</a>' ]
   [ "${block[7]}" = '' ]
@@ -8468,7 +8575,7 @@ pkgver_dash: ''"
   liquidsoap_package
   MOCK_ASSETS="" MOCK_RELEASE_AGE=2 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc1
   [ "$status" -eq 3 ]
-  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches upstream.asset_regex"* ]]
+  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches 'upstream.asset_regex'"* ]]
 }
 
 @test "check-asset: fails for a release older than a day without the asset" {
@@ -8476,7 +8583,7 @@ pkgver_dash: ''"
   MOCK_ASSETS="liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_riscv64.deb other.txt" \
     run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc1
   [ "$status" -eq 1 ]
-  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches upstream.asset_regex"* ]]
+  [[ "$output" == *"liq 2.5.0rc1: no asset of release v2.5.0-rc1 matches 'upstream.asset_regex'"* ]]
   [[ "$output" == *"liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_riscv64.deb other.txt"* ]]
 }
 

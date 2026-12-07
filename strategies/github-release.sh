@@ -41,7 +41,7 @@ else
     # none, and the list tells these apart from a failed request
     releases=$(github_api "${api}/releases?per_page=100") || releases=""
     if [[ -n "$releases" && "$(yq -p json 'length' <<<"$releases")" == 0 ]]; then
-      echo "${owner_repo} has no releases; github-tag reads its tags" >&2
+      echo "${owner_repo} has no releases; 'github-tag' reads its tags" >&2
     elif [[ -n "$releases" && "$(yq -p json '[.[] | select(.prerelease != true)] | length' <<<"$releases")" == 0 ]]; then
       echo "${owner_repo} has no release outside pre-releases, which /releases/latest leaves out; 'github-nightly' with 'nightly_tag_regex' reads pre-releases" >&2
     else

@@ -128,7 +128,7 @@ END {
     printf "<text x=\"%d\" y=\"90\" font-size=\"12\" text-anchor=\"end\" fill=\"%s\">%s</text>\n", cx[i], mu, head
   }
   split("packages pushes added failed", key, " ")
-  split("Packages updated|Pushes to AUR|New packages|Failed checks", label, "|")
+  split("Packages updated|Pushes to AUR|New packages|Failures", label, "|")
   color["pushes"] = tx; color["packages"] = tx; color["added"] = grn; color["failed"] = red
   for (j = 1; j <= 4; j++) {
     y = 120 + (j - 1) * 28

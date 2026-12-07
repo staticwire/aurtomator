@@ -386,10 +386,20 @@ validate_pkg() {
 
   # --- YAML syntax ---
   # yq reads stdin, so the first line of its error names no file, and holds the line and the reason
-  local error
+  local error line head
   if ! error=$(yq '.' 2>&1 >/dev/null <"$file"); then
     error=${error%%$'\n'*}
     error=${error#"Error: bad file '-': "}
+    # yq reads a tab of an indent as a character that cannot start any token
+    if [[ "$error" =~ \ at\ L([0-9]{1,9})\.C([0-9]{1,9}):\ found\ character\ that\ cannot\ start\ any\ token$ ]]; then
+      line=${BASH_REMATCH[1]}
+      head=$(sed -n "${line}{p;q}" "$file")
+      head=${head:0:${BASH_REMATCH[2]}}
+      if [[ "$head" == *$'\t' && -z "${head//[[:blank:]]/}" ]]; then
+        log_err "Invalid YAML syntax: $shown: line $line indents with a tab, and YAML indents with spaces"
+        return 1
+      fi
+    fi
     log_err "Invalid YAML syntax: $shown${error:+: ${error//[[:cntrl:]]/?}}"
     return 1
   fi
@@ -1389,7 +1399,7 @@ result_lines() {
 
 # The other modes are those of the CI jobs
 USAGE=$(usage_line validate-pkg "<package-name> | --all [--online]" \
-  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]")
+  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>] | --maintainers [<dir>]")
 rules_later=""
 if [[ "${1:-}" == --requirements && $# -eq 4 && "$4" == --rules-later ]]; then
   rules_later=1

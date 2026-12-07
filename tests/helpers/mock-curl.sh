@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Mock curl for the bats tests: answers by the pattern the URL matches.
 # Specific patterns come before the wildcard that covers them, or shellcheck reports SC2221/SC2222.
+# JSON answers write URLs with \/, which JSON allows and YAML refuses, so reads without yq -p json fail.
 
 # The URL is the last argument. curl takes the last -w and the last -o.
 write_out=""
@@ -160,7 +161,7 @@ case "$url" in
   # GitHub REST limit: MOCK_REST_LEFT requests left, 5000 by default, and fail fails the request
   *api.github.com/rate_limit)
     [[ "${MOCK_REST_LEFT:-}" != fail ]] || http_error 500
-    printf '{"resources": {"core": {"limit": 5000, "remaining": %s}}}\n' "${MOCK_REST_LEFT:-5000}"
+    printf '{"resources": {"core": {"limit": 5000, "remaining": %s}}, "documentation_url": "https:\/\/example.com\/"}\n' "${MOCK_REST_LEFT:-5000}"
     ;;
   # GitHub GraphQL: the body of each request goes on a line of graphql.log, and graphql.json is the answer
   *api.github.com/graphql)
@@ -203,7 +204,8 @@ case "$url" in
       NAMES=$names BASES=$bases yq -p json -o json -I0 '
         . + (strenv(BASES) | split("\n") | map(select(. != "")) | map({"Name": ., "PackageBase": ., "Version": "1.0-1"})) |
         unique_by(.Name) | [.[] | select(.Name as $n | strenv(NAMES) | split("\n") | any_c(. == $n))] |
-        {"version": 5, "type": "multiinfo", "resultcount": length, "results": .}'
+        {"version": 5, "type": "multiinfo", "resultcount": length, "results": .}' |
+      sed 's|^{|{"url": "https:\\/\\/example.com\\/", |'
     ;;
   # npm and GitHub: answers with an escaped slash and U+FFFE, which JSON allows and YAML does not
   *registry.npmjs.org/escaped-package/latest)
@@ -388,12 +390,12 @@ case "$url" in
     ;;
   # Pattern A: fixed nightly tag
   *api.github.com/repos/*/releases/tags/nightly)
-    printf '{"tag_name": "nightly", "body": "NVIM v0.12.0-dev+2713+g925e9e8722\\nSome other text", "published_at": "2026-03-27T05:43:19Z"}'
+    printf '{"tag_name": "nightly", "body": "NVIM v0.12.0-dev+2713+g925e9e8722\\nSome other text", "published_at": "2026-03-27T05:43:19Z", "html_url": "https:\/\/example.com\/"}'
     ;;
   # Pattern B with a regex, as in servo/servo-nightly-builds: rc releases first, an API order that
   # differs from the publish order, and a draft without published_at
   *"api.github.com/repos/dated-nightly/repo/releases?per_page=100&page=1")
-    echo '[{"tag_name": "v0.7.0-rc1", "published_at": "2026-10-01T20:28:19Z"}, {"tag_name": "2026-10-20", "published_at": "2026-10-21T00:00:29Z"}, {"tag_name": "2026-10-21", "published_at": "2026-10-22T00:25:00Z"}, {"tag_name": "2026-10-22", "published_at": null}, {"tag_name": "2026-10-19", "published_at": "2026-10-19T23:28:58Z"}]'
+    echo '[{"tag_name": "v0.7.0-rc1", "published_at": "2026-10-01T20:28:19Z", "html_url": "https:\/\/example.com\/"}, {"tag_name": "2026-10-20", "published_at": "2026-10-21T00:00:29Z"}, {"tag_name": "2026-10-21", "published_at": "2026-10-22T00:25:00Z"}, {"tag_name": "2026-10-22", "published_at": null}, {"tag_name": "2026-10-19", "published_at": "2026-10-19T23:28:58Z"}]'
     ;;
   # Last page of 2 releases without a match
   *"api.github.com/repos/short-nightly/repo/releases?per_page=100&page=1")
@@ -467,7 +469,7 @@ case "$url" in
 
   # Fixed release tag whose assets get re-uploaded
   *api.github.com/repos/*/releases/tags/models)
-    echo '{"tag_name": "models", "assets": [{"name": "voice-a.tar.bz2", "updated_at": "2025-12-02T06:55:38Z"}, {"name": "voice-b.tar.bz2", "updated_at": "2026-01-15T10:00:00Z"}, {"name": "voice-c.tar.bz2", "updated_at": "2024-03-09T00:00:00Z"}, {"name": "voice-d.tar.bz2", "updated_at": "soon"}]}'
+    echo '{"tag_name": "models", "html_url": "https:\/\/example.com\/", "assets": [{"name": "voice-a.tar.bz2", "updated_at": "2025-12-02T06:55:38Z"}, {"name": "voice-b.tar.bz2", "updated_at": "2026-01-15T10:00:00Z"}, {"name": "voice-c.tar.bz2", "updated_at": "2024-03-09T00:00:00Z"}, {"name": "voice-d.tar.bz2", "updated_at": "soon"}]}'
     ;;
   # Tags with # and %, which the strategies encode in the path
   *api.github.com/repos/*/releases/tags/models%232026)
@@ -565,7 +567,7 @@ case "$url" in
   # Two products in one repository, a pre-release and a draft newer than
   # every release, and the newest release on the second page
   *"codeberg.org/api/v1/repos/multi-product/repo/releases?limit=50&page=1")
-    echo '[{"tag_name": "app-web-release-370.0", "prerelease": false, "draft": false}, {"tag_name": "app-desktop-release-367.0", "prerelease": true, "draft": false}, {"tag_name": "app-desktop-release-366.0", "prerelease": false, "draft": true}, {"tag_name": "app-desktop-release-361.0", "prerelease": false, "draft": false}]'
+    echo '[{"tag_name": "app-web-release-370.0", "prerelease": false, "draft": false, "html_url": "https:\/\/example.com\/"}, {"tag_name": "app-desktop-release-367.0", "prerelease": true, "draft": false}, {"tag_name": "app-desktop-release-366.0", "prerelease": false, "draft": true}, {"tag_name": "app-desktop-release-361.0", "prerelease": false, "draft": false}]'
     ;;
   *"codeberg.org/api/v1/repos/multi-product/repo/releases?limit=50&page=2")
     echo '[{"tag_name": "app-desktop-release-365.0", "prerelease": false, "draft": false}]'
@@ -581,7 +583,7 @@ case "$url" in
   # Releases of savonet/liquidsoap: v2.4.6 with builds for two OCaml versions, v2.5.0-rc1 for one.
   # MOCK_RELEASE_AGE (hours), MOCK_RELEASE_DATE, MOCK_ASSETS and MOCK_RELEASE_STATUS set v2.5.0-rc1.
   *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.4.6)
-    printf '{"tag_name": "v2.4.6", "published_at": "2026-10-09T13:47:40Z", "assets": [%s]}\n' \
+    printf '{"tag_name": "v2.4.6", "published_at": "2026-10-09T13:47:40Z", "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
       '{"name": "liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb"}, {"name": "liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"}'
     ;;
   *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.5.0-rc1)
@@ -592,7 +594,7 @@ case "$url" in
       assets+="$sep{\"name\": \"$name\"}"
       sep=", "
     done
-    printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "assets": [%s]}\n' \
+    printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
       "${MOCK_RELEASE_DATE:-$(date -u -d "-${MOCK_RELEASE_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}" "$assets"
     ;;
   # GitHub answers 404 for a tag without a release, as for a draft
@@ -603,16 +605,16 @@ case "$url" in
   # MOCK_TAG_AGE hours back (48) or MOCK_TAGGER_AGE for the tag object; MOCK_COMMIT_STATUS=500 fails each request
   *api.github.com/repos/asset-owner/asset-repo/git/ref/tags/*)
     [[ "${MOCK_COMMIT_STATUS:-200}" == 200 ]] || http_error "$MOCK_COMMIT_STATUS"
-    printf '{"object": {"type": "%s", "sha": "%s"}}\n' "${MOCK_TAG_TYPE:-commit}" "$(printf 'c%.0s' {1..40})"
+    printf '{"object": {"type": "%s", "sha": "%s"}, "url": "https:\/\/example.com\/"}\n' "${MOCK_TAG_TYPE:-commit}" "$(printf 'c%.0s' {1..40})"
     ;;
   *api.github.com/repos/asset-owner/asset-repo/git/tags/*)
     [[ "${MOCK_COMMIT_STATUS:-200}" == 200 ]] || http_error "$MOCK_COMMIT_STATUS"
-    printf '{"object": {"type": "commit", "sha": "%s"}, "tagger": {"date": "%s"}}\n' "$(printf 'd%.0s' {1..40})" \
+    printf '{"object": {"type": "commit", "sha": "%s"}, "tagger": {"date": "%s"}, "url": "https:\/\/example.com\/"}\n' "$(printf 'd%.0s' {1..40})" \
       "$(date -u -d "-${MOCK_TAGGER_AGE:-${MOCK_TAG_AGE:-48}} hours" +%Y-%m-%dT%H:%M:%SZ)"
     ;;
   *api.github.com/repos/asset-owner/asset-repo/git/commits/*)
     [[ "${MOCK_COMMIT_STATUS:-200}" == 200 ]] || http_error "$MOCK_COMMIT_STATUS"
-    printf '{"committer": {"date": "%s"}}\n' \
+    printf '{"committer": {"date": "%s"}, "url": "https:\/\/example.com\/"}\n' \
       "${MOCK_TAG_DATE:-$(date -u -d "-${MOCK_TAG_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}"
     ;;
   # The release of a tag with a plus sign, only under the encoded name
@@ -625,7 +627,7 @@ case "$url" in
     [[ "${MOCK_SOURCE_STATUS:-200}" == 200 ]] || http_error "$MOCK_SOURCE_STATUS"
     assets="[{\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"},"
     assets+=" {\"name\": \"a.tar.gz\", \"digest\": \"sha256:$(printf 'a%.0s' {1..64})\"}]"
-    printf '{"tag_name": "v1.1.0", "assets": %s}\n' "${MOCK_SOURCE_ASSETS:-$assets}"
+    printf '{"tag_name": "v1.1.0", "html_url": "https:\/\/example.com\/", "assets": %s}\n' "${MOCK_SOURCE_ASSETS:-$assets}"
     ;;
   *api.github.com/repos/source-owner/source-repo/releases/tags/*)
     http_error 404
@@ -635,30 +637,30 @@ case "$url" in
   # v0.6.0 by default, or a failed request for "fail"
   *api.github.com/repos/staticwire/aurtomator/releases/latest)
     [[ "${MOCK_UPSTREAM_TAG:-v0.6.0}" != fail ]] || http_error 404
-    printf '{"tag_name": "%s"}\n' "${MOCK_UPSTREAM_TAG:-v0.6.0}"
+    printf '{"tag_name": "%s", "html_url": "https:\/\/example.com\/"}\n' "${MOCK_UPSTREAM_TAG:-v0.6.0}"
     ;;
 
   # --- Normal success patterns (wildcards) ---
 
   # GitHub Release API
   *api.github.com/repos/*/releases/latest)
-    echo '{"tag_name": "v2.0.0"}'
+    echo '{"tag_name": "v2.0.0", "html_url": "https:\/\/example.com\/"}'
     ;;
   # GitLab Tags API
   *gitlab.com/api/v4/projects/*/repository/tags"?per_page=100" | *invent.kde.org/api/v4/projects/*/repository/tags"?per_page=100")
-    echo '[{"name": "v3.1.0"}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]'
+    echo '[{"name": "v3.1.0", "commit": {"web_url": "https:\/\/example.com\/"}}, {"name": "v3.0.0"}, {"name": "v2.0.0"}]'
     ;;
   # Gitea Tags API
   *codeberg.org/api/v1/repos/*/tags"?limit=50")
-    echo '[{"name": "v1.5.0"}, {"name": "v1.4.0"}]'
+    echo '[{"name": "v1.5.0", "zipball_url": "https:\/\/example.com\/"}, {"name": "v1.4.0"}]'
     ;;
   # Gitea Releases API
   *codeberg.org/api/v1/repos/*/releases/latest)
-    echo '{"tag_name": "v2.4.0", "prerelease": false, "draft": false}'
+    echo '{"tag_name": "v2.4.0", "prerelease": false, "draft": false, "html_url": "https:\/\/example.com\/"}'
     ;;
   # PyPI JSON API
   *pypi.org/pypi/*/json)
-    echo '{"info": {"version": "3.2.1", "requires_dist": null}}'
+    echo '{"info": {"version": "3.2.1", "requires_dist": null, "project_url": "https:\/\/example.com\/"}}'
     ;;
   # npm registry
   *registry.npmjs.org/*/latest)
@@ -681,11 +683,11 @@ case "$url" in
     ;;
   # Repology API
   *repology.org/api/v1/project/*)
-    echo '[{"status": "newest", "version": "5.0.0"}, {"status": "outdated", "version": "4.0.0"}]'
+    echo '[{"status": "newest", "version": "5.0.0", "www": ["https:\/\/example.com\/"]}, {"status": "outdated", "version": "4.0.0"}]'
     ;;
   # Arch repos API
   *archlinux.org/api/v1/packages/search*)
-    echo '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "6.10.2", "pkgrel": "1"}]}'
+    echo '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "6.10.2", "pkgrel": "1", "url": "https:\/\/example.com\/"}]}'
     ;;
   # KDE tarball directory listing
   *download.kde.org/stable/*)

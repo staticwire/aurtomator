@@ -1058,6 +1058,24 @@ alerts:
   [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml: "*"did not find expected node content"* ]]
 }
 
+# yq reads a tab of an indent as a character that cannot start any token
+@test "validate: names the line of a tab in an indent" {
+  local text
+  for text in $'name: mypkg\nstrategy: github-release\nupstream:\n\tproject: a/b\n' \
+    $'name: mypkg\nstrategy: github-release\nupstream:\n  \tproject: a/b\n'; do
+    printf '%s' "$text" >"$TEST_TMPDIR/packages/mypkg.yml"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" mypkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml: line 4 indents with a tab"* ]]
+  done
+  for text in $'name: mypkg\nstrategy: github-release\nupstream:\n@project: a/b\n' $'name: mypkg\n- \tx\n'; do
+    printf '%s' "$text" >"$TEST_TMPDIR/packages/mypkg.yml"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" mypkg
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Invalid YAML syntax: packages/mypkg.yml: "*"found character that cannot start any token"* ]]
+  done
+}
+
 @test "validate: a key made of two known names rejected" {
   create_test_package "mypkg" "github-release" "upstream:
   project: owner/repo
@@ -1700,7 +1718,7 @@ exec "%s" "$@"
   [[ "$output" != *"packages valid"* ]]
 }
 
-# The checks end with 0 or 1 today, and a code above 1 is a failure as well
+# The checks end with 0 or 1, and a code above 1 is a failure as well
 @test "validate --all: counts a check that ends with a code above 1 as failed" {
   local real bin="$BATS_TEST_TMPDIR/bin"
   real=$(command -v mv)

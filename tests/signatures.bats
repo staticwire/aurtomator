@@ -1019,6 +1019,24 @@ keys/pgp/$A_FPR.asc" ]
   [[ "$output" == *"The AUR repo of demo moved from"* ]]
 }
 
+@test "verify-pkg: sees no earlier attempt in prepared keys/ or keys/pgp/ that is a link" {
+  signed_demo x86_64 "$A_FPR"
+  prepare_signed "$KEYS/a-new.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  cp -R "$PREPARED" "$TEST_TMPDIR/second"
+  mv "$PREPARED/keys/pgp" "$TEST_TMPDIR/pgp"
+  ln -s "$TEST_TMPDIR/pgp" "$PREPARED/keys/pgp"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"The AUR repo of demo moved from"* ]]
+  mv "$TEST_TMPDIR/second/keys" "$TEST_TMPDIR/keys"
+  ln -s "$TEST_TMPDIR/keys" "$TEST_TMPDIR/second/keys"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/second"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"The AUR repo of demo moved from"* ]]
+}
+
 @test "update-pkg: commits the fetched key in a local push" {
   signed_demo x86_64 "$A_FPR"
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"

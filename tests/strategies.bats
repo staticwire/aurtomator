@@ -253,7 +253,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/github-release.sh" "test-none"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no-releases/repo has no releases; github-tag reads its tags"* ]]
+  [[ "$output" == *"no-releases/repo has no releases; 'github-tag' reads its tags"* ]]
 }
 
 @test "github-release: keeps the fetch error when the list has a release" {

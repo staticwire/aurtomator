@@ -529,6 +529,21 @@ shape() {
   done
 }
 
+# Fresh clones show the commands before the checks of yq, of the pin and of its release
+@test "runner: lists the documented commands for no command, help and --help before its checks" {
+  rm "$REPO/.github/workflows/check-updates.yml"
+  run "$REPO/aurtomator.sh"
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "Usage: $REPO/aurtomator.sh <command> [argument...]" ]
+  local command
+  for command in help --help; do
+    run "$REPO/aurtomator.sh" "$command"
+    [ "$status" -eq 1 ]
+    [ "${lines[0]}" = "Usage: $REPO/aurtomator.sh <command> [argument...]" ]
+    [ "${lines[1]}" = "Commands: setup draft sample validate-pkg check-update update-pkg check-all pin check-pins version" ]
+  done
+}
+
 # publish-pkg, verify-pkg and the like are steps of the CI jobs
 @test "runner: warns before a script that is no documented command" {
   run "$REPO/aurtomator.sh" show-args one
@@ -1535,7 +1550,7 @@ commit_pins() {
   done
 }
 
-# GitHub refuses a workflow with such a tag today, and the check does not rest on that
+# GitHub refuses a workflow with such a tag, and the check does not rest on that
 @test "runner: check-pins refuses a uses: value with a tag" {
   local tag
   for tag in '!foo' '!'; do

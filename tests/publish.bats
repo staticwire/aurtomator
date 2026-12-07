@@ -6037,6 +6037,18 @@ moved_statuses() {
   [[ "$output" == *$'\nManual update: https://github.com/someone/aurtomator/blob/main/site/src/content/docs/setup.md#the-calling-workflows\n'* ]]
 }
 
+# === signing_issue_body ===
+
+@test "signing_issue_body: names the command for the key that ends first" {
+  run signing_issue_body 2027-01-01 https://example.invalid/run subkey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>\n'* ]]
+  run signing_issue_body 2027-01-01 https://example.invalid/run primary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y\n'* ]]
+  [[ "$output" != *"<subkey-fingerprint>"* ]]
+}
+
 # === issue_write ===
 
 # GitHub allows 80 writes of content a minute and 500 an hour, and the run keeps the rest of the hour
@@ -6580,7 +6592,7 @@ body_packages() {
 
 @test "clean_statuses: keeps a moved of a version and the lines of _moved of their form" {
   make_statuses moved="moved: 1.0.0" bad="moved: 1.0 x" \
-    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\nbaz\t1\tsums\tx\t1\t2\nqux\t1\tmd5sums\tx\tz\t2\nFoo\t1\tmd5sums\tx\t1\t2\ncorge\t1\tmd5sums\tx\t1\nrel\tx\tmd5sums\tx\t1\t2'
+    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\nbaz\t1\tsums\tx\t1\t2\nqux\t1\tmd5sums\tx\tz\t2\nFoo\t1\tmd5sums\tx\t1\t2\ncorge\t1\tmd5sums\tx\t1\nrel\tx\tmd5sums\tx\t1\t2\nbell\t1\tmd5sums\tx\ay\t1\t2'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/moved")" = "moved: 1.0.0" ]
@@ -6995,6 +7007,14 @@ make_unpushable_repo() {
   run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' has more than checksums, comments and line continuations in a checksum array"* ]]
+}
+
+@test "check_prepared_pkgbuild: rejects a checksum array that the file ends in" {
+  printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=2 "arch=('x86_64')" "sha256sums=('$H1'" "  '$H2')" >"$OLD"
+  printf '%s\n' pkgname=demo pkgver=1.1.0 pkgrel=1 "arch=('x86_64')" "sha256sums=('$H3'" "  '$H4'" >"$NEW"
+  run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unterminated sha256sums"* ]]
 }
 
 @test "check_prepared_pkgbuild: rejects a SKIP where the AUR had a hash" {
