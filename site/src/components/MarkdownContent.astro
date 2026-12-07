@@ -1,0 +1,24 @@
+---
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+---
+
+<Default><slot /></Default>
+
+<script>
+  // Diagrams wider than the text column open at their first node, which mermaid draws first:
+  // top-down flowcharts center it, so their left edge is empty at the top
+  const showStart = (diagram: Element) => {
+    const node = diagram.querySelector('g.node');
+    if (!node || diagram.scrollWidth <= diagram.clientWidth) return;
+    const frame = diagram.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    diagram.scrollLeft += box.left + box.width / 2 - (frame.left + frame.width / 2);
+  };
+
+  document.querySelectorAll('pre.mermaid[data-processed]').forEach(showStart);
+  new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      if (target instanceof Element && target.matches('pre.mermaid[data-processed]')) showStart(target);
+    }
+  }).observe(document.body, { subtree: true, attributeFilter: ['data-processed'] });
+</script>

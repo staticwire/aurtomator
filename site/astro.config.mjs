@@ -23,7 +23,11 @@ export default defineConfig({
       ],
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       customCss: ['./src/styles/custom.css'],
-      components: { PageTitle: './src/components/PageTitle.astro', SocialIcons: './src/components/SocialIcons.astro' },
+      components: {
+        MarkdownContent: './src/components/MarkdownContent.astro',
+        PageTitle: './src/components/PageTitle.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
+      },
       plugins: [starlightLinksValidator(), starlightLlmsTxt()],
       sidebar: [
         { label: 'Start', items: ['overview', 'setup', 'add-a-package', 'gpg-signing'] },
