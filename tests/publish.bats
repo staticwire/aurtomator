@@ -4889,6 +4889,42 @@ current: '1.0.0'"
   child_ended verify-pkg.sh
 }
 
+@test "check-all --verify: names the download of a verify that runs out of time" {
+  setup_check_verify
+  hanging_script hang.sh
+  ln -sf "$TEST_TMPDIR/scripts/hang.sh" "$MOCK_DIR/curl"
+  rm -f "$TEST_TMPDIR/scripts/verify-pkg.sh"
+  printf '#!/usr/bin/env bash\nsource %q/scripts/lib.sh\n_source_sum https://example.com/pkg-2.0.0.AppImage sha256 %q %q\n' \
+    "$TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$TEST_TMPDIR/scripts/verify-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/verify-pkg.sh"
+  AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: https://example.com/pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
+# makepkg prints "  -> Downloading <file>..." before each download, and other lines after it
+@test "check-all --prepare: names the file that makepkg downloads when an update runs out of time" {
+  local last want
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  for last in "" "  -> Found pkg.desktop"; do
+    printf '%s\n' "==> Retrieving sources..." "  -> Downloading pkg-2.0.0.AppImage..." ${last:+"$last"} \
+      >"$BATS_TEST_TMPDIR/makepkg.out"
+    want="update_failed: pkg-2.0.0.AppImage: timed out after 1 s"
+    [[ -z "$last" ]] || want="update_failed: timed out after 1 s"
+    checked_status pkg "new_version: 2.0.0"
+    AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+    [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "$want" ]
+    child_ended hang.sh
+  done
+}
+
 @test "check-all --publish: a publish that hangs fails after its time budget" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo

@@ -172,6 +172,14 @@ request_done() {
   [[ -z "$url" ]] || printf '%s\n' "$url"
 }
 
+# Prints the file of the line "  -> Downloading <file>..." of makepkg in output file $1, when no
+# line of makepkg or of a log mark follows it: the download in flight when an update runs out of time
+makepkg_download() {
+  LC_ALL=C awk '/^(  -> |==> |✅|⚠️|❌|ℹ️|✨)/ { file = "" }
+    /^  -> Downloading .+\.\.\.$/ { file = substr($0, 18, length($0) - 20) }
+    END { if (file != "") print file }' "$1"
+}
+
 # Succeeds when a check that failed with exit code $1 gets a second pass: none
 # after a timeout, none when the host of its failed request $2 is silent
 second_pass() {
@@ -324,12 +332,14 @@ if [[ "$MODE" == "verify" ]]; then
       verify_err="invalid arch record from the check run"
     else
       err_file=$(mktemp)
-      bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" "$pkg_name" "$version" "$prepared" \
-        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
+      # verify-pkg.sh writes the URL of each download it starts to AURTOMATOR_DOWNLOAD_NOTE
+      download_note=$(mktemp)
+      AURTOMATOR_DOWNLOAD_NOTE=$download_note bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" \
+        "$pkg_name" "$version" "$prepared" ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
         ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
         2>"$err_file" || verify_rc=$?
-      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT")
-      rm -f "$err_file"
+      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$(head -n 1 -- "$download_note")")
+      rm -f "$err_file" "$download_note"
     fi
     [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
 
@@ -1258,7 +1268,7 @@ run_package() {
   update_rc=0
   # The output of makepkg and git shares the file, so the log keeps the order of the lines
   bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
-  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT")
+  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT" "$(makepkg_download "$err_file")")
   shown_text <"$err_file" >&2
   rm -f "$err_file"
 
