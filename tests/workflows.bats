@@ -971,6 +971,14 @@ EOF
   [ "$output" = "1" ]
 }
 
+@test "release-please: template mints the App token after the pin commands, right before its one use" {
+  run yq -r '.jobs.template.steps[] | (.id // .name // .uses)' "$RELEASE"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 3 <<<"$output")" = $'Move the pins and copy aurtomator.sh\napp-token\nOpen the pull request of the template' ]
+  run grep -c 'steps\.app-token\.' < <(yq '.jobs.template' "$RELEASE")
+  [ "$output" = 1 ]
+}
+
 # === check-updates.yml: who decides what ===
 
 CHECK_UPDATES="$GITHUB_DIR/workflows/check-updates.yml"
