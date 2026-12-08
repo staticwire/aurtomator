@@ -4208,6 +4208,39 @@ python:
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
 }
 
+# Helper: python_source of demo at 1.1.0-rc2 for current 1.1.0-rc1 and the YAML line $1, with the
+# .SRCINFO at pkgver $2 and a source URL with 1.1.0-rc1
+run_dash_source() {
+  sed -i "s/^\tpkgver = .*/\tpkgver = $2/" "$TEST_TMPDIR/demo.SRCINFO"
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml
+current: 1.1.0-rc1
+$1"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0-rc2 "$2" &&
+    printf "%s\n" "$PY_HEADERS"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+}
+
+@test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_dash" {
+  local dash
+  pyproject_env "$TOML" pyproject.toml 'demo.tar.gz::https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz'
+  mv "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/demo-1.1.0-rc2.tar.gz"
+  for dash in _ . ''; do
+    run_dash_source "pkgver_dash: '$dash'" "1.1.0${dash}rc1"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+  done
+}
+
+@test "pyrules.sh: python_source fails when the source URL holds no form of the version of the .SRCINFO" {
+  pyproject_env "$TOML" pyproject.toml 'demo.tar.gz::https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz'
+  mv "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/demo-1.1.0-rc1.tar.gz"
+  run_dash_source "pkgver_dash: _" 1.1.0_rc0
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check finds no form of 1.1.0_rc0 in https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz" ]]
+}
+
 @test "pyrules.sh: python_source reads a pyproject.toml below the top directory" {
   pyproject_env "$TOML" python/pyproject.toml
   run_source "python:

@@ -716,7 +716,7 @@ python_source() {
 # [project] table of that file in the first https archive of the sources, at the new version
 _python_pyproject() {
   local LC_ALL=C file=$1 path=$4 url="" line old new format dir top kind value name="" python="" has="" dynamic=""
-  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4"
+  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first current
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
@@ -736,9 +736,21 @@ _python_pyproject() {
   fi
   old=$(srcinfo_pkgver "$3")
   format=$(pkg_get "$file" '.pkgver_format // ""')
-  new=$(to_pkgver "$2" "$(pkgver_dash "$file")" "$format")
+  dash=$(pkgver_dash "$file")
+  new=$(to_pkgver "$2" "$dash" "$format")
+  words=$(_srcinfo_arch_words "$3")
+  first=$url
+  # Sources can hold the dashes of upstream, which current keeps while its pkgver is the one of the .SRCINFO
+  current=$(pkg_get "$file" '.current // ""')
+  if [[ -n "$dash" && -n "$current" && "$(to_pkgver "$current" "$dash" "$format")" == "$old" ]]; then
+    url=$(_bump_version "$url" "$current" "$2" "" "" "$words")
+  fi
   url=$(_bump_version "$url" "$old" "$new" "$(_unformat_version "$old" "$format")" "$(_unformat_version "$new" "$format")" \
-    "$(_srcinfo_arch_words "$3")")
+    "$words")
+  if [[ "$old" != "$new" && "$url" == "$first" ]]; then
+    log_err "$fail: the check finds no form of $old in $url"
+    return 1
+  fi
   archdb_cache || return 1
   dir=$(mktemp -d "$AURTOMATOR_RUN_CACHE/pyproject.XXXXXX") || return 1
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
