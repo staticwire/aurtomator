@@ -68,6 +68,8 @@ _source_file() {
         rm -f "$file"
         if ((rc == 63 && left < SOURCE_FILE_MAX)); then
           log_err "The downloads of the package pass the budget of 4 GiB at $url"
+        elif ((rc == 63)); then
+          log_err "The download of $url passes the limit of 2 GiB of one source"
         else
           log_err "Could not download $url"
         fi

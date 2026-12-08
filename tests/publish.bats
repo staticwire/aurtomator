@@ -2234,6 +2234,15 @@ commit_aur_state() {
   [[ "$output" == *"The downloads of the package pass the budget of 4 GiB at https://example.com/demo-1.1.0.tar.gz"* ]]
 }
 
+@test "_source_file: names the limit of one source when curl stops at it" {
+  mkdir -p "$TEST_TMPDIR/downloads" "$TEST_TMPDIR/aur"
+  printf '#!/usr/bin/env bash\nexit 63\n' >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  run _source_file https://example.com/big-1.0.AppImage "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The download of https://example.com/big-1.0.AppImage passes the limit of 2 GiB of one source"* ]]
+}
+
 # Over http or ftp, the checksum is whatever the network path serves, in
 # prepare as in verify
 @test "verify-pkg: refuses a checksum of a download over http" {
