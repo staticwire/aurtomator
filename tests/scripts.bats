@@ -3940,7 +3940,7 @@ EOF
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
 # Zip streams list each member as 0 bytes
@@ -3951,7 +3951,7 @@ EOF
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
 # The count takes every member that the extraction takes
@@ -3967,7 +3967,7 @@ EOF
     pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
     unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
     run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ] || {
       echo "$name: $output"
       return 1
     }
@@ -3988,7 +3988,7 @@ EOF
     pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
     unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
     run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ] || {
       echo "$owner: $output"
       return 1
     }
@@ -5504,7 +5504,7 @@ run_ruby_imports() {
     gem_build bashcov 4.0.3 "$g" $'name: bashcov\nrequire_paths:\n- lib\n' 'simplecov|~> 1.1'
     unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
     run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Ruby files, not read' ] || {
       echo "$owner: $output"
       return 1
     }
@@ -5522,7 +5522,7 @@ run_ruby_imports() {
   unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Ruby files, not read' ]
 }
 
 @test "rbrules.sh: ruby_imports reads no release of more than 20000 Ruby files" {

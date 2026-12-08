@@ -287,7 +287,7 @@ _python_imports_read() {
   # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
   size=$( (trap '' PIPE && bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
-    printf 'notice\timports: the release holds more than 20 MB of Python files, not read\n'
+    printf 'notice\timports: the release holds more than 20 MiB of Python files, not read\n'
     return 0
   fi
   mkdir "$work/tree" || return 1
