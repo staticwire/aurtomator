@@ -1329,6 +1329,32 @@ done
 TAIL_END=$(($(date -u +%s) + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
 CHECK_END=$TAIL_END
 [[ -z "$RULES_LATER" ]] || CHECK_END=$((TAIL_END - REQUIREMENTS_BUDGET))
+
+# Sets INVALID to the error lines of the offline checks of validate-pkg.sh for each package whose file
+# fails them, and exits when the checks end without a result
+invalid_files() {
+  local results errors rc=0 kind name line
+  results=$(mktemp)
+  errors=$(mktemp)
+  "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" --all "$results" >/dev/null 2>"$errors" || rc=$?
+  if ((rc > 1)); then
+    log_err "'validate-pkg.sh --all' failed with exit code $rc: $(last_bytes "$errors" | shown_text)"
+    rm -f -- "$results" "$errors"
+    exit 1
+  fi
+  while IFS=$'\t' read -r kind name line; do
+    [[ "$kind" == failed ]] || continue
+    INVALID[$name]+="${INVALID[$name]:+$'\n'}$line"
+  done <"$results"
+  rm -f -- "$results" "$errors"
+}
+
+# The check reads the keys it knows alone, so a misspelled key of a hold or a cooldown would let the update through
+declare -A INVALID=()
+if [[ "$MODE" == check || "$MODE" == update ]]; then
+  invalid_files
+fi
+
 # GITHUB_TOKEN allows 1000 REST requests an hour, and GraphQL reads 50 repositories in one
 if [[ "$MODE" == check || "$MODE" == update ]]; then
   github_prefetch "${check_files[@]}"
@@ -1452,7 +1478,13 @@ if [[ "$MODE" == publish ]]; then
   [[ -s "${STATUS_DIR}/_hosts" ]] || rm -f "${STATUS_DIR}/_hosts"
 fi
 for pkg_file in "${plain_files[@]:check_start}" "${plain_files[@]:0:check_start}" "${companion_files[@]}"; do
-  if [[ -n "${HELD_FILES[$pkg_file]:-}" ]]; then
+  stem=${pkg_file##*/}
+  stem=${stem%.yml}
+  if [[ -n "${INVALID[$stem]:-}" ]]; then
+    ((checked++)) || true
+    log_err "Failed to check $stem: $(status_text "${INVALID[$stem]}")"
+    status_text "check_failed: ${INVALID[$stem]}" >"${STATUS_DIR}/${stem}"
+  elif [[ -n "${HELD_FILES[$pkg_file]:-}" ]]; then
     ! pkg_name=$(package_name "$pkg_file") || mark_held_unchecked "$pkg_name" "${HELD_FILES[$pkg_file]}"
   elif check_time_left && rest_left "$pkg_file"; then
     run_package "$pkg_file" 1

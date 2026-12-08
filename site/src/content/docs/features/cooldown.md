@@ -27,4 +27,4 @@ Waiting packages get status `cooldown: <date>` with the day of their push, and t
 
 Waiting is no failure and opens no issue. Open `❌ <package>: check failed` issues close, since the check passed. `❌ <package>: update failed` and `✋ <package>: update held` stay open until the version is in the AUR. The [Statistics](/features/statistics/) journal counts waits as `up_to_date`.
 
-`validate-pkg.sh` refuses `cooldown_days` values other than whole numbers from 0 to 365, and `last_updated` values that are not dates `YYYY-MM-DD` or lie in the future. Packages with a new version fail their check on such values.
+`validate-pkg.sh` refuses `cooldown_days` values other than whole numbers from 0 to 365, and `last_updated` values that are not dates `YYYY-MM-DD` or lie in the future. `check-all.sh` fails the check of every package with such values.

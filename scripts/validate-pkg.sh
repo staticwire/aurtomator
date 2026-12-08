@@ -4,13 +4,14 @@
 # that the requires rules can read the requirements of its current version
 #
 # Usage: ./scripts/validate-pkg.sh <package-name>
-#        ./scripts/validate-pkg.sh --all [--online]
+#        ./scripts/validate-pkg.sh --all [--online | <results>]
 #        ./scripts/validate-pkg.sh --changed <list>
 #        ./scripts/validate-pkg.sh --requirements <names> [<results> [--rules-later]]
 #        ./scripts/validate-pkg.sh --rules <names> [<results>]
 #        ./scripts/validate-pkg.sh --maintainers [<dir>]
 #
-# --all checks the syntax of every package alone, and with --online the requirements too.
+# --all checks the syntax of every package alone, and with --online the requirements too. check-all.sh
+# reads the error lines of each failed package from <results>.
 # --changed checks the syntax of the packages that <list> names, as git diff -z prints them.
 # --requirements checks the requirements of the packages that <names> names and times their requires
 # rules, which --rules-later leaves to --rules, the jobs of a matrix in validate.yml.
@@ -1399,13 +1400,13 @@ result_lines() {
 
 # The other modes are those of the CI jobs
 USAGE=$(usage_line validate-pkg "<package-name> | --all [--online]" \
-  "<package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>] | --maintainers [<dir>]")
+  "<package-name> | --all [--online | <results>] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>] | --maintainers [<dir>]")
 rules_later=""
 if [[ "${1:-}" == --requirements && $# -eq 4 && "$4" == --rules-later ]]; then
   rules_later=1
   set -- "$1" "$2" "$3"
 fi
-if [[ "${1:-}" == --online || ("${1:-}" == --all && $# -gt 1 && "${2:-}" != --online) ||
+if [[ "${1:-}" == --online || ("${1:-}" == --all && $# -gt 1 && "${2:-}" != --online && ("${2:-}" == -* || -z "${2:-}")) ||
   ("${1:-}" == --changed && $# -ne 2) ||
   ("${1:-}" =~ ^--(requirements|rules)$ && ($# -lt 2 || $# -gt 3 || "${3:-}" == --rules-later)) ||
   (! "${1:-}" =~ ^--(requirements|rules)$ && $# -gt 2) ]]; then
@@ -1559,6 +1560,19 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   fi
   FAILED_FILES=() LATE_FILES=()
   check_files "$(nproc)" "$online" ""
+  # Lines of failed, a tab, the package name, a tab and an error line of its check. Results split at
+  # tabs and newlines, so a file whose stem is no package name gets no line
+  if [[ "$1" == --all && -n "${2:-}" && "$2" != --online ]]; then
+    for i in "${!CHECKED[@]}"; do
+      [[ "$(<"$CHECK_OUT/$i.rc")" != 0 ]] || continue
+      name=${CHECKED[i]##*/}
+      name=${name%.yml}
+      (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
+      while IFS= read -r line; do
+        [[ "$line" != "❌ "* ]] || printf 'failed\t%s\t%s\n' "$name" "${line#"❌ "}"
+      done <"$CHECK_OUT/$i"
+    done >"$2"
+  fi
   if [[ -n "$online" ]]; then
     passed_files
     check_rules

@@ -4942,7 +4942,7 @@ EOF
   yq -i '.name = "other"' "$TEST_TMPDIR/packages/steady.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/steady")" = "check_failed: packages/steady.yml: name 'other' must equal the file name" ]
+  [ "$(cat "$TEST_TMPDIR/.status/steady")" = "check_failed: packages/steady.yml: name 'other' must equal the file name 'steady'" ]
   [ "$(cat "$TEST_TMPDIR/.status/_packages")" = $'flaky\nsteady' ]
 }
 
@@ -5176,6 +5176,7 @@ alerts:
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
   asset_regex: 'app-([0-9]+)'
+  asset_var: _app
 current: '1.0.0'"
   check_until_budget ""
   fake_step check-asset.sh

@@ -1756,6 +1756,24 @@ cooldown_days: -1"
   [[ "${lines[-1]}" == *"Validation failed: 4/12 packages have errors" ]]
 }
 
+# check-all.sh splits the results at tabs and newlines
+@test "validate --all: writes each error line of a failed package to the results, and none of a file whose stem is no name" {
+  create_test_package good github-tag "upstream:
+  project: owner/good"
+  create_test_package bad github-tag "upstream:
+  project: owner/bad
+cooldown_days: -1
+colour: red"
+  printf 'name: x\nstrategy: github-tag\n' >"$TEST_TMPDIR/packages/"$'a\tb.yml'
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  run cut -f 1,2 "$BATS_TEST_TMPDIR/results"
+  [ "$output" = $'failed\tbad\nfailed\tbad' ]
+  run cut -f 3 "$BATS_TEST_TMPDIR/results"
+  [[ "${lines[0]}" == "packages/bad.yml: "*colour* ]]
+  [[ "${lines[1]}" == "packages/bad.yml: "*cooldown_days* ]]
+}
+
 # Merge keys bring keys that the keys of a map do not list
 @test "validate: reads the keys that a merge key brings" {
   create_test_package a github-release "upstream:
@@ -3400,12 +3418,13 @@ $2"
   [ "$status" -eq 1 ]
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --online
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh <package-name> | --all [--online] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
+  [[ "$output" == *"Usage: $TEST_TMPDIR/scripts/validate-pkg.sh <package-name> | --all [--online | <results>] | --changed <list> | --requirements <names> [<results> [--rules-later]] | --rules <names> [<results>]"* ]]
   AURTOMATOR_RUNNER=./aurtomator.sh run "$TEST_TMPDIR/scripts/validate-pkg.sh"
   [ "$status" -eq 1 ]
   [ "$output" = "Usage: ./aurtomator.sh validate-pkg <package-name> | --all [--online]" ]
   local args
-  for args in --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
+  for args in "--all --onlin" "--all --online $TEST_TMPDIR/r" "--all $TEST_TMPDIR/r x" \
+    --changed "--changed $TEST_TMPDIR/a $TEST_TMPDIR/b" --requirements "--requirements a b c" \
     "--requirements a --rules-later" "--requirements a b --rules-later c" --rules "--rules a b c"; do
     # shellcheck disable=SC2086
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" $args
