@@ -92,7 +92,7 @@ python:
     - tools
 ```
 
-Archives within `upstream.max_answer_mb` have to match their sha256, and releases with more than 20 MB of Python files and scripts are not read.
+Archives within `upstream.max_answer_mb` have to match their sha256, and releases with more than 20 MiB of Python files and scripts are not read.
 
 `scripts/lib/py_imports.py` parses every `.py` file and every script whose first line names `python` with the `ast` module of Python, which the `rules` job installs. Imports at module level are required when they run from a top-level package or module, from the `__main__.py` of a top-level package, from a `console_scripts` or `gui_scripts` entry of `entry_points.txt`, from an entry of `[project.scripts]` or `[project.gui-scripts]` in the `pyproject.toml` of an sdist or of `python.pyproject`, or from a script, through the imports between the modules of the release, also into packages without `__init__.py`. Imports inside functions, in `try` blocks that catch `ImportError`, under `suppress(ImportError)` and at module level of the other modules are optional, and imports under `if TYPE_CHECKING:` do not count, also when the test names it through a module, as `t.TYPE_CHECKING` after `import typing as t`. Tests on `sys.version_info`, `sys.platform`, `os.name` and `platform.system()` take the values of the Python of Arch on Linux, and imports in the branches they rule out do not count. Both branches of any other test, such as `if has_simplejson:`, are optional.
 

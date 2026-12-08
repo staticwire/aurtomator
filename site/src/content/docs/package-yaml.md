@@ -43,7 +43,7 @@ Regexes hold at most 256 characters and repeat each part at most 64 times, as in
 
 `validate-pkg.sh` also refuses files that hold a key twice in one mapping, since `yq` reads the last of the two, and files with carriage returns inside lines, NEL, U+2028 or U+2029: `yq` ends lines at each of them and diffs do not, so reviewers could take keys for parts of comments.
 
-`upstream.max_answer_mb` takes whole numbers from 1 to 500 and sets the largest answer in megabytes that requests of one package read. It defaults to 50, and to 5 for `webpage-scrape` pages. Larger answers fail the check, and so do larger tag listings of `git-tag` and `github-tag`. `git-latest` clones with limits of its own and takes no `max_answer_mb`.
+`upstream.max_answer_mb` takes whole numbers from 1 to 500 and sets the largest answer in MiB that requests of one package read. It defaults to 50, and to 5 for `webpage-scrape` pages. Larger answers fail the check, and so do larger tag listings of `git-tag` and `github-tag`. `git-latest` clones with limits of its own and takes no `max_answer_mb`.
 
 ## pkgver_dash
 
