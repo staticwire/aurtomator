@@ -2171,13 +2171,13 @@ commit_aur_state() {
   [ ! -e "$TEST_TMPDIR/clone-urls" ]
 }
 
-# The AUR copy picks the URL, so curl stops a download past 600 MiB and an
+# The AUR copy picks the URL, so curl stops a download past 2 GiB and an
 # attempt that stays below 100 KiB/s for 60 s
 @test "verify-pkg: bounds the size and the speed of a download" {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -q -- " --max-filesize $((600 * 1024 * 1024)) --speed-limit 102400 --speed-time 60 -o " "$TEST_TMPDIR/curl.args"
+  grep -q -- " --max-filesize $((2 * 1024 * 1024 * 1024)) --speed-limit 102400 --speed-time 60 -o " "$TEST_TMPDIR/curl.args"
 }
 
 # Sparse files stand for the downloads of the package before this one
@@ -2185,8 +2185,8 @@ commit_aur_state() {
   local downloads="$TEST_TMPDIR/downloads" left
   mock_downloads
   mkdir -p "$downloads" "$TEST_TMPDIR/aur"
-  truncate -s 900M "$downloads/earlier"
-  left=$((1024 * 1024 * 1024 - $(du -sb "$downloads" | cut -f1)))
+  truncate -s $((SOURCES_MAX - 100 * 1024 * 1024)) "$downloads/earlier"
+  left=$((SOURCES_MAX - $(du -sb "$downloads" | cut -f1)))
   run _source_file https://example.com/demo-1.1.0.tar.gz "$TEST_TMPDIR/aur" "$downloads"
   [ "$status" -eq 0 ]
   grep -q -- " --max-filesize $left " "$TEST_TMPDIR/curl.args"
@@ -2196,10 +2196,10 @@ commit_aur_state() {
   local downloads="$TEST_TMPDIR/downloads"
   mock_downloads
   mkdir -p "$downloads" "$TEST_TMPDIR/aur"
-  truncate -s 1G "$downloads/earlier"
+  truncate -s "$SOURCES_MAX" "$downloads/earlier"
   run _source_file https://example.com/demo-1.1.0.tar.gz "$TEST_TMPDIR/aur" "$downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The downloads of the package reach the budget of 1 GiB"* ]]
+  [[ "$output" == *"The downloads of the package reach the budget of 4 GiB"* ]]
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
@@ -2207,12 +2207,12 @@ commit_aur_state() {
 @test "_source_file: names the budget when curl stops at what it leaves" {
   local downloads="$TEST_TMPDIR/downloads"
   mkdir -p "$downloads" "$TEST_TMPDIR/aur"
-  truncate -s 900M "$downloads/earlier"
+  truncate -s $((SOURCES_MAX - 100 * 1024 * 1024)) "$downloads/earlier"
   printf '#!/usr/bin/env bash\nexit 63\n' >"$MOCK_DIR/curl"
   chmod +x "$MOCK_DIR/curl"
   run _source_file https://example.com/demo-1.1.0.tar.gz "$TEST_TMPDIR/aur" "$downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The downloads of the package pass the budget of 1 GiB at https://example.com/demo-1.1.0.tar.gz"* ]]
+  [[ "$output" == *"The downloads of the package pass the budget of 4 GiB at https://example.com/demo-1.1.0.tar.gz"* ]]
 }
 
 # Over http or ftp, the checksum is whatever the network path serves, in
@@ -2582,10 +2582,10 @@ use_source() {
   setup_verify
   make_upstream
   mkdir "$TEST_TMPDIR/downloads"
-  truncate -s 1G "$TEST_TMPDIR/downloads/earlier"
+  truncate -s "$SOURCES_MAX" "$TEST_TMPDIR/downloads/earlier"
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The downloads of the package reach the budget of 1 GiB"* ]]
+  [[ "$output" == *"The downloads of the package reach the budget of 4 GiB"* ]]
   [ ! -e "$TEST_TMPDIR/git-fetch-args" ]
 }
 
@@ -2595,11 +2595,11 @@ use_source() {
   setup_verify
   make_upstream
   mkdir "$TEST_TMPDIR/downloads"
-  truncate -s $((1024 * 1024 * 1024 - 1024)) "$TEST_TMPDIR/downloads/earlier"
+  truncate -s $((SOURCES_MAX - 1024)) "$TEST_TMPDIR/downloads/earlier"
   hash -r
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The fetch of tag=v1.1.0 of https://example.com/demo.git passes the budget of 1 GiB of the package"* ]]
+  [[ "$output" == *"The fetch of tag=v1.1.0 of https://example.com/demo.git passes the budget of 4 GiB of the package"* ]]
   [ -e "$TEST_TMPDIR/git-fetch-args" ]
 }
 
@@ -2615,7 +2615,7 @@ use_source() {
   SOURCE_FILE_MAX=$((100 * 1024)) run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 \
     "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the limit of 600 MiB of one source"* ]]
+  [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the limit of 2 GiB of one source"* ]]
   [[ "$output" != *"budget"* ]]
 }
 
@@ -2628,11 +2628,11 @@ use_source() {
   tag_upstream "$TEST_TMPDIR/upstream-work" v1.2.0 2026-01-03T00:00:00Z
   git -C "$TEST_TMPDIR/upstream-work" push -q "$TEST_TMPDIR/upstream.git" refs/tags/v1.2.0
   mkdir "$TEST_TMPDIR/downloads"
-  truncate -s $((1024 * 1024 * 1024 - 100 * 1024)) "$TEST_TMPDIR/downloads/earlier"
+  truncate -s $((SOURCES_MAX - 100 * 1024)) "$TEST_TMPDIR/downloads/earlier"
   hash -r
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the budget of 1 GiB of the package"* ]]
+  [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the budget of 4 GiB of the package"* ]]
   grep -q -- '-c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C ' "$TEST_TMPDIR/git-fetch-args"
   (($(cat "$TEST_TMPDIR/git-fetch-ulimit") <= 100))
   # SIGXFSZ would end git with a core dump
@@ -2647,11 +2647,11 @@ use_source() {
   tag_upstream "$TEST_TMPDIR/upstream-work" v1.2.0 2026-01-03T00:00:00Z
   git -C "$TEST_TMPDIR/upstream-work" push -q "$TEST_TMPDIR/upstream.git" refs/tags/v1.2.0
   mkdir "$TEST_TMPDIR/downloads"
-  truncate -s $((1024 * 1024 * 1024 - 1024 * 1024)) "$TEST_TMPDIR/downloads/earlier"
+  truncate -s $((SOURCES_MAX - 1024 * 1024)) "$TEST_TMPDIR/downloads/earlier"
   hash -r
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The files of tag=v1.2.0 of https://example.com/demo.git pass the budget of 1 GiB of the package"* ]]
+  [[ "$output" == *"The files of tag=v1.2.0 of https://example.com/demo.git pass the budget of 4 GiB of the package"* ]]
   # git streams a file above the threshold in place of holding it in memory
   grep -q -- '-c core.bigFileThreshold=16m -c fetch.unpackLimit=1' "$TEST_TMPDIR/git-fetch-args"
 }
@@ -2680,7 +2680,7 @@ use_source() {
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 0 ]
   grep -q -- '-c pack.threads=1 ' "$TEST_TMPDIR/git-fetch-args"
-  [ "$(cut -d' ' -f1 "$TEST_TMPDIR/git-alloc" | sort -u)" = "$((600 * 1024 * 1024))" ]
+  [ "$(cut -d' ' -f1 "$TEST_TMPDIR/git-alloc" | sort -u)" = "$((2 * 1024 * 1024 * 1024))" ]
   grep -q ' fetch ' "$TEST_TMPDIR/git-alloc"
   grep -q ' ls-tree ' "$TEST_TMPDIR/git-alloc"
   grep -q ' archive ' "$TEST_TMPDIR/git-alloc"
@@ -2709,7 +2709,7 @@ use_source() {
   size=$(git -C "$TEST_TMPDIR/upstream-work" ls-tree -r -l v1.2.0 | awk '{ s += $4 } END { print s }')
   mkdir "$TEST_TMPDIR/downloads"
   # du gives the downloads the size that leaves the files of the tree as the budget
-  printf '#!/usr/bin/env bash\nprintf "%%s\\t%%s\\n" %s "${*: -1}"\n' "$((1024 * 1024 * 1024 - size))" >"$MOCK_DIR/du"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t%%s\\n" %s "${*: -1}"\n' "$((SOURCES_MAX - size))" >"$MOCK_DIR/du"
   chmod +x "$MOCK_DIR/du"
   hash -r
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
