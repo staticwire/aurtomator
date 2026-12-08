@@ -5888,6 +5888,28 @@ $1"
   [ "$(cd "$TEST_TMPDIR/table" && ls)" = notes.txt ]
 }
 
+# A moved source waits for accept_moved, and skipped versions open no issue
+@test "update-readme: lists moved sources and skipped versions among the packages that need attention" {
+  local name
+  for name in alpha beta gamma delta aa0 aa1 aa2 aa3 aa4 aa5 aa6 aa7 aa8 aa9; do
+    create_test_package "$name" github-release $'upstream:\n  project: owner/repo\ncurrent: \'1.0.0\''
+  done
+  mkdir -p "$TEST_TMPDIR/.status"
+  echo "moved: 2.0.0" >"$TEST_TMPDIR/.status/alpha"
+  echo "jump_skipped: 9.0.0" >"$TEST_TMPDIR/.status/beta"
+  echo "downgrade_skipped: 0.9.0" >"$TEST_TMPDIR/.status/gamma"
+  echo up_to_date >"$TEST_TMPDIR/.status/delta"
+  printf '%s\n' '<!-- PACKAGES:START -->' '<!-- PACKAGES:END -->' >"$TEST_TMPDIR/README.md"
+  git -C "$TEST_TMPDIR" init -q
+  AURTOMATOR_README_MAX_KIB=2 run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  [ -e "$TEST_TMPDIR/table/a.md" ]
+  for name in alpha beta gamma; do
+    grep -qF ">$name</a>" "$TEST_TMPDIR/README.md"
+  done
+  run ! grep -qF '>delta</a>' "$TEST_TMPDIR/README.md"
+}
+
 # Runs where most packages fail, as when the network of the runner is down, put most rows in the
 # table of packages that need attention
 @test "update-readme: keeps the table of packages that need attention within the limit" {
