@@ -979,6 +979,36 @@ EOF
   [ "$output" = 1 ]
 }
 
+# Pushes without a release of their commit leave the tag empty, and the template keeps its pins
+@test "release-please: template runs once sign names the tag of a release" {
+  [ "$(yq '.jobs.template.needs' "$RELEASE")" = sign ]
+  [ "$(yq '.jobs.template.if' "$RELEASE")" = "needs.sign.outputs.tag != ''" ]
+  [ "$(yq '.jobs.sign.outputs.tag' "$RELEASE")" = '${{ steps.find.outputs.tag }}' ]
+}
+
+@test "release-please: the template token writes contents, pull requests and workflows of aurtomator-seed alone" {
+  run yq -o=json -I=0 '.jobs.template.steps[] | select(.id == "app-token") | .with
+    | del(.["client-id"], .["private-key"]) | to_entries | sort_by(.key) | from_entries' "$RELEASE"
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"owner":"staticwire","permission-contents":"write","permission-pull-requests":"write","permission-workflows":"write","repositories":"aurtomator-seed"}' ]
+}
+
+# New repositories run the aurtomator.sh that the template commits beside its pins
+@test "release-please: template moves the pins with the aurtomator.sh of the release, then checks them" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  mkdir -p "$ws/aurtomator" "$ws/seed"
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >>"$PIN_LOG"' >"$ws/aurtomator/aurtomator.sh"
+  chmod 644 "$ws/aurtomator/aurtomator.sh"
+  echo old >"$ws/seed/aurtomator.sh"
+  yq '.jobs.template.steps[] | select(.name == "Move the pins and copy aurtomator.sh") | .run' "$RELEASE" >"$BATS_TEST_TMPDIR/step.sh"
+  cd "$ws/seed"
+  run env PIN_LOG="$BATS_TEST_TMPDIR/pin.log" TAG=v0.21.0 bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ "$(<"$BATS_TEST_TMPDIR/pin.log")" = $'pin v0.21.0\ncheck-pins' ]
+  cmp aurtomator.sh ../aurtomator/aurtomator.sh
+  [ -x aurtomator.sh ]
+}
+
 # === check-updates.yml: who decides what ===
 
 CHECK_UPDATES="$GITHUB_DIR/workflows/check-updates.yml"
