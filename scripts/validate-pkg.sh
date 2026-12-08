@@ -745,7 +745,7 @@ validate_pkg() {
       log_err "$shown: 'upstream.tag_version_regex' applies to 'version_source: tag' only"
       ((errors++))
     # The regex needs a capture group
-    elif ! echo "$tag_version_regex" | grep -qE '\([^)]*\)'; then
+    elif ! grep -qE '\([^)]*\)' <<<"$tag_version_regex"; then
       log_err "$shown: 'upstream.tag_version_regex' must contain a capture group (): $tag_version_regex"
       ((errors++))
     # tag_versions needs a regex that bash compiles

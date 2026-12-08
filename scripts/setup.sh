@@ -184,7 +184,7 @@ check_ssh_key() {
     return 1
   elif ((key_rc == 0)); then
     return 0
-  elif echo "$key_check" | grep -qi "incorrect passphrase"; then
+  elif grep -qi "incorrect passphrase" <<<"$key_check"; then
     fail "SSH key has a passphrase: $AUR_SSH_KEY"
     printf "\n  CI uses the key without a prompt. Remove the passphrase from a copy:\n"
     printf "    cp %s %s-ci\n" "$AUR_SSH_KEY" "$AUR_SSH_KEY"
@@ -660,7 +660,7 @@ verify_all() {
   # returns exit 1 even on success, so check output for "Welcome".
   local ssh_out
   ssh_out=$(ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY" aur@aur.archlinux.org 2>&1 || true)
-  if echo "$ssh_out" | grep -qi "welcome"; then
+  if grep -qi "welcome" <<<"$ssh_out"; then
     ok "SSH: aur.archlinux.org accessible"
   else
     fail "SSH: cannot connect to aur.archlinux.org"

@@ -76,7 +76,7 @@ for arch in "${out_keys[@]}"; do
     log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' is not in the AUR repo"
     exit 1
   fi
-  if ! srcinfo_arches "$work/$arch/.SRCINFO" | grep -qxF -e "$arch"; then
+  if ! grep -qxF -e "$arch" < <(srcinfo_arches "$work/$arch/.SRCINFO"); then
     log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' does not build $arch"
     exit 1
   fi
