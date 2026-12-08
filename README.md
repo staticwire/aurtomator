@@ -79,7 +79,7 @@ The scripts run on Arch Linux and Arch-based systems with the tools of [Prerequi
 
 5. Commit and push. The schedule starts the workflow a few times a day, and Actions > Check AUR Package Updates > Run workflow starts it right away.
 
-`./aurtomator.sh` runs aurtomator scripts at the version your workflows pin, see [The aurtomator.sh script](https://aurtomator.dev/setup/#the-aurtomatorsh-script). Without [gh CLI](https://cli.github.com/), `setup` prints how to set the secrets by hand. GPG signing of AUR commits is optional.
+`./aurtomator.sh` runs aurtomator scripts at the version your workflows pin, see [The aurtomator.sh script](https://aurtomator.dev/setup/#the-aurtomatorsh-script). Without [gh CLI](https://cli.github.com/), `setup` prints how to set the secrets by hand. GPG signing of AUR commits is optional. Only job `publish` receives the AUR SSH key and the GPG signing subkey, and PKGBUILD code runs only in jobs that hold no secrets, see [Security model](https://aurtomator.dev/project/security-model/).
 
 ## Strategies
 
