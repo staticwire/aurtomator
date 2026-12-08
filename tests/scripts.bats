@@ -1550,7 +1550,7 @@ MOCKCURL
   [ "$status" -eq 0 ]
   [ "$(sort -u "$TEST_TMPDIR/run-cache" | wc -l)" -eq 1 ]
   [ "$(wc -l <"$TEST_TMPDIR/run-cache")" -eq 2 ]
-  [ "$(<"$TEST_TMPDIR/run-cache")" != "$TEST_TMPDIR/stale"* ]
+  [[ "$(<"$TEST_TMPDIR/run-cache")" != "$TEST_TMPDIR/stale"* ]]
   [ ! -e "$(head -1 "$TEST_TMPDIR/run-cache")" ]
 }
 
