@@ -13,3 +13,7 @@ The other files of the template stay as "Use this template" wrote them: the call
 ```text
 aurtomator 0.6.0 ([0.7.0 available](https://github.com/staticwire/aurtomator/releases/tag/v0.7.0))
 ```
+
+## Withdrawn releases
+
+aurtomator withdraws a release by deleting it on GitHub. Job `pins` of both calling workflows asks GitHub for the release of each pin, so every run pinned to a withdrawn release stops there with `No published release vX.Y.Z of staticwire/aurtomator; pins name the commit of a published release`, and job `notify` opens `❌ Check AUR Package Updates failed`. `./aurtomator.sh pin vX.Y.Z` moves the pins of both calling workflows to another published release, and the commit of the two files ends the failures. Dependabot opens the pull request that moves them once a newer release is out.
