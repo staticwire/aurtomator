@@ -172,6 +172,14 @@ request_done() {
   [[ -z "$url" ]] || printf '%s\n' "$url"
 }
 
+# Prints the file of the line "  -> Downloading <file>..." of makepkg in output file $1, when no
+# line of makepkg or of a log mark follows it: the download in flight when an update runs out of time
+makepkg_download() {
+  LC_ALL=C awk '/^(  -> |==> |✅|⚠️|❌|ℹ️|✨)/ { file = "" }
+    /^  -> Downloading .+\.\.\.$/ { file = substr($0, 18, length($0) - 20) }
+    END { if (file != "") print file }' "$1"
+}
+
 # Succeeds when a check that failed with exit code $1 gets a second pass: none
 # after a timeout, none when the host of its failed request $2 is silent
 second_pass() {
@@ -324,12 +332,14 @@ if [[ "$MODE" == "verify" ]]; then
       verify_err="invalid arch record from the check run"
     else
       err_file=$(mktemp)
-      bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" "$pkg_name" "$version" "$prepared" \
-        ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
+      # verify-pkg.sh writes the URL of each download it starts to AURTOMATOR_DOWNLOAD_NOTE
+      download_note=$(mktemp)
+      AURTOMATOR_DOWNLOAD_NOTE=$download_note bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" \
+        "$pkg_name" "$version" "$prepared" ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
         ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
         2>"$err_file" || verify_rc=$?
-      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT")
-      rm -f "$err_file"
+      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$(head -n 1 -- "$download_note")")
+      rm -f "$err_file" "$download_note"
     fi
     [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
 
@@ -1258,7 +1268,7 @@ run_package() {
   update_rc=0
   # The output of makepkg and git shares the file, so the log keeps the order of the lines
   bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
-  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT")
+  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT" "$(makepkg_download "$err_file")")
   shown_text <"$err_file" >&2
   rm -f "$err_file"
 
@@ -1329,6 +1339,32 @@ done
 TAIL_END=$(($(date -u +%s) + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
 CHECK_END=$TAIL_END
 [[ -z "$RULES_LATER" ]] || CHECK_END=$((TAIL_END - REQUIREMENTS_BUDGET))
+
+# Sets INVALID to the error lines of the offline checks of validate-pkg.sh for each package whose file
+# fails them, and exits when the checks end without a result
+invalid_files() {
+  local results errors rc=0 kind name line
+  results=$(mktemp)
+  errors=$(mktemp)
+  "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" --all "$results" >/dev/null 2>"$errors" || rc=$?
+  if ((rc > 1)); then
+    log_err "'validate-pkg.sh --all' failed with exit code $rc: $(last_bytes "$errors" | shown_text)"
+    rm -f -- "$results" "$errors"
+    exit 1
+  fi
+  while IFS=$'\t' read -r kind name line; do
+    [[ "$kind" == failed ]] || continue
+    INVALID[$name]+="${INVALID[$name]:+$'\n'}$line"
+  done <"$results"
+  rm -f -- "$results" "$errors"
+}
+
+# The check reads the keys it knows alone, so a misspelled key of a hold or a cooldown would let the update through
+declare -A INVALID=()
+if [[ "$MODE" == check || "$MODE" == update ]]; then
+  invalid_files
+fi
+
 # GITHUB_TOKEN allows 1000 REST requests an hour, and GraphQL reads 50 repositories in one
 if [[ "$MODE" == check || "$MODE" == update ]]; then
   github_prefetch "${check_files[@]}"
@@ -1452,7 +1488,13 @@ if [[ "$MODE" == publish ]]; then
   [[ -s "${STATUS_DIR}/_hosts" ]] || rm -f "${STATUS_DIR}/_hosts"
 fi
 for pkg_file in "${plain_files[@]:check_start}" "${plain_files[@]:0:check_start}" "${companion_files[@]}"; do
-  if [[ -n "${HELD_FILES[$pkg_file]:-}" ]]; then
+  stem=${pkg_file##*/}
+  stem=${stem%.yml}
+  if [[ -n "${INVALID[$stem]:-}" ]]; then
+    ((checked++)) || true
+    log_err "Failed to check $stem: $(status_text "${INVALID[$stem]}")"
+    status_text "check_failed: ${INVALID[$stem]}" >"${STATUS_DIR}/${stem}"
+  elif [[ -n "${HELD_FILES[$pkg_file]:-}" ]]; then
     ! pkg_name=$(package_name "$pkg_file") || mark_held_unchecked "$pkg_name" "${HELD_FILES[$pkg_file]}"
   elif check_time_left && rest_left "$pkg_file"; then
     run_package "$pkg_file" 1

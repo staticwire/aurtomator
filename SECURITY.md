@@ -7,7 +7,7 @@
 | latest release | yes |
 | older releases | no |
 
-There are no backports. User repositories call aurtomator workflows at a pinned SHA, the SHA of a release tag. They are expected to move the pin to the latest release, and Dependabot opens the pull requests that move it, see [The calling workflows](https://aurtomator.dev/setup/#the-calling-workflows). Pins count once their release is published: job `pins` of the calling workflows stops at a tag whose release is a draft or missing. Unreleased `main` is not supported.
+There are no backports. User repositories call aurtomator workflows at a pinned SHA, the SHA of a release tag. They are expected to move the pin to the latest release, and Dependabot opens the pull requests that move it, see [The calling workflows](https://aurtomator.dev/setup/#the-calling-workflows). Pins count once their release is published: job `pins` of the calling workflows stops at a tag whose release is a draft or missing. Withdrawn releases are deleted, so runs pinned to one stop in job `pins` until `./aurtomator.sh pin vX.Y.Z` moves the pins to another release, see [Withdrawn releases](https://aurtomator.dev/features/aurtomator-updates/#withdrawn-releases). Unreleased `main` is not supported.
 
 ## Reporting a vulnerability
 

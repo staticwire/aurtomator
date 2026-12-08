@@ -363,8 +363,8 @@ check_arches_back() {
   return 0
 }
 
-# Print the https URLs of source_$2 of .SRCINFO $1 with version $3 replaced by
-# $4; $5 to $9 are the upstream versions, pkgver_dash and asset values
+# Print the https URLs of source_$2 of .SRCINFO $1 with version $3 replaced by $4; $5 to $9 are the upstream
+# versions, pkgver_dash and asset values. Fails on a dash form of the version that _bump_dash_form refuses
 arch_urls() {
   local key=$'\tsource_'"$2"' = ' old="$3" new="$4" dash="$7" url arch_words
   arch_words="$(_srcinfo_arch_words "$1") $2"
@@ -372,9 +372,7 @@ arch_urls() {
     url="${url#*::}"
     [[ "$url" == https://* ]] || continue
     [[ -z "$8" ]] || url="${url//"$8"/"$9"}"
-    if [[ "$dash" == [_.] ]]; then
-      url=$(_bump_version "$url" "${old//"$dash"/-}" "${new//"$dash"/-}" "" "" "$arch_words")
-    fi
+    url=$(_bump_dash_form "$url" "${5:-$old}" "${6:-$new}" "$dash" "$arch_words") || return 1
     _bump_version "$url" "$old" "$new" "$5" "$6" "$arch_words"
   done < <(awk -v k="$key" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1")
 }

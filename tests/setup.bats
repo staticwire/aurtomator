@@ -1031,7 +1031,7 @@ EOF
   [[ "$output" == *$'\n'"    ./aurtomator.sh setup verify"* ]]
 }
 
-@test "setup ssh: through the aurtomator script, names it for the copy without a passphrase" {
+@test "setup ssh: through the aurtomator script, names it for the key of CI" {
   mkdir -p "$TEST_TMPDIR/ssh-pass"
   ssh-keygen -t ed25519 -f "$TEST_TMPDIR/ssh-pass/key" -N "testpass" -q
 
@@ -1071,8 +1071,7 @@ EOF
     --non-interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
-  [[ "$output" == *"cp $TEST_TMPDIR/ssh-pass/key $TEST_TMPDIR/ssh-pass/key-ci"* ]]
-  [[ "$output" == *"ssh-keygen -p -N '' -f $TEST_TMPDIR/ssh-pass/key-ci"* ]]
+  [[ "$output" == *"ssh-keygen -t ed25519 -N '' -f $TEST_TMPDIR/ssh-pass/key-ci -C \"aurtomator@aur\""* ]]
   [[ "$output" == *"$TEST_TMPDIR/scripts/setup.sh ssh --ssh-key $TEST_TMPDIR/ssh-pass/key-ci"* ]]
   [ ! -e "$TEST_TMPDIR/.aurtomator.conf" ]
 }
@@ -1094,7 +1093,7 @@ log_gh_calls() {
   run "$TEST_TMPDIR/scripts/setup.sh" secrets --ssh-key "$TEST_TMPDIR/ssh-pass/key" --non-interactive
   [ "$status" -eq 1 ]
   [[ "$output" == *"❌ SSH key has a passphrase: $TEST_TMPDIR/ssh-pass/key"* ]]
-  [[ "$output" == *"ssh-keygen -p -N '' -f $TEST_TMPDIR/ssh-pass/key-ci"* ]]
+  [[ "$output" == *"ssh-keygen -t ed25519 -N '' -f $TEST_TMPDIR/ssh-pass/key-ci -C \"aurtomator@aur\""* ]]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 

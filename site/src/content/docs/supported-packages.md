@@ -175,6 +175,32 @@ license=('Apache-2.0')
 provides=("demo=${pkgver}")
 ```
 
+### Parts of the version the check does not derive (BLOCKED)
+
+PKGBUILDs that derive from `pkgver` a part that none of the version forms in step 5 of publish in [Prepare and publish](/internals/update-process/#prepare-and-publish) covers:
+
+- the first number, as `${pkgver%%.*}` in the soname of `provides=("libdemo.so=${pkgver%%.*}-64")`, `${pkgver%.*}` of `47.2` and `${pkgver%.*.*}` of `5.27.11`
+- the last number, `${pkgver##*.}`
+- the version without its dots, `${pkgver//./}` or `${pkgver/./}`, and with dashes in place of dots, `${pkgver//./-}`, without `pkgver_dash`
+- substrings, as `${pkgver:0:2}`
+
+Updates that keep the derived part pass, as `1.9 → 1.10` does for the soname, and the update that changes it stops, as `1.9 → 2.0` does.
+
+**Detection:** verify compares each line of the prepared `.SRCINFO` with the AUR line, where the old version in the covered forms takes the new one. The derived part keeps its old value there, so the update stops with `does not follow the version as the 'PKGBUILD' does` or `is not the AUR source with the new version`, names the AUR line as the expected one and links this section. Per-arch sources with such a part make the check of missing arches look for the archive at the URL with the old part, so the package waits as `pending` for 24 hours before the update stops the same way. The requires rules of `python.pyproject` build the URL of the new version the same way and fail the check. The audit passes these PKGBUILDs, and so does a dry run at a version that keeps the derived part.
+
+**Correct approach:** derive only the covered forms, as `${pkgver//./_}` for underscores, and take dashes through `pkgver_dash`. Parts that change at some updates alone, as the first number of a soname, can stay: an alert holds those updates, and the maintainer publishes them by hand and sets `current`, see [Update alerts](/features/update-alerts/):
+
+```yaml
+alerts:
+  - when: major
+    hold: true
+    note: The soname follows the first number, publish this version by hand
+```
+
+Parts that change at every update, as the version without its dots, need a manual update each time.
+
+Dashes in place of some of the `pkgver_dash` characters, as `${pkgver/.rc/-rc}` with `pkgver_dash: .`, and any dash with `pkgver_dash: ''` pass verify, which reads every dash form of the version. The check of missing arches and the requires rules of `python.pyproject` build URLs from the `pkgver` and, with `pkgver_dash: _` or `.`, from the `pkgver` with each of these characters as a dash, as `${pkgver//./-}`. With another form in a source URL, the update leaves no arch out and the arches of `arch_out` stay out, and `python.pyproject` fails the check with `the check does not derive the form of <version> in <url>`. For versions such as `1.1.0-rc1`, the form that every check reads is `pkgver_dash: _` with `${pkgver//_/-}` in the sources: vercmp orders `1.1.0_rc1` and `1.1.0.rc1` as equal, so the change needs no `epoch`. Packages with `pkgver_dash: ''` set `python.pypi` or `python: none`.
+
 ### Checksum arrays below commands or functions (BLOCKED)
 
 Checksum arrays below the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function, a condition or a here-document, and text after the `)` of a checksum array. Assignments may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does.

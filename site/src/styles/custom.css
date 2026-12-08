@@ -104,6 +104,14 @@ starlight-theme-select:has(option[value='auto']:checked) svg.label-icon > * {
   }
 }
 
+/* The source of a diagram stays invisible under the loading shimmer of astro-mermaid until
+   mermaid draws it. Pages without scripts keep the source readable. */
+@media (scripting: enabled) {
+  .sl-markdown-content pre.mermaid:not([data-processed]) {
+    color: transparent;
+  }
+}
+
 /* Narrow screens show diagrams at the size of their text and scroll them sideways,
    and MarkdownContent.astro opens each at its first node. */
 @media (max-width: 50rem) {

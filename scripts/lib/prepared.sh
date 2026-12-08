@@ -4,6 +4,9 @@
 #
 # Sourced by lib.sh, after common.sh.
 
+# The end of the messages for a line that does not take the new version as the check derives it
+UNDERIVED_PART="Lines with a part of the version that the check does not derive stop here, see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
+
 # Succeeds when file $1 holds a NUL byte, which $(...) drops and mapfile cuts the line at,
 # so the checks would compare something else
 _has_nul() {
@@ -617,6 +620,38 @@ _undash_version() {
   printf '%s\n' "$out$rest"
 }
 
+# Print line $1 with version $2 in the form ${pkgver//<pkgver_dash $4>/-} turned into version $3, arch
+# names $5 kept; fails when $1 holds $2 with dashes in any other form, which the check does not derive
+_bump_dash_form() {
+  local line="$1" old="$2" new="$3" dash="$4" re="" rest c i match
+  if [[ -z "$dash" || "$old" == "$new" ]]; then
+    printf '%s\n' "$line"
+    return 0
+  fi
+  for ((i = 0; i < ${#old}; i++)); do
+    c="${old:i:1}"
+    if [[ "$dash" == drop ]] && ((i > 0)); then
+      re+="-?"
+    fi
+    if [[ "$c" == "$dash" ]]; then
+      re+="[$c-]"
+    else
+      re+="[$c]"
+    fi
+  done
+  re="(^|[^0-9.])($re)([^0-9]|$)"
+  rest="$line"
+  while [[ "$rest" =~ $re ]]; do
+    match="${BASH_REMATCH[2]}"
+    if [[ "$match" != "$old" && ("$dash" == drop || "$match" != "${old//"$dash"/-}") ]]; then
+      return 1
+    fi
+    rest="${rest#*"${BASH_REMATCH[1]}$match"}"
+  done
+  [[ "$dash" == drop ]] || line=$(_bump_version "$line" "${old//"$dash"/-}" "${new//"$dash"/-}" "" "" "${5:-}")
+  printf '%s\n' "$line"
+}
+
 # Args: $1=AUR line, $2=prepared line, $3=old and $4=new version, $5=pkgver_dash or drop, $6=arch names
 # Returns: 0 when the prepared line is the AUR line with the version replaced, a dash in place
 #          of the pkgver_dash character counting as that character, or as nothing for drop
@@ -856,7 +891,7 @@ check_prepared_srcinfo() {
         if ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
           ! { [[ -n "${skip_sources["${key#source}:$n"]:-}" ]] &&
             _name_differs_in_digits "$expected" "$new"; }; then
-          log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
         group="${key#source}"
@@ -885,7 +920,7 @@ check_prepared_srcinfo() {
           fi
         elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words"; then
           expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
-          log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
         ;;

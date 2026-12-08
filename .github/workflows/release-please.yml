@@ -173,18 +173,6 @@ jobs:
       contents: read
 
     steps:
-      # The pins are lines of workflow files, which only a token with the workflows permission changes
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app-token
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: staticwire
-          repositories: aurtomator-seed
-          permission-contents: write
-          permission-pull-requests: write
-          permission-workflows: write
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: aurtomator
@@ -205,6 +193,19 @@ jobs:
           install -m 755 ../aurtomator/aurtomator.sh aurtomator.sh
           ./aurtomator.sh pin "$TAG"
           ./aurtomator.sh check-pins
+
+      # The pins are lines of workflow files, which only a token with the workflows permission changes.
+      # The steps before this one run the pin commands, so none of them can read the token.
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: staticwire
+          repositories: aurtomator-seed
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
 
       # The Git Data API commits the files without a push, so the token stays out of git
       - name: Open the pull request of the template

@@ -154,7 +154,10 @@ aur_own_commit() {
     own=$(pgp_git -C "$1" log -z --no-walk=unsorted --format='%H%x00%G?%x00%GP' "${chunk[@]}" |
       KEY="$3" LC_ALL=C awk -v RS='\0' '{ field[NR % 3] = $0 }
         NR % 3 == 0 && own == "" && field[2] ~ /^[GU]$/ && field[0] "" == ENVIRON["KEY"] "" { own = field[1] }
-        END { print own }') || return 1
+        END { print own }') || {
+      log_err "'git log' failed with exit code $? on the signatures of the AUR clone"
+      return 1
+    }
     [[ -z "$own" ]] || break
   done
   own=${own:-$named}
@@ -190,7 +193,10 @@ aur_others() {
         gsub(blank, " ", field[5])
         gsub(blank, " ", field[0])
         printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
-      }'
+      }' || {
+    log_err "'git log' failed with exit code $? on the signatures of the AUR clone"
+    return 1
+  }
 }
 
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY

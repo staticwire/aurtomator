@@ -287,7 +287,7 @@ _python_imports_read() {
   # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
   size=$( (trap '' PIPE && bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
-    printf 'notice\timports: the release holds more than 20 MB of Python files, not read\n'
+    printf 'notice\timports: the release holds more than 20 MiB of Python files, not read\n'
     return 0
   fi
   mkdir "$work/tree" || return 1
@@ -716,7 +716,7 @@ python_source() {
 # [project] table of that file in the first https archive of the sources, at the new version
 _python_pyproject() {
   local LC_ALL=C file=$1 path=$4 url="" line old new format dir top kind value name="" python="" has="" dynamic=""
-  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4"
+  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
@@ -736,9 +736,21 @@ _python_pyproject() {
   fi
   old=$(srcinfo_pkgver "$3")
   format=$(pkg_get "$file" '.pkgver_format // ""')
-  new=$(to_pkgver "$2" "$(pkgver_dash "$file")" "$format")
-  url=$(_bump_version "$url" "$old" "$new" "$(_unformat_version "$old" "$format")" "$(_unformat_version "$new" "$format")" \
-    "$(_srcinfo_arch_words "$3")")
+  dash=$(pkgver_dash "$file")
+  new=$(to_pkgver "$2" "$dash" "$format")
+  up_old=$(_unformat_version "$old" "$format")
+  up_new=$(_unformat_version "$new" "$format")
+  words=$(_srcinfo_arch_words "$3")
+  first=$url
+  if ! url=$(_bump_dash_form "$url" "${up_old:-$old}" "${up_new:-$new}" "$dash" "$words"); then
+    log_err "$fail: the check does not derive the form of ${up_old:-$old} in $first, so set 'python.pypi' or 'python: none', see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
+    return 1
+  fi
+  url=$(_bump_version "$url" "$old" "$new" "$up_old" "$up_new" "$words")
+  if [[ "$old" != "$new" && "$url" == "$first" ]]; then
+    log_err "$fail: the check finds no form of $old in $url"
+    return 1
+  fi
   archdb_cache || return 1
   dir=$(mktemp -d "$AURTOMATOR_RUN_CACHE/pyproject.XXXXXX") || return 1
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it

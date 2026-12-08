@@ -29,7 +29,7 @@ aurtomator has 17 version detection strategies. Pick the one that reads the sour
 - The GitHub strategies send `GITHUB_TOKEN` when it is set. The workflow sets it to the workflow token, which allows 1,000 requests per hour per repository, and local runs without a token get 60. `github-tag` reads tags with `git ls-remote`, outside this limit, and the comparison of [Moved sources](/features/moved-sources/) reads the release of its tag over REST. With a token, `check-all.sh` first reads the releases of the `github-release` packages over GraphQL, which has a budget of its own, 50 repositories in one request: `/releases/latest`, and the release list of each repository with at most 100 releases. The strategy then reads these answers in place of REST requests, and asks REST for what GraphQL did not answer, such as a renamed repository. The answers of `/releases/latest` also hold the commit of the tag and the names and digests of the release assets, which the comparison of [Moved sources](/features/moved-sources/) reads, and `check-asset.sh` reads the assets over REST. Repositories of `github-nightly` packages stay with REST, since that strategy can read the notes of releases in a list. Before every tenth check that asks REST, the check run reads `GET /rate_limit`, which counts against no limit. Until the next read it counts each such check as the 16 requests it asks at most, and gives the packages `unchecked:` once a check would leave fewer than 400 requests of the hour, since `publish` commits and the `status` job writes over the same limit.
 - Check runs keep a pace between the requests to each host, as the host states it: one a second to `repology.org`, ten a second to `rubygems.org`, about eight a second to `gitlab.com`, five a second to hosts that state none, and no pause for `pypi.org`, which asks for none, `index.crates.io`, which states no limit, and `api.github.com`, which counts above. Repology counts more than 1000 requests a day as bulk, so a check run gives the `repology` packages 40 checks and the rest `unchecked:`, and the next run takes the 40 after them, so each package gets its check within a known number of runs. Runs by hand have no run number and take the next 40 each hour.
 - Requests with curl retry timeouts, refused connections and HTTP 408, 429, 500, 502, 503, 504, 522 and 524 answers twice, 5 seconds apart or after the wait of a `Retry-After` header, and start no retry later than 75 seconds after the first attempt. The git calls of `git-latest`, `github-tag` and `git-tag` make one attempt and stop when they receive less than 100 KiB/s for 60 seconds. Checks that fail within their time limit run once more after the other packages and a pause of 60 seconds.
-- Answers can hold at most 50 MB, and `webpage-scrape` pages 5 MB, unless `upstream.max_answer_mb` sets another limit, see [Package YAML](/package-yaml/).
+- Answers can hold at most 50 MiB, and `webpage-scrape` pages 5 MiB, unless `upstream.max_answer_mb` sets another limit, see [Package YAML](/package-yaml/).
 - Without `tag_version_regex`, the tag strategies keep only tags of the form `v1.2.3` or `1.2.3`, so `latest`, `1.0.0-rc1` and `1.0.0rc1` are left out. They pick the newest version by `vercmp`, the order of pacman, which puts `1.0.0rc1` and `1.0.0-rc1` below `1.0.0`, so regexes that let pre-release tags through pick the release once it is out. Repositories that tag releases `13` and `14` and builds `2026102100` give the build, which `check-all.sh` holds as a version jump, see [Downgrades and version jumps](/features/downgrades/); `tag_version_regex: '^([0-9]{1,3})$'` keeps the releases.
 - `gitlab-tag` reads at most 100 tags and `gitea-tag` 50. `git-tag` with the `.git` URL of the project reads every tag of a listing within the answer limit above, and `gitea-release` reads up to 500 releases.
 - `gitlab-tag` sends a token to the six GitLab instances of the `GITLAB_TOKEN_*` secrets alone, see [Setup](/setup/#4-set-github-secrets-in-the-web-ui), each instance its own token, and asks other GitLab instances without a token.
@@ -145,7 +145,7 @@ upstream:
   project: owner/repo
 ```
 
-Packages that follow one release line pin it with the regex. kubernetes gives `1.36.5` here, and `1.37.1` without the field:
+Packages that follow one release line pin it with the regex. kubernetes gives the newest `1.36.x` here, and the newest version of any line without the field:
 
 ```yaml
 name: my-kubectl-1.36
@@ -164,7 +164,7 @@ upstream:
 - C, separate nightly repository: `nightly_tag: latest` reads `/releases/latest` of the build repository, as for yt-dlp.
 - D, channel: of the first 20 releases the first whose name contains `channel` wins, as for brave.
 
-Patterns B and C depend on how repositories file their releases. `/releases/latest` skips pre-releases, so for ruffle-rs/ruffle, which files its nightlies as pre-releases, pattern C gives the stable `v0.7.1`. The release list is in the order of tagged commit dates, and every release of servo/servo-nightly-builds carries `2024-02-14` there, so `nightly_tag: '-'` picks `v0.7.0-rc1`. `nightly_tag_regex` ranks by `published_at` and depends on neither order.
+Patterns B and C depend on how repositories file their releases. `/releases/latest` skips pre-releases, so for ruffle-rs/ruffle, which files its nightlies as pre-releases, pattern C gives the latest stable release. The release list is in the order of tagged commit dates, and every release of servo/servo-nightly-builds carries `2024-02-14` there, so `nightly_tag: '-'` picks a release candidate over the newest dated nightly. `nightly_tag_regex` ranks by `published_at` and depends on neither order.
 
 ```yaml
 # Pattern A
@@ -379,7 +379,7 @@ With `upstream.describe`, the strategy prints what the `git describe` recipes of
 
 New commits are new versions, and pushes of `git-latest` packages wait 7 days after the last one unless `cooldown_days` says otherwise, see [Cooldown](/features/cooldown/).
 
-URLs that do not start with `https://` fail the check with `Only HTTPS URLs supported: <url>` before any clone, also in a YAML that reached the branch without `validate-pkg.sh`. The clone runs with `GIT_ALLOW_PROTOCOL=https`, so URLs from pull requests cannot read local repositories, use the SSH key of the machine, or redirect the clone to http.
+URLs that do not start with `https://` fail the check before any clone: `validate-pkg.sh` refuses them, and `check-update.sh`, which runs without it, stops at them with `Only HTTPS URLs supported: <url>`. The clone runs with `GIT_ALLOW_PROTOCOL=https`, so URLs from pull requests cannot read local repositories, use the SSH key of the machine, or redirect the clone to http.
 
 **Example YAML:**
 

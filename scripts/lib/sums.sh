@@ -68,6 +68,8 @@ _source_file() {
         rm -f "$file"
         if ((rc == 63 && left < SOURCE_FILE_MAX)); then
           log_err "The downloads of the package pass the budget of 4 GiB at $url"
+        elif ((rc == 63)); then
+          log_err "The download of $url passes the limit of 2 GiB of one source"
         else
           log_err "Could not download $url"
         fi
@@ -190,6 +192,10 @@ _git_source_sum() {
 # Args: $1=source entry of a .SRCINFO, $2=algorithm, $3=AUR repo, $4=download directory
 _source_sum() {
   local proto="${1#*::}" file sum
+  # check-all.sh names this download when the verify runs out of time
+  if [[ "$1" == *://* && -n "${AURTOMATOR_DOWNLOAD_NOTE:-}" ]]; then
+    printf '%s\n' "${1#*::}" >"$AURTOMATOR_DOWNLOAD_NOTE"
+  fi
   proto="${proto%%://*}"
   if [[ "$1" == *://* && "${proto%%+*}" == git ]]; then
     _git_source_sum "$@"

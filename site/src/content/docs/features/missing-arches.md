@@ -8,7 +8,7 @@ aurtomator waits 24 hours for the missing archive, publishes the version without
 
 Versions without the `x86_64` archive, or with no archive at all, fail as other updates do, with `update_failed` and an issue.
 
-`allow_missing_arch: false` in the package YAML turns the feature off. It is off with `pkgver_dash: ''` too: such PKGBUILDs can put the dash back anywhere in the version, and the check cannot build the URLs.
+`allow_missing_arch: false` in the package YAML turns the feature off. It is off with `pkgver_dash: ''` too: such PKGBUILDs can put the dash back anywhere in the version, and the check cannot build the URLs. With `pkgver_dash: _` or `.` the check builds them from the `pkgver` and from the `pkgver` with each of these characters as a dash, as `${pkgver//./-}`. With another dash form in a `source_<arch>` URL, as `${pkgver/.rc/-rc}` with `pkgver_dash: .`, the update leaves no arch out and the arches of `arch_out` stay out, see [Parts of the version the check does not derive](/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked).
 
 ## The PKGBUILD
 

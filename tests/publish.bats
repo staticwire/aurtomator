@@ -1544,6 +1544,25 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+@test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  sed -i '2i [[ " $* " != *"%G?"* ]] || exit 128' "$MOCK_DIR/git"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'git log' failed with exit code 128 on the signatures of the AUR clone"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$other" ]
+  [ ! -e "$PREPARED/others" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
 # The run that pushed can end before its YAML commit and its notice
 @test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
   local work="$TEST_TMPDIR/aur-work-demo" other
@@ -2213,6 +2232,15 @@ commit_aur_state() {
   run _source_file https://example.com/demo-1.1.0.tar.gz "$TEST_TMPDIR/aur" "$downloads"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The downloads of the package pass the budget of 4 GiB at https://example.com/demo-1.1.0.tar.gz"* ]]
+}
+
+@test "_source_file: names the limit of one source when curl stops at it" {
+  mkdir -p "$TEST_TMPDIR/downloads" "$TEST_TMPDIR/aur"
+  printf '#!/usr/bin/env bash\nexit 63\n' >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  run _source_file https://example.com/big-1.0.AppImage "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The download of https://example.com/big-1.0.AppImage passes the limit of 2 GiB of one source"* ]]
 }
 
 # Over http or ftp, the checksum is whatever the network path serves, in
@@ -4861,6 +4889,42 @@ current: '1.0.0'"
   child_ended verify-pkg.sh
 }
 
+@test "check-all --verify: names the download of a verify that runs out of time" {
+  setup_check_verify
+  hanging_script hang.sh
+  ln -sf "$TEST_TMPDIR/scripts/hang.sh" "$MOCK_DIR/curl"
+  rm -f "$TEST_TMPDIR/scripts/verify-pkg.sh"
+  printf '#!/usr/bin/env bash\nsource %q/scripts/lib.sh\n_source_sum https://example.com/pkg-2.0.0.AppImage sha256 %q %q\n' \
+    "$TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$TEST_TMPDIR/scripts/verify-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/verify-pkg.sh"
+  AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: https://example.com/pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
+# makepkg prints "  -> Downloading <file>..." before each download, and other lines after it
+@test "check-all --prepare: names the file that makepkg downloads when an update runs out of time" {
+  local last want
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  for last in "" "  -> Found pkg.desktop"; do
+    printf '%s\n' "==> Retrieving sources..." "  -> Downloading pkg-2.0.0.AppImage..." ${last:+"$last"} \
+      >"$BATS_TEST_TMPDIR/makepkg.out"
+    want="update_failed: pkg-2.0.0.AppImage: timed out after 1 s"
+    [[ -z "$last" ]] || want="update_failed: timed out after 1 s"
+    checked_status pkg "new_version: 2.0.0"
+    AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+    [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "$want" ]
+    child_ended hang.sh
+  done
+}
+
 @test "check-all --publish: a publish that hangs fails after its time budget" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
@@ -4942,7 +5006,7 @@ EOF
   yq -i '.name = "other"' "$TEST_TMPDIR/packages/steady.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/steady")" = "check_failed: packages/steady.yml: name 'other' must equal the file name" ]
+  [ "$(cat "$TEST_TMPDIR/.status/steady")" = "check_failed: packages/steady.yml: name 'other' must equal the file name 'steady'" ]
   [ "$(cat "$TEST_TMPDIR/.status/_packages")" = $'flaky\nsteady' ]
 }
 
@@ -5176,6 +5240,7 @@ alerts:
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
   asset_regex: 'app-([0-9]+)'
+  asset_var: _app
 current: '1.0.0'"
   check_until_budget ""
   fake_step check-asset.sh
@@ -7563,7 +7628,7 @@ EOF
   sed -i $'s/^\tlicense = MIT$/\tlicense = MIT\r/' "$TEST_TMPDIR/new.SRCINFO"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"does not follow the version as the 'PKGBUILD' does: \$'license = MIT\\r', expected license = MIT" ]]
+  [[ "$output" == *"does not follow the version as the 'PKGBUILD' does: \$'license = MIT\\r', expected license = MIT. Lines with"* ]]
 }
 
 # Packages with arch=(any) build on each arch of pkgbase, from the sources of that arch
@@ -7971,7 +8036,7 @@ write_srcinfo_lookalike() {
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 64 "" "" x86_64 "https://example.com/app-64-x86_64.tar.gz" "$H1"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 65
   [ "$status" -eq 1 ]
-  [[ "$output" == *"expected source_x86_64 = https://example.com/app-65-x86_64.tar.gz" ]]
+  [[ "$output" == *"expected source_x86_64 = https://example.com/app-65-x86_64.tar.gz. Lines with"* ]]
 }
 
 @test "check_prepared_srcinfo: rejects a line changed beyond the version" {

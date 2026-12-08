@@ -1254,6 +1254,21 @@ MOCKCURL
   [ "$output" = https://example.com/build/4216/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: arch_urls takes the version with pkgver_dash . in its pkgver and all-dash forms alone" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '\tsource_aarch64 = %s\n' https://example.com/download/2026-11-30/demo-2026.11.30-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 2026.11.30 2026.12.07 "" "" . "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/download/2026-12-07/demo-2026.12.07-aarch64.tar.gz ]
+  printf '\tsource_aarch64 = %s\n' https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 1.1.0.rc1 1.1.0.rc2 "" "" . "" ""
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 1.1.0.rc1 1.1.0.rc1 "" "" . "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz ]
+}
+
 @test "arch.sh: arch_urls keeps the digits of arch names that hold the old version" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = x86_64' $'\tarch = aarch64' \
@@ -1510,15 +1525,15 @@ MOCKCURL
   [ "$output" = codeberg.org ]
 }
 
-# check-all.sh runs no validate-pkg.sh, and the name reaches the paths of statuses
+# The name reaches the paths of statuses
 @test "check-all: checks no package whose name is not its file name, and fails it under the file name" {
   create_test_package "mypkg" "github-tag" "upstream:
   project: owner/repo"
   sed -i 's|^name: mypkg$|name: ../escape|' "$TEST_TMPDIR/packages/mypkg.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$output" == *"packages/mypkg.yml: name '../escape' must equal the file name"* ]]
+  [[ "$output" == *"packages/mypkg.yml: name '../escape' must start with a-z or 0-9 and hold only a-z, 0-9 and . _ + -"* ]]
   [ ! -e "$TEST_TMPDIR/escape" ]
-  [ "$(cat "$TEST_TMPDIR/.status/mypkg")" = "check_failed: packages/mypkg.yml: name '../escape' must equal the file name" ]
+  [ "$(cat "$TEST_TMPDIR/.status/mypkg")" = "check_failed: packages/mypkg.yml: name '../escape' must start with a-z or 0-9 and hold only a-z, 0-9 and . _ + -" ]
 }
 
 # _packages and the status files carry one name a line, of the characters of an AUR name, and
@@ -1565,6 +1580,40 @@ MOCKCURL
   ! grep -q $'[\t\033]' "$TEST_TMPDIR/.status/pkg"
 }
 
+# The check reads the keys it knows alone, so a misspelled cooldown or a second alerts block would let the update through
+@test "check-all: fails the check of a package whose file fails the checks of validate-pkg.sh, with each line of the check" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  create_test_package "typo" "step" "current: '1.0.0'
+cooldown_day: 7
+allow_downgrade: maybe"
+  create_test_package "twice" "step" "current: '1.0.0'
+alerts:
+  - when: major
+    hold: true
+alerts: []"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  run cat "$TEST_TMPDIR/.status/typo"
+  [ "${#lines[@]}" -eq 2 ]
+  [[ "${lines[0]}" == "check_failed: packages/typo.yml: "*cooldown_day* ]]
+  [[ "${lines[1]}" == "packages/typo.yml: "*allow_downgrade* ]]
+  [[ "$(<"$TEST_TMPDIR/.status/twice")" == "check_failed: packages/twice.yml "*twice* ]]
+  [ "$(<"$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+}
+
+@test "check-all: stops when validate-pkg.sh ends with neither a pass nor failed packages" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  rm "$TEST_TMPDIR/scripts/validate-pkg.sh"
+  printf '#!/usr/bin/env bash\necho "yq: out of memory" >&2\nexit 2\n' >"$TEST_TMPDIR/scripts/validate-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/validate-pkg.sh"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"yq: out of memory"* ]]
+  [ ! -e "$TEST_TMPDIR/.status/pkg" ]
+}
+
 # The check, the README and publish fail a YAML that YAML cannot read under its file name and go
 # on with the other packages, and prepare hands over no status for it
 @test "check-all: fails a YAML it cannot read under its file name and goes on with the others" {
@@ -1573,7 +1622,7 @@ MOCKCURL
   printf 'name: [broken\n' >"$TEST_TMPDIR/packages/bad.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/bad")" = "check_failed: packages/bad.yml: name '' must equal the file name" ]
+  [[ "$(cat "$TEST_TMPDIR/.status/bad")" == "check_failed: Invalid YAML syntax: packages/bad.yml: "* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
 
   printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
@@ -3891,7 +3940,7 @@ EOF
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
 # Zip streams list each member as 0 bytes
@@ -3902,7 +3951,7 @@ EOF
   unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
 # The count takes every member that the extraction takes
@@ -3918,7 +3967,7 @@ EOF
     pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
     unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
     run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ] || {
       echo "$name: $output"
       return 1
     }
@@ -3939,7 +3988,7 @@ EOF
     pypi_fake_file demo 2.0 "$MOCK_FILES_DIR/$stem.tar.gz" false
     unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
     run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 2.0
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Python files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ] || {
       echo "$owner: $output"
       return 1
     }
@@ -4174,6 +4223,51 @@ python:
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
 }
 
+# Helper: python_source of demo at version $3 for the YAML line $1, with the .SRCINFO at pkgver $2 and
+# source URL $4, and the archive of pyproject_env as file $5 of files.pythonhosted.org
+run_dash_source() {
+  sed -i -e "s/^\tpkgver = .*/\tpkgver = $2/" -e "s|^\tsource = .*::https://.*|\tsource = demo.tar.gz::$4|" \
+    "$TEST_TMPDIR/demo.SRCINFO"
+  cp "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/$5"
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+python:
+  pyproject: pyproject.toml
+$1"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" "$3" "$2" &&
+    printf "%s\n" "$PY_HEADERS"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO" "$3"
+}
+
+@test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_dash" {
+  local src=https://files.pythonhosted.org/packages/src
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: _" 1.1.0_rc1 1.1.0_rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+  run_dash_source "pkgver_dash: ." 2026.11.30 2026.12.07 "$src/demo-2026-11-30.tar.gz" demo-2026-12-07.tar.gz
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_source fails on a source URL with the version in a dash form that pkgver_dash does not write" {
+  local src=https://files.pythonhosted.org/packages/src
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: ." 1.1.0.rc1 1.1.0.rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check does not derive the form of 1.1.0.rc1 in $src/demo-1.1.0-rc1.tar.gz, "* ]]
+  run_dash_source "pkgver_dash: ''" 1.1.0rc1 1.1.0rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check does not derive the form of 1.1.0rc1 in $src/demo-1.1.0-rc1.tar.gz, "* ]]
+}
+
+@test "pyrules.sh: python_source fails when the source URL holds no form of the version of the .SRCINFO" {
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: _" 1.1.0_rc0 1.1.0_rc2 https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz \
+    demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check finds no form of 1.1.0_rc0 in https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz" ]]
+}
+
 @test "pyrules.sh: python_source reads a pyproject.toml below the top directory" {
   pyproject_env "$TOML" python/pyproject.toml
   run_source "python:
@@ -4274,6 +4368,23 @@ ruby: none"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_source "$1" 1.0.0 && echo "$RB_SOURCE $RB_GEM $RB_VERSION"' \
     "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml"
   [ "$output" = "gem demo 1.0.0" ]
+}
+
+# RubyGems writes each dash of a version as .pre., and pkgver_dash _ writes it as _
+@test "rbrules.sh: ruby_source takes the gem version of a version with pkgver_dash _" {
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+ruby:
+  gem: demo
+pkgver_dash: _"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_source "$1" 1.2.0_beta.2 && echo "$RB_SOURCE $RB_GEM $RB_VERSION"' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml"
+  [ "$status" -eq 0 ]
+  [ "$output" = "gem demo 1.2.0.pre.beta.2" ]
+  yq -i '.pkgver_dash = "."' "$TEST_TMPDIR/packages/demo.yml"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_source "$1" 1.2.0.beta.2 && echo "$RB_SOURCE $RB_GEM $RB_VERSION"' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml"
+  [ "$output" = "gem demo 1.2.0.beta.2" ]
 }
 
 # Helper: package kube-diagrams of a strategy that finds 1.1.0, at current 1.0.0 with the YAML lines
@@ -4661,7 +4772,8 @@ current: '1.0.0'"
   graphql_packages
   create_test_package c github-release "upstream:
   project: owner/a
-  asset_regex: 'c-.*'
+  asset_regex: '^c-(.+)\$'
+  asset_var: _c
 current: '1.0.0'"
   MOCK_REST_LEFT=399 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
@@ -5409,7 +5521,7 @@ run_ruby_imports() {
     gem_build bashcov 4.0.3 "$g" $'name: bashcov\nrequire_paths:\n- lib\n' 'simplecov|~> 1.1'
     unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
     run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
-    [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ] || {
+    [ "$output" = $'notice\timports: the release holds more than 20 MiB of Ruby files, not read' ] || {
       echo "$owner: $output"
       return 1
     }
@@ -5427,7 +5539,7 @@ run_ruby_imports() {
   unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$status" -eq 0 ]
-  [ "$output" = $'notice\timports: the release holds more than 20 MB of Ruby files, not read' ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Ruby files, not read' ]
 }
 
 @test "rbrules.sh: ruby_imports reads no release of more than 20000 Ruby files" {
@@ -5820,6 +5932,28 @@ $1"
   [ "$(cd "$TEST_TMPDIR/table" && ls)" = notes.txt ]
 }
 
+# A moved source waits for accept_moved, and skipped versions open no issue
+@test "update-readme: lists moved sources and skipped versions among the packages that need attention" {
+  local name
+  for name in alpha beta gamma delta aa0 aa1 aa2 aa3 aa4 aa5 aa6 aa7 aa8 aa9; do
+    create_test_package "$name" github-release $'upstream:\n  project: owner/repo\ncurrent: \'1.0.0\''
+  done
+  mkdir -p "$TEST_TMPDIR/.status"
+  echo "moved: 2.0.0" >"$TEST_TMPDIR/.status/alpha"
+  echo "jump_skipped: 9.0.0" >"$TEST_TMPDIR/.status/beta"
+  echo "downgrade_skipped: 0.9.0" >"$TEST_TMPDIR/.status/gamma"
+  echo up_to_date >"$TEST_TMPDIR/.status/delta"
+  printf '%s\n' '<!-- PACKAGES:START -->' '<!-- PACKAGES:END -->' >"$TEST_TMPDIR/README.md"
+  git -C "$TEST_TMPDIR" init -q
+  AURTOMATOR_README_MAX_KIB=2 run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  [ -e "$TEST_TMPDIR/table/a.md" ]
+  for name in alpha beta gamma; do
+    grep -qF ">$name</a>" "$TEST_TMPDIR/README.md"
+  done
+  run ! grep -qF '>delta</a>' "$TEST_TMPDIR/README.md"
+}
+
 # Runs where most packages fail, as when the network of the runner is down, put most rows in the
 # table of packages that need attention
 @test "update-readme: keeps the table of packages that need attention within the limit" {
@@ -6192,7 +6326,6 @@ current: '1.0'"
 
 @test "check-all: processes multiple packages" {
   create_test_package "pkg-a" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '2.0.0'"
 
@@ -6220,7 +6353,6 @@ current: '3.2.1'"
 name: foo
 strategy: github-release
 upstream:
-  type: github
   project: owner/repo
 current: '3.0.0'
 EOF
@@ -6660,7 +6792,6 @@ EOF
 
 @test "check-all: continues after one package error" {
   create_test_package "aaa-good" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '2.0.0'"
 
@@ -7785,7 +7916,6 @@ current: '1.0.0'"
   # Mock returns v2.0.0. Current 3.0.0 > 2.0.0 = downgrade.
   for value in true True TRUE; do
     create_test_package "pkg-down" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '3.0.0'
 allow_downgrade: $value"
@@ -7801,7 +7931,6 @@ allow_downgrade: $value"
 
 @test "check-all: skips a downgrade without allow_downgrade" {
   create_test_package "pkg-down" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '3.0.0'"
 
@@ -7814,7 +7943,6 @@ current: '3.0.0'"
 
 @test "check-all --update: runs no update to a lower version without allow_downgrade" {
   create_test_package "pkg-down" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '3.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
@@ -7854,7 +7982,6 @@ current: '1.0.0'"
   # Stub update-pkg.sh in the temp workspace always succeeds, so the test
   # covers only how check-all.sh writes the status.
   create_test_package "pkg-down-upd" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '3.0.0'
 allow_downgrade: true"
@@ -8213,7 +8340,7 @@ allow_missing_arch: false"
     }
   done <<EOF
 current: 0.0.74;cooldown_days: 7;last_updated: $(date -u +%F)|cooldown:
-current: 0.0.74;cooldown_days: soon|check_failed: 'cooldown_days'
+current: 0.0.74;cooldown_days: soon|check_failed: packages/zensical-bin.yml: 'cooldown_days'
 current: 9.0.0|downgrade_skipped: 0.1.3
 EOF
 }
@@ -8414,7 +8541,7 @@ alerts:
       hold"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$(cat "$TEST_TMPDIR/.status/pkg-note")" == "check_failed: "*"'alerts[0].note' must be one line of text" ]]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg-note")" = "check_failed: packages/pkg-note.yml: a key or a value holds a control character" ]
   [ ! -e "$TEST_TMPDIR/.status/_alerts" ]
 }
 
@@ -8449,7 +8576,6 @@ EOF
 
 @test "check-all: --dry-run reaches update-pkg.sh" {
   create_test_package "pkg-up" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '1.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
@@ -8465,7 +8591,6 @@ EOF
 
 @test "check-all: --dry-run counts no update and keeps the version to push" {
   create_test_package "pkg-up" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '1.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
@@ -8485,7 +8610,6 @@ current: '1.0.0'"
 # such as those of namcap would otherwise be lost
 @test "check-all --update: prints the warnings of an update that succeeds" {
   create_test_package "pkg-up" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '1.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
@@ -8500,7 +8624,6 @@ current: '1.0.0'"
 
 @test "check-all: prints the warnings of a check that succeeds" {
   create_test_package "pkg-up" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '2.0.0'"
   rm -f "$TEST_TMPDIR/scripts/check-update.sh"
@@ -8515,7 +8638,6 @@ current: '2.0.0'"
 
 @test "check-all: writes 'up_to_date' when --update finds the version on the AUR" {
   create_test_package "pkg-up" "github-release" "upstream:
-  type: github
   project: owner/repo
 current: '1.0.0'"
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
@@ -9337,6 +9459,26 @@ current_asset: '7'"
   [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/demo-1.0.0-8-aarch64.tar.gz\nhttps://example.com/demo-1.0.0-8-x86_64.tar.gz' ]
 }
 
+@test "check-arch: asks nothing when a URL holds the version with dashes that pkgver_dash does not write" {
+  create_test_package arch-demo github-release "upstream:
+  project: owner/repo
+current: 1.1.0.rc1
+pkgver_dash: ."
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=arch-demo' 'pkgver=1.1.0.rc1' 'pkgrel=1' "arch=('x86_64' 'aarch64')" \
+    'source_x86_64=("https://example.com/v${pkgver/.rc/-rc}/demo-x86_64.tar.gz")' \
+    'source_aarch64=("https://example.com/v${pkgver/.rc/-rc}/demo-aarch64.tar.gz")' >"$TEST_TMPDIR/PKGBUILD"
+  printf '%s\n' 'pkgbase = arch-demo' $'\tpkgver = 1.1.0.rc1' $'\tpkgrel = 1' $'\tarch = x86_64' $'\tarch = aarch64' \
+    $'\tsource_x86_64 = https://example.com/v1.1.0-rc1/demo-x86_64.tar.gz' \
+    $'\tsource_aarch64 = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz' '' 'pkgname = arch-demo' >"$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote arch-demo "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  mock_heads
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" arch-demo 1.1.0.rc2
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TEST_TMPDIR/heads.log" ]
+}
+
 # === check-all.sh: moved sources ===
 
 # Print character $1 $2 times: a commit takes 40, the assets of a source 64
@@ -9551,10 +9693,11 @@ stand_in_asset() {
   chmod +x "$TEST_TMPDIR/scripts/check-asset.sh"
 }
 
-# Helper: pkg on the stand-in strategy step with asset_regex, at <current> and <current_asset>
+# Helper: pkg on the stand-in strategy github-tag with asset_regex, at <current> and <current_asset>
 # Usage: asset_package <current> [current_asset]
 asset_package() {
-  create_test_package "pkg" "step" "upstream:
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo
   asset_regex: '^x_(.+)\$'
   asset_var: _x
 current: '$1'${2:+
@@ -9562,7 +9705,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: records the asset value of a new version" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 2.0.0-a
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9573,7 +9716,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: keeps a package up to date while its asset value stays" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 1.0.0-a
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9583,7 +9726,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: finds a rebuild in a new asset value of the current version" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 1.0.0-b
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9594,7 +9737,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: takes a missing current_asset for another asset value" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0
   stand_in_asset 1.0.0-a
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9603,7 +9746,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: writes pending while the asset of a new version is not out" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset pending
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9615,7 +9758,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: writes pending while the asset of the current version is not out" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset pending
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9624,7 +9767,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: fails the check when the asset value cannot be found, and checks again" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset fail
   run "$TEST_TMPDIR/scripts/check-all.sh"
@@ -9634,7 +9777,7 @@ current_asset: '$2'}"
 }
 
 @test "check-all: an asset lookup that failed on a silent host gets no second pass" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   rm -f "$TEST_TMPDIR/scripts/check-asset.sh"
   cat >"$TEST_TMPDIR/scripts/check-asset.sh" <<'STUB'
@@ -9652,7 +9795,7 @@ STUB
 }
 
 @test "check-all: an asset lookup killed during a request names its URL" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   rm -f "$TEST_TMPDIR/scripts/check-asset.sh"
   cat >"$TEST_TMPDIR/scripts/check-asset.sh" <<'STUB'
@@ -9667,8 +9810,9 @@ STUB
 }
 
 @test "check-all: asks no asset value for a held update" {
-  stand_in_strategy step 29+1
-  create_test_package "pkg" "step" "upstream:
+  stand_in_strategy github-tag 29+1
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo
   asset_regex: '^x_(.+)\$'
   asset_var: _x
 current: 28+25
@@ -9702,7 +9846,7 @@ log_update_pkg() {
 }
 
 @test "check-all --update: passes the asset value to update-pkg" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 2.0.0-a
   log_update_pkg
@@ -9713,7 +9857,7 @@ log_update_pkg() {
 }
 
 @test "check-all --update: pushes a rebuild" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 1.0.0-b
   log_update_pkg
@@ -9828,7 +9972,7 @@ stand_in_arch() {
 }
 
 @test "check-all: passes the asset value of a new version to check-arch" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   stand_in_asset 2.0.0-a
   stand_in_arch $'\n\n'
@@ -10057,7 +10201,10 @@ cooldown_days: $days"
 
 @test "check-all: an update of git-latest waits 7 days after the last push" {
   stand_in_strategy git-latest r2391.1f3c2a7
-  create_test_package "pkg-git" "git-latest" "current: r2378.06ea49d
+  create_test_package "pkg-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d
 last_updated: '$(utc_day -6)'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
@@ -10068,7 +10215,10 @@ last_updated: '$(utc_day -6)'"
 
 @test "check-all: an update of git-latest goes out 7 days after the last push" {
   stand_in_strategy git-latest r2391.1f3c2a7
-  create_test_package "pkg-git" "git-latest" "current: r2378.06ea49d
+  create_test_package "pkg-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d
 last_updated: '$(utc_day -7)'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
@@ -10077,7 +10227,10 @@ last_updated: '$(utc_day -7)'"
 
 @test "check-all: a package in its cooldown without a newer version is up to date" {
   stand_in_strategy git-latest r2378.06ea49d
-  create_test_package "pkg-git" "git-latest" "current: r2378.06ea49d
+  create_test_package "pkg-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d
 last_updated: '$(utc_day 0)'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
@@ -10099,10 +10252,16 @@ last_updated: '$(utc_day 0)'"
 
 @test "check-all: cooldown_days: 0 and a missing last_updated let an update of git-latest out" {
   stand_in_strategy git-latest r2391.1f3c2a7
-  create_test_package "pkg-off" "git-latest" "current: r2378.06ea49d
+  create_test_package "pkg-off" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d
 last_updated: '$(utc_day 0)'
 cooldown_days: 0"
-  create_test_package "pkg-new" "git-latest" "current: r2378.06ea49d"
+  create_test_package "pkg-new" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-off")" = "new_version: r2391.1f3c2a7" ]
@@ -10134,7 +10293,7 @@ alerts:
 }
 
 @test "check-all: holds a rebuild and an allowed downgrade in the cooldown" {
-  stand_in_strategy step 1.0.0
+  stand_in_strategy github-tag 1.0.0
   asset_package 1.0.0 1.0.0-a
   printf "last_updated: '%s'\ncooldown_days: 7\n" "$(utc_day 0)" >>"$TEST_TMPDIR/packages/pkg.yml"
   stand_in_asset 1.0.0-b
@@ -10150,7 +10309,7 @@ cooldown_days: 7"
 }
 
 @test "check-all: asks no asset value for an update in its cooldown" {
-  stand_in_strategy step 2.0.0
+  stand_in_strategy github-tag 2.0.0
   asset_package 1.0.0 1.0.0-a
   printf "last_updated: '%s'\ncooldown_days: 7\n" "$(utc_day 0)" >>"$TEST_TMPDIR/packages/pkg.yml"
   stand_in_asset 2.0.0-a
@@ -10162,9 +10321,12 @@ cooldown_days: 7"
 
 @test "check-all: fails the check of an update with a last_updated that is not a date" {
   stand_in_strategy git-latest r2391.1f3c2a7
-  create_test_package "pkg-git" "git-latest" "current: r2378.06ea49d
+  create_test_package "pkg-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+current: r2378.06ea49d
 last_updated: '2026-02-30'"
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg-git")" = "check_failed: 'last_updated' must be a date YYYY-MM-DD: 2026-02-30" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg-git")" = "check_failed: packages/pkg-git.yml: 'last_updated' must be a date YYYY-MM-DD: '2026-02-30'" ]
 }

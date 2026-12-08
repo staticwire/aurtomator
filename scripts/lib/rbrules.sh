@@ -110,6 +110,8 @@ gem_release() {
 # and RB_VERSION; fail for a package with Ruby in depends that names none
 ruby_source() {
   RB_SOURCE="" RB_GEM="" RB_VERSION=$2
+  # RubyGems writes each dash of a version as .pre., and pkgver_dash _ writes it as _
+  [[ "$(pkgver_dash "$1")" != _ ]] || RB_VERSION=${2//_/.pre.}
   if [[ "$(pkg_get "$1" '.ruby | tag')" == "!!str" && "$(pkg_get "$1" .ruby)" == none ]]; then
     RB_SOURCE=none
     return 0
@@ -402,7 +404,7 @@ _ruby_imports_read() {
   # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
   size=$( (trap '' PIPE && bsdtar -xOf "$work/data.tar.gz" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
-    printf 'notice\timports: the release holds more than 20 MB of Ruby files, not read\n'
+    printf 'notice\timports: the release holds more than 20 MiB of Ruby files, not read\n'
     return 0
   fi
   mkdir "$work/tree" || return 1

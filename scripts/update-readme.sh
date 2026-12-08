@@ -190,9 +190,10 @@ for pkg_file in "${pkg_files[@]}"; do
   row_list+=("$row")
   name_list+=("$name")
   mark_list+=("${status%% *}")
-  # Failed, waiting and updated packages, and those without some arches
+  # Failed, waiting, skipped and updated packages, and those without some arches
   case "$raw" in
-    check_failed:* | update_failed:* | held:* | pending:* | updated:* | downgrade:* | rebuilt:* | arch_added:*)
+    check_failed:* | update_failed:* | held:* | pending:* | moved:* | jump_skipped:* | downgrade_skipped:* | updated:* | \
+      downgrade:* | rebuilt:* | arch_added:*)
       attention+=("$row")
       ;;
     *) [[ "$status" != "❌ failed" && "$status" != "⚠️ "* ]] || attention+=("$row") ;;
