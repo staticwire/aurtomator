@@ -677,7 +677,7 @@ https://example.com/h.tar.gz.sign" ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
   [ "$(cat "$TEST_TMPDIR/tag-clones")" = "https clone --quiet --depth 1 --filter=blob:none --no-checkout --branch v1.1.0 -- https://example.com/up.git $TEST_TMPDIR/tag/clone" ]
   # A server can send any pack whatever the filter asks, so the clone takes the limits of verify
-  [ "$(cat "$TEST_TMPDIR/tag-clone-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=614400 alloc=629145600 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/tag-clone-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=2097152 alloc=2147483648 xfsz=1" ]
   [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]

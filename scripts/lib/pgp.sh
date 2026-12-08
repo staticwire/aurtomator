@@ -249,7 +249,7 @@ pgp_verify_tag() {
   mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
   # The clone reads no git config of the user, as makepkg sets it for its clones
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-  # Servers send any pack, whatever the filter asks, so the clone stops at 600 MiB for the pack and
+  # Servers send any pack, whatever the filter asks, so the clone stops at 2 GiB for the pack and
   # for one object; an ignored SIGXFSZ makes a write past it fail
   if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
     GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \

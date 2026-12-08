@@ -5,8 +5,8 @@
 # Sourced by lib.sh, after common.sh and prepared.sh.
 
 # The byte limits of one download and of all the downloads of one package
-SOURCE_FILE_MAX=$((600 * 1024 * 1024))
-SOURCES_MAX=$((1024 * 1024 * 1024))
+SOURCE_FILE_MAX=$((2 * 1024 * 1024 * 1024))
+SOURCES_MAX=$((4 * 1024 * 1024 * 1024))
 # git archive reads the whole tree of a git source into memory before it writes a file
 GIT_TREE_MAX=1000000
 
@@ -17,7 +17,7 @@ _download_left() {
   used=$(du -sb -- "$1" | cut -f1) || return 1
   left=$((SOURCES_MAX - used))
   if ((left <= 0)); then
-    log_err "The downloads of the package reach the budget of 1 GiB"
+    log_err "The downloads of the package reach the budget of 4 GiB"
     return 1
   fi
   ((left < SOURCE_FILE_MAX)) || left=$SOURCE_FILE_MAX
@@ -67,7 +67,7 @@ _source_file() {
       if ((rc != 0)); then
         rm -f "$file"
         if ((rc == 63 && left < SOURCE_FILE_MAX)); then
-          log_err "The downloads of the package pass the budget of 1 GiB at $url"
+          log_err "The downloads of the package pass the budget of 4 GiB at $url"
         else
           log_err "Could not download $url"
         fi
@@ -144,9 +144,9 @@ _git_source_sum() {
       -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$dir" fetch -q --depth 1 --no-tags "$url" "$refspec"); then
       size=$(du -sb -- "$dir" | cut -f1)
       if ((size >= left / 1024 * 1024 && left < SOURCE_FILE_MAX)); then
-        log_err "The fetch of ${fragment} of $url passes the budget of 1 GiB of the package"
+        log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
       elif ((size >= left / 1024 * 1024)); then
-        log_err "The fetch of ${fragment} of $url passes the limit of 600 MiB of one source"
+        log_err "The fetch of ${fragment} of $url passes the limit of 2 GiB of one source"
       else
         log_err "Could not fetch ${fragment} of $url"
       fi
@@ -154,7 +154,7 @@ _git_source_sum() {
       return 1
     fi
     if ! left=$(_download_left "$4" 2>/dev/null); then
-      log_err "The fetch of ${fragment} of $url passes the budget of 1 GiB of the package"
+      log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
       return 1
     fi
     # Packs of a few bytes can hold a large file or a tree of many, and the archive reads every file
@@ -172,7 +172,7 @@ _git_source_sum() {
       return 1
     fi
     if ((size > left)); then
-      log_err "The files of ${fragment} of $url pass the budget of 1 GiB of the package"
+      log_err "The files of ${fragment} of $url pass the budget of 4 GiB of the package"
       rm -rf "$dir"
       return 1
     fi
