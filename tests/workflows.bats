@@ -243,8 +243,8 @@ gate_step_runs() {
   [ "$count" -gt 0 ]
 }
 
-# ci.yml checks out its own commit and a called workflow the pinned one, so the comparison
-# leaves out the checks of the pin and of its release and the repository and ref of the checkout
+# ci.yml checks out its own commit and a called workflow the pinned one, so the comparison leaves
+# out the checks of the pin, its release and its attestation and the repository and ref of the checkout
 @test "workflows: the image job is the same in every workflow" {
   local workflow expected count=0
   run yq '.jobs.image' "$GITHUB_DIR/workflows/ci.yml"
@@ -256,7 +256,7 @@ gate_step_runs() {
     [ "$status" -eq 0 ]
     [ "$output" = "true" ] || continue
     echo "$workflow"
-    run yq '.jobs.image | del(.steps[] | select(.name == "Check the pin" or .name == "Check the release")) |
+    run yq '.jobs.image | del(.steps[] | select(.name == "Check the pin" or .name == "Check the release" or .name == "Check the attestation")) |
       del(.steps[] | select(.uses | test("^actions/checkout@")) | .with | (.repository, .ref))' "$workflow"
     [ "$status" -eq 0 ]
     [ "$output" = "$expected" ]
@@ -1072,7 +1072,7 @@ action_run() {
   run yq -o=json -I=0 '.jobs.image.steps[0] | [.name, .env.SHA]' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
   [ "$output" = '["Check the pin","${{ job.workflow_sha }}"]' ]
-  run yq '.jobs.image.steps[2].uses' "$CHECK_UPDATES"
+  run yq '.jobs.image.steps[3].uses' "$CHECK_UPDATES"
   [[ "$output" == actions/checkout@* ]]
   step_run image "Check the pin" >"$step"
   run env SHA= bash -e "$step"
@@ -6367,7 +6367,9 @@ run_pin_release_step() {
   printf '#!/bin/sh\n[ "$GH_TOKEN" = token ] || exit 3\n[ "$1 $2" = "api repos/owner/aurtomator/releases/tags/$WANT" ] || exit 1\nprintf "%%s\\n" "$RELEASE"\n' >"$bin/gh"
   chmod +x "$bin/git" "$bin/gh"
   yq '.jobs.image.steps[] | select(.name == "Check the release") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/release.sh"
-  run env PATH="$bin:$PATH" REPO=owner/aurtomator SHA="$SHA" GH_TOKEN=token bash -e "$BATS_TEST_TMPDIR/release.sh"
+  : >"$BATS_TEST_TMPDIR/output"
+  run env PATH="$bin:$PATH" REPO=owner/aurtomator SHA="$SHA" GH_TOKEN=token GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
+    bash -e "$BATS_TEST_TMPDIR/release.sh"
 }
 
 # Pins name the commit of a published release, and the token of the run reads it under the limit of the
@@ -6383,6 +6385,7 @@ run_pin_release_step() {
   run_pin_release_step
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = tag=v1.2.0 ]
   local release
   for release in '{"tag_name": "v1.2.0", "draft": true, "immutable": true}' \
     '{"tag_name": "v1.2.0", "draft": false, "immutable": false}' '{"tag_name": "v1.2.1", "draft": false, "immutable": true}'; do
@@ -6399,6 +6402,62 @@ run_pin_release_step() {
   GIT_RC=128 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not list the tags of owner/aurtomator" ]
+}
+
+# Runs the step of the image job that checks the attestation of the release archive, with a gh that
+# logs its arguments, writes the two files it downloads and fails with $DOWNLOAD_RC and $VERIFY_RC
+run_attestation_step() {
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin" "$BATS_TEST_TMPDIR/runner"
+  cat >"$bin/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$GH_LOG"
+[ "$GH_TOKEN" = token ] || exit 3
+case "$1 $2" in
+  "release download")
+    [ "${DOWNLOAD_RC:-0}" -eq 0 ] || exit "$DOWNLOAD_RC"
+    : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz"
+    : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz.sigstore.json"
+    ;;
+  "attestation verify")
+    [ -e "$3" ] && [ -e "$5" ] || exit 4
+    exit "${VERIFY_RC:-0}"
+    ;;
+  *) exit 2 ;;
+esac
+EOF
+  chmod +x "$bin/gh"
+  yq '.jobs.image.steps[] | select(.name == "Check the attestation") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/attest.sh"
+  : >"$BATS_TEST_TMPDIR/gh.log"
+  run env PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner" \
+    REPO=owner/aurtomator SHA=1111111111111111111111111111111111111111 TAG=v1.2.0 GH_TOKEN=token \
+    bash -e "$BATS_TEST_TMPDIR/attest.sh"
+}
+
+# The token of the App creates tags and releases, and only a run of release-please.yml on main
+# at the pinned commit gets the certificate that signs the archive
+@test "workflows: the image job checks the attestation of the archive of the pinned release" {
+  local dir="$BATS_TEST_TMPDIR/runner" archive=aurtomator-1.2.0.tar.gz
+  run yq -o=json -I=0 '[.jobs.image.steps[].name]' "$CHECK_UPDATES"
+  [ "$output" = '["Check the pin","Check the release","Check the attestation","Checkout","Read image"]' ]
+  run yq -o=json -I=0 '.jobs.image.steps[] | select(.name == "Check the attestation") | [.if, .env]' "$CHECK_UPDATES"
+  [ "$output" = '["github.repository != job.workflow_repository",{"REPO":"${{ job.workflow_repository }}","SHA":"${{ job.workflow_sha }}","TAG":"${{ steps.release.outputs.tag }}","GH_TOKEN":"${{ github.token }}"}]' ]
+  run yq '.jobs.image.steps[] | select(.name == "Check the release") | .id' "$CHECK_UPDATES"
+  [ "$output" = release ]
+  run_attestation_step
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gh.log")" = "release download v1.2.0 -R owner/aurtomator -p $archive -p $archive.sigstore.json -D $dir
+attestation verify $dir/$archive --bundle $dir/$archive.sigstore.json -R owner/aurtomator --signer-workflow owner/aurtomator/.github/workflows/release-please.yml --source-ref refs/heads/main --source-digest 1111111111111111111111111111111111111111 --deny-self-hosted-runners" ]
+  rm -f "$dir"/*
+  VERIFY_RC=1 run_attestation_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::'gh attestation verify' finds no attestation of release-please.yml of owner/aurtomator on main at 1111111111111111111111111111111111111111 for $archive" ]
+  rm -f "$dir"/*
+  DOWNLOAD_RC=1 run_attestation_step
+  [ "$status" -eq 1 ]
+  [ "$output" = "::error::Could not download $archive and its Sigstore bundle from release v1.2.0 of owner/aurtomator" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gh.log")" = "release download v1.2.0 -R owner/aurtomator -p $archive -p $archive.sigstore.json -D $dir" ]
 }
 
 SETUP_DOC="$BATS_TEST_DIRNAME/../site/src/content/docs/setup.md"

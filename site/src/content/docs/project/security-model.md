@@ -13,7 +13,7 @@ This page says what users can and cannot expect from aurtomator in terms of secu
 - Strategies fetch the answers of upstreams over HTTPS only, with limits on size and time, and a new version passes only with the characters `A-Za-z0-9._+` and within a length limit.
 - `validate-pkg.sh` refuses unknown keys and values in package YAML, in `Validate packages` and before the version checks of every check run, and package names match `^[a-z0-9][a-z0-9.+_-]*$`.
 - Pushes to the AUR go over SSH to its pinned host key. With a GPG signing subkey set, every AUR commit carries its signature, see [GPG signing](/gpg-signing/).
-- Your repository runs aurtomator at the commit of a release, which its calling workflows pin by SHA, and `aurtomator.sh` fetches that commit over HTTPS. `aurtomator.sh` and job `image` accept only immutable releases, and these carry an archive of the release commit with a Sigstore signature of the release workflow, see [Verify a release](#verify-a-release). Job `pins` of both calling workflows runs `./aurtomator.sh check-pins` first, and `check-updates` and `validate` start only after it passes. Runs commit the `aurtomator.sh` of the pinned release over a copy of your repository that differs from it.
+- Your repository runs aurtomator at the commit of a release, which its calling workflows pin by SHA, and `aurtomator.sh` fetches that commit over HTTPS. `aurtomator.sh` and job `image` accept only immutable releases, and these carry an archive of the release commit with a Sigstore signature of the release workflow. Job `image` checks that signature in every run, see [Verify a release](#verify-a-release). Job `pins` of both calling workflows runs `./aurtomator.sh check-pins` first, and `check-updates` and `validate` start only after it passes. Runs commit the `aurtomator.sh` of the pinned release over a copy of your repository that differs from it.
 
 ## What aurtomator does not protect against
 
@@ -88,7 +88,7 @@ Replace the leaked secret first, then check what its holder could change. The se
 | CWE-295, certificate validation | curl and git verify TLS certificates, and `publish` pins the host key of the AUR |
 | CWE-319, cleartext transmission | Strategies and `verify` download over HTTPS only |
 | CWE-400, resource consumption | Limits on the size and time of answers and downloads, and timeouts on every job |
-| CWE-345, data authenticity | Upstream signatures checked against `validpgpkeys`, the second download of `verify`, releases pinned by commit SHA, and signed release archives |
+| CWE-345, data authenticity | Upstream signatures checked against `validpgpkeys`, the second download of `verify`, releases pinned by commit SHA, and signed release archives that job `image` checks |
 | CWE-532, secrets in logs | Secrets that push or sign only in `publish`, the `GITLAB_TOKEN_*` secrets only in one root step of `check`, every secret masked by GitHub, and workflow commands stopped in the output of `builder` and in the errors of failed packages that `status` prints |
 
 ## Verify a release
@@ -113,6 +113,10 @@ gh attestation verify aurtomator-X.Y.Z.tar.gz -R staticwire/aurtomator \
   --signer-workflow staticwire/aurtomator/.github/workflows/release-please.yml \
   --source-ref refs/heads/main --source-digest <SHA that your calling workflows pin>
 ```
+
+Job `image` of `check-updates.yml` and `validate.yml` runs this second form in every run of your repository, with the SHA of the pin and `--deny-self-hosted-runners`, and the jobs that check, update and publish packages start only after it passes.
+
+The release workflow opens the release pull requests, creates the tags and releases and moves the pins of the template `staticwire/aurtomator-seed` with tokens of the GitHub App `aurtopacker`, whose key is a secret of the environment `release` of aurtomator. The App writes the contents, issues, pull requests and workflows of aurtomator and of the template, and the ruleset of `v*` tags lets the App alone create them. Holders of the key can tag any commit and publish a release of it, and job `image` refuses such a release, since only a run of `release-please.yml` on `main` at that commit signs its archive. The ruleset of `main` asks for a pull request whose checks pass and for no approving review, so holders of the key can also merge a pull request of their own, and the next release carries it. The compare view in [What aurtomator does not protect against](#what-aurtomator-does-not-protect-against) shows such a change before you merge the pull request of Dependabot.
 
 `aurtomator-X.Y.Z.tar.gz.intoto.jsonl` holds the SLSA provenance of the archive as an in-toto bundle: the DSSE envelope of the same attestation, on one line.
 
