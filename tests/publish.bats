@@ -7628,7 +7628,7 @@ EOF
   sed -i $'s/^\tlicense = MIT$/\tlicense = MIT\r/' "$TEST_TMPDIR/new.SRCINFO"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"does not follow the version as the 'PKGBUILD' does: \$'license = MIT\\r', expected license = MIT" ]]
+  [[ "$output" == *"does not follow the version as the 'PKGBUILD' does: \$'license = MIT\\r', expected license = MIT. Lines with"* ]]
 }
 
 # Packages with arch=(any) build on each arch of pkgbase, from the sources of that arch
@@ -8036,7 +8036,7 @@ write_srcinfo_lookalike() {
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 64 "" "" x86_64 "https://example.com/app-64-x86_64.tar.gz" "$H1"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 65
   [ "$status" -eq 1 ]
-  [[ "$output" == *"expected source_x86_64 = https://example.com/app-65-x86_64.tar.gz" ]]
+  [[ "$output" == *"expected source_x86_64 = https://example.com/app-65-x86_64.tar.gz. Lines with"* ]]
 }
 
 @test "check_prepared_srcinfo: rejects a line changed beyond the version" {

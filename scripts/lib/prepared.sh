@@ -4,6 +4,9 @@
 #
 # Sourced by lib.sh, after common.sh.
 
+# The end of the messages for a line that does not take the new version as the check derives it
+UNDERIVED_PART="Lines with a part of the version that the check does not derive stop here, see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
+
 # Succeeds when file $1 holds a NUL byte, which $(...) drops and mapfile cuts the line at,
 # so the checks would compare something else
 _has_nul() {
@@ -856,7 +859,7 @@ check_prepared_srcinfo() {
         if ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
           ! { [[ -n "${skip_sources["${key#source}:$n"]:-}" ]] &&
             _name_differs_in_digits "$expected" "$new"; }; then
-          log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
         group="${key#source}"
@@ -885,7 +888,7 @@ check_prepared_srcinfo() {
           fi
         elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words"; then
           expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
-          log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected")"
+          log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
         ;;
