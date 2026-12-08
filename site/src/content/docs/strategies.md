@@ -145,7 +145,7 @@ upstream:
   project: owner/repo
 ```
 
-Packages that follow one release line pin it with the regex. kubernetes gives `1.36.5` here, and `1.37.1` without the field:
+Packages that follow one release line pin it with the regex. kubernetes gives the newest `1.36.x` here, and the newest version of any line without the field:
 
 ```yaml
 name: my-kubectl-1.36
@@ -164,7 +164,7 @@ upstream:
 - C, separate nightly repository: `nightly_tag: latest` reads `/releases/latest` of the build repository, as for yt-dlp.
 - D, channel: of the first 20 releases the first whose name contains `channel` wins, as for brave.
 
-Patterns B and C depend on how repositories file their releases. `/releases/latest` skips pre-releases, so for ruffle-rs/ruffle, which files its nightlies as pre-releases, pattern C gives the stable `v0.7.1`. The release list is in the order of tagged commit dates, and every release of servo/servo-nightly-builds carries `2024-02-14` there, so `nightly_tag: '-'` picks `v0.7.0-rc1`. `nightly_tag_regex` ranks by `published_at` and depends on neither order.
+Patterns B and C depend on how repositories file their releases. `/releases/latest` skips pre-releases, so for ruffle-rs/ruffle, which files its nightlies as pre-releases, pattern C gives the latest stable release. The release list is in the order of tagged commit dates, and every release of servo/servo-nightly-builds carries `2024-02-14` there, so `nightly_tag: '-'` picks a release candidate over the newest dated nightly. `nightly_tag_regex` ranks by `published_at` and depends on neither order.
 
 ```yaml
 # Pattern A
