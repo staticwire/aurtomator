@@ -5110,13 +5110,13 @@ run_setup_gpg_step() {
 
 # Prints the armored secret subkeys of a new key $1 whose signing subkey expires after $2, made at
 # the time $3 of --faked-system-time, or at the time of the call without $3; the primary key
-# expires after $4, or never without $4
+# expires after $4, or never without $4, and has the usage $5, or cert without $5
 make_gpg_subkey() {
   local dir="$BATS_TEST_TMPDIR/keys-$1" fpr faked=() rc=0
   mkdir -m 0700 "$dir"
   [[ -z "${3:-}" ]] || faked=(--faked-system-time "$3")
   GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
-    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert "${4:-never}" >/dev/null 2>&1 || rc=$?
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 "${5:-cert}" "${4:-never}" >/dev/null 2>&1 || rc=$?
   fpr=$(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
   GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' "${faked[@]}" \
     --quick-add-key "$fpr" ed25519 sign "$2" >/dev/null 2>&1 || rc=$?
@@ -5308,14 +5308,18 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=never" ]
 }
 
+# gpg --quick-gen-key makes a primary key that signs, and the secret holds it without its secret part
 @test "check-updates: Setup GPG names the day an expired signing key ended" {
-  local key
-  key=$(make_gpg_subkey expired 1d 20200101T000000)
-  run_setup_gpg_step "$key"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"*"2020-01-02"* ]]
-  [ ! -s "$BATS_TEST_TMPDIR/env" ]
-  [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
+  local key usage
+  for usage in cert sign,cert; do
+    echo "$usage"
+    key=$(make_gpg_subkey "expired-${usage/,/-}" 1d 20200101T000000 never "$usage")
+    run_setup_gpg_step "$key"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::"*"2020-01-02"* ]]
+    [ ! -s "$BATS_TEST_TMPDIR/env" ]
+    [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
+  done
 }
 
 @test "check-updates: Setup GPG without a key hands over none" {
