@@ -1550,7 +1550,7 @@ MOCKCURL
   [ "$status" -eq 0 ]
   [ "$(sort -u "$TEST_TMPDIR/run-cache" | wc -l)" -eq 1 ]
   [ "$(wc -l <"$TEST_TMPDIR/run-cache")" -eq 2 ]
-  [ "$(<"$TEST_TMPDIR/run-cache")" != "$TEST_TMPDIR/stale"* ]
+  [[ "$(<"$TEST_TMPDIR/run-cache")" != "$TEST_TMPDIR/stale"* ]]
   [ ! -e "$(head -1 "$TEST_TMPDIR/run-cache")" ]
 }
 
@@ -2760,7 +2760,7 @@ run_split() {
   local text
   for text in $'Metadata-Version: 2.2\nName: demo\nDynamic: requires-dist\n' $'Metadata-Version: 2.1\nName: demo\nRequires-Dist: click\n' \
     $'Name: demo\n'; do
-    rm -rf "$MOCK_FILES_DIR"/* "$TEST_TMPDIR"/sdist-*
+    rm -rf "${MOCK_FILES_DIR:?}"/* "$TEST_TMPDIR"/sdist-*
     pypi_fake_sdist demo 1.0 "$text"
     run_requires 'pypi_metadata demo 1.0'
     [ "$status" -eq 4 ] || {
@@ -2769,7 +2769,7 @@ run_split() {
     }
     [[ "$output" == *"demo 1.0: PyPI holds no metadata that lists the requirements without running code"* ]]
   done
-  rm -rf "$MOCK_FILES_DIR"/*
+  rm -rf "${MOCK_FILES_DIR:?}"/*
   pypi_fake demo 1.0 a
   yq -i -o json '.files = []' "$MOCK_FILES_DIR/simple/demo.json"
   run_requires 'pypi_metadata demo 1.0'
@@ -2782,7 +2782,7 @@ run_split() {
   run_requires 'pypi_metadata demo 1.0'
   [ "$status" -eq 1 ]
   [[ "$output" == *"demo-1.0.tar.gz does not match its sha256"* ]]
-  rm -rf "$MOCK_FILES_DIR"/*
+  rm -rf "${MOCK_FILES_DIR:?}"/*
   mkdir -p "$TEST_TMPDIR/deep/demo-2.0/sub"
   printf 'Metadata-Version: 2.4\nName: deep\n' >"$TEST_TMPDIR/deep/demo-2.0/sub/PKG-INFO"
   bsdtar -czf "$MOCK_FILES_DIR/demo-2.0.tar.gz" -C "$TEST_TMPDIR/deep" demo-2.0
@@ -3341,7 +3341,7 @@ ${4:-}"
   run_unmet "$TEST_TMPDIR/sympy.SRCINFO" sympy 1.14.0
   [ "$output" = $'notice\tmpmath<1.4,>=1.1.0: python-mpmath has 1.4.1' ]
   : >"$MOCK_PACMAN_FILES"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_unmet "$TEST_TMPDIR/sympy.SRCINFO" sympy 1.14.0
   [ "$output" = $'notice\tmpmath<1.4,>=1.1.0: python-mpmath has 1.4.1 (pkgver)' ]
 }
@@ -3354,7 +3354,7 @@ ${4:-}"
   [ "$status" -eq 0 ]
   [ "$output" = $'hold\thttpx[http2]: h2 not in depends' ]
   printf '%s\n' 'python-h2 4.3.0-2 extra' >>"$MOCK_PACMAN_SYNC"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   unmet_srcinfo "$TEST_TMPDIR/litellm.SRCINFO" python-litellm python python-httpx python-h2
   run_unmet "$TEST_TMPDIR/litellm.SRCINFO" litellm 1.80.0
   [ -z "$output" ]
@@ -3434,13 +3434,13 @@ ${4:-}"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   sed -i 's/"0.0.43-1"/"0.0.41-1"/' "$MOCK_FILES_DIR/aur-rpc.json"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_unmet "$TEST_TMPDIR/z.SRCINFO" zenlike 1.0
   [ "$output" = $'hold\tzensical-ui==0.0.43: python-zensical-ui has 0.0.41 (AUR pkgver)' ]
   create_test_package "python-zensical-ui" "pypi" "upstream:
   registry: zensical-ui
   pin_from: ZenLike"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_unmet "$TEST_TMPDIR/z.SRCINFO" zenlike 1.0
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -3487,7 +3487,7 @@ $2"
   export MOCK_PACMAN_SYNC="$TEST_TMPDIR/pacman-sync"
   sed -i 's/^python-requests .*/python-requests 2.20.0-1 extra/' "$MOCK_PACMAN_SYNC"
   : >"$MOCK_PACMAN_FILES"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" "" 1.1.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/ydiskarc.yml"
   [ "${lines[0]}" = $'hold\tCheck depends: requests>=2.31.0: python-requests has 2.20.0 (pkgver); rich: not in depends' ]
 }
@@ -3515,7 +3515,7 @@ $2"
     [ -z "$output" ]
   done
   [ ! -e "$CURL_ARGS_LOG" ]
-  rm -rf "$TEST_TMPDIR/aur-remote" "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "$TEST_TMPDIR/aur-remote" "${AURTOMATOR_RUN_CACHE:?}"/*
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" "" 1.1.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/ydiskarc.yml"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -3616,7 +3616,7 @@ ${4:-}"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   unmet_srcinfo "$TEST_TMPDIR/k.SRCINFO" kube-diagrams bash python python-diagrams python-yaml
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_imports "$TEST_TMPDIR/k.SRCINFO" KubeDiagrams 0.9.0
   [ "$output" = $'notice\timport pygraphviz: python-pygraphviz not in depends' ]
 }
@@ -3910,7 +3910,7 @@ EOF
   imports_env
   local name
   for name in demo/big_entry_points.txt scripts/huge; do
-    rm -rf "$TEST_TMPDIR/wheel" "$MOCK_FILES_DIR"/* "$AURTOMATOR_RUN_CACHE"/*
+    rm -rf "$TEST_TMPDIR/wheel" "${MOCK_FILES_DIR:?}"/* "${AURTOMATOR_RUN_CACHE:?}"/*
     cp "$FIXTURES_DIR/aur/rpc.json" "$MOCK_FILES_DIR/aur-rpc.json"
     mkdir -p "$TEST_TMPDIR/wheel/${name%/*}"
     printf 'import os\n' >"$TEST_TMPDIR/wheel/demo.py"
@@ -3930,7 +3930,7 @@ EOF
   imports_env
   local s="$TEST_TMPDIR/sdist" stem=demo-2.0 owner
   for owner in builder 'a b c'; do
-    rm -rf "$s" "$MOCK_FILES_DIR"/* "$AURTOMATOR_RUN_CACHE"/*
+    rm -rf "$s" "${MOCK_FILES_DIR:?}"/* "${AURTOMATOR_RUN_CACHE:?}"/*
     cp "$FIXTURES_DIR/aur/rpc.json" "$MOCK_FILES_DIR/aur-rpc.json"
     mkdir -p "$s/$stem/demo"
     printf 'Metadata-Version: 2.4\nName: demo\n' >"$s/$stem/PKG-INFO"
@@ -3966,12 +3966,12 @@ EOF
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$output" = $'notice\timports: python3 is not installed, not read' ]
   printf '#!/usr/bin/env bash\nexit 124\n' >"$MOCK_DIR/python3"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$output" = $'notice\timports: not read within 60 s' ]
   rm "$MOCK_DIR/python3"
   export MOCK_PACMAN_NO_FILES=1
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$output" = $'notice\timports: pacman has no files database, not read' ]
 }
@@ -3986,7 +3986,7 @@ EOF
   [ "$output" = $'notice\timports: not read within the time of the rules' ]
   printf '#!/usr/bin/env bash\nsleep 5\n' >"$MOCK_DIR/python3"
   chmod +x "$MOCK_DIR/python3"
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   RULES_DEADLINE=$((EPOCHSECONDS + 1)) run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timports: not read within the time of the rules' ]
@@ -4949,7 +4949,7 @@ alerts:
   registry: zensical-ui
   pin_from: zenlike
 current: 0.0.41"
-  rm -rf "$TEST_TMPDIR/rules" "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "$TEST_TMPDIR/rules" "${AURTOMATOR_RUN_CACHE:?}"/*
   run "$TEST_TMPDIR/scripts/check-all.sh" --rules "$TEST_TMPDIR/rules"
   [ "$status" -eq 0 ]
   [ "$(head -n 1 "$TEST_TMPDIR/rules/zenlike")" = $'version\t1.0' ]
@@ -5240,7 +5240,7 @@ ${4:-}"
   [ "$status" -eq 0 ]
   [ "$output" = $'hold\tsimplecov ~> 1.1: ruby-simplecov has 0.22.0' ]
   gems_env 1.3.2
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_unmet "$TEST_TMPDIR/b.SRCINFO" bashcov 4.0.3
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -5362,7 +5362,7 @@ run_ruby_imports() {
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\trequire erb (optional): ruby-erb in neither depends nor optdepends' ]
   unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-erb
-  rm -rf "$AURTOMATOR_RUN_CACHE"/*
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
 }

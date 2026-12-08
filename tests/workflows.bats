@@ -5056,7 +5056,7 @@ run_setup_gpg_step() {
   local step="$BATS_TEST_TMPDIR/step.sh" block keys gnupg
   [[ -n "${KEYS_DIR:-}" ]] || make_keys_dir
   stop_gpg_agents
-  rm -rf -- "$KEYS_DIR/run" "$KEYS_DIR/gnupg" "$KEYS_DIR/home/.gitconfig"
+  rm -rf -- "${KEYS_DIR:?}/run" "$KEYS_DIR/gnupg" "$KEYS_DIR/home/.gitconfig"
   block=$(step_run publish "Setup GPG")
   keys=$(sed -n 's/^ *KEYS="\(.*\)"$/\1/p' <<<"$block")
   gnupg=$(sed -n 's/^ *BUILDER_GNUPG="\(.*\)"$/\1/p' <<<"$block")
