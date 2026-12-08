@@ -1544,6 +1544,25 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+@test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  sed -i '2i [[ " $* " != *"%G?"* ]] || exit 128' "$MOCK_DIR/git"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'git log' failed with exit code 128 on the signatures of the AUR clone"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$other" ]
+  [ ! -e "$PREPARED/others" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
 # The run that pushed can end before its YAML commit and its notice
 @test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
   local work="$TEST_TMPDIR/aur-work-demo" other
