@@ -4370,6 +4370,23 @@ ruby: none"
   [ "$output" = "gem demo 1.0.0" ]
 }
 
+# RubyGems writes each dash of a version as .pre., and pkgver_dash _ writes it as _
+@test "rbrules.sh: ruby_source takes the gem version of a version with pkgver_dash _" {
+  create_test_package "demo" "github-release" "upstream:
+  project: o/demo
+ruby:
+  gem: demo
+pkgver_dash: _"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_source "$1" 1.2.0_beta.2 && echo "$RB_SOURCE $RB_GEM $RB_VERSION"' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml"
+  [ "$status" -eq 0 ]
+  [ "$output" = "gem demo 1.2.0.pre.beta.2" ]
+  yq -i '.pkgver_dash = "."' "$TEST_TMPDIR/packages/demo.yml"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_source "$1" 1.2.0.beta.2 && echo "$RB_SOURCE $RB_GEM $RB_VERSION"' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml"
+  [ "$output" = "gem demo 1.2.0.beta.2" ]
+}
+
 # Helper: package kube-diagrams of a strategy that finds 1.1.0, at current 1.0.0 with the YAML lines
 # $1, whose AUR .SRCINFO has the depends after it
 python_package() {

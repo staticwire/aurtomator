@@ -110,6 +110,8 @@ gem_release() {
 # and RB_VERSION; fail for a package with Ruby in depends that names none
 ruby_source() {
   RB_SOURCE="" RB_GEM="" RB_VERSION=$2
+  # RubyGems writes each dash of a version as .pre., and pkgver_dash _ writes it as _
+  [[ "$(pkgver_dash "$1")" != _ ]] || RB_VERSION=${2//_/.pre.}
   if [[ "$(pkg_get "$1" '.ruby | tag')" == "!!str" && "$(pkg_get "$1" .ruby)" == none ]]; then
     RB_SOURCE=none
     return 0
