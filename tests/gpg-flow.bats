@@ -546,6 +546,19 @@ EOF
   [ -z "$stderr" ]
 }
 
+# git writes the commit to the stdin of the SSH check, and a commit larger than a pipe holds fills it
+@test "aur_others: marks an SSH-signed commit larger than a pipe as unverified" {
+  local dir="$TEST_TMPDIR/others"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  { echo "Bump pkgrel" && echo && head -c 100000 /dev/zero | tr '\0' x && echo; } >"$BATS_TEST_TMPDIR/message"
+  git -C "$dir" -c user.name="Co Author" -c user.email=co@example.invalid -c gpg.format=ssh \
+    -c user.signingkey="$TEST_TMPDIR/ssh/aur.pem" commit -q --allow-empty -S -F "$BATS_TEST_TMPDIR/message"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "unverified signature")" ]
+}
+
 # git verifies a signature that opens with this header with gpgsm, which trusts the certificate in it
 @test "aur_others: lists a commit with an X.509 signature and runs no X.509 verifier" {
   local dir="$TEST_TMPDIR/others" commit

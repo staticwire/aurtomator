@@ -26,8 +26,8 @@ _pgp_gpg() {
 # Run git with OpenPGP as its one signature check and no gpg output in front of the format of a log:
 # X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
 pgp_git() {
-  git -c gpg.x509.program=false -c gpg.ssh.program=false -c gpg.ssh.allowedSignersFile=/dev/null \
-    -c log.showSignature=false "$@"
+  git -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
+    -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false "$@"
 }
 
 # Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it
