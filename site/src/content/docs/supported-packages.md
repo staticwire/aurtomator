@@ -199,6 +199,8 @@ alerts:
 
 Parts that change at every update, as the version without its dots, need a manual update each time.
 
+Dashes in place of some of the `pkgver_dash` characters, as `${pkgver/.rc/-rc}` with `pkgver_dash: .`, and any dash with `pkgver_dash: ''` pass verify, which reads every dash form of the version. The check of missing arches and the requires rules of `python.pyproject` build URLs from the `pkgver` and, with `pkgver_dash: _` or `.`, from the `pkgver` with each of these characters as a dash, as `${pkgver//./-}`. With another form in a source URL, the update leaves no arch out and the arches of `arch_out` stay out, and `python.pyproject` fails the check with `the check does not derive the form of <version> in <url>`. For versions such as `1.1.0-rc1`, the form that every check reads is `pkgver_dash: _` with `${pkgver//_/-}` in the sources: vercmp orders `1.1.0_rc1` and `1.1.0.rc1` as equal, so the change needs no `epoch`. Packages with `pkgver_dash: ''` set `python.pypi` or `python: none`.
+
 ### Checksum arrays below commands or functions (BLOCKED)
 
 Checksum arrays below the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function, a condition or a here-document, and text after the `)` of a checksum array. Assignments may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does.

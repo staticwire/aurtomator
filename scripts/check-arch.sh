@@ -127,7 +127,12 @@ for arch in "${ask[@]}"; do
     old_up=$(_unformat_version "$old_ver" "$format")
     new_up=$(_unformat_version "$VERSION" "$format")
   fi
+  if ! urls=$(arch_urls "$dir/.SRCINFO" "$arch" "$old_ver" "$VERSION" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset"); then
+    log_info "$PKG_NAME: the check does not derive the form of $old_ver in a source_$arch URL of the AUR, so an update cannot leave an arch out, see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
+    finish "${out_keys[*]}"
+  fi
   while IFS= read -r url; do
+    [[ -n "$url" ]] || continue
     # Co-maintainers write these URLs, and the messages bring them to the terminal
     if has_control "$url"; then
       log_err "$PKG_NAME $VERSION: the AUR '.SRCINFO' has a source_$arch URL with a control character: $(_shown_line "$url")"
@@ -148,7 +153,7 @@ for arch in "${ask[@]}"; do
       log_warn "$PKG_NAME $VERSION: no archive for $arch at $url"
       missing[$arch]=1
     fi
-  done < <(arch_urls "$dir/.SRCINFO" "$arch" "$old_ver" "$VERSION" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset")
+  done <<<"$urls"
 done
 
 leaving=()

@@ -620,6 +620,38 @@ _undash_version() {
   printf '%s\n' "$out$rest"
 }
 
+# Print line $1 with version $2 in the form ${pkgver//<pkgver_dash $4>/-} turned into version $3, arch
+# names $5 kept; fails when $1 holds $2 with dashes in any other form, which the check does not derive
+_bump_dash_form() {
+  local line="$1" old="$2" new="$3" dash="$4" re="" rest c i match
+  if [[ -z "$dash" || "$old" == "$new" ]]; then
+    printf '%s\n' "$line"
+    return 0
+  fi
+  for ((i = 0; i < ${#old}; i++)); do
+    c="${old:i:1}"
+    if [[ "$dash" == drop ]] && ((i > 0)); then
+      re+="-?"
+    fi
+    if [[ "$c" == "$dash" ]]; then
+      re+="[$c-]"
+    else
+      re+="[$c]"
+    fi
+  done
+  re="(^|[^0-9.])($re)([^0-9]|$)"
+  rest="$line"
+  while [[ "$rest" =~ $re ]]; do
+    match="${BASH_REMATCH[2]}"
+    if [[ "$match" != "$old" && ("$dash" == drop || "$match" != "${old//"$dash"/-}") ]]; then
+      return 1
+    fi
+    rest="${rest#*"${BASH_REMATCH[1]}$match"}"
+  done
+  [[ "$dash" == drop ]] || line=$(_bump_version "$line" "${old//"$dash"/-}" "${new//"$dash"/-}" "" "" "${5:-}")
+  printf '%s\n' "$line"
+}
+
 # Args: $1=AUR line, $2=prepared line, $3=old and $4=new version, $5=pkgver_dash or drop, $6=arch names
 # Returns: 0 when the prepared line is the AUR line with the version replaced, a dash in place
 #          of the pkgver_dash character counting as that character, or as nothing for drop

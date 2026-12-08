@@ -716,7 +716,7 @@ python_source() {
 # [project] table of that file in the first https archive of the sources, at the new version
 _python_pyproject() {
   local LC_ALL=C file=$1 path=$4 url="" line old new format dir top kind value name="" python="" has="" dynamic=""
-  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first current
+  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
@@ -738,15 +738,15 @@ _python_pyproject() {
   format=$(pkg_get "$file" '.pkgver_format // ""')
   dash=$(pkgver_dash "$file")
   new=$(to_pkgver "$2" "$dash" "$format")
+  up_old=$(_unformat_version "$old" "$format")
+  up_new=$(_unformat_version "$new" "$format")
   words=$(_srcinfo_arch_words "$3")
   first=$url
-  # Sources can hold the dashes of upstream, which current keeps while its pkgver is the one of the .SRCINFO
-  current=$(pkg_get "$file" '.current // ""')
-  if [[ -n "$dash" && -n "$current" && "$(to_pkgver "$current" "$dash" "$format")" == "$old" ]]; then
-    url=$(_bump_version "$url" "$current" "$2" "" "" "$words")
+  if ! url=$(_bump_dash_form "$url" "${up_old:-$old}" "${up_new:-$new}" "$dash" "$words"); then
+    log_err "$fail: the check does not derive the form of ${up_old:-$old} in $first, so set 'python.pypi' or 'python: none', see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
+    return 1
   fi
-  url=$(_bump_version "$url" "$old" "$new" "$(_unformat_version "$old" "$format")" "$(_unformat_version "$new" "$format")" \
-    "$words")
+  url=$(_bump_version "$url" "$old" "$new" "$up_old" "$up_new" "$words")
   if [[ "$old" != "$new" && "$url" == "$first" ]]; then
     log_err "$fail: the check finds no form of $old in $url"
     return 1

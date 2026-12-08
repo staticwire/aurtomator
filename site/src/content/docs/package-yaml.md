@@ -47,7 +47,7 @@ Regexes hold at most 256 characters and repeat each part at most 64 times, as in
 
 ## pkgver_dash
 
-`pkgver` cannot hold dashes, so `check-update.sh` refuses versions such as `1.9.0-1` from npm or `1.0.0-beta.24` from crates.io. With `pkgver_dash`, it first replaces every `-` of the version. PKGBUILDs turn the character back into a dash where source URLs need one, as `${pkgver//_/-}` does for `_`. `.` suits PKGBUILDs that already write the dash as a dot, such as pijul with `_pkgver=${pkgver/.beta/-beta}`. Versions given to `update-pkg.sh` by hand are taken as they are.
+`pkgver` cannot hold dashes, so `check-update.sh` refuses versions such as `1.9.0-1` from npm or `1.0.0-beta.24` from crates.io. With `pkgver_dash`, it first replaces every `-` of the version. PKGBUILDs turn the character back into a dash where source URLs need one, as `${pkgver//_/-}` does for `_`. `.` suits PKGBUILDs that already write the dash as a dot, such as pijul with `_pkgver=${pkgver/.beta/-beta}`. The check of missing arches and the requires rules of `python.pyproject` take no such form in a URL, see [Parts of the version the check does not derive](/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked). Versions given to `update-pkg.sh` by hand are taken as they are.
 
 Pre-releases mapped to `_` or `.` sort above their final release: `vercmp 1.0.0.beta.24 1.0.0` and `vercmp 0.60.0_RC1 0.60.0` are both `1`. Final releases then count as downgrades, see [Downgrades and version jumps](/features/downgrades/), and AUR packages need `epoch`, which aurtomator does not write.
 

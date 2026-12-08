@@ -1254,6 +1254,21 @@ MOCKCURL
   [ "$output" = https://example.com/build/4216/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: arch_urls takes the version with pkgver_dash . in its pkgver and all-dash forms alone" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '\tsource_aarch64 = %s\n' https://example.com/download/2026-11-30/demo-2026.11.30-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 2026.11.30 2026.12.07 "" "" . "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/download/2026-12-07/demo-2026.12.07-aarch64.tar.gz ]
+  printf '\tsource_aarch64 = %s\n' https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 1.1.0.rc1 1.1.0.rc2 "" "" . "" ""
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 1.1.0.rc1 1.1.0.rc1 "" "" . "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz ]
+}
+
 @test "arch.sh: arch_urls keeps the digits of arch names that hold the old version" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = x86_64' $'\tarch = aarch64' \
@@ -4208,35 +4223,47 @@ python:
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
 }
 
-# Helper: python_source of demo at 1.1.0-rc2 for current 1.1.0-rc1 and the YAML line $1, with the
-# .SRCINFO at pkgver $2 and a source URL with 1.1.0-rc1
+# Helper: python_source of demo at version $3 for the YAML line $1, with the .SRCINFO at pkgver $2 and
+# source URL $4, and the archive of pyproject_env as file $5 of files.pythonhosted.org
 run_dash_source() {
-  sed -i "s/^\tpkgver = .*/\tpkgver = $2/" "$TEST_TMPDIR/demo.SRCINFO"
+  sed -i -e "s/^\tpkgver = .*/\tpkgver = $2/" -e "s|^\tsource = .*::https://.*|\tsource = demo.tar.gz::$4|" \
+    "$TEST_TMPDIR/demo.SRCINFO"
+  cp "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/$5"
   create_test_package "demo" "github-release" "upstream:
   project: o/demo
 python:
   pyproject: pyproject.toml
-current: 1.1.0-rc1
 $1"
-  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" 1.1.0-rc2 "$2" &&
-    printf "%s\n" "$PY_HEADERS"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; python_source "$1" "$3" "$2" &&
+    printf "%s\n" "$PY_HEADERS"' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.SRCINFO" "$3"
 }
 
 @test "pyrules.sh: python_source reads the archive of the new upstream version for a package with pkgver_dash" {
-  local dash
-  pyproject_env "$TOML" pyproject.toml 'demo.tar.gz::https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz'
-  mv "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/demo-1.1.0-rc2.tar.gz"
-  for dash in _ . ''; do
-    run_dash_source "pkgver_dash: '$dash'" "1.1.0${dash}rc1"
-    [ "$status" -eq 0 ]
-    [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
-  done
+  local src=https://files.pythonhosted.org/packages/src
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: _" 1.1.0_rc1 1.1.0_rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+  run_dash_source "pkgver_dash: ." 2026.11.30 2026.12.07 "$src/demo-2026-11-30.tar.gz" demo-2026-12-07.tar.gz
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Name: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_source fails on a source URL with the version in a dash form that pkgver_dash does not write" {
+  local src=https://files.pythonhosted.org/packages/src
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: ." 1.1.0.rc1 1.1.0.rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check does not derive the form of 1.1.0.rc1 in $src/demo-1.1.0-rc1.tar.gz, "* ]]
+  run_dash_source "pkgver_dash: ''" 1.1.0rc1 1.1.0rc2 "$src/demo-1.1.0-rc1.tar.gz" demo-1.1.0-rc2.tar.gz
+  [ "$status" -eq 1 ]
+  [[ "$stderr" == *": the check does not derive the form of 1.1.0rc1 in $src/demo-1.1.0-rc1.tar.gz, "* ]]
 }
 
 @test "pyrules.sh: python_source fails when the source URL holds no form of the version of the .SRCINFO" {
-  pyproject_env "$TOML" pyproject.toml 'demo.tar.gz::https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz'
-  mv "$MOCK_FILES_DIR/demo-1.1.0.tar.gz" "$MOCK_FILES_DIR/demo-1.1.0-rc1.tar.gz"
-  run_dash_source "pkgver_dash: _" 1.1.0_rc0
+  pyproject_env "$TOML" pyproject.toml
+  run_dash_source "pkgver_dash: _" 1.1.0_rc0 1.1.0_rc2 https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz \
+    demo-1.1.0-rc2.tar.gz
   [ "$status" -eq 1 ]
   [[ "$stderr" == *": the check finds no form of 1.1.0_rc0 in https://files.pythonhosted.org/packages/src/demo-1.1.0-rc1.tar.gz" ]]
 }
@@ -9413,6 +9440,26 @@ current_asset: '7'"
   run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" arch-demo 1.0.0 --asset 8
   [ "$status" -eq 0 ]
   [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/demo-1.0.0-8-aarch64.tar.gz\nhttps://example.com/demo-1.0.0-8-x86_64.tar.gz' ]
+}
+
+@test "check-arch: asks nothing when a URL holds the version with dashes that pkgver_dash does not write" {
+  create_test_package arch-demo github-release "upstream:
+  project: owner/repo
+current: 1.1.0.rc1
+pkgver_dash: ."
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=arch-demo' 'pkgver=1.1.0.rc1' 'pkgrel=1' "arch=('x86_64' 'aarch64')" \
+    'source_x86_64=("https://example.com/v${pkgver/.rc/-rc}/demo-x86_64.tar.gz")' \
+    'source_aarch64=("https://example.com/v${pkgver/.rc/-rc}/demo-aarch64.tar.gz")' >"$TEST_TMPDIR/PKGBUILD"
+  printf '%s\n' 'pkgbase = arch-demo' $'\tpkgver = 1.1.0.rc1' $'\tpkgrel = 1' $'\tarch = x86_64' $'\tarch = aarch64' \
+    $'\tsource_x86_64 = https://example.com/v1.1.0-rc1/demo-x86_64.tar.gz' \
+    $'\tsource_aarch64 = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz' '' 'pkgname = arch-demo' >"$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote arch-demo "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  mock_heads
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" arch-demo 1.1.0.rc2
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TEST_TMPDIR/heads.log" ]
 }
 
 # === check-all.sh: moved sources ===
