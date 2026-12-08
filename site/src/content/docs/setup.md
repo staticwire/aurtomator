@@ -207,7 +207,7 @@ cd <repository>
 It runs five steps in order:
 
 1. `identity`: the git name and email of your AUR commits, which CI commits under too
-2. `ssh`: existing SSH key for the AUR. CI uses the key without a prompt, so the step refuses keys with a passphrase and prints the commands that make a copy without one
+2. `ssh`: existing SSH key for the AUR. CI uses the key without a prompt, so the step refuses keys with a passphrase and prints the commands that make a key for CI alone, which goes into the AUR account beside your own
 3. `gpg`: optional commit signing, see [GPG signing](/gpg-signing/)
 4. `secrets`: sets `AUR_SSH_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` and, with GPG, `GPG_SIGNING_KEY` in your GitHub repository. Missing keys, and keys with a passphrase, stop it before it sets any secret
 5. `verify`: checks the identity, SSH access to the AUR with the saved key alone, as CI has it, GPG signing, the secrets, Issues and the two calling workflows

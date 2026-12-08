@@ -186,9 +186,10 @@ check_ssh_key() {
     return 0
   elif grep -qi "incorrect passphrase" <<<"$key_check"; then
     fail "SSH key has a passphrase: $AUR_SSH_KEY"
-    printf "\n  CI uses the key without a prompt. Remove the passphrase from a copy:\n"
-    printf "    cp %s %s-ci\n" "$AUR_SSH_KEY" "$AUR_SSH_KEY"
-    printf "    ssh-keygen -p -N '' -f %s-ci\n" "$AUR_SSH_KEY"
+    printf "\n  CI uses the key without a prompt. Make a key for CI alone:\n"
+    printf "    ssh-keygen -t ed25519 -N '' -f %s-ci -C \"aurtomator@aur\"\n" "$AUR_SSH_KEY"
+    printf "  Add %s-ci.pub on https://aur.archlinux.org under My Account > SSH Public Key,\n" "$AUR_SSH_KEY"
+    printf "  on a line of its own beside your key, then run:\n"
     printf "    %s ssh --ssh-key %s-ci\n\n" "$SETUP_CMD" "$AUR_SSH_KEY"
     return 1
   else
