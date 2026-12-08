@@ -46,7 +46,11 @@ Your repository holds one YAML per package, which names its upstream source, and
 
 ## Quick start
 
-The scripts run on Arch Linux and Arch-based systems with the tools of [Prerequisites](https://aurtomator.dev/setup/#prerequisites).
+The scripts run on Arch Linux and Arch-based systems with these packages, see [Prerequisites](https://aurtomator.dev/setup/#prerequisites):
+
+```bash
+sudo pacman -S --needed git openssh go-yq curl pacman-contrib
+```
 
 1. Create your repository from template [staticwire/aurtomator-seed](https://github.com/staticwire/aurtomator-seed) with [Use this template](https://github.com/staticwire/aurtomator-seed/generate). Check that Issues are enabled in its settings, and that `Check AUR Package Updates` and `Validate packages` are enabled in its Actions tab ([details](https://aurtomator.dev/setup/#after-creating-the-repository)).
 2. Clone your repository:
