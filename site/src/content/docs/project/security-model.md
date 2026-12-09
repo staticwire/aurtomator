@@ -104,6 +104,8 @@ gh attestation verify aurtomator-X.Y.Z.tar.gz -R staticwire/aurtomator \
 
 `gh attestation verify` fails unless `release-please.yml` of `staticwire/aurtomator` signed the archive in a run on `main` at that commit.
 
+The certificate names the commit and no tag, so the check proves which commit and which workflow made the archive, and not its version number. Holders of the key of the App can put a new tag on the commit of an older release and publish its signed archive under the new number. Its release passes the check, Dependabot then offers that older code as a newer release, and the compare view in [What aurtomator does not protect against](#what-aurtomator-does-not-protect-against) shows it.
+
 Beside the archive, these releases carry the attestation in two files. `aurtomator-X.Y.Z.tar.gz.sigstore.json` is its Sigstore bundle, with the certificate of the run. With `--bundle`, `gh attestation verify` reads the attestation from that file in place of the GitHub API:
 
 ```sh
