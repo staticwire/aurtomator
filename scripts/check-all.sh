@@ -1343,10 +1343,13 @@ CHECK_END=$TAIL_END
 # Sets INVALID to the error lines of the offline checks of validate-pkg.sh for each package whose file
 # fails them, and exits when the checks end without a result
 invalid_files() {
-  local results errors rc=0 kind name line
+  local results errors rc=0 kind name line start
   results=$(mktemp)
   errors=$(mktemp)
+  start=$EPOCHSECONDS
   "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" --all "$results" >/dev/null 2>"$errors" || rc=$?
+  # The checks take time of the budget of the run before the first version check
+  log_info "Offline checks of ${#check_files[@]} package file(s) took $((EPOCHSECONDS - start)) s"
   if ((rc > 1)); then
     log_err "'validate-pkg.sh --all' failed with exit code $rc: $(last_bytes "$errors" | shown_text)"
     rm -f -- "$results" "$errors"

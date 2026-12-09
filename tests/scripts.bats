@@ -1615,6 +1615,15 @@ alerts: []"
   [ "$(<"$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
 }
 
+@test "check-all: logs the count and the seconds of the offline checks" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  create_test_package "other" "step" "current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "Offline checks of 2 package file(s) took "[0-9]+" s" ]]
+}
+
 @test "check-all: stops when validate-pkg.sh ends with neither a pass nor failed packages" {
   stand_in_strategy step 2.0.0
   create_test_package "pkg" "step" "current: '1.0.0'"
