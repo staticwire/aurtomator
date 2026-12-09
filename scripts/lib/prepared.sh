@@ -625,7 +625,8 @@ _undash_version() {
 # names $5 kept; fails when $1 holds $2 with dashes in any other form, which the check does not derive
 _bump_dash_form() {
   local line="$1" old="$2" new="$3" dash="$4" re="" rest c i match
-  if [[ -z "$dash" || "$old" == "$new" ]]; then
+  # Empty versions match an empty string at every pass of the loop below
+  if [[ -z "$dash" || -z "$old" || "$old" == "$new" ]]; then
     printf '%s\n' "$line"
     return 0
   fi

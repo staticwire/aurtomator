@@ -8498,6 +8498,12 @@ write_srcinfo_archs() {
   [ "$output" = "demo-1-0" ]
 }
 
+@test "_bump_dash_form: keeps the line for an empty old version" {
+  run timeout 10 bash -c 'source "$1/scripts/lib.sh"; _bump_dash_form "https://e.org/demo-1-3-0.tar.gz" "" 1_3_1 _' _ "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "https://e.org/demo-1-3-0.tar.gz" ]
+}
+
 @test "check_prepared_srcinfo: rejects a dash outside the version with pkgver_dash" {
   write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.0.0.beta.11 "https://static.crates.io/pijul-1.0.0-beta.11.crate" "$H1"
   write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.0.0.beta.24 "https://static-crates.io/pijul-1.0.0-beta.24.crate" "$H2"
