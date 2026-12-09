@@ -1269,6 +1269,19 @@ MOCKCURL
   [ "$output" = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: arch_urls keeps the arch names that hold the old asset value" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'pkgbase = app' $'\tpkgver = 1.2.0' $'\tarch = armv7h' $'\tarch = x86_64' \
+    $'\tsource_armv7h = https://example.com/v1.2.0/app-1.2.0-7-armv7h.tar.gz' \
+    $'\tsource_x86_64 = https://example.com/v1.2.0/app-1.2.0-64-x86_64.tar.gz' >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" armv7h 1.2.0 1.2.0 "" "" "" 7 8
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.2.0/app-1.2.0-8-armv7h.tar.gz ]
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" x86_64 1.2.0 1.2.0 "" "" "" 64 65
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.2.0/app-1.2.0-65-x86_64.tar.gz ]
+}
+
 @test "arch.sh: arch_urls keeps the digits of arch names that hold the old version" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = x86_64' $'\tarch = aarch64' \
