@@ -395,6 +395,29 @@ run_lint_images() {
   [ "$output" = "::error::'ci-image/lint.Dockerfile' must pin the image of 'shfmt' by tag and digest, as 'FROM <image>:<tag>@sha256:<digest> AS shfmt'" ]
 }
 
+@test "ci: the lint job checks each run block of the actions with the shell of its step" {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$ws/.github/actions/one" "$bin"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - shell: sh' '      run: echo posix' \
+    '    - uses: ./other' '    - shell: bash' '      run: echo bash' '    - shell: sh' '      run: echo again' \
+    >"$ws/.github/actions/one/action.yml"
+  # docker appends the script on stdin to the file of the shell that -s names
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+while (($#)); do
+  [[ "$1" != -s ]] || shell=$2
+  shift
+done
+cat >>"$CHECKED.$shell"
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "shellcheck the actions") | .run' "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" PATH="$bin:$PATH" CHECKED="$BATS_TEST_TMPDIR/checked" IMAGE=shellcheck bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/checked.sh")" = $'echo posix\necho again' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/checked.bash")" = "echo bash" ]
+}
+
 # The lint steps check only the files they name: shellcheck -x reads a
 # sourced file but reports nothing in it, and shfmt does not read it
 @test "ci: shellcheck and shfmt check every script in scripts and strategies" {
