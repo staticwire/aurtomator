@@ -49,7 +49,7 @@ for asset in "${assets[@]}"; do
   day="${updated%%T*}"
   day="${day//-/}"
   if [[ ! "$day" =~ ^[0-9]{8}$ ]]; then
-    echo "Unexpected 'updated_at' '${updated}' for asset '${asset}'" >&2
+    echo "Unexpected 'updated_at' ${updated@Q} for asset ${asset@Q}" >&2
     exit 1
   fi
   if ((day > newest)); then
