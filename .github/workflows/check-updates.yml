@@ -75,8 +75,13 @@ jobs:
           fi
           reasons=()
           for tag in "${found[@]}"; do
+            # gh prints the JSON of an answer with an error status too
             if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
-              reasons+=("GitHub answers no release $tag of $REPO")
+              if [[ "$(jq -r '.status? // empty' <<<"$release" 2>/dev/null)" == 404 ]]; then
+                reasons+=("$REPO has no release $tag")
+              else
+                reasons+=("Could not read release $tag of $REPO from the GitHub API")
+              fi
             elif [[ "$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release")" != true ]]; then
               reasons+=("$tag of $REPO is no published immutable release")
             else

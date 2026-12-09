@@ -6440,6 +6440,12 @@ case "$1 $2" in
   "api repos/owner/aurtomator/releases/tags/"*) ;;
   *) exit 2 ;;
 esac
+# GH_STATUS is the HTTP status of an API that fails, as gh prints it
+if [ -n "$GH_STATUS" ]; then
+  printf '{"message":"Server Error","status":"%s"}\n' "$GH_STATUS"
+  echo "gh: Server Error (HTTP $GH_STATUS)" >&2
+  exit 1
+fi
 if [ -f "$RELEASES/${2##*/}" ]; then
   cat "$RELEASES/${2##*/}"
   exit 0
@@ -6452,7 +6458,7 @@ EOF
   yq '.jobs.image.steps[] | select(.name == "Check the release") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/release.sh"
   : >"$BATS_TEST_TMPDIR/output"
   run env PATH="$bin:$PATH" REPO=owner/aurtomator SHA="$SHA" GH_TOKEN=token GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
-    RELEASES="$BATS_TEST_TMPDIR/releases" bash -e "$BATS_TEST_TMPDIR/release.sh"
+    RELEASES="$BATS_TEST_TMPDIR/releases" GH_STATUS="${GH_STATUS:-}" bash -e "$BATS_TEST_TMPDIR/release.sh"
 }
 
 # Writes JSON $2 as the release of tag $1 for run_pin_release_step
@@ -6486,7 +6492,11 @@ pin_release() {
   rm "$BATS_TEST_TMPDIR/releases/v1.2.0"
   run_pin_release_step
   [ "$status" -eq 1 ]
-  [ "${lines[-1]}" = "::error::GitHub answers no release v1.2.0 of owner/aurtomator" ]
+  [ "${lines[-1]}" = "::error::owner/aurtomator has no release v1.2.0" ]
+  # Other answers than HTTP 404 leave open whether the release exists
+  GH_STATUS=502 run_pin_release_step
+  [ "$status" -eq 1 ]
+  [ "${lines[-1]}" = "::error::Could not read release v1.2.0 of owner/aurtomator from the GitHub API" ]
   SHA=4444444444444444444444444444444444444444 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::4444444444444444444444444444444444444444 is the commit of no release tag of owner/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
@@ -6516,7 +6526,7 @@ pin_release() {
   [ ! -s "$BATS_TEST_TMPDIR/output" ]
   [[ "$output" == *"::error::v1.10.0 of owner/aurtomator is no published immutable release"* ]]
   [[ "$output" == *"::error::v1.3.0 of owner/aurtomator is no published immutable release"* ]]
-  [[ "$output" == *"::error::GitHub answers no release v1.2.0 of owner/aurtomator"* ]]
+  [[ "$output" == *"::error::owner/aurtomator has no release v1.2.0"* ]]
 }
 
 # Runs the step of the image job that checks the attestation of the release archive, with a gh that
