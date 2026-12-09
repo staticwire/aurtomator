@@ -101,7 +101,7 @@ The pin by commit SHA fixes `action.yaml` of the action, and that file runs the 
 
 ## Documentation site
 
-`docs.yml` builds the site in `site/` on pull requests and on pushes to `main` that change `site/`, `assets/`, `VERSION` or the workflow itself, and by hand. Pushes to a pull request cancel its older runs. Job `build` first runs `npm ci --dry-run --ignore-scripts` in `site/`, which stops when `package-lock.json` lags `package.json`, since `withastro/action` installs with `npm install` and goes on in that case. Then `withastro/action` builds the site and uploads it as the artifact of GitHub Pages. On `main`, job `deploy` publishes that artifact with `actions/deploy-pages` in the environment `github-pages`, with `pages: write` and `id-token: write`, since `deploy-pages` proves the source of the deployment with an OIDC token. Deploys wait for each other, and none cancels another.
+`docs.yml` builds the site in `site/` on pull requests and on pushes to `main` that change `site/`, `assets/`, `VERSION` or the workflow itself, and by hand. Pushes to a pull request cancel its older runs. Job `build` first runs `npm ci --dry-run --ignore-scripts` in `site/`, which stops when `package-lock.json` lags `package.json`, since `withastro/action` installs with `npm install` and goes on in that case. Then `withastro/action` builds the site and uploads it as the artifact of GitHub Pages. On `main` of `staticwire/aurtomator` alone, job `deploy` publishes that artifact with `actions/deploy-pages` in the environment `github-pages`, with `pages: write` and `id-token: write`, since `deploy-pages` proves the source of the deployment with an OIDC token. Deploys wait for each other, and none cancels another.
 
 ## Release workflow
 
