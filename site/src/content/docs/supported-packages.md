@@ -244,6 +244,14 @@ Real checksums for downloads over `http` or `ftp`, for git sources over a protoc
 
 **Correct approach:** use the `https` URL where the host serves one. Packages that need one of the other sources need a manual update.
 
+### Sources past the download limits of verify (BLOCKED)
+
+Sources over 2 GiB, or sources of one package over 4 GiB together, the sources of every arch counted.
+
+**Detection:** verify downloads every source with a checksum other than `SKIP` again and stops past either limit with `The download of <url> passes the limit of 2 GiB of one source` or `The downloads of the package pass the budget of 4 GiB at <url>`. Git sources name the same limits in messages that start with `The fetch of tag=<tag> of <url>` or `The files of tag=<tag> of <url>`, or with `commit=` for a pinned commit. Both limits are fixed, and no key or variable raises them, so every update of such a package fails.
+
+**Correct approach:** update the package by hand and delete its YAML, so no run checks it.
+
 ### Packages with patches (WARNING)
 
 Packages with `.patch` or `.diff` files in `source=()`. The audit warns: patches often survive a minor bump and can break on a major one.

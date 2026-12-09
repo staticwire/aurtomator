@@ -96,6 +96,14 @@ case "$url" in
       http_code=404
     fi
     ;;
+  # Open issues of label update-held of repository owner/ci, as a test writes them to issues.json
+  *"api.github.com/repos/owner/ci/issues?labels=update-held&state=open&per_page=100")
+    if [[ -f "$MOCK_FILES_DIR/issues.json" ]]; then
+      cat "$MOCK_FILES_DIR/issues.json"
+    else
+      http_error 500
+    fi
+    ;;
   # PyPI: a server error on the simple page of a project
   *pypi.org/simple/flaky/)
     http_error 503
@@ -470,6 +478,10 @@ case "$url" in
   # Fixed release tag whose assets get re-uploaded
   *api.github.com/repos/*/releases/tags/models)
     echo '{"tag_name": "models", "html_url": "https:\/\/example.com\/", "assets": [{"name": "voice-a.tar.bz2", "updated_at": "2025-12-02T06:55:38Z"}, {"name": "voice-b.tar.bz2", "updated_at": "2026-01-15T10:00:00Z"}, {"name": "voice-c.tar.bz2", "updated_at": "2024-03-09T00:00:00Z"}, {"name": "voice-d.tar.bz2", "updated_at": "soon"}]}'
+    ;;
+  # JSON escapes of a line break before a workflow command, which yq turns into the line break
+  *api.github.com/repos/*/releases/tags/broken-date)
+    printf '%s\n' '{"tag_name": "broken-date", "assets": [{"name": "voice-a.tar.bz2", "updated_at": "1.0.0\n::warning::injected"}]}'
     ;;
   # Tags with # and %, which the strategies encode in the path
   *api.github.com/repos/*/releases/tags/models%232026)

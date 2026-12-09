@@ -66,21 +66,31 @@ jobs:
             echo "::error::Could not list the tags of $REPO"
             exit 1
           fi
-          tag=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
-            sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -V | tail -n 1)
-          if [[ -z "$tag" ]]; then
+          # Second tags at the commit can have no release, so each tag gets its turn, newest first
+          mapfile -t found < <(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
+            sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -Vru)
+          if ((${#found[@]} == 0)); then
             echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
           fi
-          if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
-            echo "::error::GitHub answers no release $tag of $REPO"
-            exit 1
-          fi
-          if [[ "$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release")" != true ]]; then
-            echo "::error::$tag of $REPO is no published immutable release"
-            exit 1
-          fi
-          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          reasons=()
+          for tag in "${found[@]}"; do
+            # gh prints the JSON of an answer with an error status too
+            if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
+              if [[ "$(jq -r '.status? // empty' <<<"$release" 2>/dev/null)" == 404 ]]; then
+                reasons+=("$REPO has no release $tag")
+              else
+                reasons+=("Could not read release $tag of $REPO from the GitHub API")
+              fi
+            elif [[ "$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release")" != true ]]; then
+              reasons+=("$tag of $REPO is no published immutable release")
+            else
+              echo "tag=$tag" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          printf '::error::%s\n' "${reasons[@]}"
+          exit 1
 
       # The token of the App creates tags and releases, and only a run of release-please.yml on main
       # at the pinned commit gets the certificate that signs the archive of the release
@@ -130,6 +140,9 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read # check-all.sh reads the sources that the open issues of moved sources name
     outputs:
       prepare: ${{ steps.decide.outputs.prepare }}
       to-prepare: ${{ steps.decide.outputs.to-prepare }}
@@ -1426,20 +1439,23 @@ jobs:
           # run without the list of packages closes none
           if [[ -f "$STATUS_DIR/_packages" ]]; then
             arched=$(lib open_issues arch-missing)
+            noticed=$(lib open_issues update-notice)
             name_re='[a-z0-9][a-z0-9.+_-]*'
             failed_re="^❌ (${name_re}): (check|update) failed\$"
             held_re="^✋ (${name_re}): (update held|source moved)\$"
             arch_re="^⚠️ (${name_re}): .+ without .+\$"
+            notice_re="^🔔 (${name_re}): ([A-Za-z0-9._+]+ notice|commits by others in the AUR)\$"
             while read -r number title; do
               [[ -n "$number" ]] || continue
-              [[ "$title" =~ $failed_re || "$title" =~ $held_re || "$title" =~ $arch_re ]] || continue
+              [[ "$title" =~ $failed_re || "$title" =~ $held_re || "$title" =~ $arch_re || "$title" =~ $notice_re ]] || continue
               pkg_name=${BASH_REMATCH[1]}
               grep -qxF -e "$pkg_name" "$STATUS_DIR/_packages" && continue
               comment=$(lib retired_close_comment "$pkg_name" "$RUN_URL")
               close_issue "$number" "$comment"
             done <<<"$open
           $held
-          $arched"
+          $arched
+          $noticed"
           fi
 
           # notify-failure opens this issue, and a run without a failed job closes it
@@ -1569,13 +1585,14 @@ jobs:
           grouped=()
 
           # Creates label $1 with color $2 and description $3 when it is
-          # missing and lists the titles of its open issues, once per label
-          declare -A titles=()
+          # missing and lists the numbers and titles of its open issues, once per label
+          declare -A titles=() numbered=()
           use_label() {
             [[ -z "${titles[$1]+set}" ]] || return 0
             lib issue_write label create "$1" --color "$2" --description "$3" 2>/dev/null || true
             # sh -e loses the status of a command left of a pipe, so the list goes into a variable first
             listed=$(lib open_issues "$1")
+            numbered[$1]=$listed
             titles[$1]=$(cut -d ' ' -f 2- <<<"$listed")
           }
 
@@ -1599,6 +1616,7 @@ jobs:
           # Opens an issue with label $1 and title $4 unless one is open. use_label takes $2 and $3,
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
+            created=""
             use_label "$1" "$2" "$3"
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
@@ -1612,7 +1630,12 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body block listed number old
+            local title="✋ $1: source moved" counts body block number old
+            # The check run gives moved without verify while the open issue names the sources of upstream
+            if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
+              echo "The open issue names the sources of upstream: $title"
+              return 0
+            fi
             use_label update-held fbca04 "Update waits for a hand edit"
             [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
             counts=$(lib moved_compare_counts "$2")
@@ -1623,8 +1646,7 @@ jobs:
             fi
             block=${body#*'```yaml'}
             block=${block%%'```'*}
-            listed=$(lib open_issues update-held)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
             if [[ "$old" == *"$block"* ]]; then
               echo "Issue already open: $title"
@@ -1636,15 +1658,14 @@ jobs:
           # Opens the issue of the held update of package $1 with status file $2, or writes the body of this run into the
           # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
           held_issue() {
-            local title="✋ $1: update held" body listed number old version new comments newest comment rc=0
+            local title="✋ $1: update held" body number old version new comments newest comment rc=0
             use_label update-held fbca04 "Update waits for a hand edit"
             body=$(lib alert_issue_body "$2" "$RUN_URL")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
               create_issue update-held "$title" "$body"
               return 0
             fi
-            listed=$(lib open_issues update-held)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
             new=$(<"$2")
             new=${new#held: }
@@ -1668,6 +1689,37 @@ jobs:
               fi
             fi
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
+          }
+
+          # Comments the error of status file $2 on the open failure issue of package $1, of either kind, when
+          # the issue holds another error; the next run reads the key of the comment
+          comment_failure() {
+            local number body comments comment
+            number=$(awk -v a="❌ $1: check failed" -v b="❌ $1: update failed" \
+              '{ t = substr($0, index($0, " ") + 1) } t == a || t == b { print $1; exit }' <<<"${numbered[auto-update]}")
+            body=$(gh issue view "$number" --json body --jq .body)
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            if ! printf '%s\n%s\n' "$body" "$comments" | lib failure_changed "$2"; then
+              echo "Issue already open for $1, skipping"
+              return 0
+            fi
+            comment=$(lib failure_comment "$2" "$RUN_URL")
+            printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+          }
+
+          # Closes the open notices of package $1 for versions other than $2, whose new notice replaces them;
+          # the notice of commits by others has no version in its title and stays
+          close_notices() {
+            local number title version comment
+            comment=$(lib notice_close_comment "$1" "$2" "$RUN_URL")
+            while read -r number title; do
+              [[ -n "$number" && "$title" == "🔔 $1: "*" notice" ]] || continue
+              version=${title#"🔔 $1: "}
+              version=${version%" notice"}
+              [[ "$version" =~ ^[A-Za-z0-9._+]+$ && "$version" != "$2" ]] || continue
+              lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
+            done <<<"${numbered[update-notice]}"
           }
 
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
@@ -1707,7 +1759,7 @@ jobs:
 
                 # Matches whole titles, since a search for foo also finds the issue of foo-bar
                 if grep -qxF -e "❌ $pkg_name: check failed" -e "❌ $pkg_name: update failed" <<<"${titles[auto-update]}"; then
-                  echo "Issue already open for $pkg_name, skipping"
+                  comment_failure "$pkg_name" "$status_file"
                   continue
                 fi
                 # The open issue of its host holds the failed check of a package, also in a run that
@@ -1736,6 +1788,7 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: ${status#*: } notice" alert_issue_body "$status_file"
+                  [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac
@@ -1758,14 +1811,13 @@ jobs:
           # Pushes over commits of others in the AUR give one notice a package, which the next run closes; later pushes
           # comment their list on it, unless the notice or a comment of this workflow ends with the key of the list
           others_notice() {
-            local title="🔔 $1: commits by others in the AUR" key listed number old body
+            local title="🔔 $1: commits by others in the AUR" key number old body
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
               create_issue update-notice "$title" "$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")"
               return 0
             fi
             key=$(lib others_key "$STATUS_DIR/$1")
-            listed=$(lib open_issues update-notice)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-notice]}")
             old=$(gh issue view "$number" --json body --jq .body)
             old+=$'\n'$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
               --jq '.[] | select(.user.login == "github-actions[bot]") | .body')

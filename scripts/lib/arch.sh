@@ -371,10 +371,40 @@ arch_urls() {
   while IFS= read -r url; do
     url="${url#*::}"
     [[ "$url" == https://* ]] || continue
-    [[ -z "$8" ]] || url="${url//"$8"/"$9"}"
+    [[ -z "$8" ]] || url=$(_replace_asset "$url" "$8" "$9" "$arch_words")
     url=$(_bump_dash_form "$url" "${5:-$old}" "${6:-$new}" "$dash" "$arch_words") || return 1
     _bump_version "$url" "$old" "$new" "$5" "$6" "$arch_words"
   done < <(awk -v k="$key" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1")
+}
+
+# Print line $1 with each asset value $2 replaced by $3; arch names $4 with a letter stay as they are,
+# so value 7 leaves armv7h, and a value that starts where a shorter arch name starts is replaced
+_replace_asset() {
+  local rest="$1" out="" word kept
+  local -a words=() names=()
+  read -ra words <<<"$4"
+  for word in "${words[@]}"; do
+    [[ "$word" != *[A-Za-z]* ]] || names+=("$word")
+  done
+  while [[ -n "$rest" ]]; do
+    kept=""
+    for word in "${names[@]}"; do
+      if [[ "$rest" == "$word"* ]] && ((${#word} > ${#kept})); then
+        kept="$word"
+      fi
+    done
+    if [[ "$rest" == "$2"* ]] && ((${#2} >= ${#kept})); then
+      out+="$3"
+      rest="${rest:${#2}}"
+    elif [[ -n "$kept" ]]; then
+      out+="$kept"
+      rest="${rest:${#kept}}"
+    else
+      out+="${rest:0:1}"
+      rest="${rest:1}"
+    fi
+  done
+  printf '%s\n' "$out"
 }
 
 # Returns 0 when URL $1 answers a HEAD request with a file, 1 for 404, 410 or an HTML page, 2 when

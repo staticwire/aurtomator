@@ -38,7 +38,7 @@ jobs:
 
   deploy:
     name: deploy
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'staticwire/aurtomator' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

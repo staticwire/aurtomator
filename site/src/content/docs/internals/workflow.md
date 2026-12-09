@@ -18,7 +18,7 @@ Every job checks out aurtomator at `job.workflow_sha`, the commit that the calli
 |---|---|---|
 | `check-updates` of your calling workflow | `contents: write` and `issues: write`, the most any job below gets | passes the ten secrets by name |
 | `image` | `contents: read` | none |
-| `check` | `contents: read` | the `GITLAB_TOKEN_*` secrets, in the root step Fetch GitLab tags |
+| `check` | `contents: read`, `issues: read` for the open issues of [Moved sources](/features/moved-sources/) | the `GITLAB_TOKEN_*` secrets, in the root step Fetch GitLab tags |
 | `prepare` | `contents: read` | none |
 | `rules` | `contents: read` | none |
 | `verify` | `contents: read` | none |
@@ -31,7 +31,7 @@ The jobs run on `ubuntu-latest` in the image of `ci-image/archlinux.Dockerfile` 
 
 ## The jobs
 
-`image` checks that `job.workflow_sha` is a commit SHA, since an empty one would check out `main` of aurtomator. In repositories other than aurtomator it also checks that the commit is the commit of a release tag and that the GitHub API, asked with the token of the run, shows that release as published and immutable. It downloads the archive of that release with its Sigstore bundle, and `gh attestation verify` fails unless `release-please.yml` of aurtomator signed the archive in a run on `main` at that commit on a runner of GitHub, see [Verify a release](/project/security-model/#verify-a-release). Then it reads the pinned image from `ci-image/archlinux.Dockerfile`.
+`image` checks that `job.workflow_sha` is a commit SHA, since an empty one would check out `main` of aurtomator. In repositories other than aurtomator it also reads the release tags of the commit, newest first, and takes the first whose release the GitHub API, asked with the token of the run, shows as published and immutable. It downloads the archive of that release with its Sigstore bundle, and `gh attestation verify` fails unless `release-please.yml` of aurtomator signed the archive in a run on `main` at that commit on a runner of GitHub, see [Verify a release](/project/security-model/#verify-a-release). The check takes the trust root of Sigstore from the TUF repository of Sigstore, so `image` stops the run when that repository or the release download does not answer. Then it reads the pinned image from `ci-image/archlinux.Dockerfile`.
 
 `check` runs the strategies as `builder` with the read-only workflow token and decides the run. Before them, its root step Fetch GitLab tags asks each GitLab instance of the `GITLAB_TOKEN_*` secrets for the tags of its `gitlab-tag` packages, with its own token alone, and keeps the answers in `/data/gitlab` without reading them, and **Run as builder** gives them to `builder` as `.gitlab/`, so the code that parses the answers never holds a token. The scripts read these answers only from the directory that `AURTOMATOR_GITLAB_ANSWERS` names, which Run as builder sets, so local runs ask GitLab themselves even when a commit added `.gitlab/` to the repository. The step starts no request after 300 s, and its seconds count in the 20 minutes of the checks, see [Update process](/internals/update-process/).
 
@@ -109,7 +109,7 @@ While `packages/` holds no package, the script writes nothing, so repositories f
 | `.status/<name>` | `rebuilt: 2.4.6` | rebuild pushed |
 | `.status/<name>` | `arch_back: 28+23 aarch64` | arches out are back, not pushed yet |
 | `.status/<name>` | `source_check: 0.16.0` | sources of `current` other than `current_source`, which `verify` compares with the AUR, see [Moved sources](/features/moved-sources/) |
-| `.status/<name>` | `moved: 0.16.0` | a source of `current` has other checksums than those of the AUR |
+| `.status/<name>` | `moved: 0.16.0` | a source of `current` has other checksums than those of the AUR, or the open issue of the move names the sources that upstream gives |
 | `.status/<name>` | `arch_added: 28+23 aarch64` | arches put back at the AUR version, pushed |
 | `.status/<name>` | `check_failed: <error>` | check failed |
 | `.status/<name>` | `unchecked: <reason>` | not checked in this run, since the check ran out of its minutes, the check would ask GitHub REST and the run keeps its last 400 requests of the hour for the jobs after the check, repology.org takes 40 checks a run and the package gets its check in a later run, or the package waits for the second check of the package of its project; its issues stay as they are |

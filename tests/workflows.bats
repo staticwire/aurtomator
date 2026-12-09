@@ -95,7 +95,7 @@ job_expressions() {
 @test "workflows: every job of the reusable workflows has exactly its permissions" {
   local entry workflow job expected
   local -A want=(
-    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read"}'
+    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read","issues":"read"}'
     ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
     ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
     ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
@@ -393,6 +393,29 @@ run_lint_images() {
     "FROM rhysd/actionlint:1.7.12@sha256:$digest AS actionlint"
   [ "$status" -eq 1 ]
   [ "$output" = "::error::'ci-image/lint.Dockerfile' must pin the image of 'shfmt' by tag and digest, as 'FROM <image>:<tag>@sha256:<digest> AS shfmt'" ]
+}
+
+@test "ci: the lint job checks each run block of the actions with the shell of its step" {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$ws/.github/actions/one" "$bin"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - shell: sh' '      run: echo posix' \
+    '    - uses: ./other' '    - shell: bash' '      run: echo bash' '    - shell: sh' '      run: echo again' \
+    >"$ws/.github/actions/one/action.yml"
+  # docker appends the script on stdin to the file of the shell that -s names
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+while (($#)); do
+  [[ "$1" != -s ]] || shell=$2
+  shift
+done
+cat >>"$CHECKED.$shell"
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "shellcheck the actions") | .run' "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" PATH="$bin:$PATH" CHECKED="$BATS_TEST_TMPDIR/checked" IMAGE=shellcheck bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/checked.sh")" = $'echo posix\necho again' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/checked.bash")" = "echo bash" ]
 }
 
 # The lint steps check only the files they name: shellcheck -x reads a
@@ -3222,6 +3245,54 @@ EOF
   [ "$output" = "0" ]
 }
 
+# Prints what function $1 of scripts/lib/issue.sh writes for status $2 of package foo
+failure_text() {
+  local dir="$BATS_TEST_TMPDIR/failed"
+  mkdir -p "$dir"
+  printf '%s\n' "$2" >"$dir/foo"
+  bash -c 'source "$1" && source "$2" && "$3" "$4" https://example.invalid/old' _ \
+    "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$1" "$dir/foo"
+}
+
+# The newest error of an open failure issue is that of its newest comment by the workflow, or of its body
+@test "check-updates: the open failure issue of a package gets a comment when the error changes" {
+  local late='https://e.org/x: Operation timed out after 30001 milliseconds with 0 bytes received' comment bot
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: boom"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue create'
+  # The open issue of a failed update takes the failed check
+  GH_TITLES="❌ foo: update failed" GH_BODY=$(failure_text failure_issue_body "update_failed: boom") \
+    run_issue_step foo="check_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  # curl counts the time and the bytes of each try anew
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: $late") \
+    run_issue_step foo="check_failed: ${late/30001 milliseconds with 0/30002 milliseconds with 512}"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  comment=$(failure_text failure_comment "check_failed: gone")
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  GH_COMMENTS=${bot/github-actions\[bot\]/mal} GH_TITLES="❌ foo: check failed" \
+    GH_BODY=$(failure_text failure_issue_body "check_failed: boom") run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  # A key inside the error is text of upstream, and the key the workflow writes after it counts
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom"$'\n'"$comment") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+}
+
 @test "check-updates: the issue step finds an open issue behind 30 others" {
   GH_TITLES="$(printf '❌ pkg%s: check failed\n' {1..30})"$'\n❌ foo: update failed' \
     run_issue_step foo="update_failed: boom"
@@ -3399,6 +3470,22 @@ no_issue_write() {
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Each package keeps the notice of its newest version with notes
+@test "check-updates: a new notice closes the notices of other versions of the package" {
+  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice'
+  GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title 🔔 foo: 29+1 notice ' "$GH_LOG"
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'41\n44' ]
+  # The open notice of the version closes none, and neither does a notice that GitHub refuses
+  GH_TITLES=$titles$'\n🔔 foo: 29+1 notice' run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
+  GH_CREATE_FAIL=1 GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 @test "check-updates: the issue step opens one notice for each package with commits of others under its push" {
@@ -4248,8 +4335,11 @@ run_bare_issues_step() {
   [ "$output" = $'alert_issue_body .status/bar https://example.invalid/run\nfailure_issue_body .status/foo https://example.invalid/run\nupstream_issue_body .status/_upstream https://example.invalid/run' ]
 }
 
+# The line of _moved that verify writes for the moved source of pkg
+MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222'
+
 @test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
-  run_issue_step pkg="moved: 1.0.0"
+  run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue create --title ✋ pkg: source moved --label update-held --body-file -' "$GH_LOG"
   [ "$(grep -c 'default_branch' "$GH_LOG")" = 1 ]
@@ -4260,17 +4350,38 @@ run_bare_issues_step() {
 # Sources that moved again give another accept_moved block, and the issue gets it
 @test "check-updates: the issue step writes the body of an open issue of a moved source anew for another block" {
   MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
-    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
   MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
-    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
   run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
+}
+
+# The check run gives moved without verify while the open issue names the sources of upstream
+@test "check-updates: the issue step leaves the issue of a moved source that verify did not download" {
+  MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved=$'other\t1\tsha256sums\tx\t1\t2'
+  [ "$status" -eq 0 ]
+  run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+  [ ! -s "$BODY_LOG" ]
+}
+
+@test "check-updates: the issue step lists the open issues of each label once" {
+  GH_TITLES=$'✋ pkg: source moved\n✋ foo: update held\n🔔 bar: commits by others in the AUR' GH_BODY=body \
+    run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE" foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends' bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^api repos/owner/fork/issues?labels=update-held&' "$GH_LOG")" -eq 1 ]
+  [ "$(grep -c '^api repos/owner/fork/issues?labels=update-notice&' "$GH_LOG")" -eq 1 ]
+  [ "$(grep -E '^issue (comment|edit) ' "$GH_LOG" | sort)" = "$(printf '%s\n' 'issue comment 41 --body-file -' \
+    'issue comment 42 --body-file -' 'issue edit 41 --body-file -' 'issue edit 42 --body-file -')" ]
 }
 
 # Up to date without a comparison of the sources in the run tells nothing of them
@@ -4296,6 +4407,10 @@ run_bare_issues_step() {
   grep -q '^issue close 5 ' "$GH_LOG"
   run grep -c '^issue close 4 ' "$GH_LOG"
   [ "$output" = "0" ]
+  GH_OPEN=$'6 🔔 gone: 1.2 notice\n7 🔔 gone: commits by others in the AUR\n8 🔔 kept: 1.2 notice\n9 🔔 gone: 1.2 notice again' \
+    run_close_step kept="check_failed: boom" _packages=kept
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'6\n7' ]
 }
 
 # The names of the AUR, and titles that only look like those a run writes, names
@@ -6359,17 +6474,44 @@ exit "$rc"
 }
 
 # Runs the step of the image job that checks the release of job.workflow_sha, with a git that prints
-# $TAGS for ls-remote and fails with $GIT_RC, and a gh that prints $RELEASE for the release of $WANT
+# $TAGS for ls-remote and fails with $GIT_RC, and a gh that prints the file releases/<tag> as the
+# release of a tag and answers 404 as gh does for a tag without that file
 run_pin_release_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
-  mkdir -p "$bin"
+  mkdir -p "$bin" "$BATS_TEST_TMPDIR/releases"
   printf '#!/bin/sh\n[ "$1 $2 $3" = "ls-remote --tags https://github.com/owner/aurtomator" ] || exit 2\nprintf "%%s" "$TAGS"\nexit "${GIT_RC:-0}"\n' >"$bin/git"
-  printf '#!/bin/sh\n[ "$GH_TOKEN" = token ] || exit 3\n[ "$1 $2" = "api repos/owner/aurtomator/releases/tags/$WANT" ] || exit 1\nprintf "%%s\\n" "$RELEASE"\n' >"$bin/gh"
+  cat >"$bin/gh" <<'EOF'
+#!/bin/sh
+[ "$GH_TOKEN" = token ] || exit 3
+case "$1 $2" in
+  "api repos/owner/aurtomator/releases/tags/"*) ;;
+  *) exit 2 ;;
+esac
+# GH_STATUS is the HTTP status of an API that fails, as gh prints it
+if [ -n "$GH_STATUS" ]; then
+  printf '{"message":"Server Error","status":"%s"}\n' "$GH_STATUS"
+  echo "gh: Server Error (HTTP $GH_STATUS)" >&2
+  exit 1
+fi
+if [ -f "$RELEASES/${2##*/}" ]; then
+  cat "$RELEASES/${2##*/}"
+  exit 0
+fi
+printf '{"message":"Not Found","status":"404"}\n'
+echo "gh: Not Found (HTTP 404)" >&2
+exit 1
+EOF
   chmod +x "$bin/git" "$bin/gh"
   yq '.jobs.image.steps[] | select(.name == "Check the release") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/release.sh"
   : >"$BATS_TEST_TMPDIR/output"
   run env PATH="$bin:$PATH" REPO=owner/aurtomator SHA="$SHA" GH_TOKEN=token GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
-    bash -e "$BATS_TEST_TMPDIR/release.sh"
+    RELEASES="$BATS_TEST_TMPDIR/releases" GH_STATUS="${GH_STATUS:-}" bash -e "$BATS_TEST_TMPDIR/release.sh"
+}
+
+# Writes JSON $2 as the release of tag $1 for run_pin_release_step
+pin_release() {
+  mkdir -p "$BATS_TEST_TMPDIR/releases"
+  printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/releases/$1"
 }
 
 # Pins name the commit of a published release, and the token of the run reads it under the limit of the
@@ -6377,10 +6519,10 @@ run_pin_release_step() {
 @test "workflows: the image job checks that the pinned commit is a published immutable release" {
   run yq -o=json -I=0 '.jobs.image.steps[] | select(.name == "Check the release") | [.if, .env]' "$CHECK_UPDATES"
   [ "$output" = '["github.repository != job.workflow_repository",{"REPO":"${{ job.workflow_repository }}","SHA":"${{ job.workflow_sha }}","GH_TOKEN":"${{ github.token }}"}]' ]
-  export SHA=1111111111111111111111111111111111111111 WANT=v1.2.0
-  export RELEASE='{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
-  TAGS=$(printf '%s\t%s\n' "$SHA" refs/tags/v1.1.0 2222222222222222222222222222222222222222 refs/tags/v1.2.0 \
-    "$SHA" 'refs/tags/v1.2.0^{}' 3333333333333333333333333333333333333333 refs/tags/v1.2.1)
+  export SHA=1111111111111111111111111111111111111111
+  pin_release v1.2.0 '{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
+  TAGS=$(printf '%s\t%s\n' 5555555555555555555555555555555555555555 refs/tags/v1.1.0 2222222222222222222222222222222222222222 \
+    refs/tags/v1.2.0 "$SHA" 'refs/tags/v1.2.0^{}' 3333333333333333333333333333333333333333 refs/tags/v1.2.1)
   export TAGS
   run_pin_release_step
   [ "$status" -eq 0 ]
@@ -6389,19 +6531,49 @@ run_pin_release_step() {
   local release
   for release in '{"tag_name": "v1.2.0", "draft": true, "immutable": true}' \
     '{"tag_name": "v1.2.0", "draft": false, "immutable": false}' '{"tag_name": "v1.2.1", "draft": false, "immutable": true}'; do
-    RELEASE=$release run_pin_release_step
+    pin_release v1.2.0 "$release"
+    run_pin_release_step
     [ "$status" -eq 1 ]
     [ "$output" = "::error::v1.2.0 of owner/aurtomator is no published immutable release" ]
   done
-  WANT=v9.9.9 run_pin_release_step
+  rm "$BATS_TEST_TMPDIR/releases/v1.2.0"
+  run_pin_release_step
   [ "$status" -eq 1 ]
-  [ "${lines[-1]}" = "::error::GitHub answers no release v1.2.0 of owner/aurtomator" ]
+  [ "${lines[-1]}" = "::error::owner/aurtomator has no release v1.2.0" ]
+  # Other answers than HTTP 404 leave open whether the release exists
+  GH_STATUS=502 run_pin_release_step
+  [ "$status" -eq 1 ]
+  [ "${lines[-1]}" = "::error::Could not read release v1.2.0 of owner/aurtomator from the GitHub API" ]
   SHA=4444444444444444444444444444444444444444 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::4444444444444444444444444444444444444444 is the commit of no release tag of owner/aurtomator; './aurtomator.sh pin vX.Y.Z' pins the commit of a release" ]
   GIT_RC=128 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not list the tags of owner/aurtomator" ]
+}
+
+# Second tags at the pinned commit need no release, so they stop no run
+@test "workflows: the image job takes the newest tag of the pinned commit with a published immutable release" {
+  export SHA=1111111111111111111111111111111111111111
+  TAGS=$(printf '%s\t%s\n' "$SHA" refs/tags/v1.2.0 "$SHA" refs/tags/v1.3.0 "$SHA" refs/tags/v1.10.0)
+  export TAGS
+  pin_release v1.2.0 '{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
+  pin_release v1.3.0 '{"tag_name": "v1.3.0", "draft": true, "immutable": true}'
+  run_pin_release_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = tag=v1.2.0 ]
+  pin_release v1.10.0 '{"tag_name": "v1.10.0", "draft": false, "immutable": true}'
+  run_pin_release_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = tag=v1.10.0 ]
+  rm "$BATS_TEST_TMPDIR/releases/v1.2.0"
+  pin_release v1.10.0 '{"tag_name": "v1.10.0", "draft": false, "immutable": false}'
+  run_pin_release_step
+  [ "$status" -eq 1 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [[ "$output" == *"::error::v1.10.0 of owner/aurtomator is no published immutable release"* ]]
+  [[ "$output" == *"::error::v1.3.0 of owner/aurtomator is no published immutable release"* ]]
+  [[ "$output" == *"::error::owner/aurtomator has no release v1.2.0"* ]]
 }
 
 # Runs the step of the image job that checks the attestation of the release archive, with a gh that

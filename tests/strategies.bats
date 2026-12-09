@@ -2212,6 +2212,18 @@ nightly_pages() {
   [[ "$output" == *"voice-d.tar.bz2"* ]]
 }
 
+@test "github-asset: keeps a line break of the answer inside its error line" {
+  create_test_package "test-asset-break" "github-asset" "upstream:
+  project: owner/models-repo
+  tag: broken-date
+  assets:
+    - voice-a.tar.bz2"
+
+  run "$TEST_TMPDIR/strategies/github-asset.sh" "test-asset-break"
+  [ "$status" -eq 1 ]
+  [ "${#lines[@]}" -eq 1 ]
+}
+
 # === GITHUB_TOKEN ===
 
 # Helper: one package for each GitHub strategy that calls the API, and a curl that appends its

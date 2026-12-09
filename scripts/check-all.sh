@@ -115,12 +115,12 @@ bounded_check() {
 # counts the bytes cut, a status fits the 4000 characters that an issue shows.
 ERROR_MAX=3900
 
-# Prints the error of a per-package script: its stderr without the mark of log_err, or the budget it
-# ran out of and the URL $4 of a request in flight. $1=exit code, $2=stderr file, $3=budget
+# Prints the error of a per-package script: its stderr without the lines of log_info and the mark of
+# log_err, or the budget it ran out of and the URL $4 of a request in flight. $1=exit code, $2=stderr file, $3=budget
 script_error() {
   case "$1" in
     124 | 137) echo "${4:+$4: }timed out after $3 s" ;;
-    *) last_bytes "$2" | LC_ALL=C sed 's/^❌ //' ;;
+    *) last_bytes "$2" | LC_ALL=C sed '/^ℹ️  /d; s/^❌ //' ;;
   esac
 }
 
@@ -803,6 +803,41 @@ handed_source() {
   SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
+# Commit and assets of the accept_moved block of each open issue of a moved source, by package
+MOVED_READ=""
+declare -A MOVED_OPEN=()
+
+# Reads MOVED_OPEN from the first 100 open issues of label update-held, once a run
+read_moved_issues() {
+  local LC_ALL=C json title encoded body name title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
+  local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?\n```'
+  MOVED_READ=1
+  [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
+  if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100"); then
+    log_warn "The open issues of moved sources could not be read, so verify downloads their sources"
+    return 0
+  fi
+  while IFS=$'\t' read -r title encoded; do
+    [[ "$title" =~ $title_re ]] || continue
+    name=${BASH_REMATCH[1]}
+    body=$(base64 -d <<<"$encoded" 2>/dev/null) || continue
+    body=${body//$'\r'/}
+    [[ "$body" =~ $block_re ]] || continue
+    MOVED_OPEN[$name]="${BASH_REMATCH[1]}"$'\t'"${BASH_REMATCH[3]}"
+  done < <(yq -p json -r '.[] | select(.pull_request == null) | [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
+}
+
+# Succeeds when the open issue of the moved source of package $1 (file $2) names the commit that upstream
+# gives, and its assets, as source_map_diff compares them: when the issue or current_source names assets
+moved_confirmed() {
+  local commit assets
+  [[ -n "$MOVED_READ" ]] || read_moved_issues
+  [[ -n "${MOVED_OPEN[$1]:-}" ]] || return 1
+  IFS=$'\t' read -r commit assets <<<"${MOVED_OPEN[$1]}"
+  [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
+  [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]]
+}
+
 # Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG, and
 # the project and current_source of package file $2, which the issue of a moved source names
 record_source() {
@@ -918,6 +953,7 @@ run_package() {
     stem="${stem%.yml}"
     log_err "packages/${stem@Q}.yml is a link, and the runs read regular files alone"
     if [[ "$MODE" == check || "$MODE" == publish ]] && (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]); then
+      ((checked++)) || true
       echo "check_failed: packages/${stem}.yml is a link, and the runs read regular files alone" >"${STATUS_DIR}/${stem}"
     fi
     return 0
@@ -928,6 +964,7 @@ run_package() {
     stem="${stem%.yml}"
     if [[ "$MODE" == check || "$MODE" == publish ]] && (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]); then
       yaml_name=$(pkg_get "$pkg_file" .name 2>/dev/null) || yaml_name=""
+      ((checked++)) || true
       echo "check_failed: packages/${stem}.yml: name ${yaml_name@Q} must equal the file name" >"${STATUS_DIR}/${stem}"
     fi
     return 0
@@ -989,7 +1026,7 @@ run_package() {
         fi
         return
         ;;
-      "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "*)
+      "downgrade_skipped: "* | "jump_skipped: "* | "held: "* | "pending: "* | "moved: "*)
         if ! validate_pkgver "${found#*: }" 2>/dev/null; then
           echo "check_failed: invalid status from the check run" >"${STATUS_DIR}/${pkg_name}"
           return
@@ -1076,7 +1113,13 @@ run_package() {
   if [[ -z "$latest" && "$MODE" == check ]] && source_strategy "$pkg_file" && check_time_left; then
     source_current "$pkg_file" "$pkg_name" "$current"
     if [[ "$SOURCE_FLAG" == check ]]; then
-      echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
+      # Verify downloads the sources that the open issue of the move names no second time
+      if moved_confirmed "$pkg_name" "$pkg_file"; then
+        log_info "$pkg_name: the open issue of its moved source names the sources that upstream gives"
+        echo "moved: ${current}" >"${STATUS_DIR}/${pkg_name}"
+      else
+        echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
+      fi
       record_source "$pkg_name" "$pkg_file"
       return
     fi
@@ -1343,10 +1386,13 @@ CHECK_END=$TAIL_END
 # Sets INVALID to the error lines of the offline checks of validate-pkg.sh for each package whose file
 # fails them, and exits when the checks end without a result
 invalid_files() {
-  local results errors rc=0 kind name line
+  local results errors rc=0 kind name line start
   results=$(mktemp)
   errors=$(mktemp)
+  start=$EPOCHSECONDS
   "${AURTOMATOR_DIR}/scripts/validate-pkg.sh" --all "$results" >/dev/null 2>"$errors" || rc=$?
+  # The checks take time of the budget of the run before the first version check
+  log_info "Offline checks of ${#check_files[@]} package file(s) took $((EPOCHSECONDS - start)) s"
   if ((rc > 1)); then
     log_err "'validate-pkg.sh --all' failed with exit code $rc: $(last_bytes "$errors" | shown_text)"
     rm -f -- "$results" "$errors"

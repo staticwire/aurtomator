@@ -31,7 +31,7 @@ aurtomator has 17 version detection strategies. Pick the one that reads the sour
 - Requests with curl retry timeouts, refused connections and HTTP 408, 429, 500, 502, 503, 504, 522 and 524 answers twice, 5 seconds apart or after the wait of a `Retry-After` header, and start no retry later than 75 seconds after the first attempt. The git calls of `git-latest`, `github-tag` and `git-tag` make one attempt and stop when they receive less than 100 KiB/s for 60 seconds. Checks that fail within their time limit run once more after the other packages and a pause of 60 seconds.
 - Answers can hold at most 50 MiB, and `webpage-scrape` pages 5 MiB, unless `upstream.max_answer_mb` sets another limit, see [Package YAML](/package-yaml/).
 - Without `tag_version_regex`, the tag strategies keep only tags of the form `v1.2.3` or `1.2.3`, so `latest`, `1.0.0-rc1` and `1.0.0rc1` are left out. They pick the newest version by `vercmp`, the order of pacman, which puts `1.0.0rc1` and `1.0.0-rc1` below `1.0.0`, so regexes that let pre-release tags through pick the release once it is out. Repositories that tag releases `13` and `14` and builds `2026102100` give the build, which `check-all.sh` holds as a version jump, see [Downgrades and version jumps](/features/downgrades/); `tag_version_regex: '^([0-9]{1,3})$'` keeps the releases.
-- `gitlab-tag` reads at most 100 tags and `gitea-tag` 50. `git-tag` with the `.git` URL of the project reads every tag of a listing within the answer limit above, and `gitea-release` reads up to 500 releases.
+- `gitlab-tag` reads at most 100 tags and `gitea-tag` 50, which GitLab, Gitea and Forgejo list newest first by date. `git-tag` with the `.git` URL of the project reads every tag of a listing within the answer limit above, and `gitea-release` reads up to 500 releases.
 - `gitlab-tag` sends a token to the six GitLab instances of the `GITLAB_TOKEN_*` secrets alone, see [Setup](/setup/#4-set-github-secrets-in-the-web-ui), each instance its own token, and asks other GitLab instances without a token.
 
 ## Upstreams behind a bot check
@@ -305,7 +305,7 @@ upstream:
 | `upstream.tag_version_regex` | no | ERE whose first capture group is the version, in place of the default filter, see [github-release](#github-release) |
 | `upstream.tag_version_replace` | no | version built from the groups of `tag_version_regex`, see [github-release](#github-release) |
 
-**Version:** the newest version among the first 100 tags, picked as [github-tag](#github-tag) picks it. Answers that are no JSON, such as bot check pages, fail the check with the URL of that page, see [Upstreams behind a bot check](#upstreams-behind-a-bot-check).
+**Version:** the newest version among the first 100 tags, which GitLab lists by the date of their update, newest first, picked as [github-tag](#github-tag) picks it. Tags behind 100 newer tags of the project, as of another product in the same repository, never count. Answers that are no JSON, such as bot check pages, fail the check with the URL of that page, see [Upstreams behind a bot check](#upstreams-behind-a-bot-check).
 
 **Example YAML:**
 
@@ -341,7 +341,7 @@ upstream:
 | `upstream.tag_version_regex` | no | ERE whose first capture group is the version, in place of the default filter, see [github-release](#github-release) |
 | `upstream.tag_version_replace` | no | version built from the groups of `tag_version_regex`, see [github-release](#github-release) |
 
-**Version:** the newest version among the first 50 tags, picked as [github-tag](#github-tag) picks it. Answers that are no JSON fail the check with the URL of that page, see [Upstreams behind a bot check](#upstreams-behind-a-bot-check).
+**Version:** the newest version among the first 50 tags, which Gitea and Forgejo list by the date of the tag, newest first, picked as [github-tag](#github-tag) picks it. Tags behind 50 newer tags of the project, as of another product in the same repository, never count. Answers that are no JSON fail the check with the URL of that page, see [Upstreams behind a bot check](#upstreams-behind-a-bot-check).
 
 **Example YAML:**
 

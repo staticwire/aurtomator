@@ -59,7 +59,7 @@ fi
 if [[ -n "$tag_version_regex" ]]; then
   extracted=$(tag_versions "$tag_version_regex" "$tag_version_replace" <<<"$version")
   if [[ -z "$extracted" ]]; then
-    echo "'tag_version_regex' '${tag_version_regex}' did not match tag '${version}'" >&2
+    echo "'tag_version_regex' ${tag_version_regex@Q} did not match tag ${version@Q}" >&2
     exit 1
   fi
   echo "$extracted"

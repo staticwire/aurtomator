@@ -95,7 +95,7 @@ case "$version_source" in
       fi
       extracted=$(tag_versions "$tag_version_regex" "$tag_version_replace" "$published" <<<"$version")
       if [[ -z "$extracted" ]]; then
-        echo "'tag_version_regex' '${tag_version_regex}' did not match tag '${version}'" >&2
+        echo "'tag_version_regex' ${tag_version_regex@Q} did not match tag ${version@Q}" >&2
         exit 1
       fi
       version="$extracted"
@@ -107,7 +107,7 @@ case "$version_source" in
     tag=$(echo "$release" | yq -p json -r '.tag_name')
     date=$(echo "$tag" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
     if [[ "$date" == *$'\n'* ]]; then
-      echo "Tag '${tag}' holds more than one date; 'version_source: tag' with 'tag_version_regex' picks one" >&2
+      echo "Tag ${tag@Q} holds more than one date; 'version_source: tag' with 'tag_version_regex' picks one" >&2
       exit 1
     fi
     version=$(format_date "$date")

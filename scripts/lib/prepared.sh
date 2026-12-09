@@ -14,8 +14,8 @@ _has_nul() {
 }
 
 # Split PKGBUILD $1, with asset_var $2 if any, into lines of seven kinds without running it:
-#   SKEL<TAB>line      each line, with pkgver=, pkgrel=, $2=, a top-level arch= and each
-#                      checksum array of the leading assignments as a placeholder
+#   SKEL<TAB>line      each line, with pkgver=, pkgrel=, $2= and a top-level arch= as their name and =,
+#                      and each checksum array of the leading assignments as SUMS and its name
 #   PKGVER|PKGREL|ASSET|ARCH<TAB>value   the value of such a line
 #   SUM<TAB>array<TAB>index<TAB>HASH|SKIP, SUMVAL<TAB>array<TAB>value   one of each per checksum
 #   NOTE<TAB>text      a comment in or after a checksum array, or an empty line in one
@@ -170,15 +170,15 @@ _pkgbuild_parts() {
     }
     { inside = !lead || quote != "" || list }
     lead && !plain($0) { lead = 0 }
-    /^pkgver=/ { edit(8); print "SKEL\tPKGVER"; print "PKGVER\t" substr($0, 8); next }
-    /^pkgrel=/ { edit(8); print "SKEL\tPKGREL"; print "PKGREL\t" substr($0, 8); next }
+    /^pkgver=/ { edit(8); print "SKEL\tpkgver="; print "PKGVER\t" substr($0, 8); next }
+    /^pkgrel=/ { edit(8); print "SKEL\tpkgrel="; print "PKGREL\t" substr($0, 8); next }
     asset != "" && index($0, asset "=") == 1 {
       edit(0)
-      print "SKEL\tASSET"
+      print "SKEL\t" asset "="
       print "ASSET\t" substr($0, length(asset) + 2)
       next
     }
-    /^arch=/ { edit(0); print "SKEL\tARCH"; print "ARCH\t" substr($0, 6); next }
+    /^arch=/ { edit(0); print "SKEL\tarch="; print "ARCH\t" substr($0, 6); next }
     { print "SKEL\t" $0 }
     END { if (in_sums) print "BAD\tunterminated " name }
   ' "$1"
@@ -304,11 +304,12 @@ _srcinfo_without() {
 # Print the lines of PKGBUILD $1 that a prepared update keeps as they are:
 # all but pkgver=, pkgrel=, the $2= line, checksum arrays and comments
 _pkgbuild_text() {
-  _pkgbuild_parts "$1" "${2:-}" | awk '
+  _pkgbuild_parts "$1" "${2:-}" | awk -v asset="${2:-}" '
     /^ARCH\t/ { print "arch=" substr($0, 6); next }
     !/^SKEL\t/ { next }
     { line = substr($0, 6) }
-    line ~ /^(PKGVER|PKGREL|ASSET|ARCH|SUMS .*)$/ || line ~ /^[ \t]*#/ { next }
+    line ~ /^(pkgver=|pkgrel=|arch=|SUMS .*)$/ || (asset != "" && line == asset "=") { next }
+    line ~ /^[ \t]*#/ { next }
     { print line }
   '
 }
@@ -624,7 +625,8 @@ _undash_version() {
 # names $5 kept; fails when $1 holds $2 with dashes in any other form, which the check does not derive
 _bump_dash_form() {
   local line="$1" old="$2" new="$3" dash="$4" re="" rest c i match
-  if [[ -z "$dash" || "$old" == "$new" ]]; then
+  # Empty versions match an empty string at every pass of the loop below
+  if [[ -z "$dash" || -z "$old" || "$old" == "$new" ]]; then
     printf '%s\n' "$line"
     return 0
   fi

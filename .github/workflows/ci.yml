@@ -86,14 +86,17 @@ jobs:
         env:
           IMAGE: ${{ steps.images.outputs.actionlint }}
         run: docker run --rm -v "$PWD:/repo:ro" -w /repo "$IMAGE"
-      # actionlint skips the run blocks of a composite action, and the default severity of
-      # shellcheck fails an unquoted variable, as actionlint does in a workflow
+      # actionlint skips the run blocks of a composite action; shellcheck reads each with the shell of
+      # its step, and its default severity fails an unquoted variable, as actionlint does in a workflow
       - name: shellcheck the actions
         env:
           IMAGE: ${{ steps.images.outputs.shellcheck }}
         run: |
           for action in .github/actions/*/action.yml; do
-            yq '.runs.steps[] | select(has("run")) | .run' "$action" | docker run --rm -i "$IMAGE" -s bash -
+            for shell in $(yq '[.runs.steps[] | select(has("run")) | .shell] | unique | .[]' "$action"); do
+              SHELL_NAME=$shell yq '.runs.steps[] | select(has("run") and .shell == strenv(SHELL_NAME)) | .run' "$action" |
+                docker run --rm -i "$IMAGE" -s "$shell" -
+            done
           done
       # The template and every packages repository carry this script
       - name: shellcheck and shfmt the runner

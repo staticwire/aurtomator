@@ -1713,7 +1713,7 @@ exec "%s" "$@"
   create_test_package b github-release "upstream:
   project: owner/b"
   PATH="$bin:$PATH" TMPDIR="$BATS_TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 2 ]
   [[ "$output" == *"packages/b.yml: its check ended without a result"* ]]
   [[ "$output" != *"packages valid"* ]]
 }

@@ -256,6 +256,13 @@ others_issue_body() {
     "$(others_key "$1")"
 }
 
+# Print the comment for package $1, version $2 and run URL $3 on a notice of another version that a run closes
+notice_close_comment() {
+  # The backticks are Markdown code around the package
+  # shellcheck disable=SC2016
+  printf 'The notice of version %s of `%s`, opened in %s, replaces this one.\n' "$2" "$1" "$3"
+}
+
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
 others_close_comment() {
   # The backticks are Markdown code around the package
@@ -271,8 +278,32 @@ failure_issue_body() {
   kind="${status%%:*}"
   # The backticks are Markdown code around the package name
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nStatus: %s\nRun: %s\n\n%s\n\nAuto-created by update workflow, which closes it when the package recovers.\n' \
-    "${1##*/}" "${kind//_/ }" "$2" "$(_code_block "${status#*: }")"
+  printf 'Package: `%s`\nStatus: %s\nRun: %s\n\n%s\n\nAuto-created by update workflow, which closes it when the package recovers.\n<!-- failure: %s -->\n' \
+    "${1##*/}" "${kind//_/ }" "$2" "$(_code_block "${status#*: }")" "$(failure_key "$1")"
+}
+
+# Print the key of the status in status file $1: its hash, without the time and the bytes that curl
+# counts anew in each try, so a slow host gives the same key in every run
+failure_key() {
+  sed -E 's/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g' "$1" |
+    sha256sum | cut -d ' ' -f 1
+}
+
+# Comment that gives the open failure issue of a package the error of status file $1, with its key
+# after the error. Args: $1=status file in .status/, named after the package, $2=URL of the run
+failure_comment() {
+  local status kind
+  status=$(<"$1")
+  kind="${status%%:*}"
+  printf 'Status: %s\nRun: %s\n\n%s\n<!-- failure: %s -->\n' "${kind//_/ }" "$2" "$(_code_block "${status#*: }")" "$(failure_key "$1")"
+}
+
+# Returns 0 when the text of an open failure issue on stdin, its body and then the comments of the
+# workflow, holds another error than status file $1: its last key names its newest error
+failure_changed() {
+  local newest
+  newest=$(awk 'sub(/^<!-- failure: /, "") && sub(/ -->$/, "") && /^[0-9a-f]+$/ && length($0) == 64 { key = $0 } END { print key }')
+  [[ "$newest" != "$(failure_key "$1")" ]]
 }
 
 # Comment on an issue that a run closes; the status can hold an error, so it goes into a code

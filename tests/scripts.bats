@@ -1269,6 +1269,19 @@ MOCKCURL
   [ "$output" = https://example.com/v1.1.0-rc1/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: arch_urls keeps the arch names that hold the old asset value" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'pkgbase = app' $'\tpkgver = 1.2.0' $'\tarch = armv7h' $'\tarch = x86_64' \
+    $'\tsource_armv7h = https://example.com/v1.2.0/app-1.2.0-7-armv7h.tar.gz' \
+    $'\tsource_x86_64 = https://example.com/v1.2.0/app-1.2.0-64-x86_64.tar.gz' >"$TEST_TMPDIR/.SRCINFO"
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" armv7h 1.2.0 1.2.0 "" "" "" 7 8
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.2.0/app-1.2.0-8-armv7h.tar.gz ]
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" x86_64 1.2.0 1.2.0 "" "" "" 64 65
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/v1.2.0/app-1.2.0-65-x86_64.tar.gz ]
+}
+
 @test "arch.sh: arch_urls keeps the digits of arch names that hold the old version" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = x86_64' $'\tarch = aarch64' \
@@ -1580,6 +1593,16 @@ MOCKCURL
   ! grep -q $'[\t\033]' "$TEST_TMPDIR/.status/pkg"
 }
 
+@test "check-all: leaves the info lines of a failed check out of its error" {
+  printf '#!/usr/bin/env bash\necho "remote error" >&2\nexit 1\n' >"$TEST_TMPDIR/strategies/fail.sh"
+  chmod +x "$TEST_TMPDIR/strategies/fail.sh"
+  create_test_package "pkg" "fail" "current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$TEST_TMPDIR/.status/pkg")" = "check_failed: remote error" ]
+  ! grep -q 'Checking pkg' "$TEST_TMPDIR/.status/pkg"
+}
+
 # The check reads the keys it knows alone, so a misspelled cooldown or a second alerts block would let the update through
 @test "check-all: fails the check of a package whose file fails the checks of validate-pkg.sh, with each line of the check" {
   stand_in_strategy step 2.0.0
@@ -1600,6 +1623,27 @@ alerts: []"
   [[ "${lines[1]}" == "packages/typo.yml: "*allow_downgrade* ]]
   [[ "$(<"$TEST_TMPDIR/.status/twice")" == "check_failed: packages/twice.yml "*twice* ]]
   [ "$(<"$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+}
+
+@test "check-all --update: updates no package whose file fails the checks of validate-pkg.sh" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  create_test_package "typo" "step" "current: '1.0.0'
+cooldown_day: 7"
+  log_update_pkg
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [[ "$(<"$TEST_TMPDIR/.status/typo")" == "check_failed: packages/typo.yml: "*cooldown_day* ]]
+  [ "$(<"$TEST_TMPDIR/update-pkg.args")" = "pkg 2.0.0" ]
+}
+
+@test "check-all: logs the count and the seconds of the offline checks" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  create_test_package "other" "step" "current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "Offline checks of 2 package file(s) took "[0-9]+" s" ]]
 }
 
 @test "check-all: stops when validate-pkg.sh ends with neither a pass nor failed packages" {
@@ -1643,6 +1687,23 @@ alerts: []"
   run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_TMPDIR/out/status/bad" ]
+}
+
+@test "check-all: counts the refused package files as checked" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  cp "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/outside.yml"
+  ln -s "$TEST_TMPDIR/outside.yml" "$TEST_TMPDIR/packages/linked.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Checked: 2, Updated: 0, Errors: 1"* ]]
+
+  rm "$TEST_TMPDIR/packages/linked.yml" "$TEST_TMPDIR/.status/linked"
+  printf "name: old-name\nstrategy: step\ncurrent: '1.0.0'\n" >"$TEST_TMPDIR/packages/renamed.yml"
+  printf 'up_to_date\n' >"$TEST_TMPDIR/.status/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Checked: 1, Updated: 0, Errors: 1"* ]]
 }
 
 # The statuses and the issues of such a YAML go by its file name
@@ -8491,7 +8552,7 @@ alerts:
     note: New major"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"'alerts[0].match' must be a non-empty ERE that bash accepts: (?:29)" ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"'alerts[0].match' must be a non-empty ERE that bash accepts: '(?:29)'" ]]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "1" ]
 }
 
@@ -9080,6 +9141,25 @@ EOF
   [ "$(grep -c -v -e ' --proto =https --proto-redir =https ' "$TEST_TMPDIR/head-args.log")" -eq 0 ]
 }
 
+@test "check-arch: asks nothing for an arch without an https source" {
+  local arch
+  create_test_package jdk-temurin-ea-bin webpage-scrape "upstream:
+  url: https://api.adoptium.net/v3/info/release_names
+  pattern: 'jdk-([0-9]+)'
+current: 28+22"
+  arch_pkgbuild "$TEST_TMPDIR/PKGBUILD"
+  arch_srcinfo "$TEST_TMPDIR/.SRCINFO"
+  sed -i $'s|^\tsource_aarch64 = .*|\tsource_aarch64 = jdk-aarch64.tar.gz|' "$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote jdk-temurin-ea-bin "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  mock_heads
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 0 ]
+  [ "$ARCH_OUT" = $'|\n|' ]
+  [ "$(sort "$TEST_TMPDIR/heads.log")" = "$(for arch in "${ARCH_ALL[@]}"; do
+    [[ "$arch" == aarch64 ]] || arch_source_url "$arch" 28+23
+  done | sort)" ]
+}
+
 # The check job holds the read-only token, and its statuses decide what later jobs do
 @test "check-arch: reads the arches of the AUR without running its PKGBUILD" {
   create_test_package jdk-temurin-ea-bin webpage-scrape "upstream:
@@ -9597,6 +9677,60 @@ accept_moved:
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
   [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40), and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
+}
+
+# Helper: issues.json of owner/ci with one open issue titled $1 whose accept_moved block names commit $2
+# and assets $3, as moved_issue_body writes it
+moved_issues() {
+  local block="accept_moved:\\n  commit: $2"
+  [[ -z "${3:-}" ]] || block+="\\n  assets: $3"
+  printf '[{"number": 8, "title": "%s", "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow."}]\n' \
+    "$1" "$block" >"$MOCK_FILES_DIR/issues.json"
+}
+
+@test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)")" ]
+  # Other assets or another commit of upstream
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  stand_in_source "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # Without the repository, its list of issues or the issue of the move
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: update held" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  mv "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues.off"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
+# The assets of current_source take part in the comparison, as for accept_moved
+@test "check-all: compares the block of the open issue of a move in the fields of current_source too" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)
+  assets: $(repeat_char a 64)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # A record without assets leaves those of upstream out
+  yq -i 'del(.current_source.assets)' "$TEST_TMPDIR/packages/pkg.yml"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
 @test "check-all: holds the rebuild of an accepted moved source for the cooldown" {
