@@ -1431,20 +1431,23 @@ jobs:
           # run without the list of packages closes none
           if [[ -f "$STATUS_DIR/_packages" ]]; then
             arched=$(lib open_issues arch-missing)
+            noticed=$(lib open_issues update-notice)
             name_re='[a-z0-9][a-z0-9.+_-]*'
             failed_re="^❌ (${name_re}): (check|update) failed\$"
             held_re="^✋ (${name_re}): (update held|source moved)\$"
             arch_re="^⚠️ (${name_re}): .+ without .+\$"
+            notice_re="^🔔 (${name_re}): ([A-Za-z0-9._+]+ notice|commits by others in the AUR)\$"
             while read -r number title; do
               [[ -n "$number" ]] || continue
-              [[ "$title" =~ $failed_re || "$title" =~ $held_re || "$title" =~ $arch_re ]] || continue
+              [[ "$title" =~ $failed_re || "$title" =~ $held_re || "$title" =~ $arch_re || "$title" =~ $notice_re ]] || continue
               pkg_name=${BASH_REMATCH[1]}
               grep -qxF -e "$pkg_name" "$STATUS_DIR/_packages" && continue
               comment=$(lib retired_close_comment "$pkg_name" "$RUN_URL")
               close_issue "$number" "$comment"
             done <<<"$open
           $held
-          $arched"
+          $arched
+          $noticed"
           fi
 
           # notify-failure opens this issue, and a run without a failed job closes it

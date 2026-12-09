@@ -4360,6 +4360,10 @@ run_bare_issues_step() {
   grep -q '^issue close 5 ' "$GH_LOG"
   run grep -c '^issue close 4 ' "$GH_LOG"
   [ "$output" = "0" ]
+  GH_OPEN=$'6 🔔 gone: 1.2 notice\n7 🔔 gone: commits by others in the AUR\n8 🔔 kept: 1.2 notice\n9 🔔 gone: 1.2 notice again' \
+    run_close_step kept="check_failed: boom" _packages=kept
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'6\n7' ]
 }
 
 # The names of the AUR, and titles that only look like those a run writes, names
