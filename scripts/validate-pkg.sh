@@ -1316,10 +1316,11 @@ check_files() {
   done
   wait
   print_done
-  # Subshells that end early, as set -u ends them, write no result
+  # Subshells that end early, as set -u ends them, write no result, and check-all.sh stops the run
+  # at an exit code above 1
   if ((NEXT < LAUNCHED)); then
     log_err "$(shown_file "${CHECKED[NEXT]}"): its check ended without a result"
-    exit 1
+    exit 2
   fi
 }
 
