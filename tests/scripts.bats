@@ -1615,6 +1615,18 @@ alerts: []"
   [ "$(<"$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
 }
 
+@test "check-all --update: updates no package whose file fails the checks of validate-pkg.sh" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  create_test_package "typo" "step" "current: '1.0.0'
+cooldown_day: 7"
+  log_update_pkg
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [[ "$(<"$TEST_TMPDIR/.status/typo")" == "check_failed: packages/typo.yml: "*cooldown_day* ]]
+  [ "$(<"$TEST_TMPDIR/update-pkg.args")" = "pkg 2.0.0" ]
+}
+
 @test "check-all: logs the count and the seconds of the offline checks" {
   stand_in_strategy step 2.0.0
   create_test_package "pkg" "step" "current: '1.0.0'"
