@@ -32,6 +32,8 @@ Runs that cannot read the tag or the release log `<package>: the sources of <ver
 
 The issue names the source whose checksum differs, the checksum of the AUR and that of the download, the tag and its commit, and for release assets the asset. With a commit in `current_source`, it links the comparison of the two commits on GitHub with the count of changed files and lines. GitHub lists 300 files of a comparison at most, so a larger change reads `300 files or more`, without lines. Its last lines are the `accept_moved` lines for the package YAML, with a link that opens the YAML in the GitHub editor of the default branch. Runs that find other sources write the body anew.
 
+While the issue is open, its `accept_moved` lines record the move that a download confirmed. Checks that find the commit of these lines, and their assets when the lines or `current_source` name assets, give `moved: <version>` without `prepare` and `verify`, so a move costs one download however long the issue waits. For this, job `check` reads the 100 newest open issues of label `update-held` once a run, with `issues: read`. Other sources of upstream, or no such open issue, start a comparison with a download.
+
 ## Accepting the new sources
 
 Read what changed upstream, then add the lines of the issue to the package YAML:
@@ -51,6 +53,7 @@ When upstream moves the sources once more, the run publishes nothing and logs `<
 |---|---|---|
 | sources other than `current_source` | `source_check: 0.16.0` | `🔎 0.16.0 sources checked` |
 | checksums other than those of the AUR | `moved: 0.16.0` | `✋ 0.16.0 source moved` |
+| sources that the open issue names | `moved: 0.16.0` | `✋ 0.16.0 source moved` |
 | push of the accepted sources | `rebuilt: 0.16.0` | `🔨 0.16.0 rebuilt` |
 
 ## Sources the comparison leaves out

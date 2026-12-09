@@ -18,7 +18,7 @@ Every job checks out aurtomator at `job.workflow_sha`, the commit that the calli
 |---|---|---|
 | `check-updates` of your calling workflow | `contents: write` and `issues: write`, the most any job below gets | passes the ten secrets by name |
 | `image` | `contents: read` | none |
-| `check` | `contents: read` | the `GITLAB_TOKEN_*` secrets, in the root step Fetch GitLab tags |
+| `check` | `contents: read`, `issues: read` for the open issues of [Moved sources](/features/moved-sources/) | the `GITLAB_TOKEN_*` secrets, in the root step Fetch GitLab tags |
 | `prepare` | `contents: read` | none |
 | `rules` | `contents: read` | none |
 | `verify` | `contents: read` | none |
@@ -109,7 +109,7 @@ While `packages/` holds no package, the script writes nothing, so repositories f
 | `.status/<name>` | `rebuilt: 2.4.6` | rebuild pushed |
 | `.status/<name>` | `arch_back: 28+23 aarch64` | arches out are back, not pushed yet |
 | `.status/<name>` | `source_check: 0.16.0` | sources of `current` other than `current_source`, which `verify` compares with the AUR, see [Moved sources](/features/moved-sources/) |
-| `.status/<name>` | `moved: 0.16.0` | a source of `current` has other checksums than those of the AUR |
+| `.status/<name>` | `moved: 0.16.0` | a source of `current` has other checksums than those of the AUR, or the open issue of the move names the sources that upstream gives |
 | `.status/<name>` | `arch_added: 28+23 aarch64` | arches put back at the AUR version, pushed |
 | `.status/<name>` | `check_failed: <error>` | check failed |
 | `.status/<name>` | `unchecked: <reason>` | not checked in this run, since the check ran out of its minutes, the check would ask GitHub REST and the run keeps its last 400 requests of the hour for the jobs after the check, repology.org takes 40 checks a run and the package gets its check in a later run, or the package waits for the second check of the package of its project; its issues stay as they are |
