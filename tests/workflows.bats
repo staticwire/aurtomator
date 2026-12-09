@@ -6359,17 +6359,38 @@ exit "$rc"
 }
 
 # Runs the step of the image job that checks the release of job.workflow_sha, with a git that prints
-# $TAGS for ls-remote and fails with $GIT_RC, and a gh that prints $RELEASE for the release of $WANT
+# $TAGS for ls-remote and fails with $GIT_RC, and a gh that prints the file releases/<tag> as the
+# release of a tag and answers 404 as gh does for a tag without that file
 run_pin_release_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
-  mkdir -p "$bin"
+  mkdir -p "$bin" "$BATS_TEST_TMPDIR/releases"
   printf '#!/bin/sh\n[ "$1 $2 $3" = "ls-remote --tags https://github.com/owner/aurtomator" ] || exit 2\nprintf "%%s" "$TAGS"\nexit "${GIT_RC:-0}"\n' >"$bin/git"
-  printf '#!/bin/sh\n[ "$GH_TOKEN" = token ] || exit 3\n[ "$1 $2" = "api repos/owner/aurtomator/releases/tags/$WANT" ] || exit 1\nprintf "%%s\\n" "$RELEASE"\n' >"$bin/gh"
+  cat >"$bin/gh" <<'EOF'
+#!/bin/sh
+[ "$GH_TOKEN" = token ] || exit 3
+case "$1 $2" in
+  "api repos/owner/aurtomator/releases/tags/"*) ;;
+  *) exit 2 ;;
+esac
+if [ -f "$RELEASES/${2##*/}" ]; then
+  cat "$RELEASES/${2##*/}"
+  exit 0
+fi
+printf '{"message":"Not Found","status":"404"}\n'
+echo "gh: Not Found (HTTP 404)" >&2
+exit 1
+EOF
   chmod +x "$bin/git" "$bin/gh"
   yq '.jobs.image.steps[] | select(.name == "Check the release") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/release.sh"
   : >"$BATS_TEST_TMPDIR/output"
   run env PATH="$bin:$PATH" REPO=owner/aurtomator SHA="$SHA" GH_TOKEN=token GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
-    bash -e "$BATS_TEST_TMPDIR/release.sh"
+    RELEASES="$BATS_TEST_TMPDIR/releases" bash -e "$BATS_TEST_TMPDIR/release.sh"
+}
+
+# Writes JSON $2 as the release of tag $1 for run_pin_release_step
+pin_release() {
+  mkdir -p "$BATS_TEST_TMPDIR/releases"
+  printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/releases/$1"
 }
 
 # Pins name the commit of a published release, and the token of the run reads it under the limit of the
@@ -6377,10 +6398,10 @@ run_pin_release_step() {
 @test "workflows: the image job checks that the pinned commit is a published immutable release" {
   run yq -o=json -I=0 '.jobs.image.steps[] | select(.name == "Check the release") | [.if, .env]' "$CHECK_UPDATES"
   [ "$output" = '["github.repository != job.workflow_repository",{"REPO":"${{ job.workflow_repository }}","SHA":"${{ job.workflow_sha }}","GH_TOKEN":"${{ github.token }}"}]' ]
-  export SHA=1111111111111111111111111111111111111111 WANT=v1.2.0
-  export RELEASE='{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
-  TAGS=$(printf '%s\t%s\n' "$SHA" refs/tags/v1.1.0 2222222222222222222222222222222222222222 refs/tags/v1.2.0 \
-    "$SHA" 'refs/tags/v1.2.0^{}' 3333333333333333333333333333333333333333 refs/tags/v1.2.1)
+  export SHA=1111111111111111111111111111111111111111
+  pin_release v1.2.0 '{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
+  TAGS=$(printf '%s\t%s\n' 5555555555555555555555555555555555555555 refs/tags/v1.1.0 2222222222222222222222222222222222222222 \
+    refs/tags/v1.2.0 "$SHA" 'refs/tags/v1.2.0^{}' 3333333333333333333333333333333333333333 refs/tags/v1.2.1)
   export TAGS
   run_pin_release_step
   [ "$status" -eq 0 ]
@@ -6389,11 +6410,13 @@ run_pin_release_step() {
   local release
   for release in '{"tag_name": "v1.2.0", "draft": true, "immutable": true}' \
     '{"tag_name": "v1.2.0", "draft": false, "immutable": false}' '{"tag_name": "v1.2.1", "draft": false, "immutable": true}'; do
-    RELEASE=$release run_pin_release_step
+    pin_release v1.2.0 "$release"
+    run_pin_release_step
     [ "$status" -eq 1 ]
     [ "$output" = "::error::v1.2.0 of owner/aurtomator is no published immutable release" ]
   done
-  WANT=v9.9.9 run_pin_release_step
+  rm "$BATS_TEST_TMPDIR/releases/v1.2.0"
+  run_pin_release_step
   [ "$status" -eq 1 ]
   [ "${lines[-1]}" = "::error::GitHub answers no release v1.2.0 of owner/aurtomator" ]
   SHA=4444444444444444444444444444444444444444 run_pin_release_step
@@ -6402,6 +6425,30 @@ run_pin_release_step() {
   GIT_RC=128 run_pin_release_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not list the tags of owner/aurtomator" ]
+}
+
+# Second tags at the pinned commit need no release, so they stop no run
+@test "workflows: the image job takes the newest tag of the pinned commit with a published immutable release" {
+  export SHA=1111111111111111111111111111111111111111
+  TAGS=$(printf '%s\t%s\n' "$SHA" refs/tags/v1.2.0 "$SHA" refs/tags/v1.3.0 "$SHA" refs/tags/v1.10.0)
+  export TAGS
+  pin_release v1.2.0 '{"tag_name": "v1.2.0", "draft": false, "immutable": true}'
+  pin_release v1.3.0 '{"tag_name": "v1.3.0", "draft": true, "immutable": true}'
+  run_pin_release_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = tag=v1.2.0 ]
+  pin_release v1.10.0 '{"tag_name": "v1.10.0", "draft": false, "immutable": true}'
+  run_pin_release_step
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = tag=v1.10.0 ]
+  rm "$BATS_TEST_TMPDIR/releases/v1.2.0"
+  pin_release v1.10.0 '{"tag_name": "v1.10.0", "draft": false, "immutable": false}'
+  run_pin_release_step
+  [ "$status" -eq 1 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [[ "$output" == *"::error::v1.10.0 of owner/aurtomator is no published immutable release"* ]]
+  [[ "$output" == *"::error::v1.3.0 of owner/aurtomator is no published immutable release"* ]]
+  [[ "$output" == *"::error::GitHub answers no release v1.2.0 of owner/aurtomator"* ]]
 }
 
 # Runs the step of the image job that checks the attestation of the release archive, with a gh that
