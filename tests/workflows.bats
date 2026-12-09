@@ -95,7 +95,7 @@ job_expressions() {
 @test "workflows: every job of the reusable workflows has exactly its permissions" {
   local entry workflow job expected
   local -A want=(
-    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read"}'
+    ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read","issues":"read"}'
     ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
     ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
     ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
@@ -4335,8 +4335,11 @@ run_bare_issues_step() {
   [ "$output" = $'alert_issue_body .status/bar https://example.invalid/run\nfailure_issue_body .status/foo https://example.invalid/run\nupstream_issue_body .status/_upstream https://example.invalid/run' ]
 }
 
+# The line of _moved that verify writes for the moved source of pkg
+MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222'
+
 @test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
-  run_issue_step pkg="moved: 1.0.0"
+  run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue create --title ✋ pkg: source moved --label update-held --body-file -' "$GH_LOG"
   [ "$(grep -c 'default_branch' "$GH_LOG")" = 1 ]
@@ -4347,22 +4350,32 @@ run_bare_issues_step() {
 # Sources that moved again give another accept_moved block, and the issue gets it
 @test "check-updates: the issue step writes the body of an open issue of a moved source anew for another block" {
   MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
-    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
   MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
-    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0"
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
   run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
 }
 
+# The check run gives moved without verify while the open issue names the sources of upstream
+@test "check-updates: the issue step leaves the issue of a moved source that verify did not download" {
+  MOVED_BLOCK=$'accept_moved:\n  commit: new' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved=$'other\t1\tsha256sums\tx\t1\t2'
+  [ "$status" -eq 0 ]
+  run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
+  [ "$output" = 0 ]
+  [ ! -s "$BODY_LOG" ]
+}
+
 @test "check-updates: the issue step lists the open issues of each label once" {
   GH_TITLES=$'✋ pkg: source moved\n✋ foo: update held\n🔔 bar: commits by others in the AUR' GH_BODY=body \
-    run_issue_step pkg="moved: 1.0.0" foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends' bar="updated: 2.0" \
+    run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE" foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends' bar="updated: 2.0" \
     _others=$'bar\t2.0-1\tc3\tJohn\tFix'
   [ "$status" -eq 0 ]
   [ "$(grep -c '^api repos/owner/fork/issues?labels=update-held&' "$GH_LOG")" -eq 1 ]

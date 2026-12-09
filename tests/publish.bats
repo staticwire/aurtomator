@@ -3689,6 +3689,18 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
 }
 
+@test "check-all --publish: keeps a moved source that the check run gave without verify" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "moved: 1.0.0"
+  stub_script publish-pkg.sh 0
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+}
+
 @test "check-all --publish: keeps a failed check" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo

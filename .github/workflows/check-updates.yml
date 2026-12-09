@@ -140,6 +140,9 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read # check-all.sh reads the sources that the open issues of moved sources name
     outputs:
       prepare: ${{ steps.decide.outputs.prepare }}
       to-prepare: ${{ steps.decide.outputs.to-prepare }}
@@ -1628,6 +1631,11 @@ jobs:
           default_branch=""
           moved_issue() {
             local title="✋ $1: source moved" counts body block number old
+            # The check run gives moved without verify while the open issue names the sources of upstream
+            if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
+              echo "The open issue names the sources of upstream: $title"
+              return 0
+            fi
             use_label update-held fbca04 "Update waits for a hand edit"
             [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
             counts=$(lib moved_compare_counts "$2")
