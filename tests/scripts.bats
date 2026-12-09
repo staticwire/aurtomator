@@ -9680,12 +9680,22 @@ accept_moved:
 }
 
 # Helper: issues.json of owner/ci with one open issue titled $1 whose accept_moved block names commit $2
-# and assets $3, as moved_issue_body writes it
+# and assets $3, as moved_issue_body writes it, opened by account $4 or the workflow
 moved_issues() {
   local block="accept_moved:\\n  commit: $2"
   [[ -z "${3:-}" ]] || block+="\\n  assets: $3"
-  printf '[{"number": 8, "title": "%s", "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow."}]\n' \
-    "$1" "$block" >"$MOCK_FILES_DIR/issues.json"
+  printf '[{"number": 8, "title": "%s", "user": {"login": "%s"}, "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow."}]\n' \
+    "$1" "${4:-github-actions[bot]}" "$block" >"$MOCK_FILES_DIR/issues.json"
+}
+
+@test "check-all: reads no issue of a moved source that another account opened" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)" mallory
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
 @test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {

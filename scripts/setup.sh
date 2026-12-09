@@ -621,7 +621,7 @@ verify_workflow() {
 warn_run_issue() {
   local number
   # gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
-  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
+  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
   [[ -z "$number" ]] || warn "Run issue #${number%%$'\n'*} is open: a run without a failed job closes it"
 }
 

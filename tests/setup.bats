@@ -141,8 +141,8 @@ exit 1
 MOCKEOF
   chmod +x "$MOCK_DIR/ssh"
 
-  # Mock gh that is logged in and answers from $GH_HAS_ISSUES, $GH_WORKFLOWS, $GH_SECRETS, $GH_RUN_ISSUE
-  # and $GH_LATEST; $GH_API_FAIL fails its reads
+  # Mock gh that is logged in and answers from $GH_HAS_ISSUES, $GH_WORKFLOWS, $GH_SECRETS, $GH_ISSUES
+  # (the JSON of the open issues of label auto-update) and $GH_LATEST; $GH_API_FAIL fails its reads
   cat >"$MOCK_DIR/gh" <<'MOCKEOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -166,7 +166,7 @@ case "$1" in
         ;;
       "api user --jq "*) jq -r "${*: -1}" <<<'{"login": "testuser"}' ;;
       "api repos/"*"/issues?labels=auto-update&state=open&per_page=100 --paginate --jq "*)
-        [[ -z "${GH_RUN_ISSUE:-}" ]] || echo "$GH_RUN_ISSUE"
+        jq -r "${*: -1}" <<<"${GH_ISSUES:-[]}"
         ;;
     esac
     exit 0
@@ -1509,7 +1509,7 @@ EOF
   [[ "$output" != *"Run issue"* ]]
   grep -qx 'api repos/test/repo --jq .has_issues' "$TEST_TMPDIR/gh.args"
   grep -qxF 'api repos/test/repo/actions/workflows --jq .workflows[] | "\(.path) \(.state)"' "$TEST_TMPDIR/gh.args"
-  grep -qxF 'api repos/test/repo/issues?labels=auto-update&state=open&per_page=100 --paginate --jq .[] | select(.pull_request == null and .title == "❌ Check AUR Package Updates failed") | .number' "$TEST_TMPDIR/gh.args"
+  grep -qxF 'api repos/test/repo/issues?labels=auto-update&state=open&per_page=100 --paginate --jq .[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' "$TEST_TMPDIR/gh.args"
 }
 
 @test "setup verify: Issues turned off is an issue" {
@@ -1547,10 +1547,21 @@ EOF
 @test "setup verify: names an open run issue without counting it" {
   write_full_config ""
 
-  GH_RUN_ISSUE=$'12\n15' run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  local title="❌ Check AUR Package Updates failed" bot='{"login": "github-actions[bot]"}'
+  GH_ISSUES="[{\"number\": 12, \"title\": \"$title\", \"user\": $bot}, {\"number\": 15, \"title\": \"$title\", \"user\": $bot}]" \
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"⚠️  Run issue #12 is open: a run without a failed job closes it"$'\n'* ]]
   [[ "$output" == *"Ready."* ]]
+}
+
+@test "setup verify: names no run issue that another account opened" {
+  write_full_config ""
+
+  GH_ISSUES='[{"number": 12, "title": "❌ Check AUR Package Updates failed", "user": {"login": "mallory"}}]' \
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Run issue"* ]]
 }
 
 @test "setup verify: compares aurtomator with its latest release" {

@@ -472,11 +472,11 @@ host_close_comment() {
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
 }
 
-# Print the number and title of each open issue of label $1, one a line. gh issue list --label
-# searches, which stops at 1000 issues, and the REST list pages without a cap
+# Print the number and title of each open issue of label $1 that the workflow opened, one a line.
+# gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
 open_issues() {
   gh api "repos/${GITHUB_REPOSITORY:?}/issues?labels=$1&state=open&per_page=100" --paginate \
-    --jq '.[] | select(.pull_request | not) | "\(.number) \(.title)"'
+    --jq '.[] | select((.pull_request | not) and .user.login == "github-actions[bot]") | "\(.number) \(.title)"'
 }
 
 # Run gh with $@, an issue write, ISSUE_WRITE_PAUSE_MS after the last one, while ISSUE_WRITES counts at most

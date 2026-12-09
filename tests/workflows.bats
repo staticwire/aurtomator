@@ -3051,7 +3051,7 @@ run_stats_step() {
 }
 
 # Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from
-# $GH_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
+# $GH_TITLES and $GH_OTHER_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
 run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3167,8 +3167,13 @@ while (($#)); do
   shift
 done
 titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
-# Issue numbers start at 41, and gh reads the pages after the first with --paginate alone
-json=$(jq -Rn '[inputs | select(length > 0)] | to_entries | map({number: (.key + 41), title: .value})' <<<"$titles")
+others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
+# Issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
+# come first, and gh reads the pages after the first with --paginate alone
+json=$(jq -n --arg t "$titles" --arg o "$others" '
+  def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
+    map({number: (.key + $from), title: .value, user: {login: $login}});
+  issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]")')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3184,7 +3189,7 @@ EOF
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
-    GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
+    GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
@@ -3243,6 +3248,12 @@ EOF
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: an open issue of the package that another account opened holds back no issue" {
+  GH_OTHER_TITLES="❌ foo: check failed" run_issue_step foo="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
 # Prints what function $1 of scripts/lib/issue.sh writes for status $2 of package foo
@@ -3752,8 +3763,8 @@ host_failures() {
 }
 
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
-# issues of $GH_OPEN and the pull requests of $GH_PULLS and logs to $GH_LOG, and the issue
-# functions log to $BODY_LOG
+# issues of $GH_OPEN, the issues of another account of $GH_OTHER_OPEN and the pull requests of
+# $GH_PULLS and logs to $GH_LOG, and the issue functions log to $BODY_LOG
 run_close_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3780,11 +3791,11 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-# Lines of number and title as REST issues of the label, with pull_request for pull requests
+# Lines of number and title as REST issues of the label by account $3, with pull_request for pull requests
 rest_issues() {
   { grep "^[0-9]* $emoji" <<<"$1" || true; } |
-    jq -Rn --argjson pull "$2" '[inputs | capture("^(?<number>[0-9]+) (?<title>.*)$") | .number |= tonumber |
-      if $pull then .pull_request = {} else . end]'
+    jq -Rn --argjson pull "$2" --arg login "$3" '[inputs | capture("^(?<number>[0-9]+) (?<title>.*)$") | .number |= tonumber |
+      .user = {login: $login} | if $pull then .pull_request = {} else . end]'
 }
 # gh answers with the JSON of the API and applies --jq to it
 case "$cmd" in
@@ -3805,7 +3816,8 @@ case "$cmd" in
     esac
     per_page=30
     [[ "$cmd" != *"per_page="* ]] || per_page=${cmd##*per_page=}
-    json=$(jq -n --argjson a "$(rest_issues "${GH_OPEN:-}" false)" --argjson b "$(rest_issues "${GH_PULLS:-}" true)" '$a + $b')
+    json=$(jq -n --argjson a "$(rest_issues "${GH_OPEN:-}" false 'github-actions[bot]')" \
+      --argjson b "$(rest_issues "${GH_PULLS:-}" true 'github-actions[bot]')" --argjson c "$(rest_issues "${GH_OTHER_OPEN:-}" false mallory)" '$c + $a + $b')
     # gh reads the pages after the first with --paginate alone
     [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
     ;;
@@ -3830,7 +3842,7 @@ EOF
   rm -rf "$BATS_TEST_TMPDIR/runner-temp"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
-    GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
+    GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4450,6 +4462,13 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   grep -q '^issue close 31 ' "$GH_LOG"
+}
+
+@test "check-updates: the close step leaves the issues that another account opened" {
+  GH_OTHER_OPEN=$'2 ❌ foo: check failed\n3 ✋ bar: source moved' \
+    run_close_step foo=up_to_date bar=up_to_date _sources=$'bar\tc\t\t\tv1.0\to/r\t\t'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 @test "check-updates: closes the check issue of a package whose check passed" {
@@ -5597,7 +5616,7 @@ run_stop_agents_step() {
 NOTIFY="$GITHUB_DIR/workflows/notify-failure.yml"
 
 # Runs the step of notify-failure for run 7 of owner/fork; gh lists the open issues from
-# $GH_TITLES beside a pull request with the title of the run issue, and the failed jobs from
+# $GH_TITLES and of another account from $GH_OTHER_TITLES beside a pull request with the title of the run issue, and the failed jobs from
 # $GH_JOBS, and logs every call to $GH_LOG
 run_notify_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
@@ -5625,7 +5644,10 @@ case "$cmd" in
   "issue list") exit 2 ;;
   "api repos/owner/fork/issues?labels=auto-update&state=open&per_page=100")
     [[ -z "${GH_FAIL:-}" ]] || exit 1
-    json=$(jq -Rn '[inputs | select(length > 0) | {title: .}] + [{title: "❌ Check AUR Package Updates failed", pull_request: {}}]' <<<"${GH_TITLES:-}")
+    json=$(jq -n --arg t "${GH_TITLES:-}" --arg o "${GH_OTHER_TITLES:-}" '
+      def issues($text; $login): $text | split("\n") | map(select(length > 0) | {title: ., user: {login: $login}});
+      issues($o; "mallory") + issues($t; "github-actions[bot]") +
+        [{title: "❌ Check AUR Package Updates failed", user: {login: "github-actions[bot]"}, pull_request: {}}]')
     ;;
   *) exit 0 ;;
 esac
@@ -5635,7 +5657,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   yq '.jobs.notify.steps[0].run' "$NOTIFY" >"$BATS_TEST_TMPDIR/step.sh"
-  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_TITLES="${GH_TITLES:-}" GH_FAIL="${GH_FAIL:-}" \
+  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_TITLES="${GH_TITLES:-}" GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" \
     GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_JOBS="${GH_JOBS:-}" GH_JOBS_FAIL="${GH_JOBS_FAIL:-}" GH_JOBS_JSON="${GH_JOBS_JSON:-}" \
     GH_REPO=owner/fork RUN_ID=7 \
     RUN_URL=https://example.invalid/runs/7 RUN_BRANCH="${RUN_BRANCH:-main}" bash -e "$BATS_TEST_TMPDIR/step.sh"
@@ -5750,6 +5772,12 @@ EOF
   [[ "$output" == *"Issue already open, skipping"* ]]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "notify-failure: opens the issue while another account has one with its title" {
+  GH_JOBS=check GH_OTHER_TITLES="❌ Check AUR Package Updates failed" run_notify_step
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ Check AUR Package Updates failed ' "$GH_LOG"
 }
 
 @test "notify-failure: gives a notice when Issues are disabled" {

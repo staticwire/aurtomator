@@ -807,7 +807,7 @@ handed_source() {
 MOVED_READ=""
 declare -A MOVED_OPEN=()
 
-# Reads MOVED_OPEN from the first 100 open issues of label update-held, once a run
+# Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
   local LC_ALL=C json title encoded body name title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
   local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?\n```'
@@ -824,7 +824,8 @@ read_moved_issues() {
     body=${body//$'\r'/}
     [[ "$body" =~ $block_re ]] || continue
     MOVED_OPEN[$name]="${BASH_REMATCH[1]}"$'\t'"${BASH_REMATCH[3]}"
-  done < <(yq -p json -r '.[] | select(.pull_request == null) | [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
+  done < <(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
+    [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
 }
 
 # Succeeds when the open issue of the moved source of package $1 (file $2) names the commit that upstream
