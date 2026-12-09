@@ -1689,6 +1689,23 @@ cooldown_day: 7"
   [ ! -e "$TEST_TMPDIR/out/status/bad" ]
 }
 
+@test "check-all: counts the refused package files as checked" {
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  cp "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/outside.yml"
+  ln -s "$TEST_TMPDIR/outside.yml" "$TEST_TMPDIR/packages/linked.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Checked: 2, Updated: 0, Errors: 1"* ]]
+
+  rm "$TEST_TMPDIR/packages/linked.yml" "$TEST_TMPDIR/.status/linked"
+  printf "name: old-name\nstrategy: step\ncurrent: '1.0.0'\n" >"$TEST_TMPDIR/packages/renamed.yml"
+  printf 'up_to_date\n' >"$TEST_TMPDIR/.status/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Checked: 1, Updated: 0, Errors: 1"* ]]
+}
+
 # The statuses and the issues of such a YAML go by its file name
 @test "update-readme: names the row of a link or of a YAML under another name by its file" {
   printf "name: old-name\nstrategy: github-release\ncurrent: '3.0'\n" >"$TEST_TMPDIR/packages/renamed.yml"

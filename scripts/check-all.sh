@@ -918,6 +918,7 @@ run_package() {
     stem="${stem%.yml}"
     log_err "packages/${stem@Q}.yml is a link, and the runs read regular files alone"
     if [[ "$MODE" == check || "$MODE" == publish ]] && (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]); then
+      ((checked++)) || true
       echo "check_failed: packages/${stem}.yml is a link, and the runs read regular files alone" >"${STATUS_DIR}/${stem}"
     fi
     return 0
@@ -928,6 +929,7 @@ run_package() {
     stem="${stem%.yml}"
     if [[ "$MODE" == check || "$MODE" == publish ]] && (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]); then
       yaml_name=$(pkg_get "$pkg_file" .name 2>/dev/null) || yaml_name=""
+      ((checked++)) || true
       echo "check_failed: packages/${stem}.yml: name ${yaml_name@Q} must equal the file name" >"${STATUS_DIR}/${stem}"
     fi
     return 0
