@@ -1605,6 +1605,7 @@ jobs:
           # Opens an issue with label $1 and title $4 unless one is open. use_label takes $2 and $3,
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
+            created=""
             use_label "$1" "$2" "$3"
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
@@ -1693,6 +1694,20 @@ jobs:
             printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
           }
 
+          # Closes the open notices of package $1 for versions other than $2, whose new notice replaces them;
+          # the notice of commits by others has no version in its title and stays
+          close_notices() {
+            local number title version comment
+            comment=$(lib notice_close_comment "$1" "$2" "$RUN_URL")
+            while read -r number title; do
+              [[ -n "$number" && "$title" == "🔔 $1: "*" notice" ]] || continue
+              version=${title#"🔔 $1: "}
+              version=${version%" notice"}
+              [[ "$version" =~ ^[A-Za-z0-9._+]+$ && "$version" != "$2" ]] || continue
+              lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
+            done <<<"${numbered[update-notice]}"
+          }
+
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=()
@@ -1759,6 +1774,7 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: ${status#*: } notice" alert_issue_body "$status_file"
+                  [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac

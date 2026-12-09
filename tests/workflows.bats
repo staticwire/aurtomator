@@ -3449,6 +3449,22 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
+# Each package keeps the notice of its newest version with notes
+@test "check-updates: a new notice closes the notices of other versions of the package" {
+  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice'
+  GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title 🔔 foo: 29+1 notice ' "$GH_LOG"
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'41\n44' ]
+  # The open notice of the version closes none, and neither does a notice that GitHub refuses
+  GH_TITLES=$titles$'\n🔔 foo: 29+1 notice' run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
+  GH_CREATE_FAIL=1 GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
+}
+
 @test "check-updates: the issue step opens one notice for each package with commits of others under its push" {
   GH_TITLES=$'🔔 bar: commits by others in the AUR' run_issue_step foo="updated: 1.1" bar="updated: 2.0" \
     _others=$'foo\t1.1-1\tc1\tJane\tFix\nfoo\t1.1-1\tc2\tJane\tAdd\nbar\t2.0-1\tc3\tJohn\tFix'

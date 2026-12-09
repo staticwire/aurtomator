@@ -256,6 +256,13 @@ others_issue_body() {
     "$(others_key "$1")"
 }
 
+# Print the comment for package $1, version $2 and run URL $3 on a notice of another version that a run closes
+notice_close_comment() {
+  # The backticks are Markdown code around the package
+  # shellcheck disable=SC2016
+  printf 'The notice of version %s of `%s`, opened in %s, replaces this one.\n' "$2" "$1" "$3"
+}
+
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
 others_close_comment() {
   # The backticks are Markdown code around the package
