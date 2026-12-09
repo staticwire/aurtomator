@@ -8552,7 +8552,7 @@ alerts:
     note: New major"
 
   run "$TEST_TMPDIR/scripts/check-all.sh"
-  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"'alerts[0].match' must be a non-empty ERE that bash accepts: (?:29)" ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg-bad")" == "check_failed: "*"'alerts[0].match' must be a non-empty ERE that bash accepts: '(?:29)'" ]]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "1" ]
 }
 

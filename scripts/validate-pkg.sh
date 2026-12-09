@@ -313,7 +313,7 @@ validate_alert() {
   value=$(pkg_get "$file" ".alerts[$i].requires")
   requires=$value
   if [[ "$tag" != "!!null" && "$value" != changed && "$value" != unmet && "$value" != imports ]]; then
-    log_err "$shown: '$key.requires' must be 'changed', 'unmet' or 'imports', got '$value'"
+    log_err "$shown: '$key.requires' must be 'changed', 'unmet' or 'imports', got ${value@Q}"
     errors=1
   elif [[ "$tag" != "!!null" && "$4" != pypi && "$4" != rubygems &&
     -z "$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""')" ]]; then
@@ -333,7 +333,7 @@ validate_alert() {
   tag=$(pkg_get "$file" ".alerts[$i].when | tag")
   value=$(pkg_get "$file" ".alerts[$i].when")
   if [[ "$tag" != "!!null" && "$value" != major ]]; then
-    log_err "$shown: '$key.when' must be 'major', got '$value'"
+    log_err "$shown: '$key.when' must be 'major', got ${value@Q}"
     errors=1
   # The fixed text of a format such as 4.%s holds the first number
   elif [[ "$tag" != "!!null" && -n "$format" ]]; then
@@ -344,14 +344,14 @@ validate_alert() {
   tag=$(pkg_get "$file" ".alerts[$i].from | tag")
   value=$(pkg_get "$file" ".alerts[$i].from")
   if [[ "$tag" != "!!null" ]] && ! validate_pkgver "$value" 2>/dev/null; then
-    log_err "$shown: '$key.from' must be a version of at most 64 characters of A-Za-z0-9 . _ + with a digit: $value"
+    log_err "$shown: '$key.from' must be a version of at most 64 characters of A-Za-z0-9 . _ + with a digit: ${value@Q}"
     errors=1
   fi
 
   tag=$(pkg_get "$file" ".alerts[$i].match | tag")
   value=$(pkg_get "$file" ".alerts[$i].match")
   if [[ "$tag" != "!!null" ]] && { [[ "$tag" != "!!str" || -z "$value" ]] || ! ere_valid "$value"; }; then
-    log_err "$shown: '$key.match' must be a non-empty ERE that bash accepts: $value"
+    log_err "$shown: '$key.match' must be a non-empty ERE that bash accepts: ${value@Q}"
     errors=1
   fi
 
