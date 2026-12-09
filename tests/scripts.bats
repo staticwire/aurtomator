@@ -9102,6 +9102,25 @@ EOF
   [ "$(grep -c -v -e ' --proto =https --proto-redir =https ' "$TEST_TMPDIR/head-args.log")" -eq 0 ]
 }
 
+@test "check-arch: asks nothing for an arch without an https source" {
+  local arch
+  create_test_package jdk-temurin-ea-bin webpage-scrape "upstream:
+  url: https://api.adoptium.net/v3/info/release_names
+  pattern: 'jdk-([0-9]+)'
+current: 28+22"
+  arch_pkgbuild "$TEST_TMPDIR/PKGBUILD"
+  arch_srcinfo "$TEST_TMPDIR/.SRCINFO"
+  sed -i $'s|^\tsource_aarch64 = .*|\tsource_aarch64 = jdk-aarch64.tar.gz|' "$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote jdk-temurin-ea-bin "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  mock_heads
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 0 ]
+  [ "$ARCH_OUT" = $'|\n|' ]
+  [ "$(sort "$TEST_TMPDIR/heads.log")" = "$(for arch in "${ARCH_ALL[@]}"; do
+    [[ "$arch" == aarch64 ]] || arch_source_url "$arch" 28+23
+  done | sort)" ]
+}
+
 # The check job holds the read-only token, and its statuses decide what later jobs do
 @test "check-arch: reads the arches of the AUR without running its PKGBUILD" {
   create_test_package jdk-temurin-ea-bin webpage-scrape "upstream:
