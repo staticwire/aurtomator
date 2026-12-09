@@ -4337,6 +4337,17 @@ run_bare_issues_step() {
   [ "$output" = 0 ]
 }
 
+@test "check-updates: the issue step lists the open issues of each label once" {
+  GH_TITLES=$'✋ pkg: source moved\n✋ foo: update held\n🔔 bar: commits by others in the AUR' GH_BODY=body \
+    run_issue_step pkg="moved: 1.0.0" foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends' bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^api repos/owner/fork/issues?labels=update-held&' "$GH_LOG")" -eq 1 ]
+  [ "$(grep -c '^api repos/owner/fork/issues?labels=update-notice&' "$GH_LOG")" -eq 1 ]
+  [ "$(grep -E '^issue (comment|edit) ' "$GH_LOG" | sort)" = "$(printf '%s\n' 'issue comment 41 --body-file -' \
+    'issue comment 42 --body-file -' 'issue edit 41 --body-file -' 'issue edit 42 --body-file -')" ]
+}
+
 # Up to date without a comparison of the sources in the run tells nothing of them
 @test "check-updates: the close step closes the issue of a moved source after a push or a comparison of its sources" {
   GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved\n16 ✋ quux: source moved\n17 ✋ arch: source moved' \

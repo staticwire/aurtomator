@@ -1582,7 +1582,7 @@ jobs:
           grouped=()
 
           # Creates label $1 with color $2 and description $3 when it is
-          # missing and lists the titles of its open issues, once per label
+          # missing and lists the numbers and titles of its open issues, once per label
           declare -A titles=() numbered=()
           use_label() {
             [[ -z "${titles[$1]+set}" ]] || return 0
@@ -1627,7 +1627,7 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body block listed number old
+            local title="✋ $1: source moved" counts body block number old
             use_label update-held fbca04 "Update waits for a hand edit"
             [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
             counts=$(lib moved_compare_counts "$2")
@@ -1638,8 +1638,7 @@ jobs:
             fi
             block=${body#*'```yaml'}
             block=${block%%'```'*}
-            listed=$(lib open_issues update-held)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
             if [[ "$old" == *"$block"* ]]; then
               echo "Issue already open: $title"
@@ -1651,15 +1650,14 @@ jobs:
           # Opens the issue of the held update of package $1 with status file $2, or writes the body of this run into the
           # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
           held_issue() {
-            local title="✋ $1: update held" body listed number old version new comments newest comment rc=0
+            local title="✋ $1: update held" body number old version new comments newest comment rc=0
             use_label update-held fbca04 "Update waits for a hand edit"
             body=$(lib alert_issue_body "$2" "$RUN_URL")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
               create_issue update-held "$title" "$body"
               return 0
             fi
-            listed=$(lib open_issues update-held)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
             new=$(<"$2")
             new=${new#held: }
@@ -1805,14 +1803,13 @@ jobs:
           # Pushes over commits of others in the AUR give one notice a package, which the next run closes; later pushes
           # comment their list on it, unless the notice or a comment of this workflow ends with the key of the list
           others_notice() {
-            local title="🔔 $1: commits by others in the AUR" key listed number old body
+            local title="🔔 $1: commits by others in the AUR" key number old body
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
               create_issue update-notice "$title" "$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")"
               return 0
             fi
             key=$(lib others_key "$STATUS_DIR/$1")
-            listed=$(lib open_issues update-notice)
-            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"$listed")
+            number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-notice]}")
             old=$(gh issue view "$number" --json body --jq .body)
             old+=$'\n'$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
               --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
