@@ -1575,12 +1575,13 @@ jobs:
 
           # Creates label $1 with color $2 and description $3 when it is
           # missing and lists the titles of its open issues, once per label
-          declare -A titles=()
+          declare -A titles=() numbered=()
           use_label() {
             [[ -z "${titles[$1]+set}" ]] || return 0
             lib issue_write label create "$1" --color "$2" --description "$3" 2>/dev/null || true
             # sh -e loses the status of a command left of a pipe, so the list goes into a variable first
             listed=$(lib open_issues "$1")
+            numbered[$1]=$listed
             titles[$1]=$(cut -d ' ' -f 2- <<<"$listed")
           }
 
@@ -1675,6 +1676,23 @@ jobs:
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
+          # Comments the error of status file $2 on the open failure issue of package $1, of either kind, when
+          # the issue holds another error; the next run reads the key of the comment
+          comment_failure() {
+            local number body comments comment
+            number=$(awk -v a="❌ $1: check failed" -v b="❌ $1: update failed" \
+              '{ t = substr($0, index($0, " ") + 1) } t == a || t == b { print $1; exit }' <<<"${numbered[auto-update]}")
+            body=$(gh issue view "$number" --json body --jq .body)
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            if ! printf '%s\n%s\n' "$body" "$comments" | lib failure_changed "$2"; then
+              echo "Issue already open for $1, skipping"
+              return 0
+            fi
+            comment=$(lib failure_comment "$2" "$RUN_URL")
+            printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+          }
+
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=()
@@ -1712,7 +1730,7 @@ jobs:
 
                 # Matches whole titles, since a search for foo also finds the issue of foo-bar
                 if grep -qxF -e "❌ $pkg_name: check failed" -e "❌ $pkg_name: update failed" <<<"${titles[auto-update]}"; then
-                  echo "Issue already open for $pkg_name, skipping"
+                  comment_failure "$pkg_name" "$status_file"
                   continue
                 fi
                 # The open issue of its host holds the failed check of a package, also in a run that

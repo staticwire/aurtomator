@@ -3222,6 +3222,54 @@ EOF
   [ "$output" = "0" ]
 }
 
+# Prints what function $1 of scripts/lib/issue.sh writes for status $2 of package foo
+failure_text() {
+  local dir="$BATS_TEST_TMPDIR/failed"
+  mkdir -p "$dir"
+  printf '%s\n' "$2" >"$dir/foo"
+  bash -c 'source "$1" && source "$2" && "$3" "$4" https://example.invalid/old' _ \
+    "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$1" "$dir/foo"
+}
+
+# The newest error of an open failure issue is that of its newest comment by the workflow, or of its body
+@test "check-updates: the open failure issue of a package gets a comment when the error changes" {
+  local late='https://e.org/x: Operation timed out after 30001 milliseconds with 0 bytes received' comment bot
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: boom"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue create'
+  # The open issue of a failed update takes the failed check
+  GH_TITLES="❌ foo: update failed" GH_BODY=$(failure_text failure_issue_body "update_failed: boom") \
+    run_issue_step foo="check_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  # curl counts the time and the bytes of each try anew
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: $late") \
+    run_issue_step foo="check_failed: ${late/30001 milliseconds with 0/30002 milliseconds with 512}"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  comment=$(failure_text failure_comment "check_failed: gone")
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  no_issue_write
+  GH_COMMENTS=${bot/github-actions\[bot\]/mal} GH_TITLES="❌ foo: check failed" \
+    GH_BODY=$(failure_text failure_issue_body "check_failed: boom") run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  # A key inside the error is text of upstream, and the key the workflow writes after it counts
+  GH_TITLES="❌ foo: check failed" GH_BODY=$(failure_text failure_issue_body "check_failed: boom"$'\n'"$comment") \
+    run_issue_step foo="check_failed: gone"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+}
+
 @test "check-updates: the issue step finds an open issue behind 30 others" {
   GH_TITLES="$(printf '❌ pkg%s: check failed\n' {1..30})"$'\n❌ foo: update failed' \
     run_issue_step foo="update_failed: boom"
