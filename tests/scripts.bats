@@ -1593,6 +1593,16 @@ MOCKCURL
   ! grep -q $'[\t\033]' "$TEST_TMPDIR/.status/pkg"
 }
 
+@test "check-all: leaves the info lines of a failed check out of its error" {
+  printf '#!/usr/bin/env bash\necho "remote error" >&2\nexit 1\n' >"$TEST_TMPDIR/strategies/fail.sh"
+  chmod +x "$TEST_TMPDIR/strategies/fail.sh"
+  create_test_package "pkg" "fail" "current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$TEST_TMPDIR/.status/pkg")" = "check_failed: remote error" ]
+  ! grep -q 'Checking pkg' "$TEST_TMPDIR/.status/pkg"
+}
+
 # The check reads the keys it knows alone, so a misspelled cooldown or a second alerts block would let the update through
 @test "check-all: fails the check of a package whose file fails the checks of validate-pkg.sh, with each line of the check" {
   stand_in_strategy step 2.0.0
