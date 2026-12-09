@@ -100,6 +100,12 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 1. `updpkgsums` is missing: `sudo pacman -S --needed pacman-contrib` installs it.
 2. Some download fails outside the URL check: sources that are no `http` or `https` URL, or servers that answer `HEAD` requests and refuse the download. URLs that do not resolve after the bump stop the update earlier, with `Source URL validation failed, aborting`.
 
+## Download passes the limit of 2 GiB or 4 GiB
+
+**Symptom:** `update_failed` with `The download of <url> passes the limit of 2 GiB of one source` or `The downloads of the package pass the budget of 4 GiB at <url>`, or for a git source with a message that starts with `The fetch of` or `The files of` and names the same limit.
+
+**Cause:** verify downloads every source with a checksum other than `SKIP` again, each within 2 GiB, and the sources of one package share 4 GiB, the sources of every arch counted. Both limits are fixed, and no key or variable raises them, so each later update of the package fails the same way. Update it by hand and delete its YAML, see [Sources past the download limits of verify](/supported-packages/#sources-past-the-download-limits-of-verify-blocked).
+
 ## Signature check fails
 
 **Symptom:** a package with `validpgpkeys` gets `update_failed` with `Checksum or signature verification failed, aborting` after makepkg lines such as `app-1.2.tar.gz ... FAILED (bad signature from public key <id>)`, or with `The tag <tag> of <url> fails the signature check: <reason>`, see [Sources with a signature](/supported-packages/#sources-with-a-signature).
