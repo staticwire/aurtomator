@@ -1878,7 +1878,7 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
   [ "$(cat "$TEST_TMPDIR/git.log")" = "-c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
-clone --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -3062,7 +3062,7 @@ python_files_db() {
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
   # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "clone --depth 1 --no-checkout -q -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }
@@ -7318,7 +7318,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7369,7 +7369,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7417,7 +7417,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7481,7 +7481,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7551,7 +7551,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7629,7 +7629,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7704,7 +7704,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7760,7 +7760,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7808,7 +7808,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7858,7 +7858,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7920,7 +7920,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -8681,6 +8681,23 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"⚠️  namcap warnings: pkg-up W: Missing Maintainer"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "updated: 2.0.0" ]
+}
+
+# Each run clones the AUR repository into a new temp directory
+@test "check-all --update: gives an update that fails in two runs one failure key" {
+  local key
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  printf '%s\n' 'pkgname=pkg' 'pkgver=1.0.0' 'pkgrel=1' "arch=('any')" 'source=()' >"$TEST_TMPDIR/PKGBUILD"
+  printf '%s\n' 'pkgbase = pkg' $'\tpkgver = 0.9.0' $'\tpkgrel = 1' $'\tarch = any' '' 'pkgname = pkg' >"$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote pkg "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg")" == "update_failed: "* ]]
+  key=$(bash -c 'source "$1" && source "$2" && failure_key "$3"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$TEST_TMPDIR/.status/pkg")
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [ "$(bash -c 'source "$1" && source "$2" && failure_key "$3"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$TEST_TMPDIR/.status/pkg")" = "$key" ]
 }
 
 @test "check-all: prints the warnings of a check that succeeds" {

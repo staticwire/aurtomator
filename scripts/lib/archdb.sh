@@ -32,7 +32,7 @@ aur_srcinfo() {
     rm -rf "$dir"
     # git warns of every empty repository, which the AUR serves for a new package. Stalled transfers end
     # after 60 s, since the list of the packages that miss a key clones the AUR repository of each.
-    if ! aur_clone "https://aur.archlinux.org/$1.git" "$dir" --depth 1 --no-checkout -q \
+    if ! aur_clone "https://aur.archlinux.org/$1.git" "$dir" --depth 1 --no-checkout \
       -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 >"$dir.log" 2>&1; then
       cat "$dir.log" >&2
       return 1

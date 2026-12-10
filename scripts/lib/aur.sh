@@ -18,7 +18,7 @@ aur_clone() {
   fi
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if git clone "${@:3}" "$1" "$2"; then
+    if git clone -q "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi

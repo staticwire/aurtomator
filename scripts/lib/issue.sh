@@ -282,10 +282,12 @@ failure_issue_body() {
     "${1##*/}" "${kind//_/ }" "$2" "$(_code_block "${status#*: }")" "$(failure_key "$1")"
 }
 
-# Print the key of the status in status file $1: its hash, without the time and the bytes that curl
-# counts anew in each try, so a slow host gives the same key in every run
+# Print the key of the status in status file $1: its hash, without the time and the bytes that curl counts
+# anew in each try, the bytes cut in front and the names of mktemp, so one error gives the same key in every run
 failure_key() {
-  sed -E 's/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g' "$1" |
+  sed -E 's/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g
+    s/ with [0-9]+ bytes remaining/ with bytes remaining/g; s/^([a-z_]+: )?\[first [0-9]+ bytes cut\]$/\1[first bytes cut]/
+    s/\btmp\.[A-Za-z0-9]{10}\b/tmp.X/g; s/\b(download|imports|pyproject|rb-imports|part)\.[A-Za-z0-9]{6}\b/\1.X/g' "$1" |
     sha256sum | cut -d ' ' -f 1
 }
 

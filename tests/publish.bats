@@ -1635,7 +1635,7 @@ current: '1.0.0'"
   aur_add_file demo.install "post_install() { :; }"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '--no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2137,7 +2137,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '--no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 @test "verify-pkg: accepts checksums that match the sources" {
@@ -6283,6 +6283,21 @@ EOF
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
+}
+
+# === failure_key ===
+
+# Temp names of mktemp, the bytes curl had left and the bytes cut in front differ from run to run
+@test "failure_key: gives one key to an error with other temp names and byte counts" {
+  local key
+  printf '%s\n' 'update_failed: [first 120 bytes cut]' "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 512 bytes remaining to read" "/tmp/run/download.a1B2c3: gone" >"$TEST_TMPDIR/one"
+  printf '%s\n' 'update_failed: [first 98 bytes cut]' "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 7 bytes remaining to read" "/tmp/run/download.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
+  key=$(failure_key "$TEST_TMPDIR/one")
+  [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
+  sed -i 's/line 3/line 4/' "$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
 }
 
 # === failure_issue_body ===
