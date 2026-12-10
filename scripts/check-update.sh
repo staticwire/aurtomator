@@ -44,7 +44,9 @@ fi
 
 log_info "Checking $PKG_NAME (strategy: $strategy, current: ${current:-none})"
 
-# The tokens outlive the run, and the other strategies parse answers of upstreams that they are no business of
+# The tokens outlive the run, and the other strategies parse answers of upstreams that they are no business of;
+# GITLAB_TOKEN of a shell names no host, and gitlab-tag reads the token of its host
+unset GITLAB_TOKEN
 [[ "$strategy" == gitlab-tag ]] || unset "${!GITLAB_TOKEN_@}"
 latest=$("$strategy_script" "$PKG_NAME") || {
   log_err "Strategy failed for $PKG_NAME"

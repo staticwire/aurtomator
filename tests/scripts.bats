@@ -795,14 +795,15 @@ EOF
 
 # === check-update.sh ===
 
-# The token outlives the run, and only gitlab-tag sends it; other strategies parse upstream answers
+# The token outlives the run, and only gitlab-tag sends it; other strategies parse upstream answers. GITLAB_TOKEN
+# of a shell names no host, and no strategy gets it
 @test "check-update: gives the GitLab tokens to gitlab-tag alone" {
   local strategy var
   for strategy in gitlab-tag github-release; do
     # The strategies of the test tree link to those of the checkout
     rm -f "$TEST_TMPDIR/strategies/$strategy.sh"
     # 2.0.0 and one more major for each token in the environment
-    printf '#!/usr/bin/env bash\necho "$((2 + $(env | grep -c "^GITLAB_TOKEN_"))).0.0"\n' \
+    printf '#!/usr/bin/env bash\necho "$((2 + $(env | grep -c "^GITLAB_TOKEN[_=]"))).0.0"\n' \
       >"$TEST_TMPDIR/strategies/$strategy.sh"
     chmod +x "$TEST_TMPDIR/strategies/$strategy.sh"
   done
@@ -813,7 +814,7 @@ current: '1.0.0'"
   create_test_package hub github-release "upstream:
   project: owner/repo
 current: '1.0.0'"
-  for var in GITLAB_TOKEN_GITLAB_COM GITLAB_TOKEN_GITLAB_GNOME_ORG GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG \
+  for var in GITLAB_TOKEN GITLAB_TOKEN_GITLAB_COM GITLAB_TOKEN_GITLAB_GNOME_ORG GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG \
     GITLAB_TOKEN_INVENT_KDE_ORG GITLAB_TOKEN_SALSA_DEBIAN_ORG GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG; do
     export "$var=glpat-test"
   done
