@@ -3790,6 +3790,16 @@ host_failures() {
 }
 
 # Notices come from the records of one push, and failure issues come back in each run
+# Each issue of the step sets created anew, and an open notice sets nothing
+@test "check-updates: an open notice after a refused issue of another package fails no step" {
+  GH_CREATE_FAIL=1 GH_TITLES=$'🔔 foo: 1.1 notice' run_issue_step a="update_failed: boom" foo="updated: 1.1" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Could not create the issue ❌ a: update failed"* ]]
+  [[ "$output" == *"Issue already open: 🔔 foo: 1.1 notice"* ]]
+  [[ "$output" != *"::error::"* ]]
+}
+
 @test "check-updates: a push notice that GitHub refuses or defers fails the step with its body in the log" {
   local token
   GH_CREATE_FAIL=1 run_issue_step foo="updated: 1.1" _alerts=$'foo\tnotice\tCreate the package for the old major'
