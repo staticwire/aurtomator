@@ -1904,6 +1904,38 @@ clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https:
   [ ! -e "$TEST_TMPDIR/git.log" ]
 }
 
+# git asks no password of a stalled AUR and ends a stall of a minute
+@test "aur.sh: aur_head reads master with its request named, no prompt and the limits of a stall" {
+  local head
+  head=$(repeat_char a 40)
+  keep_host_memory
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
+printf '%s|%s|%s %s %s\n' "$*" "$request" "${GIT_TERMINAL_PROMPT-}" "${GIT_HTTP_LOW_SPEED_LIMIT-}" \
+  "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
+printf '%s%s\trefs/heads/master%s\n' "${HEAD_PREFIX:-}" "$(printf 'a%.0s' {1..40})" "${HEAD_SUFFIX:-}"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run aur_head pkg
+  [ "$status" -eq 0 ]
+  [ "$output" = "$head" ]
+  [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
+  # Lines of another ref or of a longer commit name no head
+  HEAD_SUFFIX=-old run aur_head pkg
+  [ "$status" -eq 1 ]
+  HEAD_PREFIX=b run aur_head pkg
+  [ "$status" -eq 1 ]
+  # Silent hosts get no request
+  echo aur.archlinux.org >"$AURTOMATOR_HOSTS_DIR/silent"
+  : >"$TEST_TMPDIR/git.log"
+  run aur_head pkg
+  [ "$status" -eq 1 ]
+  [ ! -s "$TEST_TMPDIR/git.log" ]
+}
+
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
 # the command, and in a file
 @test "lib.sh: marks each line of the log with an emoji" {
