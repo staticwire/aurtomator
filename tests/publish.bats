@@ -6293,14 +6293,42 @@ EOF
 # Temp names of mktemp, the bytes curl had left and the bytes cut in front differ from run to run
 @test "failure_key: gives one key to an error with other temp names and byte counts" {
   local key
-  printf '%s\n' 'update_failed: [first 120 bytes cut]' "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
-    "curl: (18) transfer closed with 512 bytes remaining to read" "/tmp/run/download.a1B2c3: gone" >"$TEST_TMPDIR/one"
-  printf '%s\n' 'update_failed: [first 98 bytes cut]' "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
-    "curl: (18) transfer closed with 7 bytes remaining to read" "/tmp/run/download.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
+  printf '%s\n' 'update_failed: [first 120 bytes cut]' "es of the partial line" "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 512 bytes remaining to read" "curl: (18) end of response with 1000 bytes missing" \
+    "/tmp/tmp.YqrggMqzN8/download.a1B2c3: gone" "/tmp/tmp.YqrggMqzN8/imports.a1B2c3/x.py: bad" \
+    "/tmp/tmp.YqrggMqzN8/pyproject.a1B2c3/pyproject.toml: bad" "/tmp/tmp.YqrggMqzN8/rb-imports.a1B2c3/x.rb: bad" \
+    "/run/gitlab/.part.a1B2c3: gone" >"$TEST_TMPDIR/one"
+  printf '%s\n' 'update_failed: [first 98 bytes cut]' "s of the partial line" "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 7 bytes remaining to read" "curl: (18) end of response with 20 bytes missing" \
+    "/tmp/tmp.W7kZtxWgkK/download.Zz9Yy8: gone" "/tmp/tmp.W7kZtxWgkK/imports.Zz9Yy8/x.py: bad" \
+    "/tmp/tmp.W7kZtxWgkK/pyproject.Zz9Yy8/pyproject.toml: bad" "/tmp/tmp.W7kZtxWgkK/rb-imports.Zz9Yy8/x.rb: bad" \
+    "/run/gitlab/.part.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
   key=$(failure_key "$TEST_TMPDIR/one")
   [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
   sed -i 's/line 3/line 4/' "$TEST_TMPDIR/two"
   [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
+}
+
+# Timeouts name the request in flight, which can be another page of the same host in each run
+@test "failure_key: gives one key to the timeouts of one host" {
+  local key
+  echo 'check_failed: https://api.github.com/repos/o/r/releases?page=2: timed out after 120 s' >"$TEST_TMPDIR/one"
+  echo 'check_failed: https://api.github.com/repos/o/r/releases?page=3: timed out after 120 s' >"$TEST_TMPDIR/two"
+  key=$(failure_key "$TEST_TMPDIR/one")
+  [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
+  echo 'check_failed: https://gitlab.com/api/v4/projects/1/repository/tags: timed out after 120 s' >"$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
+}
+
+# Names of files and URLs can look like the names of mktemp without being them
+@test "failure_key: tells apart names outside the temp paths of the scripts" {
+  local file
+  for file in https://example.com/download.sha256 https://example.com/download.sha512 /srv/x/imports.abc123 /srv/x/imports.abc124 \
+    /srv/part.tar001 /srv/part.tar002 /srv/tmp.abc/download.a1B2c3 /srv/tmp.abc/download.a1B2c4; do
+    printf 'check_failed: %s: gone\n' "$file" >"$TEST_TMPDIR/status"
+    failure_key "$TEST_TMPDIR/status"
+  done >"$TEST_TMPDIR/keys"
+  [ "$(sort -u "$TEST_TMPDIR/keys" | wc -l)" -eq 8 ]
 }
 
 # === failure_issue_body ===
