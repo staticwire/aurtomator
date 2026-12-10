@@ -33,7 +33,12 @@ found=false newest="" version=""
 while IFS=, read -r repo epoch pkgver; do
   [[ " ${repos[*]} " == *" ${repo} "* ]] || continue
   found=true
-  if (($(vercmp "${epoch}:${pkgver}" "$newest") > 0)); then
+  # Linux gives one argument 128 KiB at most
+  cmp=$(vercmp "${epoch}:${pkgver}" "$newest" 2>/dev/null) || {
+    echo "vercmp cannot compare the versions of ${archpkg_name}" >&2
+    exit 1
+  }
+  if [[ "$cmp" == 1 ]]; then
     newest="${epoch}:${pkgver}"
     version="$pkgver"
   fi
