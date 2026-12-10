@@ -2779,6 +2779,26 @@ run_split() {
   [[ "$output" == *"https://pypi.org/simple/none-such/: The requested URL returned error: 404"* ]]
 }
 
+# Wheels can hold the version of their release as the build tag of another one, and names spell versions otherwise
+@test "requires.sh: pypi_release takes the files whose name gives the release under PEP 440" {
+  local file
+  for file in build-2.0-1-py3-none-any.whl:2.0 build-1-py3-none-any.whl:1 build-1.tar.gz:1; do
+    : >"$MOCK_FILES_DIR/${file%:*}"
+    pypi_fake_file build "${file##*:}" "$MOCK_FILES_DIR/${file%:*}" false
+  done
+  for file in old-name-2024.01.05.tar.gz:2024.1.5 old_name-2024.1.5-py3-none-any.whl:2024.1.5 \
+    old-name-1.0.rc1.tar.gz:1.0rc1 old_name-1.0RC1-py3-none-any.whl:1.0rc1 old-name-1.0-beta.zip:1.0-beta; do
+    : >"$MOCK_FILES_DIR/${file%:*}"
+    pypi_fake_file old-name "${file##*:}" "$MOCK_FILES_DIR/${file%:*}" false
+  done
+  run_requires 'for r in "build 1" "build 2.0" "old-name 2024.1.5" "old-name 1.0rc1" "old-name 1.0-beta"; do
+    pypi_release $r && cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " "; done'
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "build-1-py3-none-any.whl build-1.tar.gz" build-2.0-1-py3-none-any.whl \
+    "old-name-2024.01.05.tar.gz old_name-2024.1.5-py3-none-any.whl" "old-name-1.0.rc1.tar.gz old_name-1.0RC1-py3-none-any.whl" \
+    old-name-1.0-beta.zip)" ]
+}
+
 @test "requires.sh: pypi_metadata reads the metadata of a none-any wheel first, then one for linux x86_64" {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_requires 'pypi_metadata zensical 0.1.3'

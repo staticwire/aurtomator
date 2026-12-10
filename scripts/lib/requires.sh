@@ -291,13 +291,35 @@ _marker_version() {
   esac
 }
 
+# Print the version in sdist stem $2 of the project of PEP 503 name $1: the text after the dash that ends the name
+_sdist_version() {
+  local rest=$2 prefix=""
+  while [[ "$rest" == *-* ]]; do
+    prefix+=${rest%%-*}
+    rest=${rest#*-}
+    if _pypi_norm "$prefix" && [[ "$PYPI_NORM" == "$1" ]]; then
+      printf '%s\n' "$rest"
+      return 0
+    fi
+    prefix+=-
+  done
+  return 1
+}
+
+# Succeed when version $1 of a file name is version $2 of a release: the same text, with dashes or
+# underscores, or one version under PEP 440
+_pypi_same_version() {
+  [[ "$1" == "$2" || "$1" == "${2//-/_}" ]] && return 0
+  pep440_cmp "$1" "$2" && ((PEP440_ORDER == 0))
+}
+
 # The simple pages of PyPI projects that this process read, by PEP 503 name
 declare -gA _PYPI_SIMPLE
 
 # Set PYPI_RELEASE to the version PyPI lists for release $2 of project $1 under PEP 440, PYPI_FILES to its
 # files not yanked (name, URL, sha256, metadata sha256 or -, size); return 3 when PyPI lists no such release
 pypi_release() {
-  local LC_ALL=C norm page version found="" line name url sha core size stem
+  local LC_ALL=C norm page version found="" line name url sha core size stem spelled
   local -a versions rows
   PYPI_RELEASE="" PYPI_FILES=""
   if ! _pypi_norm "$1"; then
@@ -341,15 +363,17 @@ pypi_release() {
     IFS=$'\t' read -r name url sha core size <<<"$line"
     [[ "$name" =~ ^[A-Za-z0-9._+!-]+$ && "$url" =~ ^https://[!-~]+$ && "$sha" =~ ^[0-9a-f]{64}$ &&
       "$core" =~ ^([0-9a-f]{64}|-)$ && "$size" =~ ^[0-9]+$ ]] || continue
+    # Wheel names hold the version in their second field, before the build tag, which can name another release
     case $name in
-      *.whl) [[ "$name" == *"-$found-"* || "$name" == *"-${found//-/_}-"* ]] || continue ;;
+      *.whl) IFS=- read -r _ spelled _ <<<"${name%.whl}" ;;
       *.tar.gz | *.zip)
         stem=${name%.tar.gz}
         stem=${stem%.zip}
-        [[ "$stem" == *"-$found" || "$stem" == *"-${found//-/_}" ]] || continue
+        spelled=$(_sdist_version "$norm" "$stem") || continue
         ;;
       *) continue ;;
     esac
+    _pypi_same_version "$spelled" "$found" || continue
     PYPI_FILES+="$name"$'\t'"$url"$'\t'"$sha"$'\t'"$core"$'\t'"$size"$'\n'
   done
   PYPI_FILES=${PYPI_FILES%$'\n'}
