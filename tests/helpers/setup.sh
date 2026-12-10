@@ -233,7 +233,7 @@ fi
 if [[ "\$1" == "clone" ]]; then
   echo "\${@: -2:1}" >>"$TEST_TMPDIR/clone-urls"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/clone-opts"
-  exec /usr/bin/git clone -q "\${@:2:\$#-3}" "$AUR_REMOTE" "\${@: -1}"
+  exec /usr/bin/git clone "\${@:2:\$#-3}" "$AUR_REMOTE" "\${@: -1}"
 fi
 exec /usr/bin/git "\$@"
 EOF

@@ -54,7 +54,7 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 aur="$work/aur"
-if ! aur_clone "https://aur.archlinux.org/${PKG_NAME}.git" "$aur" --no-checkout -q >&2; then
+if ! aur_clone "https://aur.archlinux.org/${PKG_NAME}.git" "$aur" --no-checkout >&2; then
   log_warn "$PKG_NAME: no answer from the AUR, so the arches out stay out in this run"
   finish "${out_keys[*]}"
 fi

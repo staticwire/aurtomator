@@ -1635,7 +1635,7 @@ current: '1.0.0'"
   aur_add_file demo.install "post_install() { :; }"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '--no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2137,7 +2137,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '--no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 @test "verify-pkg: accepts checksums that match the sources" {
@@ -2275,7 +2275,8 @@ commit_aur_state() {
   [ "$status" -eq 4 ]
   [[ "$output" == *"sha256sums of https://example.com/demo-1.0.0.tar.gz is $H1, the source has $sum"* ]]
   [[ "$output" == *"The AUR has demo 1.0.0 already, and the check of its checksums against its sources failed"* ]]
-  [ "$(cat "$PREPARED/moved")" = "2"$'\t'"sha256sums"$'\t'"https://example.com/demo-1.0.0.tar.gz"$'\t'"$H1"$'\t'"$sum" ]
+  # The head of the AUR that verify compares goes into the issue of the moved source
+  [ "$(cat "$PREPARED/moved")" = "2"$'\t'"sha256sums"$'\t'"https://example.com/demo-1.0.0.tar.gz"$'\t'"$H1"$'\t'"$sum"$'\t'"$(cat "$PREPARED/base")" ]
   # The line above names the cause, which need not be a checksum that does not match
   rm "$PREPARED/moved"
   touch "$TEST_TMPDIR/curl.fail"
@@ -5662,7 +5663,7 @@ current: '1.0.0'"
 }
 
 @test "check-all --verify: gives moved to sources with other checksums than the AUR, with their line" {
-  local found line=$'2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222'
+  local found line=$'2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   setup_check_verify
   rm -f "$TEST_TMPDIR/scripts/verify-pkg.sh"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q >"$3/moved"\nexit 4\n' "$line" >"$TEST_TMPDIR/scripts/verify-pkg.sh"
@@ -5756,7 +5757,7 @@ current: '1.0.0'"
 }
 
 @test "check-all --publish: keeps moved of verify and its line of _moved" {
-  local line=$'pkg\t2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222'
+  local line=$'pkg\t2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -5964,12 +5965,12 @@ current: '1.0.0'"
 
 # === moved_issue_body ===
 
-# Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1 and source $2,
+# Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,
 # and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5 and the record $6 and $7
 moved_statuses() {
   echo "moved: 0.16.0" >"$TEST_TMPDIR/pkg"
-  printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
-    5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f >"$TEST_TMPDIR/_moved"
+  printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
+    5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f 0123456789abcdef0123456789abcdef01234567 >"$TEST_TMPDIR/_moved"
   printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" \
     >"$TEST_TMPDIR/_sources"
 }
@@ -5984,6 +5985,8 @@ moved_statuses() {
   [ "$(printf '%s\n' "${lines[@]:6:4}")" = $'```\nAUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e\nUpstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f\n```' ]
   [[ "${lines[11]}" == *'`0.16.0-2`'*'(https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):' ]]
   [ "$(printf '%s\n' "${lines[@]:13:4}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n```' ]
+  # The head of the AUR that verify compared, which the check of later runs reads
+  [[ "$output" == *$'\n<!-- aur: 0123456789abcdef0123456789abcdef01234567 -->'* ]]
 }
 
 @test "moved_issue_body: compares the recorded commit with the commit of the tag" {
@@ -6283,6 +6286,21 @@ EOF
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
+}
+
+# === failure_key ===
+
+# Temp names of mktemp, the bytes curl had left and the bytes cut in front differ from run to run
+@test "failure_key: gives one key to an error with other temp names and byte counts" {
+  local key
+  printf '%s\n' 'update_failed: [first 120 bytes cut]' "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 512 bytes remaining to read" "/tmp/run/download.a1B2c3: gone" >"$TEST_TMPDIR/one"
+  printf '%s\n' 'update_failed: [first 98 bytes cut]' "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 7 bytes remaining to read" "/tmp/run/download.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
+  key=$(failure_key "$TEST_TMPDIR/one")
+  [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
+  sed -i 's/line 3/line 4/' "$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
 }
 
 # === failure_issue_body ===
@@ -6668,13 +6686,15 @@ body_packages() {
 }
 
 @test "clean_statuses: keeps a moved of a version and the lines of _moved of their form" {
+  local h
+  h=$(printf 'e%.0s' {1..40})
   make_statuses moved="moved: 1.0.0" bad="moved: 1.0 x" \
-    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\nbaz\t1\tsums\tx\t1\t2\nqux\t1\tmd5sums\tx\tz\t2\nFoo\t1\tmd5sums\tx\t1\t2\ncorge\t1\tmd5sums\tx\t1\nrel\tx\tmd5sums\tx\t1\t2\nbell\t1\tmd5sums\tx\ay\t1\t2'
+    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\t'"$h"$'\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\t'"$h"$'\nbaz\t1\tsums\tx\t1\t2\t'"$h"$'\nqux\t1\tmd5sums\tx\tz\t2\t'"$h"$'\nFoo\t1\tmd5sums\tx\t1\t2\t'"$h"$'\ncorge\t1\tmd5sums\tx\t1\t'"$h"$'\nrel\tx\tmd5sums\tx\t1\t2\t'"$h"$'\nbell\t1\tmd5sums\tx\ay\t1\t2\t'"$h"$'\nnohead\t1\tmd5sums\tx\t1\t2\nshort\t1\tmd5sums\tx\t1\t2\teeee'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/moved")" = "moved: 1.0.0" ]
   [ "$(cat "$TEST_TMPDIR/st/bad")" = "check_failed: invalid status from the check run" ]
-  [ "$(cat "$TEST_TMPDIR/st/_moved")" = $'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2' ]
+  [ "$(cat "$TEST_TMPDIR/st/_moved")" = $'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\t'"$h"$'\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\t'"$h" ]
 }
 
 @test "clean_statuses: keeps the lines of _others of their form" {
@@ -7070,14 +7090,21 @@ make_unpushable_repo() {
   [ "$status" -eq 1 ]
 }
 
-@test "check_prepared_pkgbuild: rejects the word PKGVER or PKGREL in place of its line" {
-  printf '%s\n' 'pkgname=demo' "arch=('any')" 'source=("https://example.com/demo-$pkgver.tar.gz")' \
-    "sha256sums=('$H1')" 'pkgver=1.0.0' 'pkgrel=2' >"$OLD"
-  for word in PKGVER PKGREL; do
-    printf '%s\n' 'pkgname=demo' "arch=('any')" 'source=("https://example.com/demo-$pkgver.tar.gz")' \
-      "sha256sums=('$H2')" 'pkgver=1.1.0' 'pkgrel=1' >"$NEW"
-    sed -i "s/^${word,,}=.*/$word/" "$NEW"
-    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
+# The line of the word comes last, so no line of the update below it leaves the leading assignments
+@test "check_prepared_pkgbuild: rejects the word of each placeholder in place of its line" {
+  local word
+  local -A line=([PKGVER]=pkgver= [PKGREL]=pkgrel= [ARCH]=arch= [ASSET]=_bin=)
+  for word in PKGVER PKGREL ARCH ASSET; do
+    printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=2 "arch=('any')" _bin=demo-1.0.0 \
+      'source=("https://example.com/demo-$pkgver.tar.gz")' "sha256sums=('$H1')" |
+      awk -v p="${line[$word]}" 'index($0, p) == 1 { last = $0; next } { print } END { print last }' >"$OLD"
+    printf '%s\n' pkgname=demo pkgver=1.1.0 pkgrel=1 "arch=('any')" _bin=demo-1.1.0 \
+      'source=("https://example.com/demo-$pkgver.tar.gz")' "sha256sums=('$H2')" |
+      awk -v p="${line[$word]}" 'index($0, p) == 1 { last = $0; next } { print } END { print last }' >"$NEW"
+    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0 1 _bin demo-1.1.0
+    [ "$status" -eq 0 ]
+    sed -i "\$ s/.*/$word/" "$NEW"
+    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0 1 _bin demo-1.1.0
     [ "$status" -eq 1 ]
   done
 }
@@ -7607,6 +7634,13 @@ EOF
   run _pkgbuild_text "$OLD"
   [ "$status" -eq 0 ]
   [ "$output" = $'package() {\n\tinstall -Dm755 demo "$pkgdir/usr/bin/demo"\n}' ]
+}
+
+@test "_pkgbuild_text: keeps the line of the word of each placeholder" {
+  printf '%s\n' pkgver=2.0 PKGVER PKGREL ARCH ASSET >"$OLD"
+  run _pkgbuild_text "$OLD" _bin
+  [ "$status" -eq 0 ]
+  [ "$output" = $'PKGVER\nPKGREL\nARCH\nASSET' ]
 }
 
 @test "_pkgbuild_text: keeps the line of a variable that is no asset_var" {

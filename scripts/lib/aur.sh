@@ -18,7 +18,7 @@ aur_clone() {
   fi
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if git clone "${@:3}" "$1" "$2"; then
+    if git clone -q "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
@@ -31,6 +31,18 @@ aur_clone() {
     rm -rf "$2"
     sleep "$delay"
   done
+}
+
+# Print the commit of master of the AUR repo of package $1, which the clone of verify-pkg.sh has as HEAD.
+# Stalls of a minute end the request, as they end a listing of tags.
+aur_head() {
+  local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
+  git_request_begin "$url" || return 1
+  refs=$(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+    git ls-remote "$url" refs/heads/master) || rc=$?
+  request_end "$rc"
+  ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 # Put the clone back on origin/master when it lands on a detached HEAD, which the AUR can serve

@@ -181,8 +181,9 @@ moved_issue_body() {
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n' \
-    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close"
+  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
+    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close" \
+    "$(_line_field "$dir/_moved" "$pkg" 7)"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
@@ -282,10 +283,12 @@ failure_issue_body() {
     "${1##*/}" "${kind//_/ }" "$2" "$(_code_block "${status#*: }")" "$(failure_key "$1")"
 }
 
-# Print the key of the status in status file $1: its hash, without the time and the bytes that curl
-# counts anew in each try, so a slow host gives the same key in every run
+# Print the key of the status in status file $1: its hash, without the time and the bytes that curl counts
+# anew in each try, the bytes cut in front and the names of mktemp, so one error gives the same key in every run
 failure_key() {
-  sed -E 's/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g' "$1" |
+  sed -E 's/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g
+    s/ with [0-9]+ bytes remaining/ with bytes remaining/g; s/^([a-z_]+: )?\[first [0-9]+ bytes cut\]$/\1[first bytes cut]/
+    s/\btmp\.[A-Za-z0-9]{10}\b/tmp.X/g; s/\b(download|imports|pyproject|rb-imports|part)\.[A-Za-z0-9]{6}\b/\1.X/g' "$1" |
     sha256sum | cut -d ' ' -f 1
 }
 
@@ -472,11 +475,11 @@ host_close_comment() {
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
 }
 
-# Print the number and title of each open issue of label $1, one a line. gh issue list --label
-# searches, which stops at 1000 issues, and the REST list pages without a cap
+# Print the number and title of each open issue of label $1 that the workflow opened, one a line.
+# gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
 open_issues() {
   gh api "repos/${GITHUB_REPOSITORY:?}/issues?labels=$1&state=open&per_page=100" --paginate \
-    --jq '.[] | select(.pull_request | not) | "\(.number) \(.title)"'
+    --jq '.[] | select((.pull_request | not) and .user.login == "github-actions[bot]") | "\(.number) \(.title)"'
 }
 
 # Run gh with $@, an issue write, ISSUE_WRITE_PAUSE_MS after the last one, while ISSUE_WRITES counts at most

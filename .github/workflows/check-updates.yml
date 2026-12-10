@@ -1166,7 +1166,7 @@ jobs:
             MESSAGE="chore: update aurtomator.sh [skip ci]"
           else
             subject="update package versions"
-            if ! grep -vxF "$repo_runner" <<<"$files" | grep -qv '^stats/'; then
+            if ! grep -qv '^stats/' < <(grep -vxF "$repo_runner" <<<"$files"); then
               subject="update package statistics"
             elif ! grep -q '^packages/' <<<"$files"; then
               subject="update package statuses"
@@ -1193,7 +1193,7 @@ jobs:
               if [[ -e "$file" ]]; then
                 grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file")" <<<"$remote" && continue
               else
-                cut -d ' ' -f 1 <<<"$remote" | grep -qxF -- "$file" || continue
+                grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$remote") || continue
               fi
               echo "::notice::$file changed on $BRANCH during the run, so the statuses of this run are not committed"
               exit 0
@@ -1584,6 +1584,21 @@ jobs:
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           grouped=()
 
+          # Notices come from the records of one push, which no later run writes again, so a notice that
+          # create_issue did not create prints title $1 and body $2 and fails the step at its end
+          lost=0
+          keep_notice() {
+            local token
+            [[ "$created" == false || "$created" == later ]] || return 0
+            lost=$((lost + 1))
+            echo "::error::The notice $1 is not created, and its body follows"
+            # The body holds text from upstream and from commits of others, so workflow commands stop until a token no one knows
+            token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            echo "::stop-commands::$token"
+            printf '%s\n' "$2"
+            echo "::$token::"
+          }
+
           # Creates label $1 with color $2 and description $3 when it is
           # missing and lists the numbers and titles of its open issues, once per label
           declare -A titles=() numbered=()
@@ -1616,7 +1631,7 @@ jobs:
           # Opens an issue with label $1 and title $4 unless one is open. use_label takes $2 and $3,
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
-            created=""
+            created="" body=""
             use_label "$1" "$2" "$3"
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
@@ -1630,7 +1645,7 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body block number old
+            local title="✋ $1: source moved" counts body block head number old
             # The check run gives moved without verify while the open issue names the sources of upstream
             if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
               echo "The open issue names the sources of upstream: $title"
@@ -1646,9 +1661,11 @@ jobs:
             fi
             block=${body#*'```yaml'}
             block=${block%%'```'*}
+            # The hidden line names the head of the AUR that verify compared, which the checks of later runs read
+            head=$(grep -m 1 -e '^<!-- aur: ' <<<"$body" || true)
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
-            if [[ "$old" == *"$block"* ]]; then
+            if [[ "$old" == *"$block"* && "$old" == *"$head"* ]]; then
               echo "Issue already open: $title"
               return 0
             fi
@@ -1788,6 +1805,7 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: ${status#*: } notice" alert_issue_body "$status_file"
+                  keep_notice "🔔 $pkg_name: ${status#*: } notice" "$body"
                   [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
@@ -1813,7 +1831,9 @@ jobs:
           others_notice() {
             local title="🔔 $1: commits by others in the AUR" key number old body
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
-              create_issue update-notice "$title" "$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")"
+              body=$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")
+              create_issue update-notice "$title" "$body"
+              keep_notice "$title" "$body"
               return 0
             fi
             key=$(lib others_key "$STATUS_DIR/$1")
@@ -1885,6 +1905,11 @@ jobs:
             create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
           fi
 
+          if ((lost > 0)); then
+            echo "::error::$lost notices are not created, and the log of this step holds their bodies"
+            exit 1
+          fi
+
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
       # that day, and closes once a run signs with a key of another end or with none.
       - name: Warn of the end of the signing key
@@ -1920,7 +1945,7 @@ jobs:
             comment=$(lib signing_close_comment "$KEY_EXPIRES" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$listed"
-          if [[ -n "$title" ]] && ! cut -d ' ' -f 2- <<<"$listed" | grep -qxF -e "$title"; then
+          if [[ -n "$title" ]] && ! grep -qxF -e "$title" < <(cut -d ' ' -f 2- <<<"$listed"); then
             lib issue_write label create signing-key --color fbca04 --description "GPG signing key needs a new end" 2>/dev/null || true
             body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL" "$KEY_ENDING")
             printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))

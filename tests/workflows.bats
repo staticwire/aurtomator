@@ -700,6 +700,15 @@ VULNERABLE_CHANGES='[{"change_type":"added","manifest":"ci-image/Gemfile.lock","
   [ "$output" = "$jobs" ]
 }
 
+# === docs.yml ===
+
+# Forks of aurtomator and branches other than main build the site and deploy nothing
+@test "docs: deploys the site from main of aurtomator alone" {
+  local docs="$GITHUB_DIR/workflows/docs.yml"
+  [ "$(yq '.jobs | to_entries | .[] | select(.value.permissions.pages == "write") | .key' "$docs")" = deploy ]
+  [ "$(yq '.jobs.deploy.if' "$docs")" = "github.repository == 'staticwire/aurtomator' && github.ref == 'refs/heads/main'" ]
+}
+
 # === release-please.yml ===
 
 RELEASE="$GITHUB_DIR/workflows/release-please.yml"
@@ -3051,7 +3060,7 @@ run_stats_step() {
 }
 
 # Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from
-# $GH_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
+# $GH_TITLES and $GH_OTHER_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
 run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3070,8 +3079,11 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
-# MOVED_BLOCK is the accept_moved block of the body of a moved source
-moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
+# MOVED_BLOCK is the accept_moved block of the body of a moved source, and MOVED_AUR the head of the AUR it names
+moved_issue_body() {
+  echo "moved_issue_body $*" >>"$BODY_LOG" &&
+    printf 'body\n```yaml\n%s\n```\n<!-- aur: %s -->\n' "${MOVED_BLOCK:-accept_moved:}" "${MOVED_AUR:-a}"
+}
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
 # OTHERS_KEY is the key of the commits by others of a package
@@ -3167,8 +3179,13 @@ while (($#)); do
   shift
 done
 titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
-# Issue numbers start at 41, and gh reads the pages after the first with --paginate alone
-json=$(jq -Rn '[inputs | select(length > 0)] | to_entries | map({number: (.key + 41), title: .value})' <<<"$titles")
+others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
+# Issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
+# come first, and gh reads the pages after the first with --paginate alone
+json=$(jq -n --arg t "$titles" --arg o "$others" '
+  def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
+    map({number: (.key + $from), title: .value, user: {login: $login}});
+  issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]")')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3184,10 +3201,10 @@ EOF
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
-    GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
+    GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
-    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
+    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -3243,6 +3260,12 @@ EOF
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: an open issue of the package that another account opened holds back no issue" {
+  GH_OTHER_TITLES="❌ foo: check failed" run_issue_step foo="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
 # Prints what function $1 of scripts/lib/issue.sh writes for status $2 of package foo
@@ -3484,7 +3507,7 @@ no_issue_write() {
   [ "$status" -eq 0 ]
   no_call '^issue close'
   GH_CREATE_FAIL=1 GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   no_call '^issue close'
 }
 
@@ -3751,9 +3774,25 @@ host_failures() {
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
 }
 
+# Notices come from the records of one push, and failure issues come back in each run
+@test "check-updates: a push notice that GitHub refuses or defers fails the step with its body in the log" {
+  local token
+  GH_CREATE_FAIL=1 run_issue_step foo="updated: 1.1" _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -ne 0 ]
+  # Workflow commands stop around the body, whose text comes from upstream
+  [[ "$output" =~ ::stop-commands::([0-9a-f]{32}) ]]
+  token=${BASH_REMATCH[1]}
+  [[ "$output" == *"::stop-commands::$token"$'\n'*"Create the package for the old major"*$'\n'"::$token::"* ]]
+  GH_CREATE_LIMIT=1 run_issue_step bar="updated: 2.0" _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  grep -qx 'others_issue_body .status/bar https://example.invalid/run' "$BODY_LOG"
+  GH_CREATE_FAIL=1 run_issue_step foo="update_failed: boom"
+  [ "$status" -eq 0 ]
+}
+
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
-# issues of $GH_OPEN and the pull requests of $GH_PULLS and logs to $GH_LOG, and the issue
-# functions log to $BODY_LOG
+# issues of $GH_OPEN, the issues of another account of $GH_OTHER_OPEN and the pull requests of
+# $GH_PULLS and logs to $GH_LOG, and the issue functions log to $BODY_LOG
 run_close_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3780,11 +3819,11 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-# Lines of number and title as REST issues of the label, with pull_request for pull requests
+# Lines of number and title as REST issues of the label by account $3, with pull_request for pull requests
 rest_issues() {
   { grep "^[0-9]* $emoji" <<<"$1" || true; } |
-    jq -Rn --argjson pull "$2" '[inputs | capture("^(?<number>[0-9]+) (?<title>.*)$") | .number |= tonumber |
-      if $pull then .pull_request = {} else . end]'
+    jq -Rn --argjson pull "$2" --arg login "$3" '[inputs | capture("^(?<number>[0-9]+) (?<title>.*)$") | .number |= tonumber |
+      .user = {login: $login} | if $pull then .pull_request = {} else . end]'
 }
 # gh answers with the JSON of the API and applies --jq to it
 case "$cmd" in
@@ -3805,7 +3844,8 @@ case "$cmd" in
     esac
     per_page=30
     [[ "$cmd" != *"per_page="* ]] || per_page=${cmd##*per_page=}
-    json=$(jq -n --argjson a "$(rest_issues "${GH_OPEN:-}" false)" --argjson b "$(rest_issues "${GH_PULLS:-}" true)" '$a + $b')
+    json=$(jq -n --argjson a "$(rest_issues "${GH_OPEN:-}" false 'github-actions[bot]')" \
+      --argjson b "$(rest_issues "${GH_PULLS:-}" true 'github-actions[bot]')" --argjson c "$(rest_issues "${GH_OTHER_OPEN:-}" false mallory)" '$c + $a + $b')
     # gh reads the pages after the first with --paginate alone
     [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
     ;;
@@ -3830,7 +3870,7 @@ EOF
   rm -rf "$BATS_TEST_TMPDIR/runner-temp"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
-    GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
+    GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4336,7 +4376,7 @@ run_bare_issues_step() {
 }
 
 # The line of _moved that verify writes for the moved source of pkg
-MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222'
+MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 
 @test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
   run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
@@ -4355,12 +4395,17 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
-  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
     GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
   run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
+  # A push to the AUR gives the same block another head of the AUR
+  MOVED_AUR=b MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
 }
 
 # The check run gives moved without verify while the open issue names the sources of upstream
@@ -4450,6 +4495,13 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   grep -q '^issue close 31 ' "$GH_LOG"
+}
+
+@test "check-updates: the close step leaves the issues that another account opened" {
+  GH_OTHER_OPEN=$'2 ❌ foo: check failed\n3 ✋ bar: source moved' \
+    run_close_step foo=up_to_date bar=up_to_date _sources=$'bar\tc\t\t\tv1.0\to/r\t\t'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 @test "check-updates: closes the check issue of a package whose check passed" {
@@ -5597,7 +5649,7 @@ run_stop_agents_step() {
 NOTIFY="$GITHUB_DIR/workflows/notify-failure.yml"
 
 # Runs the step of notify-failure for run 7 of owner/fork; gh lists the open issues from
-# $GH_TITLES beside a pull request with the title of the run issue, and the failed jobs from
+# $GH_TITLES and of another account from $GH_OTHER_TITLES beside a pull request with the title of the run issue, and the failed jobs from
 # $GH_JOBS, and logs every call to $GH_LOG
 run_notify_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
@@ -5625,7 +5677,10 @@ case "$cmd" in
   "issue list") exit 2 ;;
   "api repos/owner/fork/issues?labels=auto-update&state=open&per_page=100")
     [[ -z "${GH_FAIL:-}" ]] || exit 1
-    json=$(jq -Rn '[inputs | select(length > 0) | {title: .}] + [{title: "❌ Check AUR Package Updates failed", pull_request: {}}]' <<<"${GH_TITLES:-}")
+    json=$(jq -n --arg t "${GH_TITLES:-}" --arg o "${GH_OTHER_TITLES:-}" '
+      def issues($text; $login): $text | split("\n") | map(select(length > 0) | {title: ., user: {login: $login}});
+      issues($o; "mallory") + issues($t; "github-actions[bot]") +
+        [{title: "❌ Check AUR Package Updates failed", user: {login: "github-actions[bot]"}, pull_request: {}}]')
     ;;
   *) exit 0 ;;
 esac
@@ -5635,7 +5690,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   yq '.jobs.notify.steps[0].run' "$NOTIFY" >"$BATS_TEST_TMPDIR/step.sh"
-  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_TITLES="${GH_TITLES:-}" GH_FAIL="${GH_FAIL:-}" \
+  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_TITLES="${GH_TITLES:-}" GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" \
     GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_JOBS="${GH_JOBS:-}" GH_JOBS_FAIL="${GH_JOBS_FAIL:-}" GH_JOBS_JSON="${GH_JOBS_JSON:-}" \
     GH_REPO=owner/fork RUN_ID=7 \
     RUN_URL=https://example.invalid/runs/7 RUN_BRANCH="${RUN_BRANCH:-main}" bash -e "$BATS_TEST_TMPDIR/step.sh"
@@ -5750,6 +5805,12 @@ EOF
   [[ "$output" == *"Issue already open, skipping"* ]]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "notify-failure: opens the issue while another account has one with its title" {
+  GH_JOBS=check GH_OTHER_TITLES="❌ Check AUR Package Updates failed" run_notify_step
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ Check AUR Package Updates failed ' "$GH_LOG"
 }
 
 @test "notify-failure: gives a notice when Issues are disabled" {

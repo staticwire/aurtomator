@@ -406,10 +406,10 @@ setup_gpg() {
       return 0
     fi
 
-    # PASSWD of gpg-agent takes the keygrip of the signing subkey
+    # PASSWD of gpg-agent takes the keygrip of the signing subkey, whose capabilities, as [S] or [SA], hold S
     local keygrip
     keygrip=$(gpg --homedir "$TMP_GNUPG" --list-secret-keys --with-keygrip 2>/dev/null |
-      grep -A1 "\[S\]" | grep Keygrip | awk '{print $3}' || true)
+      awk '/^[^ ]/ { sign = ($1 == "ssb" && /\[[A-Z]*S[A-Z]*\]/) } sign && $1 == "Keygrip" { print $3; exit }' || true)
 
     if [[ -z "$keygrip" ]]; then
       fail "Could not determine keygrip for signing subkey"
@@ -621,7 +621,7 @@ verify_workflow() {
 warn_run_issue() {
   local number
   # gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
-  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
+  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
   [[ -z "$number" ]] || warn "Run issue #${number%%$'\n'*} is open: a run without a failed job closes it"
 }
 

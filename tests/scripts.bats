@@ -1254,6 +1254,16 @@ MOCKCURL
   [ "$output" = https://example.com/build/4216/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: _replace_asset replaces a value as long as the arch name that starts at its place" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run _replace_asset https://example.com/x86_64/demo-x86_64.tar.gz x86_64 x64 "x86_64 aarch64 armv7h"
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/x64/demo-x64.tar.gz ]
+  # Longer arch names at its place stay
+  run _replace_asset https://example.com/demo-armv7h.tar.gz armv7 armv8 "x86_64 armv7h"
+  [ "$output" = https://example.com/demo-armv7h.tar.gz ]
+}
+
 @test "arch.sh: arch_urls takes the version with pkgver_dash . in its pkgver and all-dash forms alone" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '\tsource_aarch64 = %s\n' https://example.com/download/2026-11-30/demo-2026.11.30-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
@@ -1878,7 +1888,7 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
   [ "$(cat "$TEST_TMPDIR/git.log")" = "-c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
-clone --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -2779,6 +2789,26 @@ run_split() {
   [[ "$output" == *"https://pypi.org/simple/none-such/: The requested URL returned error: 404"* ]]
 }
 
+# Wheels can hold the version of their release as the build tag of another one, and names spell versions otherwise
+@test "requires.sh: pypi_release takes the files whose name gives the release under PEP 440" {
+  local file
+  for file in build-2.0-1-py3-none-any.whl:2.0 build-1-py3-none-any.whl:1 build-1.tar.gz:1; do
+    : >"$MOCK_FILES_DIR/${file%:*}"
+    pypi_fake_file build "${file##*:}" "$MOCK_FILES_DIR/${file%:*}" false
+  done
+  for file in old-name-2024.01.05.tar.gz:2024.1.5 old_name-2024.1.5-py3-none-any.whl:2024.1.5 \
+    old-name-1.0.rc1.tar.gz:1.0rc1 old_name-1.0RC1-py3-none-any.whl:1.0rc1 old-name-1.0-beta.zip:1.0-beta; do
+    : >"$MOCK_FILES_DIR/${file%:*}"
+    pypi_fake_file old-name "${file##*:}" "$MOCK_FILES_DIR/${file%:*}" false
+  done
+  run_requires 'for r in "build 1" "build 2.0" "old-name 2024.1.5" "old-name 1.0rc1" "old-name 1.0-beta"; do
+    pypi_release $r && cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " "; done'
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "build-1-py3-none-any.whl build-1.tar.gz" build-2.0-1-py3-none-any.whl \
+    "old-name-2024.01.05.tar.gz old_name-2024.1.5-py3-none-any.whl" "old-name-1.0.rc1.tar.gz old_name-1.0RC1-py3-none-any.whl" \
+    old-name-1.0-beta.zip)" ]
+}
+
 @test "requires.sh: pypi_metadata reads the metadata of a none-any wheel first, then one for linux x86_64" {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_requires 'pypi_metadata zensical 0.1.3'
@@ -3062,7 +3092,7 @@ python_files_db() {
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
   # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "clone --depth 1 --no-checkout -q -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }
@@ -7318,7 +7348,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7369,7 +7399,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7417,7 +7447,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7481,7 +7511,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7551,7 +7581,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7629,7 +7659,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7704,7 +7734,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7760,7 +7790,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7808,7 +7838,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7858,7 +7888,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -7920,7 +7950,7 @@ EOF
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
 if [[ "\$1" == "clone" ]]; then
-  cp -r "$aur_dir" "\$3" 2>/dev/null || cp -r "$aur_dir/." "\$3" 2>/dev/null
+  cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
 exec /usr/bin/git "\$@"
@@ -8681,6 +8711,23 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"⚠️  namcap warnings: pkg-up W: Missing Maintainer"* ]]
   [ "$(cat "$TEST_TMPDIR/.status/pkg-up")" = "updated: 2.0.0" ]
+}
+
+# Each run clones the AUR repository into a new temp directory
+@test "check-all --update: gives an update that fails in two runs one failure key" {
+  local key
+  stand_in_strategy step 2.0.0
+  create_test_package "pkg" "step" "current: '1.0.0'"
+  printf '%s\n' 'pkgname=pkg' 'pkgver=1.0.0' 'pkgrel=1' "arch=('any')" 'source=()' >"$TEST_TMPDIR/PKGBUILD"
+  printf '%s\n' 'pkgbase = pkg' $'\tpkgver = 0.9.0' $'\tpkgrel = 1' $'\tarch = any' '' 'pkgname = pkg' >"$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote pkg "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg")" == "update_failed: "* ]]
+  key=$(bash -c 'source "$1" && source "$2" && failure_key "$3"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$TEST_TMPDIR/.status/pkg")
+  run "$TEST_TMPDIR/scripts/check-all.sh" --update
+  [ "$status" -eq 0 ]
+  [ "$(bash -c 'source "$1" && source "$2" && failure_key "$3"' _ "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh "$TEST_TMPDIR/.status/pkg")" = "$key" ]
 }
 
 @test "check-all: prints the warnings of a check that succeeds" {
@@ -9680,12 +9727,83 @@ accept_moved:
 }
 
 # Helper: issues.json of owner/ci with one open issue titled $1 whose accept_moved block names commit $2
-# and assets $3, as moved_issue_body writes it
+# and assets $3, as moved_issue_body writes it, opened by account $4 or the workflow, and whose hidden line
+# names head $5 of the AUR repo, by default the head of the AUR repo of pkg, which the helper creates
 moved_issues() {
-  local block="accept_moved:\\n  commit: $2"
+  local block="accept_moved:\\n  commit: $2" head="${5-}" mark=""
   [[ -z "${3:-}" ]] || block+="\\n  assets: $3"
-  printf '[{"number": 8, "title": "%s", "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow."}]\n' \
-    "$1" "$block" >"$MOCK_FILES_DIR/issues.json"
+  if [[ -z "${5+set}" ]]; then
+    if [[ ! -d "$TEST_TMPDIR/aur-remote/pkg.git" ]]; then
+      printf 'pkgbase = pkg\n' >"$TEST_TMPDIR/pkg.srcinfo"
+      aur_srcinfo_remote pkg "$TEST_TMPDIR/pkg.srcinfo"
+    fi
+    head=$(git -C "$TEST_TMPDIR/aur-remote/pkg.git" rev-parse HEAD)
+  fi
+  [[ -z "$head" ]] || mark="\\n<!-- aur: $head -->"
+  printf '[{"number": 8, "title": "%s", "user": {"login": "%s"}, "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow.%s"}]\n' \
+    "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
+}
+
+# Pushes to the AUR can bring the checksums of the moved source
+@test "check-all: checks the sources of the open issue of a move again after a push to the AUR" {
+  local work="$TEST_TMPDIR/aur-work-pkg"
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  echo "# checksums by hand" >>"$work/PKGBUILD"
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid -c commit.gpgsign=false commit -qam "checksums by hand"
+  git -C "$work" push -q "$TEST_TMPDIR/aur-remote/pkg.git" master
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # An issue without the head of the AUR, and a head that the AUR does not answer with
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)" "" ""
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  touch "$TEST_TMPDIR/aur-ls-remote.fail"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  rm "$TEST_TMPDIR/aur-ls-remote.fail"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+}
+
+@test "check-all: reads no issue of a moved source that another account opened" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)" mallory
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
+# Lists of issues hold pull requests, bodies saved in the browser end their lines with CRLF, and the
+# repository goes into the URL of the list
+@test "check-all: reads the open issues of moved sources by title, kind and repository" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].body |= sub("\n"; "\r\n")' "$MOCK_FILES_DIR/issues.json"
+  [[ "$(<"$MOCK_FILES_DIR/issues.json")" == *'```\r\n'* ]]
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  GITHUB_REPOSITORY='owner/ci?api.github.com/repos/owner/ci' run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  yq -i -o json '.[0].title = "x ✋ pkg: source moved"' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].pull_request = {"url": "https://api.github.com/repos/owner/ci/pulls/8"}' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
 @test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {
@@ -9715,6 +9833,49 @@ moved_issues() {
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
+# Upstream can move the tag back to the commit that the AUR has, and the close step closes the issue for this line
+@test "check-all: lists the sources of a package whose upstream gives current_source again while its issue of a move is open" {
+  moved_package "current_source:
+  commit: $(repeat_char c 40)"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  moved_issues "✋ pkg: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" "" "$(repeat_char c 40)")" ]
+  # The issue that names no commit of the tag
+  printf '[{"number": 8, "title": "✋ pkg: source moved", "user": {"login": "github-actions[bot]"}, "body": "The run read no commit of the tag."}]\n' \
+    >"$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cut -f 1 "$TEST_TMPDIR/.status/_sources")" = pkg ]
+  # The open issue of another package
+  moved_issues "✋ other: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+}
+
+# Sources read for an accept_moved past the first checks of the run match no current_source
+@test "check-all: lists no sources of a package without current_source for its open issue of a move" {
+  local i
+  moved_package "accept_moved:
+  commit: $(repeat_char e 40)"
+  stand_in_source
+  for i in $(seq -w 1 20); do
+    create_test_package "aaa$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  moved_issues "✋ pkg: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40)"* ]]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cut -f 1 "$TEST_TMPDIR/.status/_sources" | grep -c -x pkg)" = 0 ]
 }
 
 # The assets of current_source take part in the comparison, as for accept_moved

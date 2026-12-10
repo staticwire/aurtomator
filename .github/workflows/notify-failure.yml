@@ -33,9 +33,10 @@ jobs:
             exit 0
           fi
 
-          # Exact titles, as in the Create issues step of check-updates.yml. gh issue list --label
-          # searches, which stops at 1000 issues, and the REST list pages without a cap.
-          titles=$(gh api "repos/$GH_REPO/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request | not) | .title')
+          # Exact titles of issues of the workflow, as in the Create issues step of check-updates.yml. gh issue list
+          # --label searches, which stops at 1000 issues, and the REST list pages without a cap.
+          titles=$(gh api "repos/$GH_REPO/issues?labels=auto-update&state=open&per_page=100" --paginate \
+            --jq '.[] | select((.pull_request | not) and .user.login == "github-actions[bot]") | .title')
           if grep -qxF -e "$title" <<<"$titles"; then
             echo "Issue already open, skipping"
             exit 0
