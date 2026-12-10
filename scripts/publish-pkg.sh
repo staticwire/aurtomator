@@ -154,7 +154,7 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 if ((handed_rc == 0)); then
   log_ok "$PKG_NAME already at $VERSION on AUR, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
-  # The AUR got this version without a commit of this YAML, so the cooldown of the
+  # The AUR holds this version without a commit of this YAML, so the cooldown of the
   # next version starts today
   lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
@@ -164,6 +164,8 @@ if ((handed_rc == 0)); then
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+  # Verify found the sources of the rebuild behind the checksums of the AUR
+  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$PKG_FILE"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()

@@ -9232,8 +9232,9 @@ write_asset_dirs() {
 }
 
 # Helper: the AUR at <old pkgver>, <old _deb> and <old pkgrel> of the package of write_asset_pkgbuild,
-# its YAML with asset_var and pkgver_dash: '', new.SRCINFO for makepkg, OLD_SUM and NEW_SUM
-# Usage: setup_asset_package <old pkgver> <old _deb> <old pkgrel> <pkgver> <_deb> <pkgrel>
+# its YAML with asset_var and pkgver_dash: '', new.SRCINFO for makepkg, OLD_SUM and NEW_SUM;
+# <moved> gives the AUR a checksum that its download does not match
+# Usage: setup_asset_package <old pkgver> <old _deb> <old pkgrel> <pkgver> <_deb> <pkgrel> [moved]
 setup_asset_package() {
   create_test_package "demo" "github-tag" "upstream:
   project: owner/repo
@@ -9241,7 +9242,7 @@ setup_asset_package() {
 current: '$1'
 current_asset: '$2'
 pkgver_dash: ''"
-  OLD_SUM=$(printf 'source of %s\n' "https://example.com/download/v${1/rc/-rc}/demo_${2}_amd64.deb" | sha256sum | cut -d' ' -f1)
+  OLD_SUM=$(printf '%ssource of %s\n' "${7:+moved }" "https://example.com/download/v${1/rc/-rc}/demo_${2}_amd64.deb" | sha256sum | cut -d' ' -f1)
   NEW_SUM=$(printf 'source of %s\n' "https://example.com/download/v${4/rc/-rc}/demo_${5}_amd64.deb" | sha256sum | cut -d' ' -f1)
   write_asset_pkgbuild "$OLD" "$1" "$2" "$3" "$OLD_SUM"
   write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" "$1" "$3" "$2" "$OLD_SUM"
@@ -9287,7 +9288,7 @@ pkgver_dash: ''"
 @test "an accepted rebuild that an earlier attempt pushed passes verify and publish again" {
   local c
   c=$(printf 'c%.0s' {1..40})
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
   yq -i ".accept_moved.commit = \"$c\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -9306,7 +9307,7 @@ pkgver_dash: ''"
 
 # accept_moved turns the version the AUR has into a rebuild of the sources that upstream gives
 @test "an accepted moved source goes through prepare, verify and publish with --rebuild" {
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
   yq -i ".accept_moved.commit = \"$(printf 'e%.0s' {1..40})\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
@@ -9364,17 +9365,40 @@ pkgver_dash: ''"
   grep -qx 'pkgrel=1' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
-@test "publish-pkg --rebuild: refuses the files of the AUR" {
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
-  PREPARED="$TEST_TMPDIR/out/demo"
-  mkdir -p "$PREPARED"
-  cp "$OLD" "$PREPARED/PKGBUILD"
-  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$PREPARED" --asset "$V246_3" --rebuild
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"The prepared files are those of the AUR, without the rebuild of 2.4.6"* ]]
+# A run that pushed the rebuild and lost the commit of the YAML leaves accept_moved for the next run
+@test "a rebuild of the sources that the AUR holds pushes nothing and deletes accept_moved" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 3 2.4.6 "$V246_3" 4
+  yq -i ".accept_moved.commit = \"$c\"" "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  cmp "$OLD" "$TEST_TMPDIR/out/demo/PKGBUILD"
+  cmp "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/out/demo/.SRCINFO"
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+  [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+# The branch of a git source behind SKIP moves under the checksums of the other sources
+@test "update-pkg --rebuild: raises pkgrel beside a SKIP source when the other checksums stay" {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {

@@ -127,6 +127,22 @@ hand_over() {
   log_ok "Prepared $PKG_NAME $NEW_VERSION in $dest"
 }
 
+# Hand over the files of the AUR, which has the update, or write current, then exit 2
+already_on_aur() {
+  log_ok "$PKG_NAME already at $NEW_VERSION on AUR, nothing to do"
+  if [[ -n "$PREPARE_DIR" ]]; then
+    hand_over
+  elif [[ -z "$DRY_RUN" ]]; then
+    # The AUR holds this version without a commit of this YAML, so the cooldown of the
+    # next version starts today
+    if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$NEW_VERSION" ]]; then
+      pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+    fi
+    pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
+  fi
+  exit 2
+}
+
 # Write the .SRCINFO of the updated PKGBUILD to signers.SRCINFO, and read its validpgpkeys and
 # arches into pgp_keys and pgp_arches
 pgp_keys=()
@@ -216,18 +232,7 @@ fi
 if [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgver)" == "$NEW_VERSION" ]] &&
   [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgrel)" == "$pkgrel" ]] &&
   [[ "${new_words[*]}" == "${arch_words[*]}" ]]; then
-  log_ok "$PKG_NAME already at $NEW_VERSION on AUR, nothing to do"
-  if [[ -n "$PREPARE_DIR" ]]; then
-    hand_over
-  elif [[ -z "$DRY_RUN" ]]; then
-    # The AUR got this version without a commit of this YAML, so the cooldown of the
-    # next version starts today
-    if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$NEW_VERSION" ]]; then
-      pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
-    fi
-    pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
-  fi
-  exit 2
+  already_on_aur
 fi
 
 _edit_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD" "$ASSET_VAR")" "AUR 'PKGBUILD'" || exit 1
@@ -321,6 +326,14 @@ else
     log_err "'updpkgsums' failed, refusing to push stale checksums"
     exit 1
   }
+  # Rebuilds whose sources all keep the real checksums of the AUR change pkgrel alone
+  if [[ -n "$REBUILD" ]] && ! has_skip_checksums "${aur_dir}/PKGBUILD"; then
+    git -C "$aur_dir" cat-file blob HEAD:PKGBUILD >"${tmp_dir}/PKGBUILD.aur" || exit 1
+    if cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "${tmp_dir}/PKGBUILD.aur") <(sed 's/^pkgrel=.*/pkgrel=/' "${aur_dir}/PKGBUILD"); then
+      cat "${tmp_dir}/PKGBUILD.aur" >"${aur_dir}/PKGBUILD"
+      already_on_aur
+    fi
+  fi
   read_signers
   if ((${#pgp_keys[@]} == 0)); then
     log_info "Verifying checksums"
