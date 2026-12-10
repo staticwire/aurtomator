@@ -1166,7 +1166,7 @@ jobs:
             MESSAGE="chore: update aurtomator.sh [skip ci]"
           else
             subject="update package versions"
-            if ! grep -vxF "$repo_runner" <<<"$files" | grep -qv '^stats/'; then
+            if ! grep -qv '^stats/' < <(grep -vxF "$repo_runner" <<<"$files"); then
               subject="update package statistics"
             elif ! grep -q '^packages/' <<<"$files"; then
               subject="update package statuses"
@@ -1193,7 +1193,7 @@ jobs:
               if [[ -e "$file" ]]; then
                 grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file")" <<<"$remote" && continue
               else
-                cut -d ' ' -f 1 <<<"$remote" | grep -qxF -- "$file" || continue
+                grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$remote") || continue
               fi
               echo "::notice::$file changed on $BRANCH during the run, so the statuses of this run are not committed"
               exit 0
@@ -1945,7 +1945,7 @@ jobs:
             comment=$(lib signing_close_comment "$KEY_EXPIRES" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$listed"
-          if [[ -n "$title" ]] && ! cut -d ' ' -f 2- <<<"$listed" | grep -qxF -e "$title"; then
+          if [[ -n "$title" ]] && ! grep -qxF -e "$title" < <(cut -d ' ' -f 2- <<<"$listed"); then
             lib issue_write label create signing-key --color fbca04 --description "GPG signing key needs a new end" 2>/dev/null || true
             body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL" "$KEY_ENDING")
             printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))
