@@ -3788,6 +3788,18 @@ host_failures() {
   grep -qx 'others_issue_body .status/bar https://example.invalid/run' "$BODY_LOG"
   GH_CREATE_FAIL=1 run_issue_step foo="update_failed: boom"
   [ "$status" -eq 0 ]
+  # The list of a push on the open notice past the writes of the run or refused by GitHub goes the same way
+  ISSUE_WRITE_MAX=0 GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  no_call '^issue comment'
+  [[ "$output" =~ ::stop-commands::([0-9a-f]{32}) ]]
+  token=${BASH_REMATCH[1]}
+  [[ "$output" == *"::stop-commands::$token"$'\n'"comment"$'\n'"::$token::"* ]]
+  GH_COMMENT_LIMIT=1 GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *$'\n'"comment"$'\n'* ]]
 }
 
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
@@ -3801,6 +3813,7 @@ run_close_step() {
   cat >>"$ws/aurtomator/scripts/lib.sh" <<'EOF'
 close_comment() { echo "close_comment $*" >>"$BODY_LOG" && echo comment; }
 arch_close_comment() { echo "arch_close_comment $*" >>"$BODY_LOG" && echo comment; }
+notice_close_comment() { echo "notice_close_comment $*" >>"$BODY_LOG" && echo comment; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -4863,6 +4876,15 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_OPEN=$'14 🔔 foo: commits by others in the AUR' run_close_step foo=up_to_date
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Closes of older notices past the writes of the run that opened a newer one wait for a later run
+@test "check-updates: closes the version notices of a package but its newest" {
+  GH_OPEN=$'16 🔔 foo: 1.0 notice\n18 🔔 foo: 1.2 notice\n17 🔔 foo: 1.1 notice\n19 🔔 foo: commits by others in the AUR\n20 🔔 foo-bar: 0.9 notice\n21 🔔 bar: 2.0 notice' \
+    run_close_step foo=up_to_date
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'16\n17' ]
+  [ "$(grep -c '^notice_close_comment foo 1.2 https://example.invalid/run$' "$BODY_LOG")" -eq 2 ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {

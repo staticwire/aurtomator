@@ -1462,6 +1462,26 @@ jobs:
             [[ -n "$left" ]] || close_issue "$number" "Each package of this issue recovered, has an issue of its own or has no YAML in $RUN_URL."
           done <<<"$open"
 
+          # New notices of a package close its notices of other versions, and closes past the writes of
+          # that run wait for a later run, which closes each version notice of a package but the newest
+          noticed=$(lib open_issues update-notice)
+          notice_re='^🔔 ([a-z0-9][a-z0-9.+_-]*): ([A-Za-z0-9._+]+) notice$'
+          declare -A newest=() newest_version=()
+          while read -r number title; do
+            [[ -n "$number" && "$title" =~ $notice_re ]] || continue
+            if ((number > ${newest[${BASH_REMATCH[1]}]:-0})); then
+              newest[${BASH_REMATCH[1]}]=$number
+              newest_version[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+            fi
+          done <<<"$noticed"
+          while read -r number title; do
+            [[ -n "$number" && "$title" =~ $notice_re ]] || continue
+            pkg_name=${BASH_REMATCH[1]}
+            [[ "$number" != "${newest[$pkg_name]}" ]] || continue
+            comment=$(lib notice_close_comment "$pkg_name" "${newest_version[$pkg_name]}" "$RUN_URL")
+            close_issue "$number" "$comment"
+          done <<<"$noticed"
+
           # The issues of a package whose YAML is gone close, since no check of it closes them; a
           # run without the list of packages closes none
           if [[ -f "$STATUS_DIR/_packages" ]]; then
@@ -1611,14 +1631,14 @@ jobs:
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           grouped=()
 
-          # Notices come from the records of one push, which no later run writes again, so a notice that
-          # create_issue did not create prints title $1 and body $2 and fails the step at its end
+          # Notices come from the records of one push, which no later run writes again, so a notice or comment $3
+          # on one that the run did not write prints title $1 and body $2 and fails the step at its end
           lost=0
           keep_notice() {
             local token
             [[ "$created" == false || "$created" == later ]] || return 0
             lost=$((lost + 1))
-            echo "::error::The notice $1 is not created, and its body follows"
+            echo "::error::The ${3:-notice} $1 is not created, and its body follows"
             # The body holds text from upstream and from commits of others, so workflow commands stop until a token no one knows
             token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
             echo "::stop-commands::$token"
@@ -1873,7 +1893,9 @@ jobs:
               return 0
             fi
             body=$(lib others_comment "$STATUS_DIR/$1" "$RUN_URL")
-            printf '%s' "$body" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+            created=true
+            printf '%s' "$body" | lib issue_write issue comment "$number" --body-file - || created=false
+            keep_notice "$title" "$body" "comment on the notice"
           }
           if [[ -s "$STATUS_DIR/_others" ]]; then
             use_label update-notice 1d76db "Published update needs a hand edit"
@@ -1933,7 +1955,7 @@ jobs:
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost notices are not created, and the log of this step holds their bodies"
+            echo "::error::$lost notices or comments on notices are not created, and the log of this step holds their bodies"
             exit 1
           fi
 
