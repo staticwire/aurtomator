@@ -2809,6 +2809,19 @@ run_split() {
     old-name-1.0-beta.zip)" ]
 }
 
+# Wheel names spell the dashes of a version as underscores, which PEP 440 does not read in 1.0_1, and
+# simple pages can list the sdists of other projects
+@test "requires.sh: pypi_release takes underscores for the dashes of a version and no sdist of another project" {
+  local file
+  for file in demo-1.0_1-py3-none-any.whl demo-1.0-1.tar.gz other-1.0-1.tar.gz demo_extra-1.0-1.tar.gz; do
+    : >"$MOCK_FILES_DIR/$file"
+    pypi_fake_file demo 1.0-1 "$MOCK_FILES_DIR/$file" false
+  done
+  run_requires 'pypi_release demo 1.0-1 && cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " "'
+  [ "$status" -eq 0 ]
+  [ "$output" = "demo-1.0-1.tar.gz demo-1.0_1-py3-none-any.whl" ]
+}
+
 @test "requires.sh: pypi_metadata reads the metadata of a none-any wheel first, then one for linux x86_64" {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_requires 'pypi_metadata zensical 0.1.3'
