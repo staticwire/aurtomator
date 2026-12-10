@@ -1359,13 +1359,12 @@ run_package() {
       fi
       ;;
     *:2)
-      # AUR already at this version, YAML synced by update-pkg.sh or publish-pkg.sh, which lists the
-      # commits of others under an own push whose YAML commit is missing
+      # AUR already at this version, YAML synced by update-pkg.sh or publish-pkg.sh
       echo "up_to_date" >"${STATUS_DIR}/${pkg_name}"
-      [[ "$MODE" != publish ]] || record_others "$pkg_name"
       ;;
     publish:4)
-      # Exit code 4: an earlier attempt of the run pushed it, and notices open on the status of a push
+      # Exit code 4: an earlier attempt of the run or an own push whose YAML commit is missing
+      # pushed it, and notices open on the status of a push
       echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
       ((updated++)) || true
       record_others "$pkg_name"

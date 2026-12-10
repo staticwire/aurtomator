@@ -58,7 +58,7 @@ The notice lists the commits of others newest first with the short commit, the a
 
 Packages that aurtomator has not pushed yet have no own commit and get no notice. Pushes over new commits of others while the notice is open add their list to it as a comment. The next run closes the notice with a comment, unless it pushes the package over commits of others once more.
 
-Runs that end between a push and the commit of its YAML open no notice for that push. The next run finds the version in the AUR and an own commit at the head of the AUR repository while the YAML lacks the version, and lists the commits of others under that commit.
+Runs that end between a push and the commit of its YAML open no notice for that push. The next run finds the version in the AUR and an own commit at the head of the AUR repository while the YAML lacks the version. It reports that commit as its own push, so the notices of the push open then, with the commits of others under that commit.
 
 `./aurtomator.sh update-pkg <package> <version>` on your machine prints the same list as warnings before its push, with the keys of `maintainers/` and of `GPG_KEY_ID`, and opens no issue.
 

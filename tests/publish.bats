@@ -1563,7 +1563,7 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
-# The run that pushed can end before its YAML commit and its notice
+# The run that pushed can end before its YAML commit and its notice, so the sync reports the push
 @test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
   local work="$TEST_TMPDIR/aur-work-demo" other
   setup_publish
@@ -1580,7 +1580,7 @@ current: '1.0.0'"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
   # The YAML at the version lists nothing
@@ -1602,7 +1602,7 @@ current: '1.0.0'"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ ! -e "$PREPARED/others" ]
 }
 
@@ -3032,7 +3032,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
 }
@@ -3053,7 +3053,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
@@ -3150,7 +3150,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
 }
 
@@ -3680,14 +3680,14 @@ current: '1.0.0'"
   stub_script publish-pkg.sh 4
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
-  # Exit code 2 hands the list under an own push whose YAML commit is missing
+  # Exit code 2 syncs a version that no push of aurtomator left without its YAML, and lists nothing
   checked_status pkg "new_version: 2.0.0"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
   stub_script publish-pkg.sh 2
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "up_to_date" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  [ ! -s "$TEST_TMPDIR/.status/_others" ]
 }
 
 @test "check-all --publish: keeps a moved source that the check run gave without verify" {
