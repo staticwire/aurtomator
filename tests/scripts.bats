@@ -9807,6 +9807,32 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
 }
 
+# Stalls of the AUR end with the check timeout, and its HEAD request that gets no status makes the AUR silent
+@test "check-all: a read of the AUR head that runs out of time makes the AUR silent for the next moved source" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  create_test_package pkg2 github-tag "upstream:
+  project: owner/repo
+current: '1.0.0'
+current_source:
+  commit: $(repeat_char d 40)"
+  yq -i -o json '. += [.[0] | .number = 9 | .title = "✋ pkg2: source moved"]' "$MOCK_FILES_DIR/issues.json"
+  mv "$MOCK_DIR/curl" "$MOCK_DIR/curl.real"
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" -sI "* && "${*: -1}" == https://aur.archlinux.org/* ]]; then printf 000; exit 28; fi\nexec %q "$@"\n' \
+    "$MOCK_DIR/curl.real" >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  touch "$TEST_TMPDIR/aur-ls-remote.stall"
+  SECONDS=0
+  AURTOMATOR_CHECK_TIMEOUT=1 GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  ((SECONDS < 15))
+  [ "$(wc -l <"$TEST_TMPDIR/aur-ls-remote.log")" -eq 1 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg2")" = "source_check: 1.0.0" ]
+}
+
 # Pushes to the AUR can bring the checksums of the moved source
 @test "check-all: checks the sources of the open issue of a move again after a push to the AUR" {
   local work="$TEST_TMPDIR/aur-work-pkg"

@@ -847,18 +847,19 @@ moved_open() {
 # Succeeds when the open issue of the moved source of package $1 (file $2) names the head of the AUR, the commit
 # that upstream gives and its assets, as source_map_diff compares them: when the issue or current_source names assets
 moved_confirmed() {
-  local commit assets head now
+  local commit assets head now rc=0
   moved_open "$1" || return 1
   IFS=, read -r commit assets head <<<"${MOVED_OPEN[$1]}"
   [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
   [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] ||
     return 1
   [[ -n "$head" ]] || return 1
-  if ! now=$(aur_head "$1"); then
+  # shellcheck disable=SC2016
+  now=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && aur_head "$2"' _ "$AURTOMATOR_DIR" "$1") || rc=$?
+  # The read belongs to no check: a timeout can make the AUR silent, and a failed request names no later failed check
+  request_done "$rc" >/dev/null
+  if ((rc != 0)); then
     log_warn "$1: the head of its AUR repo could not be read, so verify downloads the sources of its open issue"
-    if host_memory; then
-      : >"$AURTOMATOR_HOSTS_DIR/failed"
-    fi
     return 1
   fi
   if [[ "$now" != "$head" ]]; then
