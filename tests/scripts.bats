@@ -1254,6 +1254,16 @@ MOCKCURL
   [ "$output" = https://example.com/build/4216/demo-aarch64.tar.gz ]
 }
 
+@test "arch.sh: _replace_asset replaces a value as long as the arch name that starts at its place" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run _replace_asset https://example.com/x86_64/demo-x86_64.tar.gz x86_64 x64 "x86_64 aarch64 armv7h"
+  [ "$status" -eq 0 ]
+  [ "$output" = https://example.com/x64/demo-x64.tar.gz ]
+  # Longer arch names at its place stay
+  run _replace_asset https://example.com/demo-armv7h.tar.gz armv7 armv8 "x86_64 armv7h"
+  [ "$output" = https://example.com/demo-armv7h.tar.gz ]
+}
+
 @test "arch.sh: arch_urls takes the version with pkgver_dash . in its pkgver and all-dash forms alone" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   printf '\tsource_aarch64 = %s\n' https://example.com/download/2026-11-30/demo-2026.11.30-aarch64.tar.gz >"$TEST_TMPDIR/.SRCINFO"
