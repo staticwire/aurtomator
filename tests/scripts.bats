@@ -9780,6 +9780,49 @@ moved_issues() {
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
+# Upstream can move the tag back to the commit that the AUR has, and the close step closes the issue for this line
+@test "check-all: lists the sources of a package whose upstream gives current_source again while its issue of a move is open" {
+  moved_package "current_source:
+  commit: $(repeat_char c 40)"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  moved_issues "✋ pkg: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" "" "$(repeat_char c 40)")" ]
+  # The issue that names no commit of the tag
+  printf '[{"number": 8, "title": "✋ pkg: source moved", "user": {"login": "github-actions[bot]"}, "body": "The run read no commit of the tag."}]\n' \
+    >"$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cut -f 1 "$TEST_TMPDIR/.status/_sources")" = pkg ]
+  # The open issue of another package
+  moved_issues "✋ other: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+}
+
+# Sources read for an accept_moved past the first checks of the run match no current_source
+@test "check-all: lists no sources of a package without current_source for its open issue of a move" {
+  local i
+  moved_package "accept_moved:
+  commit: $(repeat_char e 40)"
+  stand_in_source
+  for i in $(seq -w 1 20); do
+    create_test_package "aaa$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  moved_issues "✋ pkg: source moved" "$(repeat_char e 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pkg: 'accept_moved' names commit $(repeat_char e 40)"* ]]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ "$(cut -f 1 "$TEST_TMPDIR/.status/_sources" | grep -c -x pkg)" = 0 ]
+}
+
 # The assets of current_source take part in the comparison, as for accept_moved
 @test "check-all: compares the block of the open issue of a move in the fields of current_source too" {
   moved_package "current_source:

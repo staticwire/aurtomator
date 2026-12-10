@@ -14,7 +14,7 @@ current_source:
   commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
 ```
 
-Each check of a package at the latest version reads the commit of the tag of `current` and the digests of its release assets. `github-release` packages get them with the GraphQL answers that the run reads for their versions, see [Strategies](/strategies/), and the rest come from `git ls-remote` and GitHub REST. Sources equal to `current_source` end the check. Other sources make the status `source_check: <version>`: `prepare` takes the files of the AUR, and `verify` downloads their sources and compares them with the checksums of the AUR.
+Each check of a package at the latest version reads the commit of the tag of `current` and the digests of its release assets. `github-release` packages get them with the GraphQL answers that the run reads for their versions, see [Strategies](/strategies/), and the rest come from `git ls-remote` and GitHub REST. Sources equal to `current_source` end the check, and the run closes the issue of the package, if one is open. Other sources make the status `source_check: <version>`: `prepare` takes the files of the AUR, and `verify` downloads their sources and compares them with the checksums of the AUR.
 
 | Checksums of the download | Then |
 |---|---|
