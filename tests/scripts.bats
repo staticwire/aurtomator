@@ -9920,6 +9920,26 @@ current_source:
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
+# Text of the body that quotes the hidden line names no head of the AUR
+@test "check-all: reads the head of the AUR from the hidden line of an open issue alone" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  yq -i -o json '.[0].body |= sub("<!-- aur: "; "Quoted <!-- aur: ")' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].body |= sub(" -->"; " --> quoted")' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
 @test "check-all: reads no issue of a moved source that another account opened" {
   moved_package "current_source:
   commit: $(repeat_char d 40)"
