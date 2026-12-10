@@ -3483,6 +3483,15 @@ run_py_imports() {
     'pkg/sub/mod.py	pkg.core.run	module')" ]
 }
 
+# Python refuses a relative import above the top package, and a file at the root lies in no package
+@test "py_imports.py: reads no module of a relative import above the top package" {
+  py_file top.py 'from . import x' 'from .y import z' 'import json'
+  py_file pkg/sub/mod.py 'from ... import far' 'from ....w import v' 'from .. import near'
+  run_py_imports top.py pkg/sub/mod.py
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'import\t%s\n' 'top.py	json	module' 'pkg/sub/mod.py	pkg	module' 'pkg/sub/mod.py	pkg.near	module')" ]
+}
+
 @test "py_imports.py: prints an error line for a file it cannot parse and goes on" {
   py_file bad.py 'def f(:' '    pass'
   py_file good.py 'import json'

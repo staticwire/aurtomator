@@ -139,6 +139,9 @@ class Imports(ast.NodeVisitor):
             self.emit(alias.name)
 
     def visit_ImportFrom(self, node):
+        # Python refuses a relative import above the top package, and a file at the root lies in no package
+        if node.level > len(self.package):
+            return
         if node.level:
             base = self.package[: len(self.package) - node.level + 1]
             module = ".".join(base + ([node.module] if node.module else []))
