@@ -3774,6 +3774,18 @@ host_failures() {
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
 }
 
+# Re-runs of a run can fail on other packages than its first attempt
+@test "check-updates: the open issue of the failed packages of the run holds back another one" {
+  GH_CREATE_LIMIT=1 GH_TITLES=$'❌ 3 failed packages of run 7' run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  no_call '^issue create --title ❌ 2 failed packages'
+  # The issue of another run holds back none
+  GH_CREATE_LIMIT=1 GH_TITLES=$'❌ 2 failed packages of run 6\n❌ 2 failed packages of run 70' run_issue_step a="check_failed: boom" \
+    b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
 # Notices come from the records of one push, and failure issues come back in each run
 @test "check-updates: a push notice that GitHub refuses or defers fails the step with its body in the log" {
   local token

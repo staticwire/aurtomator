@@ -1948,7 +1948,10 @@ jobs:
 
           # Failed packages past the writes of the run share one issue, beyond the limit of the other
           # writes, and the log of the step Write the run summary holds each whole error
-          if ((${#grouped[@]} > 0)); then
+          # Re-runs of a run can fail on other packages, so an open issue of the run holds back one of any count
+          if ((${#grouped[@]} > 0)) && grep -qxE "❌ [0-9]+ failed packages of run $GITHUB_RUN_NUMBER" <<<"${titles[auto-update]}"; then
+            echo "Issue already open for the failed packages of run $GITHUB_RUN_NUMBER"
+          elif ((${#grouped[@]} > 0)); then
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
             create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
