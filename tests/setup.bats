@@ -911,6 +911,21 @@ EOF
   [[ "$(<"$TEST_TMPDIR/agent.args")" == *" PASSWD 0123456789ABCDEF0123456789ABCDEF01234567 /bye" ]]
 }
 
+# Primary keys of gpg --gen-key sign and certify, and the copy holds their stub alone
+@test "setup gpg: removes the passphrase of the first signing subkey and of no primary key" {
+  mock_gh_unavailable
+  mock_gpg_strip_flow
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\necho OK\n' "$TEST_TMPDIR/agent.args" >"$TEST_TMPDIR/mock-bin/gpg-connect-agent"
+  write_full_config "9A55000000000003"
+  mkdir -p "$TEST_TMPDIR/tmp"
+  GPG_KEYGRIPS=$'sec#  ed25519 2026-01-01 [SC]\n      FFFFFFFFFFFFFFFFFFFFFFFFFEDCBA0987654321\n      Keygrip = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nuid           [ unknown] Demo <demo@example.invalid>\nssb   ed25519 2026-01-01 [S]\n      Keygrip = 0123456789ABCDEF0123456789ABCDEF01234567\nssb   ed25519 2026-01-01 [S]\n      Keygrip = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB' \
+    TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"y"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"passphrase-free copy created for CI"* ]]
+  [[ "$(<"$TEST_TMPDIR/agent.args")" == *" PASSWD 0123456789ABCDEF0123456789ABCDEF01234567 /bye" ]]
+  [ "$(wc -l <"$TEST_TMPDIR/agent.args")" -eq 1 ]
+}
+
 @test "setup gpg: removes the temporary keyring when the terminal closes after the passphrase is gone" {
   mock_gh_unavailable
   mock_gpg_strip_flow
