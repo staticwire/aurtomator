@@ -7090,14 +7090,21 @@ make_unpushable_repo() {
   [ "$status" -eq 1 ]
 }
 
-@test "check_prepared_pkgbuild: rejects the word PKGVER or PKGREL in place of its line" {
-  printf '%s\n' 'pkgname=demo' "arch=('any')" 'source=("https://example.com/demo-$pkgver.tar.gz")' \
-    "sha256sums=('$H1')" 'pkgver=1.0.0' 'pkgrel=2' >"$OLD"
-  for word in PKGVER PKGREL; do
-    printf '%s\n' 'pkgname=demo' "arch=('any')" 'source=("https://example.com/demo-$pkgver.tar.gz")' \
-      "sha256sums=('$H2')" 'pkgver=1.1.0' 'pkgrel=1' >"$NEW"
-    sed -i "s/^${word,,}=.*/$word/" "$NEW"
-    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
+# The line of the word comes last, so no line of the update below it leaves the leading assignments
+@test "check_prepared_pkgbuild: rejects the word of each placeholder in place of its line" {
+  local word
+  local -A line=([PKGVER]=pkgver= [PKGREL]=pkgrel= [ARCH]=arch= [ASSET]=_bin=)
+  for word in PKGVER PKGREL ARCH ASSET; do
+    printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=2 "arch=('any')" _bin=demo-1.0.0 \
+      'source=("https://example.com/demo-$pkgver.tar.gz")' "sha256sums=('$H1')" |
+      awk -v p="${line[$word]}" 'index($0, p) == 1 { last = $0; next } { print } END { print last }' >"$OLD"
+    printf '%s\n' pkgname=demo pkgver=1.1.0 pkgrel=1 "arch=('any')" _bin=demo-1.1.0 \
+      'source=("https://example.com/demo-$pkgver.tar.gz")' "sha256sums=('$H2')" |
+      awk -v p="${line[$word]}" 'index($0, p) == 1 { last = $0; next } { print } END { print last }' >"$NEW"
+    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0 1 _bin demo-1.1.0
+    [ "$status" -eq 0 ]
+    sed -i "\$ s/.*/$word/" "$NEW"
+    run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0 1 _bin demo-1.1.0
     [ "$status" -eq 1 ]
   done
 }
@@ -7627,6 +7634,13 @@ EOF
   run _pkgbuild_text "$OLD"
   [ "$status" -eq 0 ]
   [ "$output" = $'package() {\n\tinstall -Dm755 demo "$pkgdir/usr/bin/demo"\n}' ]
+}
+
+@test "_pkgbuild_text: keeps the line of the word of each placeholder" {
+  printf '%s\n' pkgver=2.0 PKGVER PKGREL ARCH ASSET >"$OLD"
+  run _pkgbuild_text "$OLD" _bin
+  [ "$status" -eq 0 ]
+  [ "$output" = $'PKGVER\nPKGREL\nARCH\nASSET' ]
 }
 
 @test "_pkgbuild_text: keeps the line of a variable that is no asset_var" {
