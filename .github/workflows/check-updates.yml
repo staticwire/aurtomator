@@ -1692,7 +1692,7 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body block head number old
+            local title="✋ $1: source moved" counts body number old
             # The check run gives moved without verify while the open issue names the sources of upstream
             if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
               echo "The open issue names the sources of upstream: $title"
@@ -1706,13 +1706,11 @@ jobs:
               create_issue update-held "$title" "$body"
               return 0
             fi
-            block=${body#*'```yaml'}
-            block=${block%%'```'*}
-            # The hidden line names the head of the AUR that verify compared, which the checks of later runs read
-            head=$(grep -m 1 -e '^<!-- aur: ' <<<"$body" || true)
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
-            if [[ "$old" == *"$block"* && "$old" == *"$head"* ]]; then
+            # Each run names itself in the line Run, and any other change gets the body, with the hidden head of the
+            # AUR that verify compared, which the checks of later runs read
+            if [[ "$(sed '/^Run: /d' <<<"$old")" == "$(sed '/^Run: /d' <<<"$body")" ]]; then
               echo "Issue already open: $title"
               return 0
             fi

@@ -3079,10 +3079,13 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
-# MOVED_BLOCK is the accept_moved block of the body of a moved source, and MOVED_AUR the head of the AUR it names
+# MOVED_BLOCK is the accept_moved block of the body of a moved source, none for a body without one, and MOVED_AUR
+# the head of the AUR it names
 moved_issue_body() {
+  local close=$'```yaml\n'"${MOVED_BLOCK:-accept_moved:}"$'\n```'
+  [[ "${MOVED_BLOCK:-}" != none ]] || close="The run read no commit of the tag."
   echo "moved_issue_body $*" >>"$BODY_LOG" &&
-    printf 'body\n```yaml\n%s\n```\n<!-- aur: %s -->\n' "${MOVED_BLOCK:-accept_moved:}" "${MOVED_AUR:-a}"
+    printf 'body\nRun: %s\n%s\n<!-- aur: %s -->\n' "$2" "$close" "${MOVED_AUR:-a}"
 }
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
@@ -4488,6 +4491,19 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   [ "$output" = 0 ]
   # A push to the AUR gives the same block another head of the AUR
   MOVED_AUR=b MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
+}
+
+# Bodies without an accept_moved block hold the link of the run before any fence
+@test "check-updates: the issue step leaves an open issue of a moved source whose body differs in the run alone" {
+  MOVED_BLOCK=none GH_BODY=$'body\nRun: https://example.invalid/old\nThe run read no commit of the tag.\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
+  no_call '^issue edit'
+  MOVED_BLOCK=none GH_BODY=$'body\nRun: https://example.invalid/old\nThe run read another text.\n<!-- aur: a -->' \
     GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
