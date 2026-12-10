@@ -35,6 +35,8 @@ Issues close before new ones open, so packages whose check passes and whose upda
 
 GitHub allows 500 writes of content an hour, and the job token has 1,000 GraphQL points an hour per repository, about 3 for each write. So the job writes one a second, counts a close with a comment as two writes, writes at most 450 times a run, and stops while fewer than 100 points would be left, which it reads from `GET /rate_limit` before every tenth write. Closes past these limits wait for the next run, as do writes that GitHub refuses for its rate limits, and the failed packages past them share one issue, `❌ <count> failed packages of run <number>`, with the first line of each error for as many as 60000 characters hold and the count of the rest, while the log of the step Write the run summary holds each whole error. That issue closes once each of its packages recovered, has an issue of its own or has no YAML. Unchecked packages keep it open when it names them.
 
+Notices of a push are the exception: they come from the records of that push, and no later run writes them again. Notices that GitHub refuses, or that come past these limits, print their body in the log of the step Create issues and fail the step, so the run fails and its run issue opens.
+
 ## Commits of others in the AUR
 
 Whoever can push to the AUR repository of a package, a co-maintainer for example, can add commits that the next push of aurtomator builds on, so their changes go out with a push under your name. `publish` finds the newest own commit in the AUR log, takes every commit outside its history as a commit of others, merged side branches included, and pushes over them.

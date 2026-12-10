@@ -3495,7 +3495,7 @@ no_issue_write() {
   [ "$status" -eq 0 ]
   no_call '^issue close'
   GH_CREATE_FAIL=1 GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package'
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   no_call '^issue close'
 }
 
@@ -3760,6 +3760,22 @@ host_failures() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"::warning::"* ]]
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
+# Notices come from the records of one push, and failure issues come back in each run
+@test "check-updates: a push notice that GitHub refuses or defers fails the step with its body in the log" {
+  local token
+  GH_CREATE_FAIL=1 run_issue_step foo="updated: 1.1" _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -ne 0 ]
+  # Workflow commands stop around the body, whose text comes from upstream
+  [[ "$output" =~ ::stop-commands::([0-9a-f]{32}) ]]
+  token=${BASH_REMATCH[1]}
+  [[ "$output" == *"::stop-commands::$token"$'\n'*"Create the package for the old major"*$'\n'"::$token::"* ]]
+  GH_CREATE_LIMIT=1 run_issue_step bar="updated: 2.0" _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  grep -qx 'others_issue_body .status/bar https://example.invalid/run' "$BODY_LOG"
+  GH_CREATE_FAIL=1 run_issue_step foo="update_failed: boom"
+  [ "$status" -eq 0 ]
 }
 
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the

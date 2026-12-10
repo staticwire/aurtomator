@@ -1584,6 +1584,21 @@ jobs:
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           grouped=()
 
+          # Notices come from the records of one push, which no later run writes again, so a notice that
+          # create_issue did not create prints title $1 and body $2 and fails the step at its end
+          lost=0
+          keep_notice() {
+            local token
+            [[ "$created" == false || "$created" == later ]] || return 0
+            lost=$((lost + 1))
+            echo "::error::The notice $1 is not created, and its body follows"
+            # The body holds text from upstream and from commits of others, so workflow commands stop until a token no one knows
+            token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            echo "::stop-commands::$token"
+            printf '%s\n' "$2"
+            echo "::$token::"
+          }
+
           # Creates label $1 with color $2 and description $3 when it is
           # missing and lists the numbers and titles of its open issues, once per label
           declare -A titles=() numbered=()
@@ -1616,7 +1631,7 @@ jobs:
           # Opens an issue with label $1 and title $4 unless one is open. use_label takes $2 and $3,
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
-            created=""
+            created="" body=""
             use_label "$1" "$2" "$3"
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
@@ -1788,6 +1803,7 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: ${status#*: } notice" alert_issue_body "$status_file"
+                  keep_notice "🔔 $pkg_name: ${status#*: } notice" "$body"
                   [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
@@ -1813,7 +1829,9 @@ jobs:
           others_notice() {
             local title="🔔 $1: commits by others in the AUR" key number old body
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
-              create_issue update-notice "$title" "$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")"
+              body=$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")
+              create_issue update-notice "$title" "$body"
+              keep_notice "$title" "$body"
               return 0
             fi
             key=$(lib others_key "$STATUS_DIR/$1")
@@ -1883,6 +1901,11 @@ jobs:
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
             create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
+          fi
+
+          if ((lost > 0)); then
+            echo "::error::$lost notices are not created, and the log of this step holds their bodies"
+            exit 1
           fi
 
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
