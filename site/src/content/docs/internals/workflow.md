@@ -23,7 +23,7 @@ Every job checks out aurtomator at `job.workflow_sha`, the commit that the calli
 | `rules` | `contents: read` | none |
 | `verify` | `contents: read` | none |
 | `publish` | `contents: write` for the status commit | `AUR_SSH_KEY`, `GPG_SIGNING_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` |
-| `status` | `contents: read`, `issues: write` for the issues of [Issues](/features/issues/) | none |
+| `status` | `actions: read` for the runs that completed after a re-run, `contents: read`, `issues: write` for the issues of [Issues](/features/issues/) | none |
 
 Called jobs can only lower the permissions of the calling job, so calling jobs that grant less than some job requests make GitHub reject the workflow before any job starts, see [Invalid workflow file](/help/troubleshooting/#invalid-workflow-file-a-nested-job-requests-more-permissions).
 

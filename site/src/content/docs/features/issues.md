@@ -65,3 +65,7 @@ Runs that end between a push and the commit of its YAML open no notice for that 
 ## Failed runs
 
 Runs that fail in `pins`, `image` or `check` never reach job `status`. For that case, job `notify` of your calling workflow calls `notify-failure.yml` at the same pin after every result but `success`, with `actions: read` and `issues: write`. It opens one issue `❌ Check AUR Package Updates failed` with a link to the run, its branch and the names of the jobs that failed or timed out, and no second one while that issue is open. GitHub marks jobs that ran into their `timeout-minutes` as canceled, so canceled jobs count as timed out once they ran for their time limit. Runs canceled by hand before that have no failed job and get no issue. `notify-failure.yml` knows the time limits of the jobs of `check-updates.yml` alone, so jobs that you add to the calling workflow never count as timed out. Jobs in the queue when `notify` runs count as failed, since GitHub can end a run with a job that never got a runner.
+
+## Re-runs
+
+Re-runs of a run work on the commit of that run, and "Re-run failed jobs" keeps the statuses of the jobs it does not run, so the re-run of an older run would open and close issues over those of a newer one. Job `status` of a re-run reads the runs of the workflow first. When a run with a higher number has completed, it opens and closes no issue and names that run in a warning.

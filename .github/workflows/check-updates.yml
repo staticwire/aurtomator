@@ -1276,6 +1276,7 @@ jobs:
     # The issue writes go one a second, and 450 of them take about eight minutes
     timeout-minutes: 20
     permissions:
+      actions: read # finds runs of the workflow that completed after this one
       contents: read
       issues: write # opens issues for the statuses and closes resolved ones
     # This job has no git, so gh cannot read the repository from a checkout
@@ -1325,10 +1326,36 @@ jobs:
           bash -c 'source ./aurtomator/scripts/lib.sh && run_summary .status' >>"$GITHUB_STEP_SUMMARY"
           bash -c 'source ./aurtomator/scripts/lib.sh && log_errors .status'
 
+      # Jobs outside a re-run keep the statuses of their first attempt, so the re-run of a run older
+      # than a completed one would close and open issues over those of the newer run
+      - name: Find newer runs
+        id: newer
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || exit 0
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '"\(.workflow_id) \(.created_at)"')
+          read -r workflow created <<<"$run"
+          [[ "$workflow" =~ ^[0-9]+$ && "$created" =~ ^[0-9T:Z-]+$ ]] || {
+            echo "::error::GitHub gives no workflow and start of run $GITHUB_RUN_ID"
+            exit 1
+          }
+          newest=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
+            -f created=">=$created" -f per_page=100 --jq '[.workflow_runs[].run_number] | max // 0')
+          [[ "$newest" =~ ^[0-9]+$ ]] || {
+            echo "::error::GitHub gives no run number for the completed runs of workflow $workflow"
+            exit 1
+          }
+          if ((newest > GITHUB_RUN_NUMBER)); then
+            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt opens and closes no issue"
+            echo "older=true" >>"$GITHUB_OUTPUT"
+          fi
+
       # Runs before Create issues, since an open issue of a package holds back a new one. After
       # a failed publish it does not run, so a status that publish did not write closes no issue.
       - name: Close resolved issues
-        if: needs.publish.result == 'success' || needs.publish.result == 'skipped'
+        if: steps.newer.outputs.older != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1508,7 +1535,7 @@ jobs:
       # Host issues rest on the statuses of check alone, so they close after a failed publish too,
       # and before Create issues, which opens no package issue under an open host issue
       - name: Close resolved host issues
-        if: always() && steps.clean.outcome == 'success'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1547,7 +1574,7 @@ jobs:
           done <<<"$open"
 
       - name: Create issues
-        if: always() && steps.clean.outcome == 'success'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1913,7 +1940,7 @@ jobs:
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
       # that day, and closes once a run signs with a key of another end or with none.
       - name: Warn of the end of the signing key
-        if: always() && needs.publish.outputs.key-expires != ''
+        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -82,6 +82,7 @@ jobs:
     needs: pins
     uses: staticwire/aurtomator/.github/workflows/check-updates.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: write
       issues: write
     secrets:
@@ -144,7 +145,7 @@ The pin after `@` is the SHA of an aurtomator release tag, and the comment names
 
 GitHub serves commits of any aurtomator fork under the name `staticwire/aurtomator` too, so pins can name code that no release holds, and the jobs on GitHub run that code with the secrets of your repository. Job `pins` runs `./aurtomator.sh check-pins` with the token of the run, see [The aurtomator.sh script](#the-aurtomatorsh-script), and fails when an aurtomator pin in the two files is not the commit of the release its comment names, when GitHub shows no published release of that tag, or when the archive of that release carries no attestation of `release-please.yml` on `main` at the pin. Job `image` of both called workflows checks the release of its own commit as well, with the token of the run, and the Sigstore signature of its archive, see [Verify a release](/project/security-model/#verify-a-release). `check-updates` and `validate` start only after `pins` passes. Pull requests with such a pin therefore fail their checks, and scheduled runs with one stop before any job gets the secrets. Pull requests run `pins` with their own `aurtomator.sh` and workflows, so changes to these files can skip the check, see [Pull requests to your repository](#pull-requests-to-your-repository). `notify` runs without the secrets and opens the issue of the failed run. `./aurtomator.sh` makes the same check before it fetches a pin.
 
-Calling jobs set the token permissions for the whole called workflow, and called jobs can lower them but cannot raise them. `check-updates` grants `contents: write` for its commit and `issues: write` for its issues. `notify` grants `actions: read` to list the failed jobs and `issues: write` for its issue. Calling jobs that grant less make GitHub reject the file before any job starts, see [Invalid workflow file](/help/troubleshooting/#invalid-workflow-file-a-nested-job-requests-more-permissions).
+Calling jobs set the token permissions for the whole called workflow, and called jobs can lower them but cannot raise them. `check-updates` grants `contents: write` for its commit, `issues: write` for its issues and `actions: read` for the runs that completed after a re-run, see [Re-runs](/features/issues/#re-runs). `notify` grants `actions: read` to list the failed jobs and `issues: write` for its issue. Calling jobs that grant less make GitHub reject the file before any job starts, see [Invalid workflow file](/help/troubleshooting/#invalid-workflow-file-a-nested-job-requests-more-permissions).
 
 ## The aurtomator.sh script
 

@@ -98,7 +98,7 @@ job_expressions() {
     ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read","issues":"read"}'
     ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
     ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
-    ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
+    ["check-updates.yml:issues"]='{"actions":"read","contents":"read","issues":"write"}'
     ["validate.yml:image"]='{"contents":"read"}' ["validate.yml:packages"]='{"contents":"read"}'
     ["validate.yml:rules"]='{"contents":"read"}' ["validate.yml:result"]='{}'
     ["notify-failure.yml:notify"]='{"actions":"read","issues":"write"}'
@@ -4339,6 +4339,66 @@ make_runner_repo() {
   [[ "$output" == *"No changes to commit"* ]]
 }
 
+# Runs the step Find newer runs as attempt $1 of run 40, whose workflow lists the newest completed
+# run number GH_NEWEST, with a gh that logs its calls to gh.log
+run_newer_step() {
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  cat >"$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+case "$*" in
+  "api repos/owner/fork/actions/runs/9001 --jq "*) echo "77 2026-12-10T08:00:00Z" ;;
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
+    echo "$GH_NEWEST" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/gh"
+  step_run issues "Find newer runs" >"$BATS_TEST_TMPDIR/step.sh"
+  : >"$BATS_TEST_TMPDIR/gh.log"
+  : >"$BATS_TEST_TMPDIR/output"
+  run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
+    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+@test "check-updates: Find newer runs marks a re-run after a newer completed run" {
+  GH_NEWEST=41 run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  GH_NEWEST=40 run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # The first attempt runs before any newer run of the concurrency group
+  GH_NEWEST=41 run_newer_step 1
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/gh.log" ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # Bash arithmetic would run a command in an index of an answer
+  GH_NEWEST='a[$(touch pwned)]' run_newer_step 2
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/pwned" ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+}
+
+@test "check-updates: the steps that write issues wait for Find newer runs" {
+  local name names newer at condition
+  mapfile -t names < <(yq '.jobs.issues.steps[] | select(.run // "" | test("issue_write")) | .name' "$CHECK_UPDATES")
+  [ "${#names[@]}" -eq 4 ]
+  newer=$(yq '.jobs.issues.steps | to_entries | .[] | select(.value.id == "newer") | .key' "$CHECK_UPDATES")
+  [ "$(yq ".jobs.issues.steps[$newer].name" "$CHECK_UPDATES")" = "Find newer runs" ]
+  [ "$(yq ".jobs.issues.steps[$newer].if" "$CHECK_UPDATES")" = "always()" ]
+  for name in "${names[@]}"; do
+    echo "$name"
+    at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
+    ((at > newer))
+    condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
+    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ]]
+    [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
+  done
+}
+
 @test "check-updates: the issues job holds no secret and runs nothing as builder" {
   run yq '.jobs.issues' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
@@ -5501,7 +5561,7 @@ EOF
   run yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .id' "$CHECK_UPDATES"
   [ "$output" = gpg ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && needs.publish.outputs.key-expires != ''" ]
+  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''" ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
   [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
   run yq '.jobs.publish.outputs["key-ending"]' "$CHECK_UPDATES"
