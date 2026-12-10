@@ -12,7 +12,7 @@ release=0.21.0 # x-release-please-version
 #   ./aurtomator.sh check-all             scripts/check-all.sh
 #   ./aurtomator.sh sample                prints packages/example.yml.sample
 #   ./aurtomator.sh pin vX.Y.Z            pins the calling workflows to a release
-#   ./aurtomator.sh check-pins            checks each pin against its release tag
+#   ./aurtomator.sh check-pins            checks each pin against its release tag and attestation
 #   ./aurtomator.sh version               prints the releases of this file and of the pin
 #
 # The first run of a pin fetches aurtomator at that commit into
@@ -216,6 +216,39 @@ check_published() {
   fi
 }
 
+# Stop unless the archive of release $1 carries the attestation of release-please.yml on main at commit $2,
+# since key holders of the App can tag any commit; without $3=api the check warns when gh cannot run
+attested=" "
+check_attested() {
+  local archive="aurtomator-${1#v}.tar.gz" dir out
+  [[ "$attested" != *" $1 "* ]] || return 0
+  if ! command -v gh >/dev/null || ! gh auth token --hostname github.com >/dev/null 2>&1; then
+    if [[ "${3:-}" != api ]]; then
+      echo "Warning: the attestation of the release $1 of $repo stays unchecked without the GitHub CLI 'gh' and a login or GITHUB_TOKEN" >&2
+      return 0
+    fi
+    echo "The check of the attestation of the release $1 of $repo needs the GitHub CLI 'gh' with a login or GITHUB_TOKEN" >&2
+    exit 1
+  fi
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  if ! out=$(gh release download "$1" -R "$repo" -p "$archive" -p "$archive.sigstore.json" -D "$dir" 2>&1); then
+    echo "Could not download $archive and its Sigstore bundle from the release $1 of $repo:" >&2
+    printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
+    exit 1
+  fi
+  if ! out=$(gh attestation verify "$dir/$archive" --bundle "$dir/$archive.sigstore.json" -R "$repo" \
+    --signer-workflow "$repo/.github/workflows/release-please.yml" --source-ref refs/heads/main \
+    --source-digest "$2" --deny-self-hosted-runners 2>&1); then
+    echo "'gh attestation verify' finds no attestation of release-please.yml of $repo on main at $2 for $archive:" >&2
+    printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
+    exit 1
+  fi
+  rm -rf -- "$dir"
+  trap - EXIT
+  attested+="$1 "
+}
+
 # Stop unless the pin $3 on the uses: line $2 of file $1 is the commit of the release written after
 # it, since GitHub serves the commits of every fork under the name of its parent; $4 tags skips the API
 check_release() {
@@ -234,6 +267,7 @@ check_release() {
     exit 1
   fi
   [[ "${4:-}" == tags ]] || check_published "$tag"
+  check_attested "$tag" "$3" "${4:-}"
 }
 
 if [[ "${1:-}" == pin ]]; then
@@ -254,6 +288,7 @@ if [[ "${1:-}" == pin ]]; then
     exit 1
   fi
   check_published "$2"
+  check_attested "$2" "$new"
   cd "$root"
   # sed moves a pin on a uses: line alone, so every pin GitHub reads in the two files, of jobs
   # and of steps, has to be on one before any file changes. GitHub reads the repository in any case.
