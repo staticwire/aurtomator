@@ -9779,6 +9779,34 @@ moved_issues() {
     "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
 }
 
+# The reads of a moved source belong to no package, and 432 REST requests leave zzz one check and no second pass
+@test "check-all: failed reads of an open issue of a moved source name no host of a later failed check" {
+  local issues
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *zzz* ]] || { echo "the page lists no version" >&2; exit 1; }\necho 1.0.0\n' \
+    >"$TEST_TMPDIR/strategies/github-tag.sh"
+  create_test_package zzz github-tag "upstream:
+  project: owner/zzz
+current: '1.0.0'"
+  touch "$TEST_TMPDIR/aur-ls-remote.fail"
+  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+  # The read of the open issues fails the same way
+  rm "$TEST_TMPDIR/aur-ls-remote.fail"
+  issues="$MOCK_FILES_DIR/issues.json"
+  mv "$issues" "$issues.off"
+  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The open issues of moved sources could not be read"* ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+}
+
 # Pushes to the AUR can bring the checksums of the moved source
 @test "check-all: checks the sources of the open issue of a move again after a push to the AUR" {
   local work="$TEST_TMPDIR/aur-work-pkg"

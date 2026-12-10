@@ -817,6 +817,10 @@ read_moved_issues() {
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
   if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100"); then
     log_warn "The open issues of moved sources could not be read, so verify downloads their sources"
+    # Failed reads belong to no package
+    if host_memory; then
+      : >"$AURTOMATOR_HOSTS_DIR/failed"
+    fi
     return 0
   fi
   while IFS=$'\t' read -r title encoded; do
@@ -852,6 +856,9 @@ moved_confirmed() {
   [[ -n "$head" ]] || return 1
   if ! now=$(aur_head "$1"); then
     log_warn "$1: the head of its AUR repo could not be read, so verify downloads the sources of its open issue"
+    if host_memory; then
+      : >"$AURTOMATOR_HOSTS_DIR/failed"
+    fi
     return 1
   fi
   if [[ "$now" != "$head" ]]; then
