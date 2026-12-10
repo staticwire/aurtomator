@@ -3498,9 +3498,9 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
-# Each package keeps the notice of its newest version with notes
+# Each package keeps the notice of its newest version with notes, and titles with no version stay open
 @test "check-updates: a new notice closes the notices of other versions of the package" {
-  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice'
+  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice\n🔔 foo: read this notice'
   GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package for the old major'
   [ "$status" -eq 0 ]
   grep -q '^issue create --title 🔔 foo: 29+1 notice ' "$GH_LOG"
