@@ -3170,6 +3170,15 @@ python_files_db() {
   [ "$output" = $'one: base-dep base-x86 | base-opt\ntwo: own-dep base-x86 | \nthree: own-x86 | base-opt' ]
 }
 
+@test "archdb.sh: srcinfo_depends prints no line for a value without a name" {
+  printf '%s\n' 'pkgbase = nameless' $'\tpkgver = 1.0' $'\tdepends = >=1' $'\tdepends =  ' $'\tdepends = python' \
+    $'\tdepends_x86_64 = =2' $'\toptdepends = : for docs' '' 'pkgname = nameless' >"$TEST_TMPDIR/nameless.SRCINFO"
+  run_archdb 'srcinfo_depends "$1" nameless depends; echo "|"; srcinfo_depends "$1" nameless optdepends' \
+    "$TEST_TMPDIR/nameless.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'python\n|' ]
+}
+
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
   aur_srcinfo_remote ydiskarc "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
