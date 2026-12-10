@@ -700,6 +700,15 @@ VULNERABLE_CHANGES='[{"change_type":"added","manifest":"ci-image/Gemfile.lock","
   [ "$output" = "$jobs" ]
 }
 
+# === docs.yml ===
+
+# Forks of aurtomator and branches other than main build the site and deploy nothing
+@test "docs: deploys the site from main of aurtomator alone" {
+  local docs="$GITHUB_DIR/workflows/docs.yml"
+  [ "$(yq '.jobs | to_entries | .[] | select(.value.permissions.pages == "write") | .key' "$docs")" = deploy ]
+  [ "$(yq '.jobs.deploy.if' "$docs")" = "github.repository == 'staticwire/aurtomator' && github.ref == 'refs/heads/main'" ]
+}
+
 # === release-please.yml ===
 
 RELEASE="$GITHUB_DIR/workflows/release-please.yml"
