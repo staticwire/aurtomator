@@ -9771,6 +9771,31 @@ moved_issues() {
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
+# Lists of issues hold pull requests, bodies saved in the browser end their lines with CRLF, and the
+# repository goes into the URL of the list
+@test "check-all: reads the open issues of moved sources by title, kind and repository" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].body |= sub("\n"; "\r\n")' "$MOCK_FILES_DIR/issues.json"
+  [[ "$(<"$MOCK_FILES_DIR/issues.json")" == *'```\r\n'* ]]
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  GITHUB_REPOSITORY='owner/ci?api.github.com/repos/owner/ci' run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  yq -i -o json '.[0].title = "x ✋ pkg: source moved"' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].pull_request = {"url": "https://api.github.com/repos/owner/ci/pulls/8"}' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
 @test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {
   moved_package "current_source:
   commit: $(repeat_char d 40)"
