@@ -3460,6 +3460,17 @@ run_py_imports() {
   [ "${lines[3]}" = import$'\t'good.py$'\t'json$'\t'module ]
 }
 
+# Lines of one name take about 1 GB to parse per MiB of source
+@test "py_imports.py: prints an error line for a file whose parse takes more than 1 GiB and goes on" {
+  py_file good.py 'import json'
+  python3 -I -c 'import sys; sys.stdout.write("a\n" * 1048576)' >"$TEST_TMPDIR/py/big.py"
+  run_py_imports big.py good.py
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = error$'\t'big.py$'\t'"takes more than 1 GiB to parse" ]
+  [ "${lines[1]}" = import$'\t'good.py$'\t'json$'\t'module ]
+}
+
 # sys and builtins live in the interpreter, so no file of the files database names them
 @test "py_imports.py: --stdlib prints the standard modules of the Python that runs it" {
   run --separate-stderr python3 -I -S "$TEST_TMPDIR/scripts/lib/py_imports.py" --stdlib
