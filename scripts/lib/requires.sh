@@ -291,14 +291,15 @@ _marker_version() {
   esac
 }
 
-# Print the version in sdist stem $2 of the project of PEP 503 name $1: the text after the dash that ends the name
+# Set PYPI_SDIST_VERSION to the version in sdist stem $2 of the project of PEP 503 name $1: the text
+# after the dash that ends the name
 _sdist_version() {
   local rest=$2 prefix=""
   while [[ "$rest" == *-* ]]; do
     prefix+=${rest%%-*}
     rest=${rest#*-}
     if _pypi_norm "$prefix" && [[ "$PYPI_NORM" == "$1" ]]; then
-      printf '%s\n' "$rest"
+      PYPI_SDIST_VERSION=$rest
       return 0
     fi
     prefix+=-
@@ -306,11 +307,25 @@ _sdist_version() {
   return 1
 }
 
-# Succeed when version $1 of a file name is version $2 of a release: the same text, with dashes or
-# underscores, or one version under PEP 440
+# Set PYPI_DIGITS to the numbers of version $1 but zeros, without leading zeros, which versions equal
+# under PEP 440 share
+_pypi_digits() {
+  local num
+  local -a nums
+  PYPI_DIGITS=""
+  read -ra nums <<<"${1//[!0-9]/ }"
+  for num in "${nums[@]}"; do
+    _pep440_int "$num"
+    [[ "$PEP440_INT" == 0 ]] || PYPI_DIGITS+=" $PEP440_INT"
+  done
+}
+
+# Succeed when version $1 of a file name is version $2 of a release whose _pypi_digits are $3: the
+# same text, with dashes or underscores, or one version under PEP 440
 _pypi_same_version() {
   [[ "$1" == "$2" || "$1" == "${2//-/_}" ]] && return 0
-  pep440_cmp "$1" "$2" && ((PEP440_ORDER == 0))
+  _pypi_digits "$1"
+  [[ "$PYPI_DIGITS" == "$3" ]] && pep440_cmp "$1" "$2" && ((PEP440_ORDER == 0))
 }
 
 # The simple pages of PyPI projects that this process read, by PEP 503 name
@@ -319,7 +334,7 @@ declare -gA _PYPI_SIMPLE
 # Set PYPI_RELEASE to the version PyPI lists for release $2 of project $1 under PEP 440, PYPI_FILES to its
 # files not yanked (name, URL, sha256, metadata sha256 or -, size); return 3 when PyPI lists no such release
 pypi_release() {
-  local LC_ALL=C norm page version found="" line name url sha core size stem spelled
+  local LC_ALL=C norm page version found="" digits line name url sha core size stem spelled
   local -a versions rows
   PYPI_RELEASE="" PYPI_FILES=""
   if ! _pypi_norm "$1"; then
@@ -344,7 +359,11 @@ pypi_release() {
     fi
   done
   if [[ -z "$found" ]]; then
+    _pypi_digits "$2"
+    digits=$PYPI_DIGITS
     for version in "${versions[@]}"; do
+      _pypi_digits "$version"
+      [[ "$PYPI_DIGITS" == "$digits" ]] || continue
       if pep440_cmp "$version" "$2" && ((PEP440_ORDER == 0)); then
         found=$version
         break
@@ -357,6 +376,8 @@ pypi_release() {
   fi
   # shellcheck disable=SC2034 # callers read it
   PYPI_RELEASE=$found
+  _pypi_digits "$found"
+  digits=$PYPI_DIGITS
   mapfile -t rows < <(yq -p json -r '.files[] | select((.yanked // false) == false) | [.filename, .url, (.hashes.sha256 // "-"),
     ((."core-metadata" | select(tag == "!!map") | .sha256) // "-"), (.size // 0 | tostring)] | join("\t")' <<<"$page")
   for line in "${rows[@]}"; do
@@ -369,11 +390,12 @@ pypi_release() {
       *.tar.gz | *.zip)
         stem=${name%.tar.gz}
         stem=${stem%.zip}
-        spelled=$(_sdist_version "$norm" "$stem") || continue
+        _sdist_version "$norm" "$stem" || continue
+        spelled=$PYPI_SDIST_VERSION
         ;;
       *) continue ;;
     esac
-    _pypi_same_version "$spelled" "$found" || continue
+    _pypi_same_version "$spelled" "$found" "$digits" || continue
     PYPI_FILES+="$name"$'\t'"$url"$'\t'"$sha"$'\t'"$core"$'\t'"$size"$'\n'
   done
   PYPI_FILES=${PYPI_FILES%$'\n'}

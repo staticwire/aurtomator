@@ -2822,6 +2822,28 @@ run_split() {
   [ "$output" = "demo-1.0-1.tar.gz demo-1.0_1-py3-none-any.whl" ]
 }
 
+# Simple pages list thousands of files, and each comparison under PEP 440 parses two versions
+@test "requires.sh: pypi_release compares under PEP 440 only versions with the numbers of the release" {
+  local v file
+  for v in 1.0.0 1.0.5 1.3 1.37 13.7 2.0.0 1.3.7; do
+    for file in "demo-$v-py3-none-any.whl" "demo-$v.tar.gz"; do
+      : >"$MOCK_FILES_DIR/$file"
+      pypi_fake_file demo "$v" "$MOCK_FILES_DIR/$file" false
+    done
+  done
+  : >"$MOCK_FILES_DIR/demo-1.3.7.0.tar.gz"
+  pypi_fake_file demo 1.3.7.0 "$MOCK_FILES_DIR/demo-1.3.7.0.tar.gz" false
+  run_requires 'eval "$(declare -f pep440_cmp | sed "1s/^pep440_cmp/counted_pep440_cmp/")"
+    pep440_cmp() { calls=$((calls + 1)); counted_pep440_cmp "$@"; }
+    calls=0
+    pypi_release demo 1.3.7 && echo "$calls $(cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " ")"
+    calls=0
+    pypi_release demo 1.3.7.00 && echo "$calls $PYPI_RELEASE $(cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " ")"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "1 demo-1.3.7-py3-none-any.whl demo-1.3.7.0.tar.gz demo-1.3.7.tar.gz" \
+    "2 1.3.7 demo-1.3.7-py3-none-any.whl demo-1.3.7.0.tar.gz demo-1.3.7.tar.gz")" ]
+}
+
 @test "requires.sh: pypi_metadata reads the metadata of a none-any wheel first, then one for linux x86_64" {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_requires 'pypi_metadata zensical 0.1.3'
