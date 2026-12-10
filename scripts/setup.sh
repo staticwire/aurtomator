@@ -406,10 +406,10 @@ setup_gpg() {
       return 0
     fi
 
-    # PASSWD of gpg-agent takes the keygrip of the signing subkey
+    # PASSWD of gpg-agent takes the keygrip of the signing subkey, whose capabilities, as [S] or [SA], hold S
     local keygrip
     keygrip=$(gpg --homedir "$TMP_GNUPG" --list-secret-keys --with-keygrip 2>/dev/null |
-      grep -A1 "\[S\]" | grep Keygrip | awk '{print $3}' || true)
+      awk '/^[^ ]/ { sign = ($1 == "ssb" && /\[[A-Z]*S[A-Z]*\]/) } sign && $1 == "Keygrip" { print $3; exit }' || true)
 
     if [[ -z "$keygrip" ]]; then
       fail "Could not determine keygrip for signing subkey"

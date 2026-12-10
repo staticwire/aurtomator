@@ -236,12 +236,16 @@ EOF
 }
 
 # Helper: gpg for the passphrase strip of 9A55000000000003; the main keyring exports the key with its
-# passphrase, and the temporary keyring (--homedir) exports the copy
+# passphrase, and the temporary keyring (--homedir) exports the copy and lists its keys as GPG_KEYGRIPS has them
 mock_gpg_strip_flow() {
   cat >"$TEST_TMPDIR/mock-bin/gpg" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   *--with-keygrip*)
+    if [[ -n "${GPG_KEYGRIPS:-}" ]]; then
+      printf '%s\n' "$GPG_KEYGRIPS"
+      exit 0
+    fi
     echo "ssb   ed25519/9A55000000000003 2026-01-01 [S]"
     echo "      Keygrip = 0123456789ABCDEF0123456789ABCDEF01234567"
     ;;
@@ -891,6 +895,20 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"passphrase-free copy created for CI"* ]]
   [ -z "$(ls -A "$TEST_TMPDIR/tmp")" ]
+}
+
+# Subkeys can sign and authenticate, under a primary key that certifies, as gpg --quick-add-key sign,auth gives them
+@test "setup gpg: removes the passphrase of a subkey that signs among other capabilities" {
+  mock_gh_unavailable
+  mock_gpg_strip_flow
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\necho OK\n' "$TEST_TMPDIR/agent.args" >"$TEST_TMPDIR/mock-bin/gpg-connect-agent"
+  write_full_config "9A55000000000003"
+  mkdir -p "$TEST_TMPDIR/tmp"
+  GPG_KEYGRIPS=$'sec#  ed25519 2026-01-01 [C]\n      FFFFFFFFFFFFFFFFFFFFFFFFFEDCBA0987654321\n      Keygrip = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nuid           [ unknown] Demo <demo@example.invalid>\nssb   ed25519 2026-01-01 [SA] [expires: 2027-01-01]\n      Keygrip = 0123456789ABCDEF0123456789ABCDEF01234567' \
+    TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"y"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"passphrase-free copy created for CI"* ]]
+  [[ "$(<"$TEST_TMPDIR/agent.args")" == *" PASSWD 0123456789ABCDEF0123456789ABCDEF01234567 /bye" ]]
 }
 
 @test "setup gpg: removes the temporary keyring when the terminal closes after the passphrase is gone" {
