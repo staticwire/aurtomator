@@ -803,14 +803,16 @@ handed_source() {
   SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
-# Commit and assets of the accept_moved block of each open issue of a moved source, by package
+# Commit and assets of the accept_moved block and the head of the AUR in the hidden line of each open issue of a
+# moved source, by package, split by commas: read joins the tabs around an empty field
 MOVED_READ=""
 declare -A MOVED_OPEN=()
 
 # Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
-  local LC_ALL=C json title encoded body name title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
+  local LC_ALL=C json title encoded body name head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
   local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?\n```'
+  local head_re=$'\n<!-- aur: ([0-9a-f]{40}) -->(\n|$)'
   MOVED_READ=1
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
   if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100"); then
@@ -822,21 +824,33 @@ read_moved_issues() {
     name=${BASH_REMATCH[1]}
     body=$(base64 -d <<<"$encoded" 2>/dev/null) || continue
     body=${body//$'\r'/}
+    head=""
+    [[ ! "$body" =~ $head_re ]] || head=${BASH_REMATCH[1]}
     [[ "$body" =~ $block_re ]] || continue
-    MOVED_OPEN[$name]="${BASH_REMATCH[1]}"$'\t'"${BASH_REMATCH[3]}"
+    MOVED_OPEN[$name]="${BASH_REMATCH[1]},${BASH_REMATCH[3]},$head"
   done < <(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
     [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
 }
 
-# Succeeds when the open issue of the moved source of package $1 (file $2) names the commit that upstream
-# gives, and its assets, as source_map_diff compares them: when the issue or current_source names assets
+# Succeeds when the open issue of the moved source of package $1 (file $2) names the head of the AUR, the commit
+# that upstream gives and its assets, as source_map_diff compares them: when the issue or current_source names assets
 moved_confirmed() {
-  local commit assets
+  local commit assets head now
   [[ -n "$MOVED_READ" ]] || read_moved_issues
   [[ -n "${MOVED_OPEN[$1]:-}" ]] || return 1
-  IFS=$'\t' read -r commit assets <<<"${MOVED_OPEN[$1]}"
+  IFS=, read -r commit assets head <<<"${MOVED_OPEN[$1]}"
   [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
-  [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]]
+  [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] ||
+    return 1
+  [[ -n "$head" ]] || return 1
+  if ! now=$(aur_head "$1"); then
+    log_warn "$1: the head of its AUR repo could not be read, so verify downloads the sources of its open issue"
+    return 1
+  fi
+  if [[ "$now" != "$head" ]]; then
+    log_info "$1: the AUR repo has other commits than its open issue names, so verify compares the sources again"
+    return 1
+  fi
 }
 
 # Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG, and

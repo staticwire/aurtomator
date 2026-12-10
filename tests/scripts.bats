@@ -9697,12 +9697,48 @@ accept_moved:
 }
 
 # Helper: issues.json of owner/ci with one open issue titled $1 whose accept_moved block names commit $2
-# and assets $3, as moved_issue_body writes it, opened by account $4 or the workflow
+# and assets $3, as moved_issue_body writes it, opened by account $4 or the workflow, and whose hidden line
+# names head $5 of the AUR repo, by default the head of the AUR repo of pkg, which the helper creates
 moved_issues() {
-  local block="accept_moved:\\n  commit: $2"
+  local block="accept_moved:\\n  commit: $2" head="${5-}" mark=""
   [[ -z "${3:-}" ]] || block+="\\n  assets: $3"
-  printf '[{"number": 8, "title": "%s", "user": {"login": "%s"}, "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow."}]\n' \
-    "$1" "${4:-github-actions[bot]}" "$block" >"$MOCK_FILES_DIR/issues.json"
+  if [[ -z "${5+set}" ]]; then
+    if [[ ! -d "$TEST_TMPDIR/aur-remote/pkg.git" ]]; then
+      printf 'pkgbase = pkg\n' >"$TEST_TMPDIR/pkg.srcinfo"
+      aur_srcinfo_remote pkg "$TEST_TMPDIR/pkg.srcinfo"
+    fi
+    head=$(git -C "$TEST_TMPDIR/aur-remote/pkg.git" rev-parse HEAD)
+  fi
+  [[ -z "$head" ]] || mark="\\n<!-- aur: $head -->"
+  printf '[{"number": 8, "title": "%s", "user": {"login": "%s"}, "body": "Package: `pkg`\\n\\nTo publish `1.0.0-2`, add the lines:\\n\\n```yaml\\n%s\\n```\\n\\nAuto-created by update workflow.%s"}]\n' \
+    "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
+}
+
+# Pushes to the AUR can bring the checksums of the moved source
+@test "check-all: checks the sources of the open issue of a move again after a push to the AUR" {
+  local work="$TEST_TMPDIR/aur-work-pkg"
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  echo "# checksums by hand" >>"$work/PKGBUILD"
+  git -C "$work" -c user.name=aur -c user.email=aur@example.invalid -c commit.gpgsign=false commit -qam "checksums by hand"
+  git -C "$work" push -q "$TEST_TMPDIR/aur-remote/pkg.git" master
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  # An issue without the head of the AUR, and a head that the AUR does not answer with
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)" "" ""
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  touch "$TEST_TMPDIR/aur-ls-remote.fail"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  rm "$TEST_TMPDIR/aur-ls-remote.fail"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
 @test "check-all: reads no issue of a moved source that another account opened" {

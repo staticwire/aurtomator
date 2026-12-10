@@ -2275,7 +2275,8 @@ commit_aur_state() {
   [ "$status" -eq 4 ]
   [[ "$output" == *"sha256sums of https://example.com/demo-1.0.0.tar.gz is $H1, the source has $sum"* ]]
   [[ "$output" == *"The AUR has demo 1.0.0 already, and the check of its checksums against its sources failed"* ]]
-  [ "$(cat "$PREPARED/moved")" = "2"$'\t'"sha256sums"$'\t'"https://example.com/demo-1.0.0.tar.gz"$'\t'"$H1"$'\t'"$sum" ]
+  # The head of the AUR that verify compares goes into the issue of the moved source
+  [ "$(cat "$PREPARED/moved")" = "2"$'\t'"sha256sums"$'\t'"https://example.com/demo-1.0.0.tar.gz"$'\t'"$H1"$'\t'"$sum"$'\t'"$(cat "$PREPARED/base")" ]
   # The line above names the cause, which need not be a checksum that does not match
   rm "$PREPARED/moved"
   touch "$TEST_TMPDIR/curl.fail"
@@ -5662,7 +5663,7 @@ current: '1.0.0'"
 }
 
 @test "check-all --verify: gives moved to sources with other checksums than the AUR, with their line" {
-  local found line=$'2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222'
+  local found line=$'2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   setup_check_verify
   rm -f "$TEST_TMPDIR/scripts/verify-pkg.sh"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q >"$3/moved"\nexit 4\n' "$line" >"$TEST_TMPDIR/scripts/verify-pkg.sh"
@@ -5756,7 +5757,7 @@ current: '1.0.0'"
 }
 
 @test "check-all --publish: keeps moved of verify and its line of _moved" {
-  local line=$'pkg\t2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222'
+  local line=$'pkg\t2\tsha256sums\thttps://example.com/demo-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -5964,12 +5965,12 @@ current: '1.0.0'"
 
 # === moved_issue_body ===
 
-# Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1 and source $2,
+# Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,
 # and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5 and the record $6 and $7
 moved_statuses() {
   echo "moved: 0.16.0" >"$TEST_TMPDIR/pkg"
-  printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
-    5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f >"$TEST_TMPDIR/_moved"
+  printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
+    5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f 0123456789abcdef0123456789abcdef01234567 >"$TEST_TMPDIR/_moved"
   printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" \
     >"$TEST_TMPDIR/_sources"
 }
@@ -5984,6 +5985,8 @@ moved_statuses() {
   [ "$(printf '%s\n' "${lines[@]:6:4}")" = $'```\nAUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e\nUpstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f\n```' ]
   [[ "${lines[11]}" == *'`0.16.0-2`'*'(https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):' ]]
   [ "$(printf '%s\n' "${lines[@]:13:4}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n```' ]
+  # The head of the AUR that verify compared, which the check of later runs reads
+  [[ "$output" == *$'\n<!-- aur: 0123456789abcdef0123456789abcdef01234567 -->'* ]]
 }
 
 @test "moved_issue_body: compares the recorded commit with the commit of the tag" {
@@ -6683,13 +6686,15 @@ body_packages() {
 }
 
 @test "clean_statuses: keeps a moved of a version and the lines of _moved of their form" {
+  local h
+  h=$(printf 'e%.0s' {1..40})
   make_statuses moved="moved: 1.0.0" bad="moved: 1.0 x" \
-    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\nbaz\t1\tsums\tx\t1\t2\nqux\t1\tmd5sums\tx\tz\t2\nFoo\t1\tmd5sums\tx\t1\t2\ncorge\t1\tmd5sums\tx\t1\nrel\tx\tmd5sums\tx\t1\t2\nbell\t1\tmd5sums\tx\ay\t1\t2'
+    _moved=$'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\t'"$h"$'\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\t'"$h"$'\nbaz\t1\tsums\tx\t1\t2\t'"$h"$'\nqux\t1\tmd5sums\tx\tz\t2\t'"$h"$'\nFoo\t1\tmd5sums\tx\t1\t2\t'"$h"$'\ncorge\t1\tmd5sums\tx\t1\t'"$h"$'\nrel\tx\tmd5sums\tx\t1\t2\t'"$h"$'\nbell\t1\tmd5sums\tx\ay\t1\t2\t'"$h"$'\nnohead\t1\tmd5sums\tx\t1\t2\nshort\t1\tmd5sums\tx\t1\t2\teeee'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/moved")" = "moved: 1.0.0" ]
   [ "$(cat "$TEST_TMPDIR/st/bad")" = "check_failed: invalid status from the check run" ]
-  [ "$(cat "$TEST_TMPDIR/st/_moved")" = $'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2' ]
+  [ "$(cat "$TEST_TMPDIR/st/_moved")" = $'foo\t2\tsha256sums\thttps://x/a.tar.gz\tAB12\tab12\t'"$h"$'\nbar\t1.1\tb2sums_x86_64\tb::https://x/b\t1\t2\t'"$h" ]
 }
 
 @test "clean_statuses: keeps the lines of _others of their form" {

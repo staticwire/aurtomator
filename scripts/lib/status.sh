@@ -117,12 +117,12 @@ _clean_sources() {
   printf '%s' "$kept" >"$1"
 }
 
-# Succeed for a line of _moved that names a package, the pkgrel of the AUR, a key of checksums, a source and
-# the checksums of the AUR and of the source, split by tabs, as check-all.sh writes it
+# Succeed for a line of _moved that names a package, the pkgrel of the AUR, a key of checksums, a source, the
+# checksums of the AUR and of the source and the head of the AUR, split by tabs, as check-all.sh writes it
 moved_line_ok() {
   local LC_ALL=C
   local re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9]+([.][0-9]+)?\t(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?\t[^\t]+\t'
-  re+=$'[0-9A-Fa-f]+\t[0-9a-f]+$'
+  re+=$'[0-9A-Fa-f]+\t[0-9a-f]+\t[0-9a-f]{40}$'
   [[ "$1" =~ $re ]] && ! has_control "$1"
 }
 

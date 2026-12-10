@@ -181,8 +181,9 @@ moved_issue_body() {
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n' \
-    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close"
+  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
+    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close" \
+    "$(_line_field "$dir/_moved" "$pkg" 7)"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of

@@ -133,8 +133,8 @@ if ((handed_rc == 0)); then
   if ! verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" "${tmp_dir}/moved"; then
     log_err "The AUR has $PKG_NAME $VERSION already, and the check of its checksums against its sources failed"
     [[ -s "${tmp_dir}/moved" ]] || exit 1
-    # The issue of the moved source names the release that the AUR has
-    printf '%s\t%s\n' "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" "$(<"${tmp_dir}/moved")" >"$PREPARED/moved"
+    # The issue of the moved source names the release that the AUR has, and its head, which later checks compare
+    printf '%s\t%s\t%s\n' "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" "$(<"${tmp_dir}/moved")" "$head" >"$PREPARED/moved"
     exit 4
   fi
   log_ok "The prepared files of $PKG_NAME are those of the AUR, and their checksums match the sources"

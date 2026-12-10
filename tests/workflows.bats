@@ -3070,8 +3070,11 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
-# MOVED_BLOCK is the accept_moved block of the body of a moved source
-moved_issue_body() { echo "moved_issue_body $*" >>"$BODY_LOG" && printf 'body\n```yaml\n%s\n```\n' "${MOVED_BLOCK:-accept_moved:}"; }
+# MOVED_BLOCK is the accept_moved block of the body of a moved source, and MOVED_AUR the head of the AUR it names
+moved_issue_body() {
+  echo "moved_issue_body $*" >>"$BODY_LOG" &&
+    printf 'body\n```yaml\n%s\n```\n<!-- aur: %s -->\n' "${MOVED_BLOCK:-accept_moved:}" "${MOVED_AUR:-a}"
+}
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
 # OTHERS_KEY is the key of the commits by others of a package
@@ -3192,7 +3195,7 @@ EOF
     GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
-    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" RUN_URL=https://example.invalid/run \
+    GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -4364,7 +4367,7 @@ run_bare_issues_step() {
 }
 
 # The line of _moved that verify writes for the moved source of pkg
-MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222'
+MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t2222\teeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
 
 @test "check-updates: the issue step opens the issue of a moved source with the default branch and the compare" {
   run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
@@ -4383,12 +4386,17 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
-  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```' \
+  MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
     GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
   run grep -c -e '^issue edit' -e '^issue create' "$GH_LOG"
   [ "$output" = 0 ]
+  # A push to the AUR gives the same block another head of the AUR
+  MOVED_AUR=b MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
 }
 
 # The check run gives moved without verify while the open issue names the sources of upstream
