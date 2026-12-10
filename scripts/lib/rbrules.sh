@@ -71,7 +71,7 @@ gem_release() {
     log_err "rubygems.org names gems and versions of A-Za-z0-9._- alone: ${1@Q} ${2@Q}"
     return 1
   fi
-  err=$(mktemp) || return 1
+  err=$(download_temp) || return 1
   if ! json=$(http_get_json "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby" 2>"$err"); then
     if grep -q ': The requested URL returned error: 404$' "$err"; then
       rm -f "$err"

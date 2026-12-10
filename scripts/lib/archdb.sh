@@ -120,8 +120,8 @@ files_index_python() {
 files_index_owner() {
   local -x LC_ALL=C
   local pkg path out err rc=0
-  out=$(mktemp) || return 1
-  if ! err=$(mktemp); then
+  out=$(download_temp) || return 1
+  if ! err=$(download_temp); then
     rm -f "$out"
     return 1
   fi

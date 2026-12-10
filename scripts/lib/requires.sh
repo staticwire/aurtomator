@@ -461,7 +461,7 @@ _sdist_headers() {
   local LC_ALL=C member out headers="" version dynamic rc=0
   member=${2%.tar.gz}
   member="${member%.zip}/PKG-INFO"
-  out=$(mktemp) || return 1
+  out=$(download_temp) || return 1
   # --fast-read stops at the first match, and an ignored SIGXFSZ makes a write past MAX_ANSWER_MB fail
   if (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) && bsdtar -xqOf "$1" -- "$member" >"$out" 2>/dev/null); then
     headers=$(_metadata_headers "$out" "$2/$member") || rc=1
@@ -584,7 +584,7 @@ requires_change() {
   # Reads the simple page once for both releases
   pypi_release "$registry" "$3" || return 1
   # Only a publish moves current, so a release of current that PyPI cannot read fires the rule
-  err=$(mktemp) || return 1
+  err=$(download_temp) || return 1
   old=$(pypi_metadata "$registry" "$2" 2>"$err") || rc=$?
   case $rc in
     0) ;;

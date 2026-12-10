@@ -2944,8 +2944,14 @@ run_split() {
   export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache" CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   mkdir -p "$AURTOMATOR_RUN_CACHE"
   pypi_fake_sdist demo 1.0 $'Metadata-Version: 2.2\nName: demo\nVersion: 1.0\nRequires-Dist: click\n'
+  # PKG-INFO of the sdist goes to the file on the stdout of bsdtar
+  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" >>"%s"\nexec %q "$@"\n' "$TEST_TMPDIR/tar-path" "$(command -v bsdtar)" \
+    >"$MOCK_DIR/bsdtar"
+  chmod +x "$MOCK_DIR/bsdtar"
   run_requires 'pypi_metadata demo 1.0'
   [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.2\nName: demo\nVersion: 1.0\nRequires-Dist: click' ]
+  [[ "$(<"$TEST_TMPDIR/tar-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
   grep -o -- ' -o [^ ]*' "$CURL_ARGS_LOG" | cut -d' ' -f3 >"$TEST_TMPDIR/paths"
   [ "$(wc -l <"$TEST_TMPDIR/paths")" -ge 2 ]
   run grep -cv -- "^$AURTOMATOR_RUN_CACHE/" "$TEST_TMPDIR/paths"
@@ -3040,6 +3046,21 @@ run_change() {
       return 1
     }
   done
+}
+
+@test "requires.sh: requires_change keeps the error file of the release of current in the run cache" {
+  pypi_fake mixer 1.0 keep
+  pypi_fake mixer 2.0 keep
+  export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache"
+  mkdir -p "$AURTOMATOR_RUN_CACHE"
+  create_test_package "pkg" "pypi" "upstream:
+  registry: mixer"
+  run_requires 'ERR_PATH=$2; eval "real_$(declare -f pypi_metadata)"
+    pypi_metadata() { readlink /proc/self/fd/2 >>"$ERR_PATH"; real_pypi_metadata "$@"; }
+    requires_change "$1" 1.0 2.0' "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/err-path"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$(head -n 1 "$TEST_TMPDIR/err-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
 }
 
 @test "requires.sh: requires_change notes a release of current that PyPI lacks" {
@@ -3236,6 +3257,20 @@ python_files_db() {
   MOCK_PACMAN_FX_EXIT=126 run_archdb 'files_index_owner "^usr/"'
   [ "$status" -eq 1 ]
   [[ "$output" == *"pacman -Fx exits 126" ]]
+}
+
+@test "archdb.sh: files_index_owner keeps the answer of pacman in the run cache" {
+  python_files_db
+  mkdir -p "$TEST_TMPDIR/wrap"
+  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" "/proc/$$/fd/2" >>"%s"\nexec "%s/pacman" "$@"\n' "$TEST_TMPDIR/fd-paths" \
+    "$MOCK_DIR" >"$TEST_TMPDIR/wrap/pacman"
+  chmod +x "$TEST_TMPDIR/wrap/pacman"
+  PATH="$TEST_TMPDIR/wrap:$PATH" run_archdb 'files_index_owner "^usr/lib/python3\\.[0-9]+/site-packages/yaml/"'
+  [ "$status" -eq 0 ]
+  [ "$output" = python-yaml$'\t'usr/lib/python3.13/site-packages/yaml/__init__.py ]
+  [ "$(wc -l <"$TEST_TMPDIR/fd-paths")" -eq 2 ]
+  run grep -cv "^$AURTOMATOR_RUN_CACHE/" "$TEST_TMPDIR/fd-paths"
+  [ "$output" = 0 ]
 }
 
 # Maintainers run the rules under their own locale, where pacman translates error:
@@ -5475,6 +5510,17 @@ ${4:-}"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; gem_release bashcov 9.9' "$TEST_TMPDIR"
   [ "$status" -eq 3 ]
   [[ "$stderr" == *"bashcov: rubygems.org has no release 9.9"* ]]
+}
+
+@test "rbrules.sh: gem_release keeps its error file in the run cache" {
+  export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache"
+  mkdir -p "$AURTOMATOR_RUN_CACHE"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ERR_PATH=$1; eval "real_$(declare -f http_get_json)"
+    http_get_json() { readlink /proc/self/fd/2 >>"$ERR_PATH"; real_http_get_json "$@"; }
+    gem_release bashcov 4.0.3' "$TEST_TMPDIR" "$TEST_TMPDIR/err-path"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/err-path")" -eq 1 ]
+  [[ "$(<"$TEST_TMPDIR/err-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
 }
 
 # rubygems.org answers the first platform of a release, java for json 3.2.0, without the query
