@@ -763,11 +763,11 @@ source_map_diff() {
   done
 }
 
-# Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream
-# gives, check for a current_source of other sources or none in the first checks of the run, else nothing
+# Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream gives,
+# check for a current_source of other sources or none in the first checks of the run with SOURCE_FIRST, else nothing
 source_current() {
   local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed
-  SOURCE_FLAG=""
+  SOURCE_FLAG="" SOURCE_FIRST=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
   if [[ "$record" == false && "$accept" == false ]] && ((SOURCE_FIRSTS >= SOURCE_FIRST_MAX)); then
@@ -790,8 +790,7 @@ source_current() {
   if [[ "$record" == true ]]; then
     [[ -z "$(source_map_diff "$file" current_source)" ]] || SOURCE_FLAG=check
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
-    SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
-    SOURCE_FLAG=check
+    SOURCE_FLAG=check SOURCE_FIRST=true
   fi
 }
 
@@ -1149,6 +1148,7 @@ run_package() {
         echo "moved: ${current}" >"${STATUS_DIR}/${pkg_name}"
       else
         echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
+        [[ -z "$SOURCE_FIRST" ]] || SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
       fi
       record_source "$pkg_name" "$pkg_file"
       return

@@ -9768,6 +9768,23 @@ current: '1.0.0'"
   [ "$first" != "$second" ]
 }
 
+# Moves that the open issue confirms download nothing
+@test "check-all: counts no package without current_source whose open issue confirms its move among the 20" {
+  local i
+  moved_package
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  for i in $(seq -w 1 20); do
+    create_test_package "pkz$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  [ "$(grep -lx 'source_check: 1.0.0' "$TEST_TMPDIR"/.status/pkz* | wc -l)" = 20 ]
+}
+
 @test "check-all: gives a rebuild of current when accept_moved names the sources that upstream gives" {
   moved_package "current_source:
   commit: $(repeat_char d 40)
