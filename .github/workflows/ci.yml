@@ -246,6 +246,7 @@ jobs:
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
     uses: ./.github/workflows/check-updates.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/
     permissions:
+      actions: read # status of check-updates.yml finds runs that completed after this one
       contents: write # publish of check-updates.yml commits to the repository
       issues: write # status of check-updates.yml opens and closes issues
 

@@ -119,6 +119,31 @@ job_expressions() {
   done
 }
 
+# GitHub rejects the whole workflow before any job starts when a caller grants a called job less
+# than the job asks for
+@test "workflows: callers grant every permission their called jobs ask for" {
+  local workflow caller called job key asked granted callers=0 count
+  local -A rank=([none]=0 [read]=1 [write]=2)
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    run yq '.jobs | to_entries | .[] | select((.value.uses // "") | test("^\./\.github/workflows/")) | .key' "$workflow"
+    [ "$status" -eq 0 ]
+    for caller in "${lines[@]}"; do
+      called="$GITHUB_DIR/workflows/$(yq ".jobs[\"$caller\"].uses | sub(\"^\./\.github/workflows/\", \"\")" "$workflow")"
+      count=0
+      while read -r job key asked; do
+        granted=$(yq "(.jobs[\"$caller\"].permissions // .permissions) | .[\"$key\"] // \"none\"" "$workflow")
+        echo "$workflow: $caller grants $key: $granted, ${called##*/}: $job asks $asked"
+        [ "${rank[$granted]}" -ge "${rank[$asked]}" ]
+        count=$((count + 1))
+      done < <(yq '.permissions as $top | .jobs | to_entries | .[] | .key as $job
+        | (.value.permissions // $top) | to_entries | .[] | $job + " " + .key + " " + .value' "$called")
+      [ "$count" -gt 0 ]
+      callers=$((callers + 1))
+    done
+  done
+  [ "$callers" -gt 0 ]
+}
+
 # Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
 # needs in the words job=result of $2. It knows a || of contains(needs.*.result, '<result>') and
 # needs.<job>.result == or != '<result>', and fails on other forms
