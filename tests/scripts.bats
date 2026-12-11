@@ -1755,6 +1755,42 @@ cooldown_day: 7"
   [[ "$output" == *"Checked: 1, Updated: 0, Errors: 1"* ]]
 }
 
+@test "update-readme: fails the row of a YAML of more than one document or of no map" {
+  printf 'name: multi\nstrategy: github-release\n---\nname: multi\n' >"$TEST_TMPDIR/packages/multi.yml"
+  printf 'name: trail\nstrategy: github-release\n---\n' >"$TEST_TMPDIR/packages/trail.yml"
+  printf 'scalar\n' >"$TEST_TMPDIR/packages/scalar.yml"
+  printf -- '- seq\n' >"$TEST_TMPDIR/packages/seq.yml"
+  create_test_package "pkg" "github-release" "current: '1.0'"
+  printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  local name
+  for name in multi trail scalar seq; do
+    grep -qF "<tr><td><a href=\"https://aur.archlinux.org/pkgbase/$name\">$name</a></td><td>-</td><td nowrap>-</td><td nowrap>-</td><td nowrap>❌ failed</td></tr>" "$TEST_TMPDIR/README.md"
+  done
+  grep -qF '<td>1.0</td><td nowrap>github-release</td>' "$TEST_TMPDIR/README.md"
+}
+
+@test "update-readme: reads the YAML of all packages in one yq call" {
+  local real one name
+  real=$(command -v yq)
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
+  create_test_package "pkg-a" "github-release" "current: '1.0'"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  one=$(wc -l <"$TEST_TMPDIR/yq.calls")
+  for name in pkg-b pkg-c pkg-d; do
+    create_test_package "$name" "github-release" "current: '1.0'"
+  done
+  : >"$TEST_TMPDIR/yq.calls"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq "$one" ]
+  grep -qF '<a href="https://aur.archlinux.org/pkgbase/pkg-d">pkg-d</a></td><td>1.0</td>' "$TEST_TMPDIR/README.md"
+}
+
 # The statuses and the issues of such a YAML go by its file name
 @test "update-readme: names the row of a link or of a YAML under another name by its file" {
   printf "name: old-name\nstrategy: github-release\ncurrent: '3.0'\n" >"$TEST_TMPDIR/packages/renamed.yml"
