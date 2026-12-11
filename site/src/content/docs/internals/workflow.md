@@ -23,7 +23,7 @@ Every job checks out aurtomator at `job.workflow_sha`, the commit that the calli
 | `rules` | `contents: read` | none |
 | `verify` | `contents: read` | none |
 | `publish` | `contents: write` for the status commit | `AUR_SSH_KEY`, `GPG_SIGNING_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` |
-| `status` | `contents: read`, `issues: write` for the issues of [Issues](/features/issues/) | none |
+| `status` | `actions: read` for the runs that completed after a re-run, `contents: read`, `issues: write` for the issues of [Issues](/features/issues/) | none |
 
 Called jobs can only lower the permissions of the calling job, so calling jobs that grant less than some job requests make GitHub reject the workflow before any job starts, see [Invalid workflow file](/help/troubleshooting/#invalid-workflow-file-a-nested-job-requests-more-permissions).
 
@@ -120,7 +120,7 @@ While `packages/` holds no package, the script writes nothing, so repositories f
 | `.status/_hosts` | package, host | one line for each check that failed on a request, with the host of that request |
 | `.status/_without` | package, `current`, arches out | written by `--publish` for each package with `arch_out` |
 | `.status/_sources` | package, commit, assets, `accept` or nothing, tag, project, commit and assets of `current_source` | the sources that the check run read for the version to publish or for `current`; `--prepare` and `--publish` copy the lines of the check run |
-| `.status/_moved` | package, `pkgrel` of the AUR, checksum key, source, checksum of the AUR, checksum of the download | written by `--verify` for each `moved` package; `--publish` takes the status `moved` only with such a line and at the version of the check run |
+| `.status/_moved` | package, `pkgrel` of the AUR, checksum key, source, checksum of the AUR, checksum of the download, commit of the AUR that `verify` compared | written by `--verify` for each `moved` package; `--publish` takes the status `moved` only with such a line and at the version of the check run |
 | `.status/_others` | package, version and `pkgrel` of the push, commit, author name, signature mark, subject | written by `--publish` for each commit of others under a push, see [Commits of others in the AUR](/features/issues/#commits-of-others-in-the-aur) |
 | `.status/_rules` | package | packages with a new version whose AUR `.SRCINFO` has Python or Ruby in `depends`, which `--rules-later` lists and the step `Decide` keeps for the jobs of `rules` |
 | `.status/_deferred` | package | packages with a new version past the 100 jobs of `prepare`, which the step `Decide` leaves for a later run |

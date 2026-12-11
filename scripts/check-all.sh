@@ -763,11 +763,11 @@ source_map_diff() {
   done
 }
 
-# Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream
-# gives, check for a current_source of other sources or none in the first checks of the run, else nothing
+# Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream gives,
+# check for a current_source of other sources or none in the first checks of the run with SOURCE_FIRST, else nothing
 source_current() {
   local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed
-  SOURCE_FLAG=""
+  SOURCE_FLAG="" SOURCE_FIRST=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
   if [[ "$record" == false && "$accept" == false ]] && ((SOURCE_FIRSTS >= SOURCE_FIRST_MAX)); then
@@ -790,8 +790,7 @@ source_current() {
   if [[ "$record" == true ]]; then
     [[ -z "$(source_map_diff "$file" current_source)" ]] || SOURCE_FLAG=check
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
-    SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
-    SOURCE_FLAG=check
+    SOURCE_FLAG=check SOURCE_FIRST=true
   fi
 }
 
@@ -817,6 +816,10 @@ read_moved_issues() {
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
   if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100"); then
     log_warn "The open issues of moved sources could not be read, so verify downloads their sources"
+    # Failed reads belong to no package
+    if host_memory; then
+      : >"$AURTOMATOR_HOSTS_DIR/failed"
+    fi
     return 0
   fi
   while IFS=$'\t' read -r title encoded; do
@@ -843,14 +846,18 @@ moved_open() {
 # Succeeds when the open issue of the moved source of package $1 (file $2) names the head of the AUR, the commit
 # that upstream gives and its assets, as source_map_diff compares them: when the issue or current_source names assets
 moved_confirmed() {
-  local commit assets head now
+  local commit assets head now rc=0
   moved_open "$1" || return 1
   IFS=, read -r commit assets head <<<"${MOVED_OPEN[$1]}"
   [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
   [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] ||
     return 1
   [[ -n "$head" ]] || return 1
-  if ! now=$(aur_head "$1"); then
+  # shellcheck disable=SC2016
+  now=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && aur_head "$2"' _ "$AURTOMATOR_DIR" "$1") || rc=$?
+  # The read belongs to no check: a timeout can make the AUR silent, and a failed request names no later failed check
+  request_done "$rc" >/dev/null
+  if ((rc != 0)); then
     log_warn "$1: the head of its AUR repo could not be read, so verify downloads the sources of its open issue"
     return 1
   fi
@@ -1141,6 +1148,7 @@ run_package() {
         echo "moved: ${current}" >"${STATUS_DIR}/${pkg_name}"
       else
         echo "source_check: ${current}" >"${STATUS_DIR}/${pkg_name}"
+        [[ -z "$SOURCE_FIRST" ]] || SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
       fi
       record_source "$pkg_name" "$pkg_file"
       return
@@ -1359,13 +1367,12 @@ run_package() {
       fi
       ;;
     *:2)
-      # AUR already at this version, YAML synced by update-pkg.sh or publish-pkg.sh, which lists the
-      # commits of others under an own push whose YAML commit is missing
+      # AUR already at this version, YAML synced by update-pkg.sh or publish-pkg.sh
       echo "up_to_date" >"${STATUS_DIR}/${pkg_name}"
-      [[ "$MODE" != publish ]] || record_others "$pkg_name"
       ;;
     publish:4)
-      # Exit code 4: an earlier attempt of the run pushed it, and notices open on the status of a push
+      # Exit code 4: an earlier attempt of the run or an own push whose YAML commit is missing
+      # pushed it, and notices open on the status of a push
       echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
       ((updated++)) || true
       record_others "$pkg_name"

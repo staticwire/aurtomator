@@ -2744,6 +2744,15 @@ EOF
   [[ "$output" == *"Failed to fetch Arch package info for qt6-base"* ]]
 }
 
+@test "archpkg: fails on an entry that vercmp cannot compare" {
+  create_test_package "test-long" "archpkg" "upstream:
+  archpkg: arch-long"
+
+  run "$TEST_TMPDIR/strategies/archpkg.sh" "test-long"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"vercmp cannot compare the versions of arch-long"* ]]
+}
+
 @test "archpkg: fails on an entry without pkgver" {
   create_test_package "test-nopkgver" "archpkg" "upstream:
   archpkg: no-pkgver"

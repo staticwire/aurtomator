@@ -34,10 +34,76 @@ publish() {
 }
 
 # Writes the answer of the GitHub API for the published release $2 of the repository $1, with
-# immutable: $3, true by default; mock curl answers 404 for other tags
+# immutable: $3, true by default; mock curl answers 404 for other tags. A published tag gets its attestation.
 release() {
   mkdir -p "$MOCK_FILES_DIR/repos/$1/releases/tags"
   printf '{"tag_name": "%s", "draft": false, "immutable": %s}\n' "$2" "${3:-true}" >"$MOCK_FILES_DIR/repos/$1/releases/tags/$2"
+  if git --git-dir="$TEST_TMPDIR/github/$1" rev-parse -q --verify "refs/tags/$2^{commit}" >/dev/null; then
+    attest "$1" "$2"
+  fi
+}
+
+# Records the archive of the release $2 of the repository $1 with its bundle, which attests
+# release-please.yml of $1 on the ref $4, refs/heads/main by default, at the commit $3, the commit of the tag by default
+attest() {
+  local sha="${3:-$(git --git-dir="$TEST_TMPDIR/github/$1" rev-parse "refs/tags/$2^{commit}")}"
+  mkdir -p "$MOCK_FILES_DIR/attested/$1"
+  printf '%s %s %s\n' "$1/.github/workflows/release-please.yml" "${4:-refs/heads/main}" "$sha" >"$MOCK_FILES_DIR/attested/$1/$2"
+}
+
+# Helper: a gh with a login, which downloads the files of the releases that attest records and
+# verifies their bundle as 'gh attestation verify' does; GH_ARGS_LOG gets the arguments of each call
+mock_gh() {
+  : >"$TEST_TMPDIR/gh-login"
+  cat >"$MOCK_DIR/gh" <<EOF
+#!/usr/bin/env bash
+[[ -z "\${GH_ARGS_LOG:-}" ]] || printf '%s\n' "\$*" >>"\$GH_ARGS_LOG"
+verb="\$1 \$2" item="\$3" repo="" dir="" bundle="" workflow="" ref="" digest="" deny="" patterns=()
+if [[ "\$verb" == "auth token" ]]; then
+  [[ -e "$TEST_TMPDIR/gh-login" || -n "\${GITHUB_TOKEN:-}" ]] && exit 0
+  echo "no oauth token found for github.com" >&2
+  exit 1
+fi
+shift 3
+while ((\$#)); do
+  case "\$1" in
+    -R) repo=\$2 && shift ;;
+    -D) dir=\$2 && shift ;;
+    -p) patterns+=("\$2") && shift ;;
+    --bundle) bundle=\$2 && shift ;;
+    --signer-workflow) workflow=\$2 && shift ;;
+    --source-ref) ref=\$2 && shift ;;
+    --source-digest) digest=\$2 && shift ;;
+    --deny-self-hosted-runners) deny=1 ;;
+  esac
+  shift
+done
+file="$MOCK_FILES_DIR/attested/\$repo/\$item"
+if [[ "\$verb" == "release download" && -f "\$file" ]]; then
+  for pattern in "\${patterns[@]}"; do
+    cp "\$file" "\$dir/\$pattern"
+  done
+  exit 0
+elif [[ "\$verb" == "attestation verify" && -n "\$deny" && "\$(<"\$bundle")" == "\$workflow \$ref \$digest" ]]; then
+  exit 0
+fi
+echo "gh \$verb failed" >&2
+exit 1
+EOF
+  chmod +x "$MOCK_DIR/gh"
+}
+
+# Prints a directory of links to the programs of PATH but gh, for a PATH without the GitHub CLI
+path_without_gh() {
+  local dir bin="$TEST_TMPDIR/no-gh"
+  local -a dirs
+  mkdir -p "$bin"
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    [[ ! -d "$dir" ]] || ln -s "$dir"/* "$bin/" 2>/dev/null || true
+  done
+  rm -f "$bin/gh"
+  echo "$bin"
 }
 
 # Writes the calling workflow of the repository with the uses: line $1 and the release $2 after it,
@@ -86,6 +152,7 @@ setup() {
   # Directories above the home directory may show an unmapped owner in a user namespace
   export HOME="$TEST_TMPDIR/home"
   mkdir -m 0700 "$HOME"
+  mock_gh
 
   # https://github.com/<owner>/<repo> is $TEST_TMPDIR/github/<owner>/<repo>
   git config --global url."file://$TEST_TMPDIR/github/".insteadOf https://github.com/
@@ -635,6 +702,57 @@ shape() {
   [ "$status" -eq 1 ]
   [ "$output" = "GitHub shows the release v0.14.0 of staticwire/aurtomator as mutable, and aurtomator publishes every release as immutable" ]
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
+}
+
+# Holders of the key of the App can tag and publish any commit, and only release-please.yml on main
+# gets the certificate that attests the archive of a release at its commit
+@test "runner: check-pins with GITHUB_TOKEN refuses a release without the attestation of its commit" {
+  template_workflows "$PINNED" v1.0.0
+  GH_ARGS_LOG="$TEST_TMPDIR/gh-args" GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^attestation verify ' "$TEST_TMPDIR/gh-args")" -eq 1 ]
+  [[ "$(<"$TEST_TMPDIR/gh-args")" == *"/aurtomator-1.0.0.tar.gz --bundle "*"/aurtomator-1.0.0.tar.gz.sigstore.json -R staticwire/aurtomator --signer-workflow staticwire/aurtomator/.github/workflows/release-please.yml --source-ref refs/heads/main --source-digest $PINNED --deny-self-hosted-runners" ]]
+
+  local where
+  for where in "$TIP refs/heads/main" "$PINNED refs/heads/work"; do
+    # shellcheck disable=SC2086
+    attest staticwire/aurtomator v1.0.0 $where
+    GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
+    [ "$status" -eq 1 ]
+    [ "$output" = "'gh attestation verify' finds no attestation of release-please.yml of staticwire/aurtomator on main at $PINNED for aurtomator-1.0.0.tar.gz:"$'\n'"  gh attestation verify failed" ]
+  done
+  rm "$MOCK_FILES_DIR/attested/staticwire/aurtomator/v1.0.0"
+  GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [ "$output" = "Could not download aurtomator-1.0.0.tar.gz and its Sigstore bundle from the release v1.0.0 of staticwire/aurtomator:"$'\n'"  gh release download failed" ]
+}
+
+@test "runner: check-pins with GITHUB_TOKEN stops without gh" {
+  run env PATH="$(path_without_gh)" GITHUB_TOKEN=secret "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [ "$output" = "The check of the attestation of the release v1.0.0 of staticwire/aurtomator needs the GitHub CLI 'gh' with a login or GITHUB_TOKEN" ]
+}
+
+@test "runner: pin and the fetch of a pin check the attestation with gh, and warn without it" {
+  local warning="Warning: the attestation of the release v1.0.0 of staticwire/aurtomator stays unchecked without the GitHub CLI 'gh' and a login or GITHUB_TOKEN"
+  attest staticwire/aurtomator v1.0.0 "$TIP"
+  run "$REPO/aurtomator.sh" sample
+  [ "$status" -eq 1 ]
+  [ "${lines[0]}" = "'gh attestation verify' finds no attestation of release-please.yml of staticwire/aurtomator on main at $PINNED for aurtomator-1.0.0.tar.gz:" ]
+  [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
+  run env PATH="$(path_without_gh)" "$REPO/aurtomator.sh" sample
+  [ "$status" -eq 0 ]
+  [ "$output" = "$warning"$'\nname: pinned' ]
+
+  attest staticwire/aurtomator v1.1.0 "$PINNED"
+  run "$REPO/aurtomator.sh" pin v1.1.0
+  [ "$status" -eq 1 ]
+  grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED # v1.0.0" "$REPO/.github/workflows/check-updates.yml"
+  rm "$TEST_TMPDIR/gh-login"
+  run "$REPO/aurtomator.sh" pin v1.1.0
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "${warning//v1.0.0/v1.1.0}" ]
+  grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$TIP # v1.1.0" "$REPO/.github/workflows/check-updates.yml"
 }
 
 # Runners share the addresses that the GitHub API limits to 60 requests an hour without a token, and the

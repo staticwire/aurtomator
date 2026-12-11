@@ -8,10 +8,14 @@ Scopes are module, function, optional and typing; files that do not parse give e
 
 import ast
 import os
+import resource
 import sys
 
 OPTIONAL_ERRORS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 PLATFORM = {"sys.platform": "linux", "os.name": "posix", "platform.system()": "Linux"}
+# Lines of one name take about 1 GB to parse per MiB of source, and a release holds up to 20 MiB of files
+MEMORY_LIMIT = 1 << 30
+TOO_BIG = "takes more than 1 GiB to parse"
 
 
 def dotted(node):
@@ -135,6 +139,9 @@ class Imports(ast.NodeVisitor):
             self.emit(alias.name)
 
     def visit_ImportFrom(self, node):
+        # Python refuses a relative import above the top package, and a file at the root lies in no package
+        if node.level > len(self.package):
+            return
         if node.level:
             base = self.package[: len(self.package) - node.level + 1]
             module = ".".join(base + ([node.module] if node.module else []))
@@ -197,6 +204,9 @@ def main(argv):
         print("Usage: python3 -I -S py_imports.py <root> <NUL-separated file names", file=sys.stderr)
         return 2
     root = argv[1]
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if soft == resource.RLIM_INFINITY or soft > MEMORY_LIMIT:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, hard))
     # The names come on stdin, since Linux limits the length of the arguments
     for name in sys.stdin.buffer.read().split(b"\0"):
         if not name:
@@ -205,7 +215,10 @@ def main(argv):
         try:
             with open(os.path.join(root, path), "rb") as handle:
                 tree = ast.parse(handle.read(), path)
-        except (OSError, SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        except MemoryError:
+            print(f"error\t{path}\t{TOO_BIG}")
+            continue
+        except (OSError, SyntaxError, ValueError, RecursionError) as error:
             message = " ".join(str(error).split())
             print(f"error\t{path}\t{message}")
             continue
@@ -214,6 +227,9 @@ def main(argv):
             visitor.visit(tree)
         except RecursionError:
             print(f"error\t{path}\tnested too deep")
+            continue
+        except MemoryError:
+            print(f"error\t{path}\t{TOO_BIG}")
             continue
         for line in visitor.lines:
             print(line)

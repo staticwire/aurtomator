@@ -5,8 +5,8 @@
 #
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
-# 4 an earlier attempt of the run pushed the prepared files. <prepared-dir>/others lists the commits of
-# others in the AUR under a push, with 2 under an own push whose YAML commit is missing
+# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files.
+# <prepared-dir>/others lists the commits of others in the AUR under a push
 
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -87,7 +87,8 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 base=$(prepared_base "$PREPARED") || exit 1
 
 # Write to <prepared-dir>/others the commits of others under a push on the AUR head, at pkgrel $1,
-# which check-all.sh hands to the issue of the run; with $2, under an own head alone
+# which check-all.sh hands to the issue of the run; with $2, under an own head alone, setting own_head
+own_head=""
 write_others() {
   local others line own parent from=$head
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
@@ -98,6 +99,7 @@ write_others() {
     [[ (-n "${2:-}" || "$parent" == "$base") &&
       "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
     from=$parent
+    own_head=1
   elif [[ -n "${2:-}" ]]; then
     return 0
   fi
@@ -154,7 +156,7 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 if ((handed_rc == 0)); then
   log_ok "$PKG_NAME already at $VERSION on AUR, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
-  # The AUR got this version without a commit of this YAML, so the cooldown of the
+  # The AUR holds this version without a commit of this YAML, so the cooldown of the
   # next version starts today
   lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
@@ -164,6 +166,8 @@ if ((handed_rc == 0)); then
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+  # Verify found the sources of the rebuild behind the checksums of the AUR
+  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$PKG_FILE"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()
@@ -172,8 +176,10 @@ if ((handed_rc == 0)); then
   fi
   arch_state_after "$PKG_FILE" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
   if [[ "$head" == "$base" ]]; then
-    # The run of an own push on the head can end before its YAML commit and its notice
+    # The run of an own push on the head can end before its YAML commit and its notice, so
+    # the sync reports that push, as exit code 4 reports the push of an earlier attempt
     [[ -z "$lags" ]] || write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" lost || exit 1
+    [[ -z "$own_head" ]] || exit 4
     exit 2
   fi
   # Heads past base hold the push of an earlier attempt, whose status job may not have run, so the

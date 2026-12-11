@@ -1563,7 +1563,7 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
-# The run that pushed can end before its YAML commit and its notice
+# The run that pushed can end before its YAML commit and its notice, so the sync reports the push
 @test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
   local work="$TEST_TMPDIR/aur-work-demo" other
   setup_publish
@@ -1580,7 +1580,7 @@ current: '1.0.0'"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
   # The YAML at the version lists nothing
@@ -1602,7 +1602,7 @@ current: '1.0.0'"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ ! -e "$PREPARED/others" ]
 }
 
@@ -3032,7 +3032,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
 }
@@ -3053,7 +3053,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
@@ -3150,7 +3150,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
 }
 
@@ -3680,14 +3680,14 @@ current: '1.0.0'"
   stub_script publish-pkg.sh 4
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
-  # Exit code 2 hands the list under an own push whose YAML commit is missing
+  # Exit code 2 syncs a version that no push of aurtomator left without its YAML, and lists nothing
   checked_status pkg "new_version: 2.0.0"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
   stub_script publish-pkg.sh 2
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "up_to_date" ]
-  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  [ ! -s "$TEST_TMPDIR/.status/_others" ]
 }
 
 @test "check-all --publish: keeps a moved source that the check run gave without verify" {
@@ -6293,14 +6293,42 @@ EOF
 # Temp names of mktemp, the bytes curl had left and the bytes cut in front differ from run to run
 @test "failure_key: gives one key to an error with other temp names and byte counts" {
   local key
-  printf '%s\n' 'update_failed: [first 120 bytes cut]' "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
-    "curl: (18) transfer closed with 512 bytes remaining to read" "/tmp/run/download.a1B2c3: gone" >"$TEST_TMPDIR/one"
-  printf '%s\n' 'update_failed: [first 98 bytes cut]' "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
-    "curl: (18) transfer closed with 7 bytes remaining to read" "/tmp/run/download.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
+  printf '%s\n' 'update_failed: [first 120 bytes cut]' "es of the partial line" "/tmp/tmp.YqrggMqzN8/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 512 bytes remaining to read" "curl: (18) end of response with 1000 bytes missing" \
+    "/tmp/tmp.YqrggMqzN8/download.a1B2c3: gone" "/tmp/tmp.YqrggMqzN8/imports.a1B2c3/x.py: bad" \
+    "/tmp/tmp.YqrggMqzN8/pyproject.a1B2c3/pyproject.toml: bad" "/tmp/tmp.YqrggMqzN8/rb-imports.a1B2c3/x.rb: bad" \
+    "/run/gitlab/.part.a1B2c3: gone" >"$TEST_TMPDIR/one"
+  printf '%s\n' 'update_failed: [first 98 bytes cut]' "s of the partial line" "/tmp/tmp.W7kZtxWgkK/aur-pkg/PKGBUILD: line 3: x: not found" \
+    "curl: (18) transfer closed with 7 bytes remaining to read" "curl: (18) end of response with 20 bytes missing" \
+    "/tmp/tmp.W7kZtxWgkK/download.Zz9Yy8: gone" "/tmp/tmp.W7kZtxWgkK/imports.Zz9Yy8/x.py: bad" \
+    "/tmp/tmp.W7kZtxWgkK/pyproject.Zz9Yy8/pyproject.toml: bad" "/tmp/tmp.W7kZtxWgkK/rb-imports.Zz9Yy8/x.rb: bad" \
+    "/run/gitlab/.part.Zz9Yy8: gone" >"$TEST_TMPDIR/two"
   key=$(failure_key "$TEST_TMPDIR/one")
   [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
   sed -i 's/line 3/line 4/' "$TEST_TMPDIR/two"
   [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
+}
+
+# Timeouts name the request in flight, which can be another page of the same host in each run
+@test "failure_key: gives one key to the timeouts of one host" {
+  local key
+  echo 'check_failed: https://api.github.com/repos/o/r/releases?page=2: timed out after 120 s' >"$TEST_TMPDIR/one"
+  echo 'check_failed: https://api.github.com/repos/o/r/releases?page=3: timed out after 120 s' >"$TEST_TMPDIR/two"
+  key=$(failure_key "$TEST_TMPDIR/one")
+  [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
+  echo 'check_failed: https://gitlab.com/api/v4/projects/1/repository/tags: timed out after 120 s' >"$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
+}
+
+# Names of files and URLs can look like the names of mktemp without being them
+@test "failure_key: tells apart names outside the temp paths of the scripts" {
+  local file
+  for file in https://example.com/download.sha256 https://example.com/download.sha512 /srv/x/imports.abc123 /srv/x/imports.abc124 \
+    /srv/part.tar001 /srv/part.tar002 /srv/tmp.abc/download.a1B2c3 /srv/tmp.abc/download.a1B2c4; do
+    printf 'check_failed: %s: gone\n' "$file" >"$TEST_TMPDIR/status"
+    failure_key "$TEST_TMPDIR/status"
+  done >"$TEST_TMPDIR/keys"
+  [ "$(sort -u "$TEST_TMPDIR/keys" | wc -l)" -eq 8 ]
 }
 
 # === failure_issue_body ===
@@ -9232,8 +9260,9 @@ write_asset_dirs() {
 }
 
 # Helper: the AUR at <old pkgver>, <old _deb> and <old pkgrel> of the package of write_asset_pkgbuild,
-# its YAML with asset_var and pkgver_dash: '', new.SRCINFO for makepkg, OLD_SUM and NEW_SUM
-# Usage: setup_asset_package <old pkgver> <old _deb> <old pkgrel> <pkgver> <_deb> <pkgrel>
+# its YAML with asset_var and pkgver_dash: '', new.SRCINFO for makepkg, OLD_SUM and NEW_SUM;
+# <moved> gives the AUR a checksum that its download does not match
+# Usage: setup_asset_package <old pkgver> <old _deb> <old pkgrel> <pkgver> <_deb> <pkgrel> [moved]
 setup_asset_package() {
   create_test_package "demo" "github-tag" "upstream:
   project: owner/repo
@@ -9241,7 +9270,7 @@ setup_asset_package() {
 current: '$1'
 current_asset: '$2'
 pkgver_dash: ''"
-  OLD_SUM=$(printf 'source of %s\n' "https://example.com/download/v${1/rc/-rc}/demo_${2}_amd64.deb" | sha256sum | cut -d' ' -f1)
+  OLD_SUM=$(printf '%ssource of %s\n' "${7:+moved }" "https://example.com/download/v${1/rc/-rc}/demo_${2}_amd64.deb" | sha256sum | cut -d' ' -f1)
   NEW_SUM=$(printf 'source of %s\n' "https://example.com/download/v${4/rc/-rc}/demo_${5}_amd64.deb" | sha256sum | cut -d' ' -f1)
   write_asset_pkgbuild "$OLD" "$1" "$2" "$3" "$OLD_SUM"
   write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" "$1" "$3" "$2" "$OLD_SUM"
@@ -9287,7 +9316,7 @@ pkgver_dash: ''"
 @test "an accepted rebuild that an earlier attempt pushed passes verify and publish again" {
   local c
   c=$(printf 'c%.0s' {1..40})
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
   yq -i ".accept_moved.commit = \"$c\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -9306,7 +9335,7 @@ pkgver_dash: ''"
 
 # accept_moved turns the version the AUR has into a rebuild of the sources that upstream gives
 @test "an accepted moved source goes through prepare, verify and publish with --rebuild" {
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
   yq -i ".accept_moved.commit = \"$(printf 'e%.0s' {1..40})\" | .last_updated = \"2020-01-01\"" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
@@ -9364,17 +9393,40 @@ pkgver_dash: ''"
   grep -qx 'pkgrel=1' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
-@test "publish-pkg --rebuild: refuses the files of the AUR" {
-  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3
-  PREPARED="$TEST_TMPDIR/out/demo"
-  mkdir -p "$PREPARED"
-  cp "$OLD" "$PREPARED/PKGBUILD"
-  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$PREPARED" --asset "$V246_3" --rebuild
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"The prepared files are those of the AUR, without the rebuild of 2.4.6"* ]]
+# A run that pushed the rebuild and lost the commit of the YAML leaves accept_moved for the next run
+@test "a rebuild of the sources that the AUR holds pushes nothing and deletes accept_moved" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 3 2.4.6 "$V246_3" 4
+  yq -i ".accept_moved.commit = \"$c\"" "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  cmp "$OLD" "$TEST_TMPDIR/out/demo/PKGBUILD"
+  cmp "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/out/demo/.SRCINFO"
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+  [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+# The branch of a git source behind SKIP moves under the checksums of the other sources
+@test "update-pkg --rebuild: raises pkgrel beside a SKIP source when the other checksums stay" {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {

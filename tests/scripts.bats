@@ -795,14 +795,15 @@ EOF
 
 # === check-update.sh ===
 
-# The token outlives the run, and only gitlab-tag sends it; other strategies parse upstream answers
+# The token outlives the run, and only gitlab-tag sends it; other strategies parse upstream answers. GITLAB_TOKEN
+# of a shell names no host, and no strategy gets it
 @test "check-update: gives the GitLab tokens to gitlab-tag alone" {
   local strategy var
   for strategy in gitlab-tag github-release; do
     # The strategies of the test tree link to those of the checkout
     rm -f "$TEST_TMPDIR/strategies/$strategy.sh"
     # 2.0.0 and one more major for each token in the environment
-    printf '#!/usr/bin/env bash\necho "$((2 + $(env | grep -c "^GITLAB_TOKEN_"))).0.0"\n' \
+    printf '#!/usr/bin/env bash\necho "$((2 + $(env | grep -c "^GITLAB_TOKEN[_=]"))).0.0"\n' \
       >"$TEST_TMPDIR/strategies/$strategy.sh"
     chmod +x "$TEST_TMPDIR/strategies/$strategy.sh"
   done
@@ -813,7 +814,7 @@ current: '1.0.0'"
   create_test_package hub github-release "upstream:
   project: owner/repo
 current: '1.0.0'"
-  for var in GITLAB_TOKEN_GITLAB_COM GITLAB_TOKEN_GITLAB_GNOME_ORG GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG \
+  for var in GITLAB_TOKEN GITLAB_TOKEN_GITLAB_COM GITLAB_TOKEN_GITLAB_GNOME_ORG GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG \
     GITLAB_TOKEN_INVENT_KDE_ORG GITLAB_TOKEN_SALSA_DEBIAN_ORG GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG; do
     export "$var=glpat-test"
   done
@@ -1904,6 +1905,38 @@ clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https:
   [ ! -e "$TEST_TMPDIR/git.log" ]
 }
 
+# git asks no password of a stalled AUR and ends a stall of a minute
+@test "aur.sh: aur_head reads master with its request named, no prompt and the limits of a stall" {
+  local head
+  head=$(repeat_char a 40)
+  keep_host_memory
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
+printf '%s|%s|%s %s %s\n' "$*" "$request" "${GIT_TERMINAL_PROMPT-}" "${GIT_HTTP_LOW_SPEED_LIMIT-}" \
+  "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
+printf '%s%s\trefs/heads/master%s\n' "${HEAD_PREFIX:-}" "$(printf 'a%.0s' {1..40})" "${HEAD_SUFFIX:-}"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run aur_head pkg
+  [ "$status" -eq 0 ]
+  [ "$output" = "$head" ]
+  [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
+  # Lines of another ref or of a longer commit name no head
+  HEAD_SUFFIX=-old run aur_head pkg
+  [ "$status" -eq 1 ]
+  HEAD_PREFIX=b run aur_head pkg
+  [ "$status" -eq 1 ]
+  # Silent hosts get no request
+  echo aur.archlinux.org >"$AURTOMATOR_HOSTS_DIR/silent"
+  : >"$TEST_TMPDIR/git.log"
+  run aur_head pkg
+  [ "$status" -eq 1 ]
+  [ ! -s "$TEST_TMPDIR/git.log" ]
+}
+
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
 # the command, and in a file
 @test "lib.sh: marks each line of the log with an emoji" {
@@ -2809,6 +2842,41 @@ run_split() {
     old-name-1.0-beta.zip)" ]
 }
 
+# Wheel names spell the dashes of a version as underscores, which PEP 440 does not read in 1.0_1, and
+# simple pages can list the sdists of other projects
+@test "requires.sh: pypi_release takes underscores for the dashes of a version and no sdist of another project" {
+  local file
+  for file in demo-1.0_1-py3-none-any.whl demo-1.0-1.tar.gz other-1.0-1.tar.gz demo_extra-1.0-1.tar.gz; do
+    : >"$MOCK_FILES_DIR/$file"
+    pypi_fake_file demo 1.0-1 "$MOCK_FILES_DIR/$file" false
+  done
+  run_requires 'pypi_release demo 1.0-1 && cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " "'
+  [ "$status" -eq 0 ]
+  [ "$output" = "demo-1.0-1.tar.gz demo-1.0_1-py3-none-any.whl" ]
+}
+
+# Simple pages list thousands of files, and each comparison under PEP 440 parses two versions
+@test "requires.sh: pypi_release compares under PEP 440 only versions with the numbers of the release" {
+  local v file
+  for v in 1.0.0 1.0.5 1.3 1.37 13.7 2.0.0 1.3.7; do
+    for file in "demo-$v-py3-none-any.whl" "demo-$v.tar.gz"; do
+      : >"$MOCK_FILES_DIR/$file"
+      pypi_fake_file demo "$v" "$MOCK_FILES_DIR/$file" false
+    done
+  done
+  : >"$MOCK_FILES_DIR/demo-1.3.7.0.tar.gz"
+  pypi_fake_file demo 1.3.7.0 "$MOCK_FILES_DIR/demo-1.3.7.0.tar.gz" false
+  run_requires 'eval "$(declare -f pep440_cmp | sed "1s/^pep440_cmp/counted_pep440_cmp/")"
+    pep440_cmp() { calls=$((calls + 1)); counted_pep440_cmp "$@"; }
+    calls=0
+    pypi_release demo 1.3.7 && echo "$calls $(cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " ")"
+    calls=0
+    pypi_release demo 1.3.7.00 && echo "$calls $PYPI_RELEASE $(cut -f1 <<<"$PYPI_FILES" | LC_ALL=C sort | paste -sd " ")"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "1 demo-1.3.7-py3-none-any.whl demo-1.3.7.0.tar.gz demo-1.3.7.tar.gz" \
+    "2 1.3.7 demo-1.3.7-py3-none-any.whl demo-1.3.7.0.tar.gz demo-1.3.7.tar.gz")" ]
+}
+
 @test "requires.sh: pypi_metadata reads the metadata of a none-any wheel first, then one for linux x86_64" {
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_requires 'pypi_metadata zensical 0.1.3'
@@ -2876,8 +2944,14 @@ run_split() {
   export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache" CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   mkdir -p "$AURTOMATOR_RUN_CACHE"
   pypi_fake_sdist demo 1.0 $'Metadata-Version: 2.2\nName: demo\nVersion: 1.0\nRequires-Dist: click\n'
+  # PKG-INFO of the sdist goes to the file on the stdout of bsdtar
+  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" >>"%s"\nexec %q "$@"\n' "$TEST_TMPDIR/tar-path" "$(command -v bsdtar)" \
+    >"$MOCK_DIR/bsdtar"
+  chmod +x "$MOCK_DIR/bsdtar"
   run_requires 'pypi_metadata demo 1.0'
   [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.2\nName: demo\nVersion: 1.0\nRequires-Dist: click' ]
+  [[ "$(<"$TEST_TMPDIR/tar-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
   grep -o -- ' -o [^ ]*' "$CURL_ARGS_LOG" | cut -d' ' -f3 >"$TEST_TMPDIR/paths"
   [ "$(wc -l <"$TEST_TMPDIR/paths")" -ge 2 ]
   run grep -cv -- "^$AURTOMATOR_RUN_CACHE/" "$TEST_TMPDIR/paths"
@@ -2972,6 +3046,21 @@ run_change() {
       return 1
     }
   done
+}
+
+@test "requires.sh: requires_change keeps the error file of the release of current in the run cache" {
+  pypi_fake mixer 1.0 keep
+  pypi_fake mixer 2.0 keep
+  export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache"
+  mkdir -p "$AURTOMATOR_RUN_CACHE"
+  create_test_package "pkg" "pypi" "upstream:
+  registry: mixer"
+  run_requires 'ERR_PATH=$2; eval "real_$(declare -f pypi_metadata)"
+    pypi_metadata() { readlink /proc/self/fd/2 >>"$ERR_PATH"; real_pypi_metadata "$@"; }
+    requires_change "$1" 1.0 2.0' "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/err-path"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$(head -n 1 "$TEST_TMPDIR/err-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
 }
 
 @test "requires.sh: requires_change notes a release of current that PyPI lacks" {
@@ -3081,6 +3170,15 @@ python_files_db() {
   [ "$output" = $'one: base-dep base-x86 | base-opt\ntwo: own-dep base-x86 | \nthree: own-x86 | base-opt' ]
 }
 
+@test "archdb.sh: srcinfo_depends prints no line for a value without a name" {
+  printf '%s\n' 'pkgbase = nameless' $'\tpkgver = 1.0' $'\tdepends = >=1' $'\tdepends =  ' $'\tdepends = python' \
+    $'\tdepends_x86_64 = =2' $'\toptdepends = : for docs' '' 'pkgname = nameless' >"$TEST_TMPDIR/nameless.SRCINFO"
+  run_archdb 'srcinfo_depends "$1" nameless depends; echo "|"; srcinfo_depends "$1" nameless optdepends' \
+    "$TEST_TMPDIR/nameless.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'python\n|' ]
+}
+
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
   aur_srcinfo_remote ydiskarc "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
@@ -3168,6 +3266,20 @@ python_files_db() {
   MOCK_PACMAN_FX_EXIT=126 run_archdb 'files_index_owner "^usr/"'
   [ "$status" -eq 1 ]
   [[ "$output" == *"pacman -Fx exits 126" ]]
+}
+
+@test "archdb.sh: files_index_owner keeps the answer of pacman in the run cache" {
+  python_files_db
+  mkdir -p "$TEST_TMPDIR/wrap"
+  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" "/proc/$$/fd/2" >>"%s"\nexec "%s/pacman" "$@"\n' "$TEST_TMPDIR/fd-paths" \
+    "$MOCK_DIR" >"$TEST_TMPDIR/wrap/pacman"
+  chmod +x "$TEST_TMPDIR/wrap/pacman"
+  PATH="$TEST_TMPDIR/wrap:$PATH" run_archdb 'files_index_owner "^usr/lib/python3\\.[0-9]+/site-packages/yaml/"'
+  [ "$status" -eq 0 ]
+  [ "$output" = python-yaml$'\t'usr/lib/python3.13/site-packages/yaml/__init__.py ]
+  [ "$(wc -l <"$TEST_TMPDIR/fd-paths")" -eq 2 ]
+  run grep -cv "^$AURTOMATOR_RUN_CACHE/" "$TEST_TMPDIR/fd-paths"
+  [ "$output" = 0 ]
 }
 
 # Maintainers run the rules under their own locale, where pacman translates error:
@@ -3380,6 +3492,15 @@ run_py_imports() {
     'pkg/sub/mod.py	pkg.core.run	module')" ]
 }
 
+# Python refuses a relative import above the top package, and a file at the root lies in no package
+@test "py_imports.py: reads no module of a relative import above the top package" {
+  py_file top.py 'from . import x' 'from .y import z' 'import json'
+  py_file pkg/sub/mod.py 'from ... import far' 'from ....w import v' 'from .. import near'
+  run_py_imports top.py pkg/sub/mod.py
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'import\t%s\n' 'top.py	json	module' 'pkg/sub/mod.py	pkg	module' 'pkg/sub/mod.py	pkg.near	module')" ]
+}
+
 @test "py_imports.py: prints an error line for a file it cannot parse and goes on" {
   py_file bad.py 'def f(:' '    pass'
   py_file good.py 'import json'
@@ -3391,6 +3512,17 @@ run_py_imports() {
   [[ "${lines[1]}" == error$'\t'missing.py$'\t'* ]]
   [[ "${lines[2]}" == error$'\t'bytes.py$'\t'* ]]
   [ "${lines[3]}" = import$'\t'good.py$'\t'json$'\t'module ]
+}
+
+# Lines of one name take about 1 GB to parse per MiB of source
+@test "py_imports.py: prints an error line for a file whose parse takes more than 1 GiB and goes on" {
+  py_file good.py 'import json'
+  python3 -I -c 'import sys; sys.stdout.write("a\n" * 1048576)' >"$TEST_TMPDIR/py/big.py"
+  run_py_imports big.py good.py
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = error$'\t'big.py$'\t'"takes more than 1 GiB to parse" ]
+  [ "${lines[1]}" = import$'\t'good.py$'\t'json$'\t'module ]
 }
 
 # sys and builtins live in the interpreter, so no file of the files database names them
@@ -5396,6 +5528,17 @@ ${4:-}"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; gem_release bashcov 9.9' "$TEST_TMPDIR"
   [ "$status" -eq 3 ]
   [[ "$stderr" == *"bashcov: rubygems.org has no release 9.9"* ]]
+}
+
+@test "rbrules.sh: gem_release keeps its error file in the run cache" {
+  export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache"
+  mkdir -p "$AURTOMATOR_RUN_CACHE"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ERR_PATH=$1; eval "real_$(declare -f http_get_json)"
+    http_get_json() { readlink /proc/self/fd/2 >>"$ERR_PATH"; real_http_get_json "$@"; }
+    gem_release bashcov 4.0.3' "$TEST_TMPDIR" "$TEST_TMPDIR/err-path"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/err-path")" -eq 1 ]
+  [[ "$(<"$TEST_TMPDIR/err-path")" == "$AURTOMATOR_RUN_CACHE/"* ]]
 }
 
 # rubygems.org answers the first platform of a release, java for json 3.2.0, without the query
@@ -9701,6 +9844,23 @@ current: '1.0.0'"
   [ "$first" != "$second" ]
 }
 
+# Moves that the open issue confirms download nothing
+@test "check-all: counts no package without current_source whose open issue confirms its move among the 20" {
+  local i
+  moved_package
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  for i in $(seq -w 1 20); do
+    create_test_package "pkz$i" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  done
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  [ "$(grep -lx 'source_check: 1.0.0' "$TEST_TMPDIR"/.status/pkz* | wc -l)" = 20 ]
+}
+
 @test "check-all: gives a rebuild of current when accept_moved names the sources that upstream gives" {
   moved_package "current_source:
   commit: $(repeat_char d 40)
@@ -9744,6 +9904,60 @@ moved_issues() {
     "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
 }
 
+# The reads of a moved source belong to no package, and 432 REST requests leave zzz one check and no second pass
+@test "check-all: failed reads of an open issue of a moved source name no host of a later failed check" {
+  local issues
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *zzz* ]] || { echo "the page lists no version" >&2; exit 1; }\necho 1.0.0\n' \
+    >"$TEST_TMPDIR/strategies/github-tag.sh"
+  create_test_package zzz github-tag "upstream:
+  project: owner/zzz
+current: '1.0.0'"
+  touch "$TEST_TMPDIR/aur-ls-remote.fail"
+  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+  # The read of the open issues fails the same way
+  rm "$TEST_TMPDIR/aur-ls-remote.fail"
+  issues="$MOCK_FILES_DIR/issues.json"
+  mv "$issues" "$issues.off"
+  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The open issues of moved sources could not be read"* ]]
+  [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+}
+
+# Stalls of the AUR end with the check timeout, and its HEAD request that gets no status makes the AUR silent
+@test "check-all: a read of the AUR head that runs out of time makes the AUR silent for the next moved source" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  create_test_package pkg2 github-tag "upstream:
+  project: owner/repo
+current: '1.0.0'
+current_source:
+  commit: $(repeat_char d 40)"
+  yq -i -o json '. += [.[0] | .number = 9 | .title = "✋ pkg2: source moved"]' "$MOCK_FILES_DIR/issues.json"
+  mv "$MOCK_DIR/curl" "$MOCK_DIR/curl.real"
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" -sI "* && "${*: -1}" == https://aur.archlinux.org/* ]]; then printf 000; exit 28; fi\nexec %q "$@"\n' \
+    "$MOCK_DIR/curl.real" >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  touch "$TEST_TMPDIR/aur-ls-remote.stall"
+  SECONDS=0
+  AURTOMATOR_CHECK_TIMEOUT=1 GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  ((SECONDS < 15))
+  [ "$(wc -l <"$TEST_TMPDIR/aur-ls-remote.log")" -eq 1 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg2")" = "source_check: 1.0.0" ]
+}
+
 # Pushes to the AUR can bring the checksums of the moved source
 @test "check-all: checks the sources of the open issue of a move again after a push to the AUR" {
   local work="$TEST_TMPDIR/aur-work-pkg"
@@ -9769,6 +9983,26 @@ moved_issues() {
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+}
+
+# Text of the body that quotes the hidden line names no head of the AUR
+@test "check-all: reads the head of the AUR from the hidden line of an open issue alone" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  yq -i -o json '.[0].body |= sub("<!-- aur: "; "Quoted <!-- aur: ")' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  yq -i -o json '.[0].body |= sub(" -->"; " --> quoted")' "$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
 @test "check-all: reads no issue of a moved source that another account opened" {

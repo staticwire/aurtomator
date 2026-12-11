@@ -98,7 +98,7 @@ job_expressions() {
     ["check-updates.yml:image"]='{"contents":"read"}' ["check-updates.yml:check"]='{"contents":"read","issues":"read"}'
     ["check-updates.yml:prepare"]='{"contents":"read"}' ["check-updates.yml:rules"]='{"contents":"read"}'
     ["check-updates.yml:verify"]='{"contents":"read"}' ["check-updates.yml:publish"]='{"contents":"write"}'
-    ["check-updates.yml:issues"]='{"contents":"read","issues":"write"}'
+    ["check-updates.yml:issues"]='{"actions":"read","contents":"read","issues":"write"}'
     ["validate.yml:image"]='{"contents":"read"}' ["validate.yml:packages"]='{"contents":"read"}'
     ["validate.yml:rules"]='{"contents":"read"}' ["validate.yml:result"]='{}'
     ["notify-failure.yml:notify"]='{"actions":"read","issues":"write"}'
@@ -117,6 +117,31 @@ job_expressions() {
     [ "$(yq -o=json -I=0 "(.jobs[\"$job\"].permissions // .permissions) | to_entries | sort_by(.key) | from_entries" \
       "$GITHUB_DIR/workflows/$workflow")" = "$expected" ]
   done
+}
+
+# GitHub rejects the whole workflow before any job starts when a caller grants a called job less
+# than the job asks for
+@test "workflows: callers grant every permission their called jobs ask for" {
+  local workflow caller called job key asked granted callers=0 count
+  local -A rank=([none]=0 [read]=1 [write]=2)
+  for workflow in "$GITHUB_DIR"/workflows/*.yml; do
+    run yq '.jobs | to_entries | .[] | select((.value.uses // "") | test("^\./\.github/workflows/")) | .key' "$workflow"
+    [ "$status" -eq 0 ]
+    for caller in "${lines[@]}"; do
+      called="$GITHUB_DIR/workflows/$(yq ".jobs[\"$caller\"].uses | sub(\"^\./\.github/workflows/\", \"\")" "$workflow")"
+      count=0
+      while read -r job key asked; do
+        granted=$(yq "(.jobs[\"$caller\"].permissions // .permissions) | .[\"$key\"] // \"none\"" "$workflow")
+        echo "$workflow: $caller grants $key: $granted, ${called##*/}: $job asks $asked"
+        [ "${rank[$granted]}" -ge "${rank[$asked]}" ]
+        count=$((count + 1))
+      done < <(yq '.permissions as $top | .jobs | to_entries | .[] | .key as $job
+        | (.value.permissions // $top) | to_entries | .[] | $job + " " + .key + " " + .value' "$called")
+      [ "$count" -gt 0 ]
+      callers=$((callers + 1))
+    done
+  done
+  [ "$callers" -gt 0 ]
 }
 
 # Prints true when GitHub takes $1, the if of the failing step of a gate job, with the results of the
@@ -3079,10 +3104,13 @@ host_issue_body() {
   if [[ -n "${BIG_BODY:-}" ]]; then printf '€%.0s' {1..60000}; else echo body; fi
 }
 arch_issue_body() { echo "arch_issue_body $*" >>"$BODY_LOG" && echo body; }
-# MOVED_BLOCK is the accept_moved block of the body of a moved source, and MOVED_AUR the head of the AUR it names
+# MOVED_BLOCK is the accept_moved block of the body of a moved source, none for a body without one, and MOVED_AUR
+# the head of the AUR it names
 moved_issue_body() {
+  local close=$'```yaml\n'"${MOVED_BLOCK:-accept_moved:}"$'\n```'
+  [[ "${MOVED_BLOCK:-}" != none ]] || close="The run read no commit of the tag."
   echo "moved_issue_body $*" >>"$BODY_LOG" &&
-    printf 'body\n```yaml\n%s\n```\n<!-- aur: %s -->\n' "${MOVED_BLOCK:-accept_moved:}" "${MOVED_AUR:-a}"
+    printf 'body\nRun: %s\n%s\n<!-- aur: %s -->\n' "$2" "$close" "${MOVED_AUR:-a}"
 }
 moved_compare_counts() { echo "moved_compare_counts $*" >>"$BODY_LOG" && echo "1 file, +1 -1"; }
 others_issue_body() { echo "others_issue_body $*" >>"$BODY_LOG" && echo body; }
@@ -3495,9 +3523,9 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
-# Each package keeps the notice of its newest version with notes
+# Each package keeps the notice of its newest version with notes, and titles with no version stay open
 @test "check-updates: a new notice closes the notices of other versions of the package" {
-  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice'
+  local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice\n🔔 foo: read this notice'
   GH_TITLES=$titles run_issue_step foo="updated: 29+1" _alerts=$'foo\tnotice\tCreate the package for the old major'
   [ "$status" -eq 0 ]
   grep -q '^issue create --title 🔔 foo: 29+1 notice ' "$GH_LOG"
@@ -3774,7 +3802,29 @@ host_failures() {
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
 }
 
+# Re-runs of a run can fail on other packages than its first attempt
+@test "check-updates: the open issue of the failed packages of the run holds back another one" {
+  GH_CREATE_LIMIT=1 GH_TITLES=$'❌ 3 failed packages of run 7' run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  no_call '^issue create --title ❌ 2 failed packages'
+  # The issue of another run holds back none
+  GH_CREATE_LIMIT=1 GH_TITLES=$'❌ 2 failed packages of run 6\n❌ 2 failed packages of run 70' run_issue_step a="check_failed: boom" \
+    b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
 # Notices come from the records of one push, and failure issues come back in each run
+# Each issue of the step sets created anew, and an open notice sets nothing
+@test "check-updates: an open notice after a refused issue of another package fails no step" {
+  GH_CREATE_FAIL=1 GH_TITLES=$'🔔 foo: 1.1 notice' run_issue_step a="update_failed: boom" foo="updated: 1.1" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Could not create the issue ❌ a: update failed"* ]]
+  [[ "$output" == *"Issue already open: 🔔 foo: 1.1 notice"* ]]
+  [[ "$output" != *"::error::"* ]]
+}
+
 @test "check-updates: a push notice that GitHub refuses or defers fails the step with its body in the log" {
   local token
   GH_CREATE_FAIL=1 run_issue_step foo="updated: 1.1" _alerts=$'foo\tnotice\tCreate the package for the old major'
@@ -3788,6 +3838,18 @@ host_failures() {
   grep -qx 'others_issue_body .status/bar https://example.invalid/run' "$BODY_LOG"
   GH_CREATE_FAIL=1 run_issue_step foo="update_failed: boom"
   [ "$status" -eq 0 ]
+  # The list of a push on the open notice past the writes of the run or refused by GitHub goes the same way
+  ISSUE_WRITE_MAX=0 GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  no_call '^issue comment'
+  [[ "$output" =~ ::stop-commands::([0-9a-f]{32}) ]]
+  token=${BASH_REMATCH[1]}
+  [[ "$output" == *"::stop-commands::$token"$'\n'"comment"$'\n'"::$token::"* ]]
+  GH_COMMENT_LIMIT=1 GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=body run_issue_step bar="updated: 2.0" \
+    _others=$'bar\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -ne 0 ]
+  [[ "$output" == *$'\n'"comment"$'\n'* ]]
 }
 
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
@@ -3801,6 +3863,7 @@ run_close_step() {
   cat >>"$ws/aurtomator/scripts/lib.sh" <<'EOF'
 close_comment() { echo "close_comment $*" >>"$BODY_LOG" && echo comment; }
 arch_close_comment() { echo "arch_close_comment $*" >>"$BODY_LOG" && echo comment; }
+notice_close_comment() { echo "notice_close_comment $*" >>"$BODY_LOG" && echo comment; }
 EOF
   for pair in "$@"; do
     # Each failed check adds its line to _hosts
@@ -4339,6 +4402,83 @@ make_runner_repo() {
   [[ "$output" == *"No changes to commit"* ]]
 }
 
+# Runs the step Find newer runs as attempt $1 of run 40, whose workflow lists the newest completed
+# run number GH_NEWEST, with a gh that logs its calls to gh.log
+run_newer_step() {
+  local bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  cat >"$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+case "$*" in
+  "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
+    echo "$GH_NEWEST" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/gh"
+  step_run issues "Find newer runs" >"$BATS_TEST_TMPDIR/step.sh"
+  : >"$BATS_TEST_TMPDIR/gh.log"
+  : >"$BATS_TEST_TMPDIR/output"
+  run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
+    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+@test "check-updates: Find newer runs marks a re-run after a newer completed run" {
+  GH_NEWEST=41 run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  GH_NEWEST=40 run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # The first attempt runs before any newer run of the concurrency group
+  GH_NEWEST=41 run_newer_step 1
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/gh.log" ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # Bash arithmetic would run a command in an index of an answer
+  local newest
+  for newest in 'a[$(touch pwned)]' 'a[$(touch pwned)]+41' '41+a[$(touch pwned)]'; do
+    GH_NEWEST=$newest run_newer_step 2
+    [ "$status" -ne 0 ] && [ ! -e "$BATS_TEST_TMPDIR/pwned" ] && [ ! -s "$BATS_TEST_TMPDIR/output" ] || {
+      echo "$newest: $output"
+      return 1
+    }
+  done
+}
+
+# The workflow and the start of the run go into the next request
+@test "check-updates: Find newer runs asks for no runs without the workflow and start of the run" {
+  local answer
+  for answer in "null 2026-12-10T08:00:00Z" "77 null" "77/../../../user 2026-12-10T08:00:00Z" "x77 2026-12-10T08:00:00Z" \
+    "77 x2026-12-10T08:00:00Z" "77 2026-12-10T08:00:00Z x"; do
+    GH_RUN=$answer GH_NEWEST=41 run_newer_step 2
+    [ "$status" -ne 0 ] && [ "$(wc -l <"$BATS_TEST_TMPDIR/gh.log")" -eq 1 ] && [ ! -s "$BATS_TEST_TMPDIR/output" ] || {
+      echo "$answer: $output"
+      return 1
+    }
+  done
+}
+
+@test "check-updates: the steps that write issues wait for Find newer runs" {
+  local name names newer at condition
+  mapfile -t names < <(yq '.jobs.issues.steps[] | select(.run // "" | test("issue_write")) | .name' "$CHECK_UPDATES")
+  [ "${#names[@]}" -eq 4 ]
+  newer=$(yq '.jobs.issues.steps | to_entries | .[] | select(.value.id == "newer") | .key' "$CHECK_UPDATES")
+  [ "$(yq ".jobs.issues.steps[$newer].name" "$CHECK_UPDATES")" = "Find newer runs" ]
+  [ "$(yq ".jobs.issues.steps[$newer].if" "$CHECK_UPDATES")" = "always()" ]
+  for name in "${names[@]}"; do
+    echo "$name"
+    at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
+    ((at > newer))
+    condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
+    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ]]
+    [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
+  done
+}
+
 @test "check-updates: the issues job holds no secret and runs nothing as builder" {
   run yq '.jobs.issues' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
@@ -4403,6 +4543,19 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   [ "$output" = 0 ]
   # A push to the AUR gives the same block another head of the AUR
   MOVED_AUR=b MOVED_BLOCK=$'accept_moved:\n  commit: old' GH_BODY=$'body\n```yaml\naccept_moved:\n  commit: old\n```\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
+}
+
+# Bodies without an accept_moved block hold the link of the run before any fence
+@test "check-updates: the issue step leaves an open issue of a moved source whose body differs in the run alone" {
+  MOVED_BLOCK=none GH_BODY=$'body\nRun: https://example.invalid/old\nThe run read no commit of the tag.\n<!-- aur: a -->' \
+    GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Issue already open: ✋ pkg: source moved"* ]]
+  no_call '^issue edit'
+  MOVED_BLOCK=none GH_BODY=$'body\nRun: https://example.invalid/old\nThe run read another text.\n<!-- aur: a -->' \
     GH_TITLES="✋ pkg: source moved" run_issue_step pkg="moved: 1.0.0" _moved="$MOVED_LINE"
   [ "$status" -eq 0 ]
   grep -qxF 'issue edit 41 --body-file -' "$GH_LOG"
@@ -4803,6 +4956,15 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_OPEN=$'14 🔔 foo: commits by others in the AUR' run_close_step foo=up_to_date
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Closes of older notices past the writes of the run that opened a newer one wait for a later run
+@test "check-updates: closes the version notices of a package but its newest" {
+  GH_OPEN=$'16 🔔 foo: 1.0 notice\n18 🔔 foo: 1.2 notice\n17 🔔 foo: 1.1 notice\n19 🔔 foo: commits by others in the AUR\n20 🔔 foo-bar: 0.9 notice\n21 🔔 bar: 2.0 notice\n14 🔔 re: 🔔 foo: 0.8 notice\n15 🔔 foo: 0.9 notice and more' \
+    run_close_step foo=up_to_date
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'16\n17' ]
+  [ "$(grep -c '^notice_close_comment foo 1.2 https://example.invalid/run$' "$BODY_LOG")" -eq 2 ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {
@@ -5501,7 +5663,7 @@ EOF
   run yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .id' "$CHECK_UPDATES"
   [ "$output" = gpg ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && needs.publish.outputs.key-expires != ''" ]
+  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''" ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
   [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
   run yq '.jobs.publish.outputs["key-ending"]' "$CHECK_UPDATES"
