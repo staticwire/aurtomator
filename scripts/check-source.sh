@@ -18,12 +18,12 @@ readonly PKGVER="${2:?Usage: check-source.sh <package-name> <pkgver>}"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 
-project=$(pkg_get "$PKG_FILE" '.upstream.project // ""')
-regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""')
-replace=$(pkg_get "$PKG_FILE" '.upstream.tag_version_replace // ""')
-dash=$(pkgver_dash "$PKG_FILE")
-format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
-MAX_ANSWER_MB=$(max_answer_mb "$PKG_FILE") || exit 1
+project="" regex="" replace="" dash_tag="" dash="" format="" max_mb=""
+pkg_read "$PKG_FILE" project '.upstream.project // ""' regex '.upstream.tag_version_regex // ""' \
+  replace '.upstream.tag_version_replace // ""' dash_tag '.pkgver_dash | tag' dash .pkgver_dash \
+  format '.pkgver_format // ""' max_mb '.upstream.max_answer_mb // ""' || exit 1
+dash=$(dash_from "$dash_tag" "$dash")
+MAX_ANSWER_MB=$(answer_mb_from "$max_mb") || exit 1
 api="https://api.github.com/repos/${project}"
 tag="" commit="" release=""
 

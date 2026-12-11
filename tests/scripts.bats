@@ -97,6 +97,27 @@ teardown() {
   [ "$output" = "github-release" ]
 }
 
+@test "lib.sh: pkg_read sets the values pkg_get prints, in one yq call when each takes one line" {
+  local file="$TEST_TMPDIR/p.yml" real a="" b="" c="" d=""
+  real=$(command -v yq)
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'name: demo' 'note: |' '  two' '  lines' 'empty: ""' >"$file"
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  pkg_read "$file" a .name b .missing c .empty
+  [ "$a" = demo ]
+  [ "$b" = null ]
+  [ -z "$c" ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 1 ]
+  pkg_read "$file" a .name d .note c .empty
+  [ "$a" = demo ]
+  [ "$d" = "$(pkg_get "$file" .note)" ]
+  [ "$d" = $'two\nlines' ]
+  [ -z "$c" ]
+  run pkg_read "$TEST_TMPDIR/none.yml" a .name
+  [ "$status" -ne 0 ]
+}
+
 # Callers read nothing as the default of a flag, true for allow_missing_arch
 @test "lib.sh: pkg_bool reads true and false in any case, nothing for no value, and fails on others" {
   local entry
