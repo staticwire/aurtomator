@@ -4012,7 +4012,8 @@ moved_tree() {
 
 # Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
 # and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
-# a tree with the text of files with $GH_CONTENT_FAIL set, and lists a wrong blob with $GH_TREE_DIFFERS
+# a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
+# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
 run_commit_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
@@ -4063,12 +4064,13 @@ case "$endpoint" in
     ;;
   # The new tree lists the blob of each entry of the last tree request
   "repos/owner/fork/git/trees/tree?recursive=1")
-    json=$(jq -c '.tree[] | select(.sha != null or has("content"))' "$GH_LOG.tree" | while IFS= read -r entry; do
-      sha=$(jq -r '.sha // empty' <<<"$entry")
-      [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
-      [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
-      jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
-    done | jq -s '{sha: "tree", tree: .}')
+    json=$(jq -c --arg keep "$GH_TREE_KEEPS" '.tree[] | select(.sha != null or has("content") or .path == $keep)' "$GH_LOG.tree" |
+      while IFS= read -r entry; do
+        sha=$(jq -r '.sha // empty' <<<"$entry")
+        [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
+        [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
+        jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
+      done | jq -s '{sha: "tree", tree: .}')
     ;;
   repos/owner/fork/git/commits) json='{"sha": "commit"}' ;;
   "repos/owner/fork/git/refs/heads/${GH_REF:-main}") json='{}' ;;
@@ -4089,7 +4091,7 @@ EOF
   step_run publish "Commit changes via API" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" SUDO_LOG="$SUDO_LOG" REPO=owner/fork BRANCH="${COMMIT_BRANCH:-main}" GH_REF="${GH_REF:-main}" \
     GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
-    GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" \
+    GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" GH_TREE_KEEPS="${GH_TREE_KEEPS:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     RESULTS="$BATS_TEST_TMPDIR/results" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4221,6 +4223,21 @@ no_commit() {
   chmod +x "$BATS_TEST_TMPDIR/bin/base64"
   GH_CONTENT_FAIL=1 run_commit_step
   [ "$status" -ne 0 ]
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
+}
+
+@test "check-updates: the commit step stops on a tree that keeps a page it removes" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  make_commit_repo README.md="short table"
+  mkdir "$ws/table"
+  echo "old page c" >"$ws/table/c.md"
+  git -C "$ws" add table
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m pages
+  GH_TREE_KEEPS=table/c.md run_commit_step
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::notice::"* ]]
+  grep -q "git/blobs" "$GH_LOG"
   no_call "git/commits "
   no_call "git/refs/heads/main "
 }
