@@ -483,13 +483,15 @@ _sdist_headers() {
 # Print the headers of metadata file $1, named $2 in errors, folded lines joined and CR dropped; fail on
 # other control characters in a header that the rules read, and make those of License or others spaces
 _metadata_headers() {
-  local LC_ALL=C line out="" header=""
+  local LC_ALL=C line out="" header="" folded
   # Pattern trims and substitutions of bash take time that grows with the square of the line: this
   # loop cuts lines by index and regex, and sed replaces the control characters
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${line: -1}" != $'\r' ]] || line=${line:0:-1}
     [[ -n "$line" ]] || break
-    if [[ "$line" != [[:blank:]]* || -z "$out" ]]; then
+    folded=""
+    [[ "$line" != [[:blank:]]* || -z "$out" ]] || folded=1
+    if [[ -z "$folded" ]]; then
       [[ "$line" =~ ^[^:]* ]]
       header=${BASH_REMATCH[0]}
     fi
@@ -502,7 +504,7 @@ _metadata_headers() {
       esac
       line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line")
     fi
-    if [[ "$line" == [[:blank:]]* && -n "$out" ]]; then
+    if [[ -n "$folded" ]]; then
       [[ "$line" =~ ^[[:blank:]]* ]]
       out+=" ${line:${#BASH_REMATCH[0]}}"
     else

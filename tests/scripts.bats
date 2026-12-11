@@ -2932,6 +2932,13 @@ run_split() {
   done
 }
 
+@test "requires.sh: pypi_metadata folds only lines that start with a space or a tab" {
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n\x0bevil\n\x0c rich\nRequires-Dist: anyio\n\t; extra == "x"\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n evil\n  rich\nRequires-Dist: anyio ; extra == "x"' ]
+}
+
 @test "requires.sh: pypi_metadata reads PKG-INFO of an sdist from Metadata-Version 2.2 on" {
   pypi_fake_sdist demo 1.0 $'Metadata-Version: 2.2\nName: demo\nVersion: 1.0\nRequires-Dist: click\nDynamic: Summary\n\nbody\n'
   run_requires 'pypi_metadata demo 1.0'
