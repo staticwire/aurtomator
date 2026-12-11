@@ -306,7 +306,7 @@ prepared_arch_words() {
 # Check the arches $3 that come back in prepared dir $2 against their commits in
 # $1/<arch>/; $4 to $8 are version, pkgver_dash, pkgver_format, asset_var, asset
 check_arches_back() {
-  local arch ref sums old_ver old_up="" new_up="" old_asset="" text i old new key old_val ok want arch_words
+  local arch ref sums old_ver old_up="" new_up="" old_asset="" text i old new key old_key new_key old_val new_val ok want arch_words
   local -a back_arches ref_lines new_lines
   read -ra back_arches <<<"$3"
   for arch in "${back_arches[@]}"; do
@@ -336,15 +336,15 @@ check_arches_back() {
     for i in "${!ref_lines[@]}"; do
       old="${ref_lines[$i]#*$'\t'}"
       new="${new_lines[$i]#*$'\t'}"
-      key="${old%% = *}"
-      key="${key#$'\t'}"
-      old_val="${old#* = }"
+      split_first "$old" " = " old_key old_val
+      split_first "$new" " = " new_key new_val
+      key="${old_key#$'\t'}"
       ok=true
       want="$old"
       if [[ "$key" =~ ^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums_ ]]; then
-        [[ "$old_val" == SKIP ]] || want="${old%% = *} = a checksum"
-        if [[ "${new%% = *}" != "${old%% = *}" ]] || ! { [[ "${new#* = }" == SKIP && "$old_val" == SKIP ]] ||
-          [[ "${new#* = }" =~ ^[0-9a-fA-F]+$ && "$old_val" != SKIP ]]; }; then
+        [[ "$old_val" == SKIP ]] || want="${old_key} = a checksum"
+        if [[ "$new_key" != "$old_key" ]] || ! { [[ "$new_val" == SKIP && "$old_val" == SKIP ]] ||
+          [[ "$new_val" =~ ^[0-9a-fA-F]+$ && "$old_val" != SKIP ]]; }; then
           ok=false
         fi
       elif [[ "$key" != source_* && "$text" == *"$old_val"* ]]; then

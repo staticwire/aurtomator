@@ -1532,6 +1532,23 @@ MOCKCURL
   [ ! -s "$AURTOMATOR_HOSTS_DIR/silent" ]
 }
 
+@test "lib.sh: split_first splits at the first separator and gives a text without one twice" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local head tail
+  split_first "source = a::b = c" " = " head tail
+  [ "$head" = source ]
+  [ "$tail" = "a::b = c" ]
+  split_first "a::b::c" :: head tail
+  [ "$head" = a ]
+  [ "$tail" = "b::c" ]
+  split_first "pkgver" " = " head tail
+  [ "$head" = pkgver ]
+  [ "$tail" = pkgver ]
+  split_first " = " " = " head tail
+  [ -z "$head" ]
+  [ -z "$tail" ]
+}
+
 @test "lib.sh: url_host gives no host for a URL with a user name or a port" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   local url

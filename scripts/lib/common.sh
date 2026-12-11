@@ -261,6 +261,18 @@ has_control() {
   (LC_ALL=C && [[ "$1" =~ $CONTROL_BYTES_RE ]])
 }
 
+# Set variables $3 and $4 to the parts of text $1 before and after its first $2, or both to $1
+# without one; the part after is a substring, since ${1#*"$2"} grows with the square of the part before
+split_first() {
+  local split_head=${1%%"$2"*}
+  printf -v "$3" '%s' "$split_head"
+  if [[ "$split_head" == "$1" ]]; then
+    printf -v "$4" '%s' "$1"
+  else
+    printf -v "$4" '%s' "${1:${#split_head}+${#2}}"
+  fi
+}
+
 # Print the host of https URL $1 in lower case. URLs with a user name or a
 # port give none, since curl contacts another host or port than the name
 url_host() {

@@ -833,15 +833,14 @@ check_prepared_srcinfo() {
   # Groups are the common sources and checksums, _, or those of one
   # architecture, _x86_64
   local -A arch_groups=() arches=() pinned_in=() vcs_in=() changed_in=() sum_counts=() sum_moved=() renamed=()
-  local i old new key kind old_val new_val n expected group arch has_arch=false changed=false in_pkgbase=true arch_changed=false
+  local i old new key old_key new_key kind old_val new_val old_name new_name old_url new_url n expected group arch has_arch=false changed=false in_pkgbase=true arch_changed=false
   for i in "${!new_lines[@]}"; do
     old="${old_lines[$i]}"
     new="${new_lines[$i]}"
-    key="${new%% = *}"
-    [[ "$key" =~ ^[[:space:]]* ]]
-    key=${key:${#BASH_REMATCH[0]}}
-    new_val="${new#* = }"
-    old_val="${old#* = }"
+    split_first "$new" " = " new_key new_val
+    split_first "$old" " = " old_key old_val
+    [[ "$new_key" =~ ^[[:space:]]* ]]
+    key=${new_key:${#BASH_REMATCH[0]}}
     if [[ "$key" == "pkgver" || "$key" == "pkgrel" ]]; then
       kind="$key"
     elif [[ "$key" =~ ^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?$ ]]; then
@@ -851,7 +850,7 @@ check_prepared_srcinfo() {
     else
       kind=other
     fi
-    if [[ "$kind" != "other" && "${old%% = *}" != "${new%% = *}" ]]; then
+    if [[ "$kind" != "other" && "$old_key" != "$new_key" ]]; then
       log_err "Prepared '.SRCINFO' line $((i + 1)) has another key than the AUR copy: $(_shown_line "$new")"
       return 1
     fi
@@ -899,10 +898,12 @@ check_prepared_srcinfo() {
         group="${key#source}"
         group="${group:-_}"
         arch_groups["$group"]=1
-        if [[ "${new_val#*::}" != "${old_val#*::}" ]]; then
+        split_first "$new_val" :: new_name new_url
+        split_first "$old_val" :: old_name old_url
+        if [[ "$new_url" != "$old_url" ]]; then
           changed=true
           changed_in["$group"]=1
-        elif [[ "${new_val%%::*}" != "${old_val%%::*}" && -n "${hashed_sources["${key#source}:$n"]:-}" ]] &&
+        elif [[ "$new_name" != "$old_name" && -n "${hashed_sources["${key#source}:$n"]:-}" ]] &&
           _is_download "$old_val"; then
           renamed["${key#source}:$n"]="line $((i + 1)) saves the download of the old version under a new name: $new_val"
         fi
