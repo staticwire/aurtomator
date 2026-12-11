@@ -1857,6 +1857,18 @@ MOCKCURL
   [ "$output" = "https://example.com/a: the answer is not JSON" ]
 }
 
+@test "lib.sh: http_get_json takes a JSON answer that opens with white space" {
+  cat >"$MOCK_DIR/curl" <<'MOCKCURL'
+#!/usr/bin/env bash
+printf ' \n\t {"a": 1}\nhttps://example.com/a'
+MOCKCURL
+  chmod +x "$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run http_get_json https://example.com/a
+  [ "$status" -eq 0 ]
+  [ "$output" = $' \n\t {"a": 1}' ]
+}
+
 @test "lib.sh: http_get_json stops at a failed request" {
   mock_curl_failure
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -2930,6 +2942,37 @@ run_split() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"demo-2.$n-py3-none-any.whl.metadata holds a control character in '$header'"* ]]
   done
+}
+
+@test "requires.sh: pypi_metadata reads control characters of long header lines as spaces" {
+  local long="" expected i
+  for ((i = 0; i < 600; i++)); do long+=$'a\x01b\xc2\x85'; done
+  expected=${long//$'\x01'/ }
+  expected=${expected//$'\xc2\x85'/ }
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nLicense: '"$long"$'\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nLicense: '"$expected" ]
+}
+
+# pip reads metadata with the email parser of Python, which ends the headers at the first line that is
+# no header and no continuation, and drops continuations of no header, From lines and nameless headers
+@test "requires.sh: pypi_metadata ends the headers where the email parser of Python ends them" {
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n\x0bevil\nRequires-Dist: anyio\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click' ]
+  pypi_fake_metadata demo 2.0 $'  lead\nFrom someone\n  more\nMetadata-Version: 2.4\n:nameless\n  cont\nName: demo\nRequires-Dist: click\n\t; extra == "x"\nNa\x01me: x\nRequires-Dist: anyio\n'
+  run_requires 'pypi_metadata demo 2.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click ; extra == "x"' ]
+}
+
+@test "requires.sh: pypi_metadata splits lines at a lone CR as the email parser of Python does" {
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\r\nName: demo\r\nLicense: MIT\rRequires-Dist: evil\nRequires-Dist: click\r\n\r\nbody\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nLicense: MIT\nRequires-Dist: evil\nRequires-Dist: click' ]
 }
 
 @test "requires.sh: pypi_metadata reads PKG-INFO of an sdist from Metadata-Version 2.2 on" {

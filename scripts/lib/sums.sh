@@ -225,7 +225,8 @@ verify_prepared_sums() {
   for line in "${lines[@]}"; do
     [[ "$line" == *" = "* ]] || continue
     key="${line%% = *}"
-    key="${key#"${key%%[![:space:]]*}"}"
+    [[ "$key" =~ ^[[:space:]]* ]]
+    key=${key:${#BASH_REMATCH[0]}}
     if [[ "$key" =~ ^source(_[A-Za-z0-9_]+)?$ ||
       "$key" =~ ^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?$ ]]; then
       srcinfo[$key]+="${line#* = }"$'\n'

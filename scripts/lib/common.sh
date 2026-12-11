@@ -253,10 +253,12 @@ host_memory() {
   [[ -n "${AURTOMATOR_HOSTS_DIR:-}" && -d "$AURTOMATOR_HOSTS_DIR" ]]
 }
 
+# Control characters other than a tab, C1 ones in UTF-8 included, as a regex for LC_ALL=C
+CONTROL_BYTES_RE=$'[\x01-\x08\x0a-\x1f\x7f]|\xc2[\x80-\x9f]'
+
 # Succeeds when text $1 holds a control character other than a tab, C1 ones in UTF-8 included
 has_control() {
-  local re=$'[\x01-\x08\x0a-\x1f\x7f]|\xc2[\x80-\x9f]'
-  (LC_ALL=C && [[ "$1" =~ $re ]])
+  (LC_ALL=C && [[ "$1" =~ $CONTROL_BYTES_RE ]])
 }
 
 # Print the host of https URL $1 in lower case. URLs with a user name or a
@@ -448,9 +450,9 @@ http_get_json() {
 
 # Print answer $2 when it is a JSON object or array, and fail naming URL $1 otherwise
 _json_answer() {
-  local lead
-  lead=${2#"${2%%[![:space:]]*}"}
-  if [[ "${lead:0:1}" != "{" && "${lead:0:1}" != "[" ]] ||
+  # Pattern trims take time that grows with the square of the leading spaces, which upstreams choose
+  local lead='^[[:space:]]*[[{]'
+  if [[ ! "$2" =~ $lead ]] ||
     [[ ! "$(yq -p json 'tag' <<<"$2" 2>/dev/null)" =~ ^!!(map|seq)$ ]]; then
     printf '%s: the answer is not JSON\n' "$1" >&2
     return 1
