@@ -18,7 +18,7 @@ ruby -wc scripts/lib/*.rb
 actionlint
 ```
 
-`.shellcheckrc` makes shellcheck find `source` files next to the script. `actionlint` checks workflows and their `run:` blocks. `.github/actionlint.yaml` ignores its reports on `job.workflow_repository`, `job.workflow_sha` and the `queue` key of `concurrency` in `release-please.yml`, which actionlint 1.7.12 does not know. Two more steps run `shellcheck -s bash` on the `run:` blocks of every `.github/actions/*/action.yml`, which actionlint skips, and `shellcheck` and `shfmt` on `aurtomator.sh`.
+`.shellcheckrc` makes shellcheck find `source` files next to the script. The job starts one shellcheck a file, four at a time, because each shellcheck reads `scripts/lib/` again for every script that sources `lib.sh`. `actionlint` checks workflows and their `run:` blocks. `.github/actionlint.yaml` ignores its reports on `job.workflow_repository`, `job.workflow_sha` and the `queue` key of `concurrency` in `release-please.yml`, which actionlint 1.7.12 does not know. Two more steps run `shellcheck -s bash` on the `run:` blocks of every `.github/actions/*/action.yml`, which actionlint skips, and `shellcheck` and `shfmt` on `aurtomator.sh`.
 
 ## zizmor job
 

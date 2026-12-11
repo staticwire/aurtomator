@@ -452,7 +452,7 @@ EOF
   for step in shellcheck shfmt; do
     run yq ".jobs.lint.steps[] | select(.name == \"$step\") | .run" "$GITHUB_DIR/workflows/ci.yml"
     [ "$status" -eq 0 ]
-    [[ "$output" == 'docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" '* ]]
+    [[ "$output" == *'docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" '* ]]
     [ "$(yq ".jobs.lint.steps[] | select(.name == \"$step\") | .env.IMAGE" "$GITHUB_DIR/workflows/ci.yml")" = "\${{ steps.images.outputs.$step }}" ]
     run bash -c 'cd "$1" && for word in $2; do if [[ "$word" == scripts/*.sh || "$word" == strategies/*.sh ]]; then printf "%s\n" "$word"; fi; done | sort' _ "$root" "$output"
     [ "$status" -eq 0 ]
@@ -487,6 +487,31 @@ EOF
   run bash -c 'cd "$1" && for word in $2; do if [[ "$word" == tests/* ]]; then printf "%s\n" "$word"; fi; done | sort' _ "$root" "$output"
   [ "$status" -eq 0 ]
   [ "$output" = "$expected" ]
+}
+
+@test "ci: shellcheck checks each file in a process of its own, four at a time, and fails on any file" {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" file files=()
+  mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/tests/helpers/cov-shims" "$bin"
+  for file in scripts/a.sh scripts/b.sh scripts/c.sh scripts/d.sh scripts/e.sh scripts/lib/f.sh strategies/bad.sh \
+    tests/helpers/g.sh tests/helpers/cov-shims/h; do
+    echo "echo $file" >"$ws/$file"
+    files+=("run --rm -v $ws:/src:ro -w /src shellcheck -x -S warning $file")
+  done
+  # docker logs its arguments and a + and a - around each run, and fails on bad.sh
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo + >>"$LOG.runs"
+sleep 0.3
+echo - >>"$LOG.runs"
+printf '%s\n' "$*" >>"$LOG"
+[[ "${*: -1}" != */bad.sh ]]
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "shellcheck") | .run' "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" PATH="$bin:$PATH" LOG="$BATS_TEST_TMPDIR/checked" IMAGE=shellcheck bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -ne 0 ]
+  [ "$(sort "$BATS_TEST_TMPDIR/checked")" = "$(printf '%s\n' "${files[@]}" | sort)" ]
+  [ "$(awk '{ n += ($0 == "+") ? 1 : -1; if (n > m) m = n } END { print m }' "$BATS_TEST_TMPDIR/checked.runs")" = 4 ]
 }
 
 # Without .shellcheckrc, shellcheck reads a source directive relative to the current directory,

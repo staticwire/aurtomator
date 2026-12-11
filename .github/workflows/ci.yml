@@ -64,10 +64,14 @@ jobs:
             echo "$name=$ref" >>"$GITHUB_OUTPUT"
           done
 
+      # shellcheck -x reads the library again for each script that sources it, in one thread, so each
+      # file gets a process of its own, four at a time
       - name: shellcheck
         env:
           IMAGE: ${{ steps.images.outputs.shellcheck }}
-        run: docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" -x -S warning scripts/*.sh scripts/lib/*.sh strategies/*.sh tests/helpers/*.sh tests/helpers/cov-shims/*
+        run: |
+          printf '%s\0' scripts/*.sh scripts/lib/*.sh strategies/*.sh tests/helpers/*.sh tests/helpers/cov-shims/* |
+            xargs -0 -n 1 -P 4 docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" -x -S warning
 
       - name: shfmt
         env:
