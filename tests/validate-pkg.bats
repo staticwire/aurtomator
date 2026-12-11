@@ -2036,6 +2036,15 @@ allow_downgrade: $value"
   done
 }
 
+@test "validate: a flag that an alias gives passes" {
+  create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+allow_version_jump: &t true
+allow_downgrade: *t"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+  [ "$status" -eq 0 ]
+}
+
 @test "validate: allow_version_jump that is not a boolean rejected" {
   local value
   for value in yes '"true"' 1 '!!bool yes'; do
