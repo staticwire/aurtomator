@@ -1674,9 +1674,9 @@ last_updated: '2026-01-02'"
   local real bin="$BATS_TEST_TMPDIR/bin" cores i
   real=$(command -v yq)
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/running"
-  # Each yq of a tag query waits, and logs how many yq run at that moment
+  # The one yq of each check that reads the file waits, and logs how many yq run at that moment
   printf '#!/bin/bash
-[[ "$*" == "-r tag "* ]] || exec "%s" "$@"
+[[ "$*" == "-N -r "* ]] || exec "%s" "$@"
 : >"%s/running/$$"
 ls "%s/running" | wc -l >>"%s/at-once"
 sleep 0.3
@@ -1704,7 +1704,7 @@ exec "%s" "$@"
   local real bin="$BATS_TEST_TMPDIR/bin"
   real=$(command -v yq)
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/tmp"
-  printf '#!/bin/bash\n[[ "$*" != "-r tag "*/b.yml ]] || rm -rf "%s"/tmp/*\nexec "%s" "$@"\n' \
+  printf '#!/bin/bash\n[[ "$*" != "-N -r "*/b.yml ]] || rm -rf "%s"/tmp/*\nexec "%s" "$@"\n' \
     "$BATS_TEST_TMPDIR" "$real" >"$bin/yq"
   printf '#!/bin/sh\necho 1\n' >"$bin/nproc"
   chmod +x "$bin/yq" "$bin/nproc"
@@ -1772,6 +1772,34 @@ colour: red"
   run cut -f 3 "$BATS_TEST_TMPDIR/results"
   [[ "${lines[0]}" == "packages/bad.yml: "*colour* ]]
   [[ "${lines[1]}" == "packages/bad.yml: "*cooldown_days* ]]
+}
+
+@test "validate --all: reads each package in one yq call, whatever keys it holds" {
+  local real bin="$BATS_TEST_TMPDIR/bin" one
+  real=$(command -v yq)
+  mkdir -p "$bin"
+  printf '#!/bin/bash\necho >>"%s/calls"\nexec "%s" "$@"\n' "$BATS_TEST_TMPDIR" "$real" >"$bin/yq"
+  chmod +x "$bin/yq"
+  create_test_package a github-release "upstream:
+  project: owner/a"
+  : >"$BATS_TEST_TMPDIR/calls"
+  PATH="$bin:$PATH" run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+  one=$(wc -l <"$BATS_TEST_TMPDIR/calls")
+  create_test_package b github-release "current: \"1.0\"
+allow_downgrade: true
+current_source:
+  commit: 0123456789abcdef0123456789abcdef01234567
+  assets: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+accept_moved:
+  commit: 0123456789abcdef0123456789abcdef01234567
+upstream:
+  project: owner/b"
+  : >"$BATS_TEST_TMPDIR/calls"
+  PATH="$bin:$PATH" run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"All 2 packages valid"* ]]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/calls")" -eq $((one + 1)) ]
 }
 
 # Merge keys bring keys that the keys of a map do not list
