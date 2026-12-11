@@ -4414,16 +4414,21 @@ EOF
   [ ! -s "$BATS_TEST_TMPDIR/gh.log" ]
   [ ! -s "$BATS_TEST_TMPDIR/output" ]
   # Bash arithmetic would run a command in an index of an answer
-  GH_NEWEST='a[$(touch pwned)]' run_newer_step 2
-  [ "$status" -ne 0 ]
-  [ ! -e "$BATS_TEST_TMPDIR/pwned" ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  local newest
+  for newest in 'a[$(touch pwned)]' 'a[$(touch pwned)]+41' '41+a[$(touch pwned)]'; do
+    GH_NEWEST=$newest run_newer_step 2
+    [ "$status" -ne 0 ] && [ ! -e "$BATS_TEST_TMPDIR/pwned" ] && [ ! -s "$BATS_TEST_TMPDIR/output" ] || {
+      echo "$newest: $output"
+      return 1
+    }
+  done
 }
 
 # The workflow and the start of the run go into the next request
 @test "check-updates: Find newer runs asks for no runs without the workflow and start of the run" {
   local answer
-  for answer in "null 2026-12-10T08:00:00Z" "77 null" "77/../../../user 2026-12-10T08:00:00Z"; do
+  for answer in "null 2026-12-10T08:00:00Z" "77 null" "77/../../../user 2026-12-10T08:00:00Z" "x77 2026-12-10T08:00:00Z" \
+    "77 x2026-12-10T08:00:00Z" "77 2026-12-10T08:00:00Z x"; do
     GH_RUN=$answer GH_NEWEST=41 run_newer_step 2
     [ "$status" -ne 0 ] && [ "$(wc -l <"$BATS_TEST_TMPDIR/gh.log")" -eq 1 ] && [ ! -s "$BATS_TEST_TMPDIR/output" ] || {
       echo "$answer: $output"
