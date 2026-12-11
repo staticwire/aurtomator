@@ -9554,6 +9554,19 @@ current: 28+22"
   [[ " $(cat "$TEST_TMPDIR/clone-opts") " == *" -q "* ]]
 }
 
+# The requires rules of a check read the AUR .SRCINFO after check-arch.sh has cloned the repository
+@test "check-arch: leaves the AUR .SRCINFO in the run cache, so aur_srcinfo clones nothing" {
+  temurin_package "current: 28+22"
+  export AURTOMATOR_RUN_CACHE="$TEST_TMPDIR/run-cache"
+  mkdir -p "$AURTOMATOR_RUN_CACHE"
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 0 ]
+  run bash -c 'source "$0/scripts/lib.sh" && aur_srcinfo jdk-temurin-ea-bin' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  cmp "$output" "$TEST_TMPDIR/.SRCINFO"
+  [ "$(wc -l <"$TEST_TMPDIR/clone-urls")" -eq 1 ]
+}
+
 @test "check-arch: prints two empty lines when every arch answers" {
   temurin_package "current: 28+22"
   check_arch 28+23

@@ -73,6 +73,8 @@ if ! aur_files_at HEAD "$work/HEAD"; then
   log_warn "$PKG_NAME: the AUR repo has no 'PKGBUILD' or '.SRCINFO', so the arches out stay out"
   finish "${out_keys[*]}"
 fi
+# The requires rules of the check read this .SRCINFO, so the run clones the repository once
+aur_srcinfo_keep "$PKG_NAME" "$work/HEAD/.SRCINFO"
 for arch in "${out_keys[@]}"; do
   if ! aur_files_at "${out_commit[$arch]}" "$work/$arch"; then
     log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' is not in the AUR repo"

@@ -51,6 +51,18 @@ aur_srcinfo() {
   printf '%s\n' "$srcinfo"
 }
 
+# Keep .SRCINFO file $2, of HEAD of a clone of AUR package base $1, in the run cache for aur_srcinfo;
+# without a run cache nothing is kept, and a failed copy leaves the clone to aur_srcinfo
+aur_srcinfo_keep() {
+  local LC_ALL=C srcinfo
+  [[ -n "${AURTOMATOR_RUN_CACHE:-}" && -d "$AURTOMATOR_RUN_CACHE" && "$1" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]] || return 0
+  srcinfo="$AURTOMATOR_RUN_CACHE/aur/$1.SRCINFO"
+  [[ ! -e "$srcinfo" ]] || return 0
+  if ! { mkdir -p "$AURTOMATOR_RUN_CACHE/aur" && cp -- "$2" "$srcinfo.part" && mv -- "$srcinfo.part" "$srcinfo"; }; then
+    rm -f -- "$srcinfo.part"
+  fi
+}
+
 # Print the pkgnames of .SRCINFO $1 in order
 srcinfo_pkgnames() {
   awk '/^pkgname = / { print substr($0, 11) }' "$1"
