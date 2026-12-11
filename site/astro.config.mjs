@@ -9,6 +9,8 @@ const repo = 'https://github.com/staticwire/aurtomator';
 
 export default defineConfig({
   site: 'https://aurtomator.dev',
+  // Mermaid loads each diagram type from a lazy chunk of its own, and its elk layout chunk is past the default limit
+  vite: { build: { chunkSizeWarningLimit: 1600 } },
   integrations: [
     // Flowcharts keep their own width, which narrow screens scroll, see custom.css
     mermaid({ mermaidConfig: { flowchart: { useMaxWidth: false } } }),
