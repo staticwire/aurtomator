@@ -484,10 +484,15 @@ _sdist_headers() {
 # other control characters in a header that the rules read, and make those of License or others spaces
 _metadata_headers() {
   local LC_ALL=C line out="" header=""
+  # Pattern trims and substitutions of bash take time that grows with the square of the line: this
+  # loop cuts lines by index and regex, and sed replaces the control characters
   while IFS= read -r line || [[ -n "$line" ]]; do
-    line=${line%$'\r'}
+    [[ "${line: -1}" != $'\r' ]] || line=${line:0:-1}
     [[ -n "$line" ]] || break
-    [[ "$line" == [[:blank:]]* && -n "$out" ]] || header=${line%%:*}
+    if [[ "$line" != [[:blank:]]* || -z "$out" ]]; then
+      [[ "$line" =~ ^[^:]* ]]
+      header=${BASH_REMATCH[0]}
+    fi
     if has_control "$line"; then
       case ${header,,} in
         metadata-version | name | version | requires-dist | requires-python | dynamic)
@@ -495,11 +500,11 @@ _metadata_headers() {
           return 1
           ;;
       esac
-      line=${line//[[:cntrl:]]/ }
-      line=${line//$'\xc2'[$'\x80'-$'\x9f']/ }
+      line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line")
     fi
     if [[ "$line" == [[:blank:]]* && -n "$out" ]]; then
-      out+=" ${line#"${line%%[![:blank:]]*}"}"
+      [[ "$line" =~ ^[[:blank:]]* ]]
+      out+=" ${line:${#BASH_REMATCH[0]}}"
     else
       out+=$'\n'"$line"
     fi
@@ -512,9 +517,9 @@ metadata_field() {
   local LC_ALL=C line name=${2,,}
   while IFS= read -r line; do
     [[ "${line,,}" == "$name:"* ]] || continue
-    line=${line:${#name}+1}
-    line=${line#"${line%%[![:blank:]]*}"}
-    printf '%s\n' "${line%"${line##*[![:blank:]]}"}"
+    # Pattern trims take time that grows with the square of the line, and read drops the blanks in one pass
+    IFS=$' \t' read -r line <<<"${line:${#name}+1}"
+    printf '%s\n' "$line"
   done <<<"$1"
 }
 
