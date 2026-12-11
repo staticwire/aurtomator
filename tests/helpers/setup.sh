@@ -49,8 +49,8 @@ setup_test_env() {
   export AURTOMATOR_DIR="$TEST_TMPDIR"
   export AURTOMATOR_DATA_DIR="$TEST_TMPDIR"
 
-  # No pause before an AUR clone, between attempts or before a second check
-  export AURTOMATOR_CLONE_DELAY=0 AURTOMATOR_RETRY_DELAY=0 AURTOMATOR_RECHECK_DELAY=0
+  # No pause between attempts or before a second check
+  export AURTOMATOR_RETRY_DELAY=0 AURTOMATOR_RECHECK_DELAY=0
 
   # Only the tests that ask for it get a memory of hosts
   unset AURTOMATOR_HOSTS_DIR

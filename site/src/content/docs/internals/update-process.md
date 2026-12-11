@@ -31,7 +31,7 @@ check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --
 ## Step-by-step
 
 1. Read `.aurtomator.conf` as data, see [Configuration file](/setup/#configuration-file). In CI, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and `GPG_KEY_ID` come from the workflow.
-2. Clone `ssh://aur@aur.archlinux.org/<package-name>.git` after 2 seconds, with up to 3 attempts 5 seconds apart. Clones without a PKGBUILD stop the update, and so do clones whose `.SRCINFO` holds another `pkgver` or `pkgrel` than the PKGBUILD: the AUR shows the version of `.SRCINFO`, and pushes by hand without `makepkg --printsrcinfo` leave the old one there. The message names both versions and the command that writes the file.
+2. Clone `ssh://aur@aur.archlinux.org/<package-name>.git`, with up to 3 attempts 5 seconds apart. Clones without a PKGBUILD stop the update, and so do clones whose `.SRCINFO` holds another `pkgver` or `pkgrel` than the PKGBUILD: the AUR shows the version of `.SRCINFO`, and pushes by hand without `makepkg --printsrcinfo` leave the old one there. The message names both versions and the command that writes the file.
 3. Reset `master` to `origin/master` when the clone lands on a detached `HEAD`, so the push is a fast-forward. Then apply the rules of downgrades, version jumps and alerts with `hold: true` to the step from `pkgver` of the AUR `.SRCINFO` to the new version, since `current` lags the AUR after a push by hand. Versions they hold stop the update.
 4. Warn when the PKGBUILD has no `# Maintainer:` line.
 5. Audit the PKGBUILD: `pkgver()` with the wrong strategy and mixed checksums block the update, and patches and `epoch` other than 0 warn, see [Supported packages](/supported-packages/).
@@ -45,7 +45,7 @@ check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --
 13. Push, with up to 3 attempts 5 seconds apart.
 14. Write `current`, `current_asset` and `last_updated` to the package YAML. Publish also writes `current_source` from `--source`, or removes it without that option, and removes `accept_moved`, see [Moved sources](/features/moved-sources/).
 
-`AURTOMATOR_CLONE_DELAY` and `AURTOMATOR_RETRY_DELAY` change the 2 and the 5 seconds.
+`AURTOMATOR_RETRY_DELAY` changes the 5 seconds.
 
 ## Prepare and publish
 
