@@ -483,35 +483,43 @@ _sdist_headers() {
 # Print the headers of metadata file $1, named $2 in errors, folded lines joined and CR dropped; fail on
 # other control characters in a header that the rules read, and make those of License or others spaces
 _metadata_headers() {
-  local LC_ALL=C line out="" header="" folded
-  # Pattern trims and substitutions of bash take time that grows with the square of the line: this
-  # loop cuts lines by index and regex, and sed replaces the control characters
+  local LC_ALL=C line header="" folded parts=()
+  # Pattern trims and substitutions of bash take time that grows with the square of the line, and
+  # forks and appends to one string add up over many lines: long lines alone go to sed
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "${line: -1}" != $'\r' ]] || line=${line:0:-1}
     [[ -n "$line" ]] || break
     folded=""
-    [[ "$line" != [[:blank:]]* || -z "$out" ]] || folded=1
+    [[ "$line" != [[:blank:]]* || ${#parts[@]} -eq 0 ]] || folded=1
     if [[ -z "$folded" ]]; then
       [[ "$line" =~ ^[^:]* ]]
       header=${BASH_REMATCH[0]}
     fi
-    if has_control "$line"; then
+    if [[ "$line" =~ $CONTROL_BYTES_RE ]]; then
       case ${header,,} in
         metadata-version | name | version | requires-dist | requires-python | dynamic)
           log_err "$2 holds a control character in '$header'"
           return 1
           ;;
       esac
-      line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line")
+      if ((${#line} > 2048)); then
+        line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line")
+      else
+        line=${line//[[:cntrl:]]/ }
+        line=${line//$'\xc2'[$'\x80'-$'\x9f']/ }
+      fi
     fi
     if [[ -n "$folded" ]]; then
       [[ "$line" =~ ^[[:blank:]]* ]]
-      out+=" ${line:${#BASH_REMATCH[0]}}"
+      parts+=(" ${line:${#BASH_REMATCH[0]}}")
+    elif ((${#parts[@]})); then
+      parts+=($'\n'"$line")
     else
-      out+=$'\n'"$line"
+      parts+=("$line")
     fi
   done <"$1"
-  printf '%s\n' "${out#$'\n'}"
+  printf '%s' "${parts[@]}"
+  printf '\n'
 }
 
 # Print the values of field $2 in metadata headers $1, one per line; field names match in any case
