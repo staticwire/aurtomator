@@ -528,29 +528,40 @@ EOF
   [ "$count" -gt 0 ]
 }
 
-# A test file left out of the parts never runs in CI, subdirectories included, and a filter
-# without its negative leaves out the rest of its file
-@test "ci: the test parts run every test file of tests/ once" {
-  local ci="$GITHUB_DIR/workflows/ci.yml" include file entries
-  include=$(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci")
-  [ "$(jq length <<<"$include")" -ge 2 ]
-  [ "$(jq '[.[] | select(has("filter") and has("negative-filter"))] | length' <<<"$include")" = 0 ]
-  while read -r file; do
+# A test that no part selects never runs in CI, subdirectories included, and one that two parts
+# select runs twice. bats selects a title by [[ =~ ]] with the regex of each filter
+@test "ci: the test parts run every test of tests/ once" {
+  local ci="$GITHUB_DIR/workflows/ci.yml" file part_files filter negative title i count
+  local files=() filters=() negatives=() titles=()
+  while IFS=$'\x1f' read -r part_files filter negative; do
+    files+=(" $part_files ") filters+=("$filter") negatives+=("$negative")
+  done < <(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci" |
+    jq -r '.[] | [.files, .filter // "", .["negative-filter"] // ""] | join("\u001f")')
+  [ "${#files[@]}" -ge 2 ]
+  for file in ${files[*]}; do
     [ -f "$BATS_TEST_DIRNAME/../$file" ] || {
       echo "no such file: $file"
       return 1
     }
-  done < <(jq -r '.[].files | split(" ")[]' <<<"$include")
+  done
   while read -r file; do
+    # The titles as bats reads them, with the escapes of a double-quoted string undone
+    mapfile -t titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
+    [ "${#titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
     file=tests/${file#"$BATS_TEST_DIRNAME"/}
-    entries=$(jq -c --arg f "$file" '[.[] | select(.files | split(" ") | index($f)) | [.filter, .["negative-filter"]]]' <<<"$include")
-    [ "$entries" = '[[null,null]]' ] ||
-      jq -e 'length == 2 and (map(select(.[0] != null and .[1] == null)) | length) == 1 and
-        (map(select(.[0] == null and .[1] != null)) | length) == 1 and (map(.[0] // .[1]) | unique | length) == 1' \
-        <<<"$entries" >/dev/null || {
-      echo "$file: $entries"
-      return 1
-    }
+    for title in "${titles[@]}"; do
+      count=0
+      for i in "${!files[@]}"; do
+        [[ "${files[i]}" == *" $file "* ]] || continue
+        [[ -z "${filters[i]}" || "$title" =~ ${filters[i]} ]] || continue
+        [[ -z "${negatives[i]}" || ! "$title" =~ ${negatives[i]} ]] || continue
+        count=$((count + 1))
+      done
+      [ "$count" -eq 1 ] || {
+        echo "$file: $count parts run '$title'"
+        return 1
+      }
+    done
   done < <(find "$BATS_TEST_DIRNAME" -name '*.bats' | sort)
 }
 
