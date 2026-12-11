@@ -4930,7 +4930,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
 
 # Closes of older notices past the writes of the run that opened a newer one wait for a later run
 @test "check-updates: closes the version notices of a package but its newest" {
-  GH_OPEN=$'16 🔔 foo: 1.0 notice\n18 🔔 foo: 1.2 notice\n17 🔔 foo: 1.1 notice\n19 🔔 foo: commits by others in the AUR\n20 🔔 foo-bar: 0.9 notice\n21 🔔 bar: 2.0 notice' \
+  GH_OPEN=$'16 🔔 foo: 1.0 notice\n18 🔔 foo: 1.2 notice\n17 🔔 foo: 1.1 notice\n19 🔔 foo: commits by others in the AUR\n20 🔔 foo-bar: 0.9 notice\n21 🔔 bar: 2.0 notice\n14 🔔 re: 🔔 foo: 0.8 notice\n15 🔔 foo: 0.9 notice and more' \
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'16\n17' ]
