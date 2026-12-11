@@ -1857,6 +1857,18 @@ MOCKCURL
   [ "$output" = "https://example.com/a: the answer is not JSON" ]
 }
 
+@test "lib.sh: http_get_json takes a JSON answer that opens with white space" {
+  cat >"$MOCK_DIR/curl" <<'MOCKCURL'
+#!/usr/bin/env bash
+printf ' \n\t {"a": 1}\nhttps://example.com/a'
+MOCKCURL
+  chmod +x "$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run http_get_json https://example.com/a
+  [ "$status" -eq 0 ]
+  [ "$output" = $' \n\t {"a": 1}' ]
+}
+
 @test "lib.sh: http_get_json stops at a failed request" {
   mock_curl_failure
   source "$TEST_TMPDIR/scripts/lib.sh"
