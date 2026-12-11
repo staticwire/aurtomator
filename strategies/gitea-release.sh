@@ -57,7 +57,7 @@ if ((total == 0)); then
   echo "The release list of ${project} is empty" >&2
   exit 1
 fi
-if [[ -z "${tags//$'\n'/}" ]]; then
+if ! LC_ALL=C grep -q . <<<"$tags"; then
   echo "${project} has no release outside drafts and pre-releases" >&2
   exit 1
 fi
