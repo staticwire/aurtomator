@@ -3975,7 +3975,8 @@ moved_tree() {
 }
 
 # Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
-# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG
+# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
+# a tree with the text of files with $GH_CONTENT_FAIL set, and lists a wrong blob with $GH_TREE_DIFFERS
 run_commit_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
@@ -4021,7 +4022,17 @@ case "$endpoint" in
     ;;
   repos/owner/fork/git/trees)
     echo "inputs: $inputs" >>"$GH_LOG"
+    [[ -z "${GH_CONTENT_FAIL:-}" ]] || ! jq -e 'any(.tree[]; has("content"))' "$GH_LOG.tree" >/dev/null || exit 1
     json='{"sha": "tree"}'
+    ;;
+  # The new tree lists the blob of each entry of the last tree request
+  "repos/owner/fork/git/trees/tree?recursive=1")
+    json=$(jq -c '.tree[] | select(.sha != null or has("content"))' "$GH_LOG.tree" | while IFS= read -r entry; do
+      sha=$(jq -r '.sha // empty' <<<"$entry")
+      [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
+      [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
+      jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
+    done | jq -s '{sha: "tree", tree: .}')
     ;;
   repos/owner/fork/git/commits) json='{"sha": "commit"}' ;;
   "repos/owner/fork/git/refs/heads/${GH_REF:-main}") json='{}' ;;
@@ -4041,7 +4052,8 @@ EOF
   : >"$SUDO_LOG"
   step_run publish "Commit changes via API" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" SUDO_LOG="$SUDO_LOG" REPO=owner/fork BRANCH="${COMMIT_BRANCH:-main}" GH_REF="${GH_REF:-main}" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
+    GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     RESULTS="$BATS_TEST_TMPDIR/results" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4067,7 +4079,7 @@ no_commit() {
   grep -qxF "api repos/owner/fork/git/commits -f message=chore: update package versions [skip ci] -f tree=tree -f parents[]=$(git -C "$BATS_TEST_TMPDIR/ws" rev-parse HEAD) --jq .sha" "$GH_LOG"
   # Without force=false a push during the run would be overwritten
   grep -qx "api repos/owner/fork/git/refs/heads/main -f sha=commit -F force=false --method PATCH" "$GH_LOG"
-  no_call "recursive"
+  no_call "tree-of-head?recursive"
 }
 
 # gh sends the body of the last --input and puts a -f field in the query
@@ -4077,7 +4089,8 @@ no_commit() {
   [ "$status" -eq 0 ]
   grep -qx "inputs: 1" "$GH_LOG"
   no_call "base_tree="
-  jq -e --arg sha "$(git hash-object --stdin <"$BATS_TEST_TMPDIR/results/README.md")" '.base_tree == "tree-of-head" and .tree == [{"path": "README.md", "mode": "100644", "type": "blob", "sha": $sha}]' "$GH_LOG.tree"
+  jq -e '.base_tree == "tree-of-head" and .tree == [{"path": "README.md", "mode": "100644", "type": "blob", "content": "new table\n"}]' "$GH_LOG.tree"
+  no_call "git/blobs"
 }
 
 @test "check-updates: the commit step commits on a moved head that left its files alone" {
@@ -4113,10 +4126,7 @@ no_commit() {
   GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/bar.yml)" run_commit_step
   [ "$status" -eq 0 ]
   [ ! -s "$SUDO_LOG" ]
-  grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
-  grep -qxF "{\"content\":\"$(printf 'current: 2.0\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
-  run grep -c "git/blobs" "$GH_LOG"
-  [ "$output" = "2" ]
+  jq -e '[.tree[] | [.path, .content]] == [["README.md", "new table\n"], ["packages/foo.yml", "current: 2.0\n"]]' "$GH_LOG.tree"
   [ "$(cat "$BATS_TEST_TMPDIR/ws/README.md")" = "readme" ]
 }
 
@@ -4130,34 +4140,52 @@ no_commit() {
     make_commit_repo README.md="new table" "$file=new"
     run_commit_step
     [ "$status" -eq 0 ]
-    run grep -c "git/blobs" "$GH_LOG"
-    [ "$output" = "1" ]
-    grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+    jq -e '[.tree[] | [.path, .content]] == [["README.md", "new table\n"]]' "$GH_LOG.tree"
   done
 }
 
-# Linux refuses one argument over 128 KiB, which a file of 98 KB passes in
-# base64, so the body of a blob goes on stdin
-@test "check-updates: the commit step sends a file of 200 KB as a blob" {
+# Linux refuses one argument over 128 KiB, so the body of a tree and of a blob goes on stdin
+@test "check-updates: the commit step sends a file of 200 KB in the tree and in a blob" {
   local journal="$BATS_TEST_TMPDIR/results/stats/events.csv"
   make_commit_repo stats/events.csv=journal
   head -c 200000 /dev/zero | tr '\0' a >"$journal"
   run_commit_step
   [ "$status" -eq 0 ]
+  grep -qx "api repos/owner/fork/git/trees --jq .sha --method POST -H Content-Type: application/json --input -" "$GH_LOG"
+  jq -j '.tree[0].content' "$GH_LOG.tree" | cmp - "$journal"
+  jq -e '[.tree[].path] == ["stats/events.csv"]' "$GH_LOG.tree"
+  GH_CONTENT_FAIL=1 run_commit_step
+  [ "$status" -eq 0 ]
   grep -qx "api repos/owner/fork/git/blobs --jq .sha --method POST -H Content-Type: application/json --input -" "$GH_LOG"
   jq -r 'select(.encoding == "base64") | .content' "$GH_LOG.blobs" | base64 -d | cmp - "$journal"
-  jq -e '[.tree[].path] == ["stats/events.csv"]' "$GH_LOG.tree"
+}
+
+@test "check-updates: the commit step sends each file in a blob request when GitHub refuses the tree with their text" {
+  make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
+  GH_CONTENT_FAIL=1 run_commit_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::"* ]]
+  grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+  grep -qxF "{\"content\":\"$(printf 'current: 2.0\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+  jq -e --arg readme "$(git hash-object --stdin <<<"new table")" --arg foo "$(git hash-object --stdin <<<"current: 2.0")" \
+    '[.tree[] | [.path, .sha]] == [["README.md", $readme], ["packages/foo.yml", $foo]]' "$GH_LOG.tree"
+  grep -q "^api repos/owner/fork/git/refs/heads/main " "$GH_LOG"
 }
 
 # Without pipefail a failed base64 hands jq no input, and gh writes an empty blob
-@test "check-updates: the commit step stops on a blob that differs from the file" {
+@test "check-updates: the commit step stops on a tree whose blobs differ from the files" {
   make_commit_repo README.md="new table"
+  GH_TREE_DIFFERS=1 run_commit_step
+  [ "$status" -ne 0 ]
+  grep -q "git/blobs" "$GH_LOG"
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/base64"
   chmod +x "$BATS_TEST_TMPDIR/bin/base64"
-  run_commit_step
+  GH_CONTENT_FAIL=1 run_commit_step
   [ "$status" -ne 0 ]
-  no_call "git/trees "
+  no_call "git/commits "
   no_call "git/refs/heads/main "
 }
 
@@ -4216,7 +4244,7 @@ no_commit() {
   echo other >"$BATS_TEST_TMPDIR/results/table/notes.txt"
   run_commit_step
   [ "$status" -eq 0 ]
-  jq -e '[.tree[] | [.path, .sha == null]] == [["README.md", false], ["table/a-2.md", false], ["table/a.md", false],
+  jq -e '[.tree[] | [.path, .sha == null and .content == null]] == [["README.md", false], ["table/a-2.md", false], ["table/a.md", false],
     ["table/b.md", false], ["table/c-2.md", true], ["table/c.md", true]]' "$GH_LOG.tree"
   # Runs without the copy of README.md wrote no pages, so they remove none
   rm -rf "$ws" "$BATS_TEST_TMPDIR/results"
@@ -4262,8 +4290,7 @@ make_runner_repo() {
   make_runner_repo "old runner" "new runner"
   run_commit_step
   [ "$status" -eq 0 ]
-  jq -e --arg sha "$(git hash-object --stdin <"$BATS_TEST_TMPDIR/ws/aurtomator/aurtomator.sh")" '.tree == [{"path": "aurtomator.sh", "mode": "100755", "type": "blob", "sha": $sha}]' "$GH_LOG.tree"
-  [ "$(jq -r .content "$GH_LOG.blobs" | base64 -d)" = "new runner" ]
+  jq -e '.tree == [{"path": "aurtomator.sh", "mode": "100755", "type": "blob", "content": "new runner\n"}]' "$GH_LOG.tree"
   grep -qF -- "-f message=chore: update aurtomator.sh [skip ci] " "$GH_LOG"
 }
 
