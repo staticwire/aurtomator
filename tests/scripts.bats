@@ -2932,6 +2932,17 @@ run_split() {
   done
 }
 
+@test "requires.sh: pypi_metadata reads control characters of long header lines as spaces" {
+  local long="" expected i
+  for ((i = 0; i < 600; i++)); do long+=$'a\x01b\xc2\x85'; done
+  expected=${long//$'\x01'/ }
+  expected=${expected//$'\xc2\x85'/ }
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nLicense: '"$long"$'\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nLicense: '"$expected" ]
+}
+
 # pip reads metadata with the email parser of Python, which ends the headers at the first line that is
 # no header and no continuation, and drops continuations of no header, From lines and nameless headers
 @test "requires.sh: pypi_metadata ends the headers where the email parser of Python ends them" {
