@@ -4386,7 +4386,7 @@ run_newer_step() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 case "$*" in
-  "api repos/owner/fork/actions/runs/9001 --jq "*) echo "77 2026-12-10T08:00:00Z" ;;
+  "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
   "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
     echo "$GH_NEWEST" ;;
   *) exit 1 ;;
@@ -4418,6 +4418,18 @@ EOF
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/pwned" ]
   [ ! -s "$BATS_TEST_TMPDIR/output" ]
+}
+
+# The workflow and the start of the run go into the next request
+@test "check-updates: Find newer runs asks for no runs without the workflow and start of the run" {
+  local answer
+  for answer in "null 2026-12-10T08:00:00Z" "77 null" "77/../../../user 2026-12-10T08:00:00Z"; do
+    GH_RUN=$answer GH_NEWEST=41 run_newer_step 2
+    [ "$status" -ne 0 ] && [ "$(wc -l <"$BATS_TEST_TMPDIR/gh.log")" -eq 1 ] && [ ! -s "$BATS_TEST_TMPDIR/output" ] || {
+      echo "$answer: $output"
+      return 1
+    }
+  done
 }
 
 @test "check-updates: the steps that write issues wait for Find newer runs" {
