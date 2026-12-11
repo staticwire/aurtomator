@@ -480,20 +480,28 @@ _sdist_headers() {
   printf '%s\n' "$headers"
 }
 
-# Print the headers of metadata file $1, named $2 in errors, folded lines joined and CR dropped; fail on
-# other control characters in a header that the rules read, and make those of License or others spaces
+# Print the headers of metadata file $1, named $2 in errors, as the email parser of Python reads them, folds
+# joined; fail on control characters in a header that the rules read, and make those of others spaces
 _metadata_headers() {
-  local LC_ALL=C line header="" folded parts=()
+  local LC_ALL=C line header="" folded parts=() name_re='^[!-9;-~]*:' lines
+  # Lines end at CR LF, CR or LF as in the email parser of Python, and NUL bytes go before bash warns of them
+  lines=$(LC_ALL=C sed $'s/\\x00//g; s/\r$//; s/\r/\\n/g' "$1")
   # Pattern trims and substitutions of bash take time that grows with the square of the line, and
   # forks and appends to one string add up over many lines: long lines alone go to sed
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ "${line: -1}" != $'\r' ]] || line=${line:0:-1}
+  while IFS= read -r line; do
     [[ -n "$line" ]] || break
-    folded=""
-    [[ "$line" != [[:blank:]]* || ${#parts[@]} -eq 0 ]] || folded=1
-    if [[ -z "$folded" ]]; then
-      [[ "$line" =~ ^[^:]* ]]
-      header=${BASH_REMATCH[0]}
+    if [[ "$line" == [[:blank:]]* ]]; then
+      [[ -n "$header" ]] || continue
+      folded=1
+    elif [[ "$line" == "From "* ]]; then
+      header=""
+      continue
+    elif [[ "$line" =~ $name_re ]]; then
+      header=${BASH_REMATCH[0]%:}
+      [[ -n "$header" ]] || continue
+      folded=""
+    else
+      break
     fi
     if [[ "$line" =~ $CONTROL_BYTES_RE ]]; then
       case ${header,,} in
@@ -517,7 +525,7 @@ _metadata_headers() {
     else
       parts+=("$line")
     fi
-  done <"$1"
+  done <<<"$lines"
   printf '%s' "${parts[@]}"
   printf '\n'
 }

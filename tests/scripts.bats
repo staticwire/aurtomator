@@ -2932,11 +2932,24 @@ run_split() {
   done
 }
 
-@test "requires.sh: pypi_metadata folds only lines that start with a space or a tab" {
-  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n\x0bevil\n\x0c rich\nRequires-Dist: anyio\n\t; extra == "x"\n'
+# pip reads metadata with the email parser of Python, which ends the headers at the first line that is
+# no header and no continuation, and drops continuations of no header, From lines and nameless headers
+@test "requires.sh: pypi_metadata ends the headers where the email parser of Python ends them" {
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n\x0bevil\nRequires-Dist: anyio\n'
   run_requires 'pypi_metadata demo 1.0'
   [ "$status" -eq 0 ]
-  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click\n evil\n  rich\nRequires-Dist: anyio ; extra == "x"' ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click' ]
+  pypi_fake_metadata demo 2.0 $'  lead\nFrom someone\n  more\nMetadata-Version: 2.4\n:nameless\n  cont\nName: demo\nRequires-Dist: click\n\t; extra == "x"\nNa\x01me: x\nRequires-Dist: anyio\n'
+  run_requires 'pypi_metadata demo 2.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nRequires-Dist: click ; extra == "x"' ]
+}
+
+@test "requires.sh: pypi_metadata splits lines at a lone CR as the email parser of Python does" {
+  pypi_fake_metadata demo 1.0 $'Metadata-Version: 2.4\r\nName: demo\r\nLicense: MIT\rRequires-Dist: evil\nRequires-Dist: click\r\n\r\nbody\n'
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'Metadata-Version: 2.4\nName: demo\nLicense: MIT\nRequires-Dist: evil\nRequires-Dist: click' ]
 }
 
 @test "requires.sh: pypi_metadata reads PKG-INFO of an sdist from Metadata-Version 2.2 on" {
