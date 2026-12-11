@@ -7078,6 +7078,12 @@ EOF
   [ "$output" = "$(awk 'NR > 2 && !/^#/ { exit } NR > 2' "$PROJECT_DIR/scripts/check-all.sh")" ]
 }
 
+@test "lib.sh: a script started by its bare name in its directory sources the library" {
+  cd "$TEST_TMPDIR/scripts"
+  run bash check-all.sh --help
+  [ "$status" -eq 0 ]
+}
+
 @test "check-all: rejects unknown flag" {
   run "$TEST_TMPDIR/scripts/check-all.sh" --bogus
   [ "$status" -ne 0 ]

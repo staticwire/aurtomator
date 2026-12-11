@@ -7,8 +7,10 @@
 # Exit codes: 0 commit<TAB>assets<TAB>tag on stdout, assets empty for no fingerprint, 1 failed
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 
 readonly PKG_NAME="${1:?Usage: check-source.sh <package-name> <pkgver>}"

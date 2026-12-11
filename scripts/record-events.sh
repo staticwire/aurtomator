@@ -4,8 +4,10 @@
 # change of a package in the run, see https://aurtomator.dev/features/statistics/
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 require_cmd vercmp
 export LC_ALL=C

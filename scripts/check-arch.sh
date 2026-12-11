@@ -4,8 +4,10 @@
 # and prints the start, the arches it waits for and the AUR commit that builds them
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 # UTF-8 locales widen [a-z], and grep leaves out lines with bytes that are no UTF-8
 export LC_ALL=C
