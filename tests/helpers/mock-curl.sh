@@ -265,6 +265,11 @@ case "$url" in
   *archlinux.org/api/v1/packages/search*name=no-pkgver*)
     echo '{"results": [{"repo": "extra", "pkgname": "no-pkgver"}]}'
     ;;
+  # Arch repos: a pkgver past the 128 KiB of one argument, which vercmp cannot get
+  *archlinux.org/api/v1/packages/search*name=arch-long*)
+    printf '{"results": [{"repo": "extra", "epoch": 0, "pkgver": "1.0"}, {"repo": "extra", "epoch": 0, "pkgver": "%s"}]}\n' \
+      "$(printf '1%.0s' {1..140000})"
+    ;;
   # Arch repos: an entry with an epoch, as ffmpeg 2:9.0.2-2
   *archlinux.org/api/v1/packages/search*name=ffmpeg*)
     echo '{"results": [{"repo": "extra", "epoch": 2, "pkgver": "9.0.2", "pkgrel": "2"}]}'

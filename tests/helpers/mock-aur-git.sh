@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Mock git for the bats tests: AUR clones and ls-remote get the repo of aur_srcinfo_remote for the name, or the
-# empty repo that the AUR serves for a package it lacks, and ls-remote fails while aur-ls-remote.fail exists
+# Mock git: AUR clones and ls-remote get the repo of aur_srcinfo_remote or the empty one, and ls-remote fails
+# with aur-ls-remote.fail and logs its URL to aur-ls-remote.log and waits 20 s with aur-ls-remote.stall
 
 url=""
 if [[ "${1:-}" == clone ]] && (($# >= 3)); then
@@ -21,6 +21,10 @@ if [[ "$url" == https://aur.archlinux.org/* ]]; then
   if [[ -e "$TEST_TMPDIR/aur-ls-remote.fail" ]]; then
     echo "fatal: unable to access '$url': Could not resolve host: aur.archlinux.org" >&2
     exit 128
+  fi
+  if [[ -e "$TEST_TMPDIR/aur-ls-remote.stall" ]]; then
+    echo "$url" >>"$TEST_TMPDIR/aur-ls-remote.log"
+    exec sleep 20
   fi
   exec /usr/bin/git ls-remote "file://$remote" "${@:3}"
 fi

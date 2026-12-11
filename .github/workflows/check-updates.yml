@@ -1276,6 +1276,7 @@ jobs:
     # The issue writes go one a second, and 450 of them take about eight minutes
     timeout-minutes: 20
     permissions:
+      actions: read # finds runs of the workflow that completed after this one
       contents: read
       issues: write # opens issues for the statuses and closes resolved ones
     # This job has no git, so gh cannot read the repository from a checkout
@@ -1325,10 +1326,36 @@ jobs:
           bash -c 'source ./aurtomator/scripts/lib.sh && run_summary .status' >>"$GITHUB_STEP_SUMMARY"
           bash -c 'source ./aurtomator/scripts/lib.sh && log_errors .status'
 
+      # Jobs outside a re-run keep the statuses of their first attempt, so the re-run of a run older
+      # than a completed one would close and open issues over those of the newer run
+      - name: Find newer runs
+        id: newer
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || exit 0
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '"\(.workflow_id) \(.created_at)"')
+          read -r workflow created <<<"$run"
+          [[ "$workflow" =~ ^[0-9]+$ && "$created" =~ ^[0-9T:Z-]+$ ]] || {
+            echo "::error::GitHub gives no workflow and start of run $GITHUB_RUN_ID"
+            exit 1
+          }
+          newest=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
+            -f created=">=$created" -f per_page=100 --jq '[.workflow_runs[].run_number] | max // 0')
+          [[ "$newest" =~ ^[0-9]+$ ]] || {
+            echo "::error::GitHub gives no run number for the completed runs of workflow $workflow"
+            exit 1
+          }
+          if ((newest > GITHUB_RUN_NUMBER)); then
+            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt opens and closes no issue"
+            echo "older=true" >>"$GITHUB_OUTPUT"
+          fi
+
       # Runs before Create issues, since an open issue of a package holds back a new one. After
       # a failed publish it does not run, so a status that publish did not write closes no issue.
       - name: Close resolved issues
-        if: needs.publish.result == 'success' || needs.publish.result == 'skipped'
+        if: steps.newer.outputs.older != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1435,6 +1462,26 @@ jobs:
             [[ -n "$left" ]] || close_issue "$number" "Each package of this issue recovered, has an issue of its own or has no YAML in $RUN_URL."
           done <<<"$open"
 
+          # New notices of a package close its notices of other versions, and closes past the writes of
+          # that run wait for a later run, which closes each version notice of a package but the newest
+          noticed=$(lib open_issues update-notice)
+          notice_re='^🔔 ([a-z0-9][a-z0-9.+_-]*): ([A-Za-z0-9._+]+) notice$'
+          declare -A newest=() newest_version=()
+          while read -r number title; do
+            [[ -n "$number" && "$title" =~ $notice_re ]] || continue
+            if ((number > ${newest[${BASH_REMATCH[1]}]:-0})); then
+              newest[${BASH_REMATCH[1]}]=$number
+              newest_version[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+            fi
+          done <<<"$noticed"
+          while read -r number title; do
+            [[ -n "$number" && "$title" =~ $notice_re ]] || continue
+            pkg_name=${BASH_REMATCH[1]}
+            [[ "$number" != "${newest[$pkg_name]}" ]] || continue
+            comment=$(lib notice_close_comment "$pkg_name" "${newest_version[$pkg_name]}" "$RUN_URL")
+            close_issue "$number" "$comment"
+          done <<<"$noticed"
+
           # The issues of a package whose YAML is gone close, since no check of it closes them; a
           # run without the list of packages closes none
           if [[ -f "$STATUS_DIR/_packages" ]]; then
@@ -1508,7 +1555,7 @@ jobs:
       # Host issues rest on the statuses of check alone, so they close after a failed publish too,
       # and before Create issues, which opens no package issue under an open host issue
       - name: Close resolved host issues
-        if: always() && steps.clean.outcome == 'success'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1547,7 +1594,7 @@ jobs:
           done <<<"$open"
 
       - name: Create issues
-        if: always() && steps.clean.outcome == 'success'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1584,14 +1631,14 @@ jobs:
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           grouped=()
 
-          # Notices come from the records of one push, which no later run writes again, so a notice that
-          # create_issue did not create prints title $1 and body $2 and fails the step at its end
+          # Notices come from the records of one push, which no later run writes again, so a notice or comment $3
+          # on one that the run did not write prints title $1 and body $2 and fails the step at its end
           lost=0
           keep_notice() {
             local token
             [[ "$created" == false || "$created" == later ]] || return 0
             lost=$((lost + 1))
-            echo "::error::The notice $1 is not created, and its body follows"
+            echo "::error::The ${3:-notice} $1 is not created, and its body follows"
             # The body holds text from upstream and from commits of others, so workflow commands stop until a token no one knows
             token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
             echo "::stop-commands::$token"
@@ -1645,7 +1692,7 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body block head number old
+            local title="✋ $1: source moved" counts body number old
             # The check run gives moved without verify while the open issue names the sources of upstream
             if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
               echo "The open issue names the sources of upstream: $title"
@@ -1659,13 +1706,11 @@ jobs:
               create_issue update-held "$title" "$body"
               return 0
             fi
-            block=${body#*'```yaml'}
-            block=${block%%'```'*}
-            # The hidden line names the head of the AUR that verify compared, which the checks of later runs read
-            head=$(grep -m 1 -e '^<!-- aur: ' <<<"$body" || true)
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
             old=$(gh issue view "$number" --json body --jq .body)
-            if [[ "$old" == *"$block"* && "$old" == *"$head"* ]]; then
+            # Each run names itself in the line Run, and any other change gets the body, with the hidden head of the
+            # AUR that verify compared, which the checks of later runs read
+            if [[ "$(sed '/^Run: /d' <<<"$old")" == "$(sed '/^Run: /d' <<<"$body")" ]]; then
               echo "Issue already open: $title"
               return 0
             fi
@@ -1846,7 +1891,9 @@ jobs:
               return 0
             fi
             body=$(lib others_comment "$STATUS_DIR/$1" "$RUN_URL")
-            printf '%s' "$body" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+            created=true
+            printf '%s' "$body" | lib issue_write issue comment "$number" --body-file - || created=false
+            keep_notice "$title" "$body" "comment on the notice"
           }
           if [[ -s "$STATUS_DIR/_others" ]]; then
             use_label update-notice 1d76db "Published update needs a hand edit"
@@ -1899,21 +1946,24 @@ jobs:
 
           # Failed packages past the writes of the run share one issue, beyond the limit of the other
           # writes, and the log of the step Write the run summary holds each whole error
-          if ((${#grouped[@]} > 0)); then
+          # Re-runs of a run can fail on other packages, so an open issue of the run holds back one of any count
+          if ((${#grouped[@]} > 0)) && grep -qxE "❌ [0-9]+ failed packages of run $GITHUB_RUN_NUMBER" <<<"${titles[auto-update]}"; then
+            echo "Issue already open for the failed packages of run $GITHUB_RUN_NUMBER"
+          elif ((${#grouped[@]} > 0)); then
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
             create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost notices are not created, and the log of this step holds their bodies"
+            echo "::error::$lost notices or comments on notices are not created, and the log of this step holds their bodies"
             exit 1
           fi
 
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
       # that day, and closes once a run signs with a key of another end or with none.
       - name: Warn of the end of the signing key
-        if: always() && needs.publish.outputs.key-expires != ''
+        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

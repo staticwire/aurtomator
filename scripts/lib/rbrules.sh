@@ -71,7 +71,7 @@ gem_release() {
     log_err "rubygems.org names gems and versions of A-Za-z0-9._- alone: ${1@Q} ${2@Q}"
     return 1
   fi
-  err=$(mktemp) || return 1
+  err=$(download_temp) || return 1
   if ! json=$(http_get_json "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby" 2>"$err"); then
     if grep -q ': The requested URL returned error: 404$' "$err"; then
       rm -f "$err"
@@ -418,7 +418,7 @@ _ruby_imports_read() {
   # The gem builds these extensions at install, named by create_makefile or else by their directory
   RB_EXT=()
   for path in "${exts[@]}"; do
-    [[ "$path" == ext/*/extconf.rb ]] && _ruby_tree_path "$path" || continue
+    { [[ "$path" == ext/*/extconf.rb ]] && _ruby_tree_path "$path"; } || continue
     name=$(sed -nE "s/^[[:blank:]]*create_makefile[[:blank:](]+[\"']([A-Za-z0-9_][A-Za-z0-9_/-]*)[\"'].*/\\1/p" "$work/tree/$path" 2>/dev/null |
       head -n 1)
     path=${path#ext/}
@@ -604,7 +604,7 @@ _ruby_imports_notes() {
   done < <(_ruby_map_lines "$file")
   for req in "${all[@]}"; do
     ! rules_late || return 3
-    [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}" || continue
+    { [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}"; } || continue
     noted[$req]=1
     owners=()
     [[ -z "${table[$req]:-}" ]] || mapfile -t owners <<<"${table[$req]%$'\n'}"

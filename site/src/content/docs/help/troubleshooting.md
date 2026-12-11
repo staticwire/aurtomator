@@ -63,7 +63,7 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 **Cause:** the calling job grants less than some job of the called workflow requests, and called workflows cannot raise the permissions.
 
-**Fix:** give each job of the calling workflow the `permissions` of [The calling workflows](/setup/#the-calling-workflows): `contents: write` and `issues: write` for `check-updates`, `actions: read` and `issues: write` for `notify`, and `contents: read` in `validate.yml`.
+**Fix:** give each job of the calling workflow the `permissions` of [The calling workflows](/setup/#the-calling-workflows): `actions: read`, `contents: write` and `issues: write` for `check-updates`, `actions: read` and `issues: write` for `notify`, and `contents: read` in `validate.yml`.
 
 ## check-update.sh fails: "Strategy not found"
 

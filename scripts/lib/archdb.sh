@@ -73,7 +73,7 @@ srcinfo_depends() {
         if (own_set) { for (i = 1; i <= n_own; i++) print own[i] }
         else { for (i = 1; i <= n_base; i++) print base[i] }
       }' "$1"
-  done | sed -E 's/:.*$//; s/[<>=].*$//; s/[[:blank:]]+$//'
+  done | sed -E 's/:.*$//; s/[<>=].*$//; s/[[:blank:]]+$//; /^$/d'
 }
 
 # Write the distributions of the files database to py-dists of the run cache once, lines of the
@@ -120,8 +120,8 @@ files_index_python() {
 files_index_owner() {
   local -x LC_ALL=C
   local pkg path out err rc=0
-  out=$(mktemp) || return 1
-  if ! err=$(mktemp); then
+  out=$(download_temp) || return 1
+  if ! err=$(download_temp); then
     rm -f "$out"
     return 1
   fi

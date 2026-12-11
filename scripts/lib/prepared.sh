@@ -351,11 +351,8 @@ check_handed_aur_files() {
   if cmp -s "$1/PKGBUILD" "$2/PKGBUILD" && cmp -s "$1/.SRCINFO" "$2/.SRCINFO"; then
     same=true
   fi
-  if [[ -n "${7:-}" ]]; then
-    [[ "$same" == true ]] || return 2
-    log_err "The prepared files are those of the AUR, without the rebuild of ${3}"
-    return 1
-  fi
+  # Rebuilds of sources that keep the checksums of the AUR hand over its files
+  [[ -z "${7:-}" || "$same" == true ]] || return 2
   if [[ "$aur_ver" == "$3" && "$aur_asset" == "${5:-}" && -z "${6:-}" ]]; then
     [[ "$same" == false ]] || return 0
     log_err "The AUR has ${3}${4:+ with $4=${5:-}} already, so the prepared files must be those of the AUR"
