@@ -418,7 +418,7 @@ _ruby_imports_read() {
   # The gem builds these extensions at install, named by create_makefile or else by their directory
   RB_EXT=()
   for path in "${exts[@]}"; do
-    [[ "$path" == ext/*/extconf.rb ]] && _ruby_tree_path "$path" || continue
+    { [[ "$path" == ext/*/extconf.rb ]] && _ruby_tree_path "$path"; } || continue
     name=$(sed -nE "s/^[[:blank:]]*create_makefile[[:blank:](]+[\"']([A-Za-z0-9_][A-Za-z0-9_/-]*)[\"'].*/\\1/p" "$work/tree/$path" 2>/dev/null |
       head -n 1)
     path=${path#ext/}
@@ -604,7 +604,7 @@ _ruby_imports_notes() {
   done < <(_ruby_map_lines "$file")
   for req in "${all[@]}"; do
     ! rules_late || return 3
-    [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}" || continue
+    { [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}"; } || continue
     noted[$req]=1
     owners=()
     [[ -z "${table[$req]:-}" ]] || mapfile -t owners <<<"${table[$req]%$'\n'}"
