@@ -34,16 +34,22 @@ require_cmd() {
     log_err "Required command not found: $cmd${from:+, which comes with $from of Arch Linux}"
     exit 1
   fi
+  [[ "$cmd" == yq ]] || return 0
+  # The scripts a run starts inherit the path of the yq it checked, and another yq is checked again
+  local path=""
+  ! hash yq 2>/dev/null || path=${BASH_CMDS[yq]:-}
+  [[ -z "$path" || "${AURTOMATOR_YQ_CHECKED:-}" != "$path" ]] || return 0
   # The yq of Arch extra is a jq wrapper with another expression syntax
-  if [[ "$cmd" == yq ]] && version=$(yq --version 2>&1 | head -n 1) && [[ "$version" != *mikefarah/yq* ]]; then
+  if version=$(yq --version 2>&1 | head -n 1) && [[ "$version" != *mikefarah/yq* ]]; then
     log_err "yq must be mikefarah/yq, go-yq on Arch, and this one prints: $version"
     exit 1
   fi
   # Releases of mikefarah/yq before 4.40.1 lack -r, document_index or kind
-  if [[ "$cmd" == yq && $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
+  if [[ $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
     log_err "yq is older than the scripts need, and this one prints: $version"
     exit 1
   fi
+  [[ -z "$path" ]] || export AURTOMATOR_YQ_CHECKED="$path"
 }
 
 # Print the usage of command $1 of aurtomator.sh with arguments $2 when aurtomator.sh runs the

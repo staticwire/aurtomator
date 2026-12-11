@@ -6892,6 +6892,24 @@ EOF
   [[ "$output" == *"yq is older than the scripts need, and this one prints: yq (https://github.com/mikefarah/yq/) version 4.35.2"* ]]
 }
 
+@test "lib.sh: require_cmd yq checks one yq once a run and another yq again" {
+  local real
+  real=$(command -v yq)
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  mkdir "$TEST_TMPDIR/other"
+  cp "$MOCK_DIR/yq" "$TEST_TMPDIR/other/yq"
+  twice() { require_cmd yq && require_cmd yq; }
+  run twice
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 2 ]
+  other() { require_cmd yq && PATH="$TEST_TMPDIR/other:$PATH" require_cmd yq; }
+  run other
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 6 ]
+}
+
 # Prints the four values that load_config of lib.sh reads from the
 # .aurtomator.conf of $TEST_TMPDIR, one per line
 load_config_values() {
