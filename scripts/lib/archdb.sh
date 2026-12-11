@@ -63,6 +63,22 @@ aur_srcinfo_keep() {
   fi
 }
 
+# Clone the AUR repositories of package bases $@ into the run cache for aur_srcinfo, which reports failures,
+# 4 at a time with the pace of the run alone, because the memory of the hosts holds one request
+aur_srcinfo_each() {
+  local name running=0 pace="${AURTOMATOR_HOSTS_DIR:-}"
+  archdb_cache || return 1
+  for name in "$@"; do
+    if ((running == 4)); then
+      wait -n || true
+      running=$((running - 1))
+    fi
+    AURTOMATOR_HOSTS_DIR="" AURTOMATOR_PACE_DIR=$pace aur_srcinfo "$name" >/dev/null 2>&1 &
+    running=$((running + 1))
+  done
+  wait
+}
+
 # Print the pkgnames of .SRCINFO $1 in order
 srcinfo_pkgnames() {
   awk '/^pkgname = / { print substr($0, 11) }' "$1"

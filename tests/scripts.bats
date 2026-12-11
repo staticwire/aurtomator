@@ -4823,6 +4823,25 @@ $1"
   [ "$status" -ne 0 ]
 }
 
+@test "alerts.sh: requirements_missing clones the AUR repositories 4 at a time and lists them in order" {
+  local name meta=()
+  for name in p1 p2 p3 p4 p5 p6; do
+    create_test_package "$name" step "current: '1.0'"
+    unmet_srcinfo "$TEST_TMPDIR/$name.SRCINFO" "$name" bash python
+    aur_srcinfo_remote "$name" "$TEST_TMPDIR/$name.SRCINFO"
+    meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
+  done
+  aur_meta "${meta[@]}"
+  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo + >>"%s/clones"; sleep 0.3; echo - >>"%s/clones"; }\nexec "%s/aur-bin/git" "$@"\n' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  run_archdb 'requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\tpython\n' p1 p2 p3 p4 p5 p6)" ]
+  [ "$(grep -cx -e + "$TEST_TMPDIR/clones")" -eq 6 ]
+  [ "$(awk '$0 == "+" { n++; if (n > m) m = n } $0 == "-" { n-- } END { print m }' "$TEST_TMPDIR/clones")" -eq 4 ]
+}
+
 # The list runs after the loop in the same 30 minutes of the job, so it takes the share of the budget
 # that the loop leaves it, and a run without time for it leaves the issue as it is
 @test "check-all: lists the packages that miss a key within the time the loop leaves it" {
