@@ -227,8 +227,8 @@ requires_needed() {
 # language and whose YAML names no source of its requirements; fail when the AUR cannot be read
 requirements_missing() {
   local list name needed file stem python ruby srcinfo pkgname has_python has_ruby rc=0
-  local -a regular=()
-  local -A files=()
+  local -a regular=() names=()
+  local -A files=() python_of=() ruby_of=()
   list=$(download_temp) || return 1
   for file in "$@"; do
     [[ ! -f "$file" || -L "$file" ]] || regular+=("$file")
@@ -256,6 +256,12 @@ requirements_missing() {
     ! python_keyed "$file" || python=""
     ! ruby_keyed "$file" || ruby=""
     [[ -n "$python$ruby" ]] || continue
+    names+=("$name")
+    python_of[$name]=$python ruby_of[$name]=$ruby
+  done < <(LC_ALL=C sort <<<"$needed")
+  aur_srcinfo_each "${names[@]}" || return 1
+  for name in "${names[@]}"; do
+    python=${python_of[$name]} ruby=${ruby_of[$name]}
     rc=0
     srcinfo=$(aur_srcinfo "$name") || rc=$?
     ((rc != 3)) || continue
@@ -267,7 +273,7 @@ requirements_missing() {
     done < <(srcinfo_pkgnames "$srcinfo")
     [[ -z "$has_python" ]] || printf '%s\tpython\n' "$name"
     [[ -z "$has_ruby" ]] || printf '%s\truby\n' "$name"
-  done < <(LC_ALL=C sort <<<"$needed")
+  done
 }
 
 # Succeed when the requires rules can read the requirements of package file $1 at its current version, as
