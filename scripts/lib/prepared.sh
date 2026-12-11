@@ -755,7 +755,9 @@ _name_differs_in_digits() {
 # Print line $1 of a .SRCINFO for a message without its indent, in the quoting of ${line@Q}
 # when it holds a control character, which a terminal or a log would act on
 _shown_line() {
-  local line="${1#"${1%%[![:space:]]*}"}"
+  local line
+  [[ "$1" =~ ^[[:space:]]* ]]
+  line=${1:${#BASH_REMATCH[0]}}
   if has_control "$line"; then
     printf '%s' "${line@Q}"
   else
@@ -836,7 +838,8 @@ check_prepared_srcinfo() {
     old="${old_lines[$i]}"
     new="${new_lines[$i]}"
     key="${new%% = *}"
-    key="${key#"${key%%[![:space:]]*}"}"
+    [[ "$key" =~ ^[[:space:]]* ]]
+    key=${key:${#BASH_REMATCH[0]}}
     new_val="${new#* = }"
     old_val="${old#* = }"
     if [[ "$key" == "pkgver" || "$key" == "pkgrel" ]]; then

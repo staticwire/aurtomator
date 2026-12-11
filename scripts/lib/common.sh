@@ -450,9 +450,9 @@ http_get_json() {
 
 # Print answer $2 when it is a JSON object or array, and fail naming URL $1 otherwise
 _json_answer() {
-  local lead
-  lead=${2#"${2%%[![:space:]]*}"}
-  if [[ "${lead:0:1}" != "{" && "${lead:0:1}" != "[" ]] ||
+  # Pattern trims take time that grows with the square of the leading spaces, which upstreams choose
+  local lead='^[[:space:]]*[[{]'
+  if [[ ! "$2" =~ $lead ]] ||
     [[ ! "$(yq -p json 'tag' <<<"$2" 2>/dev/null)" =~ ^!!(map|seq)$ ]]; then
     printf '%s: the answer is not JSON\n' "$1" >&2
     return 1
