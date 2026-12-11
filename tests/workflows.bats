@@ -452,7 +452,7 @@ EOF
   for step in shellcheck shfmt; do
     run yq ".jobs.lint.steps[] | select(.name == \"$step\") | .run" "$GITHUB_DIR/workflows/ci.yml"
     [ "$status" -eq 0 ]
-    [[ "$output" == 'docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" '* ]]
+    [[ "$output" == *'docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" '* ]]
     [ "$(yq ".jobs.lint.steps[] | select(.name == \"$step\") | .env.IMAGE" "$GITHUB_DIR/workflows/ci.yml")" = "\${{ steps.images.outputs.$step }}" ]
     run bash -c 'cd "$1" && for word in $2; do if [[ "$word" == scripts/*.sh || "$word" == strategies/*.sh ]]; then printf "%s\n" "$word"; fi; done | sort' _ "$root" "$output"
     [ "$status" -eq 0 ]
@@ -489,6 +489,31 @@ EOF
   [ "$output" = "$expected" ]
 }
 
+@test "ci: shellcheck checks each file in a process of its own, four at a time, and fails on any file" {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" file files=()
+  mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/tests/helpers/cov-shims" "$bin"
+  for file in scripts/a.sh scripts/b.sh scripts/c.sh scripts/d.sh scripts/e.sh scripts/lib/f.sh strategies/bad.sh \
+    tests/helpers/g.sh tests/helpers/cov-shims/h; do
+    echo "echo $file" >"$ws/$file"
+    files+=("run --rm -v $ws:/src:ro -w /src shellcheck -x -S warning $file")
+  done
+  # docker logs its arguments and a + and a - around each run, and fails on bad.sh
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo + >>"$LOG.runs"
+sleep 0.3
+echo - >>"$LOG.runs"
+printf '%s\n' "$*" >>"$LOG"
+[[ "${*: -1}" != */bad.sh ]]
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "shellcheck") | .run' "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" PATH="$bin:$PATH" LOG="$BATS_TEST_TMPDIR/checked" IMAGE=shellcheck bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -ne 0 ]
+  [ "$(sort "$BATS_TEST_TMPDIR/checked")" = "$(printf '%s\n' "${files[@]}" | sort)" ]
+  [ "$(awk '{ n += ($0 == "+") ? 1 : -1; if (n > m) m = n } END { print m }' "$BATS_TEST_TMPDIR/checked.runs")" = 4 ]
+}
+
 # Without .shellcheckrc, shellcheck reads a source directive relative to the current directory,
 # and -S warning hides the SC1091 of a file it cannot follow
 @test "ci: every shellcheck source directive names a file next to its script" {
@@ -503,29 +528,40 @@ EOF
   [ "$count" -gt 0 ]
 }
 
-# A test file left out of the parts never runs in CI, subdirectories included, and a filter
-# without its negative leaves out the rest of its file
-@test "ci: the test parts run every test file of tests/ once" {
-  local ci="$GITHUB_DIR/workflows/ci.yml" include file entries
-  include=$(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci")
-  [ "$(jq length <<<"$include")" -ge 2 ]
-  [ "$(jq '[.[] | select(has("filter") and has("negative-filter"))] | length' <<<"$include")" = 0 ]
-  while read -r file; do
+# A test that no part selects never runs in CI, subdirectories included, and one that two parts
+# select runs twice. bats selects a title by [[ =~ ]] with the regex of each filter
+@test "ci: the test parts run every test of tests/ once" {
+  local ci="$GITHUB_DIR/workflows/ci.yml" file part_files filter negative title i count
+  local files=() filters=() negatives=() titles=()
+  while IFS=$'\x1f' read -r part_files filter negative; do
+    files+=(" $part_files ") filters+=("$filter") negatives+=("$negative")
+  done < <(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci" |
+    jq -r '.[] | [.files, .filter // "", .["negative-filter"] // ""] | join("\u001f")')
+  [ "${#files[@]}" -ge 2 ]
+  for file in ${files[*]}; do
     [ -f "$BATS_TEST_DIRNAME/../$file" ] || {
       echo "no such file: $file"
       return 1
     }
-  done < <(jq -r '.[].files | split(" ")[]' <<<"$include")
+  done
   while read -r file; do
+    # The titles as bats reads them, with the escapes of a double-quoted string undone
+    mapfile -t titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
+    [ "${#titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
     file=tests/${file#"$BATS_TEST_DIRNAME"/}
-    entries=$(jq -c --arg f "$file" '[.[] | select(.files | split(" ") | index($f)) | [.filter, .["negative-filter"]]]' <<<"$include")
-    [ "$entries" = '[[null,null]]' ] ||
-      jq -e 'length == 2 and (map(select(.[0] != null and .[1] == null)) | length) == 1 and
-        (map(select(.[0] == null and .[1] != null)) | length) == 1 and (map(.[0] // .[1]) | unique | length) == 1' \
-        <<<"$entries" >/dev/null || {
-      echo "$file: $entries"
-      return 1
-    }
+    for title in "${titles[@]}"; do
+      count=0
+      for i in "${!files[@]}"; do
+        [[ "${files[i]}" == *" $file "* ]] || continue
+        [[ -z "${filters[i]}" || "$title" =~ ${filters[i]} ]] || continue
+        [[ -z "${negatives[i]}" || ! "$title" =~ ${negatives[i]} ]] || continue
+        count=$((count + 1))
+      done
+      [ "$count" -eq 1 ] || {
+        echo "$file: $count parts run '$title'"
+        return 1
+      }
+    done
   done < <(find "$BATS_TEST_DIRNAME" -name '*.bats' | sort)
 }
 
@@ -3975,7 +4011,9 @@ moved_tree() {
 }
 
 # Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
-# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG
+# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
+# a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
+# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
 run_commit_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
@@ -4021,7 +4059,18 @@ case "$endpoint" in
     ;;
   repos/owner/fork/git/trees)
     echo "inputs: $inputs" >>"$GH_LOG"
+    [[ -z "${GH_CONTENT_FAIL:-}" ]] || ! jq -e 'any(.tree[]; has("content"))' "$GH_LOG.tree" >/dev/null || exit 1
     json='{"sha": "tree"}'
+    ;;
+  # The new tree lists the blob of each entry of the last tree request
+  "repos/owner/fork/git/trees/tree?recursive=1")
+    json=$(jq -c --arg keep "$GH_TREE_KEEPS" '.tree[] | select(.sha != null or has("content") or .path == $keep)' "$GH_LOG.tree" |
+      while IFS= read -r entry; do
+        sha=$(jq -r '.sha // empty' <<<"$entry")
+        [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
+        [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
+        jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
+      done | jq -s '{sha: "tree", tree: .}')
     ;;
   repos/owner/fork/git/commits) json='{"sha": "commit"}' ;;
   "repos/owner/fork/git/refs/heads/${GH_REF:-main}") json='{}' ;;
@@ -4041,7 +4090,8 @@ EOF
   : >"$SUDO_LOG"
   step_run publish "Commit changes via API" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" SUDO_LOG="$SUDO_LOG" REPO=owner/fork BRANCH="${COMMIT_BRANCH:-main}" GH_REF="${GH_REF:-main}" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
+    GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" GH_TREE_KEEPS="${GH_TREE_KEEPS:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     RESULTS="$BATS_TEST_TMPDIR/results" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4067,7 +4117,7 @@ no_commit() {
   grep -qxF "api repos/owner/fork/git/commits -f message=chore: update package versions [skip ci] -f tree=tree -f parents[]=$(git -C "$BATS_TEST_TMPDIR/ws" rev-parse HEAD) --jq .sha" "$GH_LOG"
   # Without force=false a push during the run would be overwritten
   grep -qx "api repos/owner/fork/git/refs/heads/main -f sha=commit -F force=false --method PATCH" "$GH_LOG"
-  no_call "recursive"
+  no_call "tree-of-head?recursive"
 }
 
 # gh sends the body of the last --input and puts a -f field in the query
@@ -4077,7 +4127,8 @@ no_commit() {
   [ "$status" -eq 0 ]
   grep -qx "inputs: 1" "$GH_LOG"
   no_call "base_tree="
-  jq -e --arg sha "$(git hash-object --stdin <"$BATS_TEST_TMPDIR/results/README.md")" '.base_tree == "tree-of-head" and .tree == [{"path": "README.md", "mode": "100644", "type": "blob", "sha": $sha}]' "$GH_LOG.tree"
+  jq -e '.base_tree == "tree-of-head" and .tree == [{"path": "README.md", "mode": "100644", "type": "blob", "content": "new table\n"}]' "$GH_LOG.tree"
+  no_call "git/blobs"
 }
 
 @test "check-updates: the commit step commits on a moved head that left its files alone" {
@@ -4113,10 +4164,7 @@ no_commit() {
   GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/bar.yml)" run_commit_step
   [ "$status" -eq 0 ]
   [ ! -s "$SUDO_LOG" ]
-  grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
-  grep -qxF "{\"content\":\"$(printf 'current: 2.0\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
-  run grep -c "git/blobs" "$GH_LOG"
-  [ "$output" = "2" ]
+  jq -e '[.tree[] | [.path, .content]] == [["README.md", "new table\n"], ["packages/foo.yml", "current: 2.0\n"]]' "$GH_LOG.tree"
   [ "$(cat "$BATS_TEST_TMPDIR/ws/README.md")" = "readme" ]
 }
 
@@ -4130,34 +4178,67 @@ no_commit() {
     make_commit_repo README.md="new table" "$file=new"
     run_commit_step
     [ "$status" -eq 0 ]
-    run grep -c "git/blobs" "$GH_LOG"
-    [ "$output" = "1" ]
-    grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+    jq -e '[.tree[] | [.path, .content]] == [["README.md", "new table\n"]]' "$GH_LOG.tree"
   done
 }
 
-# Linux refuses one argument over 128 KiB, which a file of 98 KB passes in
-# base64, so the body of a blob goes on stdin
-@test "check-updates: the commit step sends a file of 200 KB as a blob" {
+# Linux refuses one argument over 128 KiB, so the body of a tree and of a blob goes on stdin
+@test "check-updates: the commit step sends a file of 200 KB in the tree and in a blob" {
   local journal="$BATS_TEST_TMPDIR/results/stats/events.csv"
   make_commit_repo stats/events.csv=journal
   head -c 200000 /dev/zero | tr '\0' a >"$journal"
   run_commit_step
   [ "$status" -eq 0 ]
+  grep -qx "api repos/owner/fork/git/trees --jq .sha --method POST -H Content-Type: application/json --input -" "$GH_LOG"
+  jq -j '.tree[0].content' "$GH_LOG.tree" | cmp - "$journal"
+  jq -e '[.tree[].path] == ["stats/events.csv"]' "$GH_LOG.tree"
+  GH_CONTENT_FAIL=1 run_commit_step
+  [ "$status" -eq 0 ]
   grep -qx "api repos/owner/fork/git/blobs --jq .sha --method POST -H Content-Type: application/json --input -" "$GH_LOG"
   jq -r 'select(.encoding == "base64") | .content' "$GH_LOG.blobs" | base64 -d | cmp - "$journal"
-  jq -e '[.tree[].path] == ["stats/events.csv"]' "$GH_LOG.tree"
+}
+
+@test "check-updates: the commit step sends each file in a blob request when GitHub refuses the tree with their text" {
+  make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
+  GH_CONTENT_FAIL=1 run_commit_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::"* ]]
+  grep -qxF "{\"content\":\"$(printf 'new table\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+  grep -qxF "{\"content\":\"$(printf 'current: 2.0\n' | base64 -w0)\",\"encoding\":\"base64\"}" "$GH_LOG.blobs"
+  jq -e --arg readme "$(git hash-object --stdin <<<"new table")" --arg foo "$(git hash-object --stdin <<<"current: 2.0")" \
+    '[.tree[] | [.path, .sha]] == [["README.md", $readme], ["packages/foo.yml", $foo]]' "$GH_LOG.tree"
+  grep -q "^api repos/owner/fork/git/refs/heads/main " "$GH_LOG"
 }
 
 # Without pipefail a failed base64 hands jq no input, and gh writes an empty blob
-@test "check-updates: the commit step stops on a blob that differs from the file" {
+@test "check-updates: the commit step stops on a tree whose blobs differ from the files" {
   make_commit_repo README.md="new table"
+  GH_TREE_DIFFERS=1 run_commit_step
+  [ "$status" -ne 0 ]
+  grep -q "git/blobs" "$GH_LOG"
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/base64"
   chmod +x "$BATS_TEST_TMPDIR/bin/base64"
-  run_commit_step
+  GH_CONTENT_FAIL=1 run_commit_step
   [ "$status" -ne 0 ]
-  no_call "git/trees "
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
+}
+
+@test "check-updates: the commit step stops on a tree that keeps a page it removes" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  make_commit_repo README.md="short table"
+  mkdir "$ws/table"
+  echo "old page c" >"$ws/table/c.md"
+  git -C "$ws" add table
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m pages
+  GH_TREE_KEEPS=table/c.md run_commit_step
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::notice::"* ]]
+  grep -q "git/blobs" "$GH_LOG"
+  no_call "git/commits "
   no_call "git/refs/heads/main "
 }
 
@@ -4216,7 +4297,7 @@ no_commit() {
   echo other >"$BATS_TEST_TMPDIR/results/table/notes.txt"
   run_commit_step
   [ "$status" -eq 0 ]
-  jq -e '[.tree[] | [.path, .sha == null]] == [["README.md", false], ["table/a-2.md", false], ["table/a.md", false],
+  jq -e '[.tree[] | [.path, .sha == null and .content == null]] == [["README.md", false], ["table/a-2.md", false], ["table/a.md", false],
     ["table/b.md", false], ["table/c-2.md", true], ["table/c.md", true]]' "$GH_LOG.tree"
   # Runs without the copy of README.md wrote no pages, so they remove none
   rm -rf "$ws" "$BATS_TEST_TMPDIR/results"
@@ -4262,8 +4343,7 @@ make_runner_repo() {
   make_runner_repo "old runner" "new runner"
   run_commit_step
   [ "$status" -eq 0 ]
-  jq -e --arg sha "$(git hash-object --stdin <"$BATS_TEST_TMPDIR/ws/aurtomator/aurtomator.sh")" '.tree == [{"path": "aurtomator.sh", "mode": "100755", "type": "blob", "sha": $sha}]' "$GH_LOG.tree"
-  [ "$(jq -r .content "$GH_LOG.blobs" | base64 -d)" = "new runner" ]
+  jq -e '.tree == [{"path": "aurtomator.sh", "mode": "100755", "type": "blob", "content": "new runner\n"}]' "$GH_LOG.tree"
   grep -qF -- "-f message=chore: update aurtomator.sh [skip ci] " "$GH_LOG"
 }
 

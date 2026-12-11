@@ -1,7 +1,7 @@
-# Each of the six parts of job test-part in ci.yml uploads its own reports
+# Each of the eight parts of job test-part in ci.yml uploads its own reports
 codecov:
   notify:
-    after_n_builds: 6
+    after_n_builds: 8
 
 coverage:
   status:
@@ -16,7 +16,7 @@ coverage:
 comment:
   layout: "condensed_header, condensed_files, condensed_footer"
   require_changes: true
-  after_n_builds: 6
+  after_n_builds: 8
 
 ignore:
   - "tests/**"

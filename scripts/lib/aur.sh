@@ -4,18 +4,11 @@
 #
 # Sourced by lib.sh, after common.sh.
 
-# Clone an AUR repo, with 3 attempts. AURTOMATOR_CLONE_DELAY and
-# AURTOMATOR_RETRY_DELAY set the pauses, in seconds.
-# Args: $1=url, $2=destination, $3...=options for git clone
+# Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
+# AURTOMATOR_RETRY_DELAY seconds apart
 aur_clone() {
-  local attempt delay clone_delay
+  local attempt delay
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
-  # Pauses before SSH clones lower the load of the shared GitHub Actions addresses on the
-  # SSH rate limit of the AUR; the HTTPS clones of prepare and verify skip them
-  if [[ "$1" == ssh://* ]]; then
-    clone_delay=$(env_seconds AURTOMATOR_CLONE_DELAY 2) || return 1
-    sleep "$clone_delay"
-  fi
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
     if git clone -q "${@:3}" "$1" "$2"; then

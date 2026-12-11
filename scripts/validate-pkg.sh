@@ -18,8 +18,10 @@
 # --maintainers checks the keys of <dir>, by default maintainers/ of the data directory.
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 
 # Every script in strategies/ is a strategy
@@ -72,9 +74,91 @@ in_words() {
 KEYS_FILE=""
 declare -A FILE_KEYS=()
 
-# pkg_get of lib.sh, which prints for a key that KEYS_FILE lacks what yq prints, with no yq
+# The scans of validate_pkg and the patterns they read; bash hands a command no readonly variable
+# set in front of it, so the patterns stay writable
+readonly DUP_EXPR='[.. | select(tag == "!!map") | select((keys | length) != (keys | unique | length))] | length'
+readonly CONTROL_EXPR='[... | select(kind == "scalar") | (. tag = "!!str") | select(test(strenv(CONTROL_RE)))] | length'
+readonly ASCII_EXPR='[... | select(kind == "scalar") | (. tag = "!!str")
+    | select(path | join(".") | test(strenv(NOTE_PATH)) | not) | select(test(strenv(ASCII_RE)))] | length'
+readonly HIDDEN_EXPR='[... | select(kind == "scalar") | (. tag = "!!str")
+    | select(path | join(".") | test(strenv(NOTE_PATH))) | select(test(strenv(HIDDEN_RE)))] | length'
+CONTROL_RE='[\x00-\x08\x0a-\x1f\x7f\x{80}-\x{9f}]' NOTE_PATH='^alerts[.][0-9]+[.]note$' ASCII_RE='[^\t -~]'
+# Hangul fillers, the blank Braille pattern and variation selectors show nothing, and the emoji
+# form takes a symbol before it; combining marks after a space or at the start stand alone
+HIDDEN_RE='[\p{Cf}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}\x{1D159}\x{034F}\x{FE00}-\x{FE0E}\x{E0100}-\x{E01EF}]|[^ \P{Zs}]|(^|[^\p{So}])\x{FE0F}|(^|\s)\p{Mn}'
+
+# Lines for each key of the document, upstream, current_source and accept_moved with the tag, text and
+# text after // "" of its value, then a line of tags and counts; the scans set each scalar tag to !!str
+readonly FIELDS_EXPR='(if tag == "!!map" then (to_entries | map(["k"] + .)) +
+  (if (.upstream | tag) == "!!map" then .upstream | to_entries | map(["u"] + .) else [] end) +
+  (if (.current_source | tag) == "!!map" then .current_source | to_entries | map(["c"] + .) else [] end) +
+  (if (.accept_moved | tag) == "!!map" then .accept_moved | to_entries | map(["a"] + .) else [] end) else [] end)[] |
+  [.[0], (.[1].key | tostring), (.[1].value | tag), (.[1].value | tostring), ((.[1].value // "") | tostring)] |
+  .[0:(if (.[3] + .[4]) | test("\n") then 3 else 5 end)] | map("x" + tostring) | join(strenv(SEP)),
+  (["h", document_index, tag, (if tag == "!!map" then (.upstream | tag) else "" end),
+  (if tag == "!!map" then [(., .upstream, .current_source, .accept_moved) | select(tag == "!!map") | keys[] |
+  select(kind != "scalar")] | length else 0 end),
+  ('"$DUP_EXPR"'), ('"$CONTROL_EXPR"'), ('"$ASCII_EXPR"'), ('"$HIDDEN_EXPR"')] |
+  map("x" + tostring) | join(strenv(SEP)))'
+
+# What read_fields read: the tags and counts of file FIELDS_FILE, and for file VALUES_FILE the keys
+# of the document as top and of those three maps, and the values as <map>.<key>
+FIELDS_FILE="" VALUES_FILE=""
+FIELDS=()
+declare -A FILE_VALUES=() FILE_MAP_KEYS=()
+
+# Run yq expression $2 on file $1 with the patterns of the scans
+scan_yq() {
+  SEP=$'\x1f' CONTROL_RE=$CONTROL_RE NOTE_PATH=$NOTE_PATH ASCII_RE=$ASCII_RE HIDDEN_RE=$HIDDEN_RE yq -N -r "$2" "$1"
+}
+
+# Set REPLY to item $1 of FIELDS of file $2, or to what yq expression $3 prints for the file
+scan_count() {
+  if [[ "$2" == "$FIELDS_FILE" ]]; then
+    REPLY=${FIELDS[$1]}
+  else
+    REPLY=$(scan_yq "$2" "$3")
+  fi
+}
+
+# pkg_get of lib.sh, which prints what yq prints with no yq for the keys and values that read_fields
+# read of VALUES_FILE and for a key that KEYS_FILE lacks
 pkg_get() {
-  local re='^(explode\(\.\) \| )?\.((upstream\.)?[a-z_]+)( \| tag| // "")?$'
+  local re='^(explode\(\.\) \| )?\.((upstream\.)?[a-z_]+)( \| tag| // "")?$' entry name
+  local values_re='^(explode\(\.\) \| )?\.((upstream\.|current_source\.|accept_moved\.)?[a-z_]+)( \| tag| // "")?$'
+  local maps='(upstream|current_source|accept_moved)'
+  local keys_re='^(\.'"$maps"'( // \{\})? \| )?keys \| \.\[\]$' has_re='^\.'"$maps"' \| has\("([a-z_]+)"\)$'
+  if [[ "$1" == "$VALUES_FILE" && "$2" =~ $keys_re ]]; then
+    name=${BASH_REMATCH[2]:-top}
+    # .upstream // {} of no upstream or a null one has no keys
+    if [[ -v "FILE_MAP_KEYS[$name]" ]] || [[ -n "${BASH_REMATCH[3]}" && "${FILE_VALUES[$name]-!!null}" == '!!null'* ]]; then
+      printf '%s' "${FILE_MAP_KEYS[$name]-}"
+      return 0
+    fi
+  elif [[ "$1" == "$VALUES_FILE" && "$2" =~ $has_re && -v "FILE_MAP_KEYS[${BASH_REMATCH[1]}]" ]]; then
+    name=${BASH_REMATCH[2]}
+    if [[ $'\n'"${FILE_MAP_KEYS[${BASH_REMATCH[1]}]}" == *$'\n'"$name"$'\n'* ]]; then
+      echo true
+    else
+      echo false
+    fi
+    return 0
+  fi
+  if [[ "$2" =~ $values_re && "$1" == "$VALUES_FILE" && -v "FILE_VALUES[${BASH_REMATCH[2]}]" ]]; then
+    entry=${FILE_VALUES[${BASH_REMATCH[2]}]}
+    if [[ "${BASH_REMATCH[4]}" == " | tag" ]]; then
+      printf '%s\n' "${entry%%$'\x1f'*}"
+      return 0
+    elif [[ "$entry" == *$'\x1f'* ]]; then
+      entry=${entry#*$'\x1f'}
+      if [[ "${BASH_REMATCH[4]}" == ' // ""' ]]; then
+        printf '%s\n' "${entry#*$'\x1f'}"
+      else
+        printf '%s\n' "${entry%$'\x1f'*}"
+      fi
+      return 0
+    fi
+  fi
   if [[ "$1" == "$KEYS_FILE" && "$2" =~ $re ]]; then
     if [[ ! -v "FILE_KEYS[${BASH_REMATCH[2]}]" ]]; then
       case "${BASH_REMATCH[4]}" in
@@ -86,6 +170,58 @@ pkg_get() {
     fi
   fi
   yq -r "$2" "$1"
+}
+
+# Set FIELDS of package file $1, and the keys and values of a file without anchors, aliases, tags or
+# merge keys whose keys are scalars, from one yq call; fails when yq fails
+read_fields() {
+  local file=$1 out line key map sep=$'\x1f' text=""
+  local -a parts
+  FIELDS_FILE="" VALUES_FILE="" FIELDS=() FILE_VALUES=() FILE_MAP_KEYS=()
+  out=$(scan_yq "$file" "$FIELDS_EXPR" 2>/dev/null) || return 1
+  # The line of tags and counts ends the output, and no key or value prints after it
+  IFS=$sep read -r -a parts <<<"${out##*$'\n'}"
+  ((${#parts[@]} == 9)) && [[ "${parts[0]}" == xh ]] || return 1
+  parts=("${parts[@]#x}")
+  # Files of more than one document are no map of fields, as for yq
+  [[ "${parts[1]}" == 0 ]] || parts[2]=""
+  FIELDS=("${parts[@]:2}")
+  FIELDS_FILE=$file
+  # Keys and values hold no line break or separator once the scan finds no control character
+  IFS= read -r -d '' text <"$file" || true
+  [[ "${FIELDS[0]}" == '!!map' && "${FIELDS[2]}" == 0 && "${FIELDS[4]}" == 0 && "$out" == *$'\n'* ]] || return 0
+  [[ "$text" != *[\*\&\!]* && "$text" != *"<<"* ]] || return 0
+  FILE_MAP_KEYS[top]=""
+  while IFS= read -r line; do
+    IFS=$sep read -r -a parts <<<"$line"
+    # Bash arrays take no empty key
+    if ((${#parts[@]} != 3 && ${#parts[@]} != 5)) || [[ "${parts[0]}" != x[kuca] || "${parts[1]}" == x ]]; then
+      FILE_VALUES=() FILE_MAP_KEYS=()
+      return 0
+    fi
+    parts=("${parts[@]#x}")
+    case ${parts[0]} in
+      k) map=top ;;
+      u) map=upstream ;;
+      c) map=current_source ;;
+      *) map=accept_moved ;;
+    esac
+    key=${parts[1]}
+    FILE_MAP_KEYS[$map]+=$key$'\n'
+    if [[ "$map" != top ]]; then
+      key=$map.$key
+    elif [[ "$key" == *.* ]]; then
+      # The values of the maps take the names <map>.<key>
+      continue
+    fi
+    FILE_VALUES[$key]=${parts[2]}
+    ((${#parts[@]} == 3)) || FILE_VALUES[$key]+="$sep${parts[3]}$sep${parts[4]}"
+  done <<<"${out%$'\n'*}"
+  # Maps without keys list none
+  for map in upstream current_source accept_moved; do
+    [[ "${FILE_VALUES[$map]-}" != '!!map' && "${FILE_VALUES[$map]-}" != '!!map'$sep* ]] || FILE_MAP_KEYS[$map]+=""
+  done
+  VALUES_FILE=$file
 }
 
 # Succeeds when field $2 of package file $1 is missing or a boolean that pkg_bool reads
@@ -386,9 +522,9 @@ validate_pkg() {
   FILE_KEYS=()
 
   # --- YAML syntax ---
-  # yq reads stdin, so the first line of its error names no file, and holds the line and the reason
+  # For a file read_fields cannot read, yq reads stdin: its first error line names no file, and holds the line and the reason
   local error line head
-  if ! error=$(yq '.' 2>&1 >/dev/null <"$file"); then
+  if ! read_fields "$file" && ! error=$(yq '.' 2>&1 >/dev/null <"$file"); then
     error=${error%%$'\n'*}
     error=${error#"Error: bad file '-': "}
     # yq reads a tab of an indent as a character that cannot start any token
@@ -404,7 +540,8 @@ validate_pkg() {
     log_err "Invalid YAML syntax: $shown${error:+: ${error//[[:cntrl:]]/?}}"
     return 1
   fi
-  if [[ $(pkg_get "$file" 'tag') != "!!map" ]]; then
+  scan_count 0 "$file" tag
+  if [[ "$REPLY" != "!!map" ]]; then
     log_err "$shown must be a map of fields"
     return 1
   fi
@@ -415,32 +552,27 @@ validate_pkg() {
     return 1
   fi
   # yq reads the last of two equal keys, and a review reads the first
-  if [[ $(yq '[.. | select(tag == "!!map") | select((keys | length) != (keys | unique | length))] | length' "$file") != 0 ]]; then
+  scan_count 3 "$file" "$DUP_EXPR"
+  if [[ "$REPLY" != 0 ]]; then
     log_err "$shown holds a key twice in one mapping"
     return 1
   fi
   # The messages print keys and values, and a terminal takes a control character as a
   # command; yq -r prints the text of a scalar of any tag, so the check reads them as text
-  if [[ $(CONTROL_RE='[\x00-\x08\x0a-\x1f\x7f\x{80}-\x{9f}]' yq \
-    '[... | select(kind == "scalar") | (. tag = "!!str") | select(test(strenv(CONTROL_RE)))] | length' "$file") != 0 ]]; then
+  scan_count 4 "$file" "$CONTROL_EXPR"
+  if [[ "$REPLY" != 0 ]]; then
     log_err "$shown: a key or a value holds a control character"
     return 1
   fi
   # Diffs show no zero-width or bidi character, so values outside the notes for people are printable
   # ASCII or tabs, and notes hold no format character, blank letter, lone mark or space but U+0020
-  local hidden note_path='^alerts[.][0-9]+[.]note$'
-  hidden=$(NOTE_PATH="$note_path" ASCII_RE='[^\t -~]' yq -r '[... | select(kind == "scalar") | (. tag = "!!str")
-    | select(path | join(".") | test(strenv(NOTE_PATH)) | not) | select(test(strenv(ASCII_RE)))] | length' "$file")
-  if [[ "$hidden" != 0 ]]; then
+  scan_count 5 "$file" "$ASCII_EXPR"
+  if [[ "$REPLY" != 0 ]]; then
     log_err "$shown: a key or a value outside 'alerts[].note' holds a character other than printable ASCII and tab"
     return 1
   fi
-  # Hangul fillers, the blank Braille pattern and variation selectors show nothing, and the emoji
-  # form takes a symbol before it; combining marks after a space or at the start stand alone
-  local blank='\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}\x{1D159}\x{034F}\x{FE00}-\x{FE0E}\x{E0100}-\x{E01EF}'
-  hidden=$(NOTE_PATH="$note_path" HIDDEN_RE="[\\p{Cf}\\p{Zl}\\p{Zp}$blank]|[^ \\P{Zs}]|(^|[^\\p{So}])\\x{FE0F}|(^|\\s)\\p{Mn}" yq -r '[... | select(kind == "scalar") | (. tag = "!!str")
-    | select(path | join(".") | test(strenv(NOTE_PATH))) | select(test(strenv(HIDDEN_RE)))] | length' "$file")
-  if [[ "$hidden" != 0 ]]; then
+  scan_count 6 "$file" "$HIDDEN_EXPR"
+  if [[ "$REPLY" != 0 ]]; then
     log_err "$shown: 'alerts[].note' holds a format character, a blank letter or mark, or a space other than U+0020"
     return 1
   fi

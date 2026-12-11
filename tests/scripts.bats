@@ -97,6 +97,27 @@ teardown() {
   [ "$output" = "github-release" ]
 }
 
+@test "lib.sh: pkg_read sets the values pkg_get prints, in one yq call when each takes one line" {
+  local file="$TEST_TMPDIR/p.yml" real a="" b="" c="" d=""
+  real=$(command -v yq)
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'name: demo' 'note: |' '  two' '  lines' 'empty: ""' >"$file"
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  pkg_read "$file" a .name b .missing c .empty
+  [ "$a" = demo ]
+  [ "$b" = null ]
+  [ -z "$c" ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 1 ]
+  pkg_read "$file" a .name d .note c .empty
+  [ "$a" = demo ]
+  [ "$d" = "$(pkg_get "$file" .note)" ]
+  [ "$d" = $'two\nlines' ]
+  [ -z "$c" ]
+  run pkg_read "$TEST_TMPDIR/none.yml" a .name
+  [ "$status" -ne 0 ]
+}
+
 # Callers read nothing as the default of a flag, true for allow_missing_arch
 @test "lib.sh: pkg_bool reads true and false in any case, nothing for no value, and fails on others" {
   local entry
@@ -1532,6 +1553,23 @@ MOCKCURL
   [ ! -s "$AURTOMATOR_HOSTS_DIR/silent" ]
 }
 
+@test "lib.sh: split_first splits at the first separator and gives a text without one twice" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local head tail
+  split_first "source = a::b = c" " = " head tail
+  [ "$head" = source ]
+  [ "$tail" = "a::b = c" ]
+  split_first "a::b::c" :: head tail
+  [ "$head" = a ]
+  [ "$tail" = "b::c" ]
+  split_first "pkgver" " = " head tail
+  [ "$head" = pkgver ]
+  [ "$tail" = pkgver ]
+  split_first " = " " = " head tail
+  [ -z "$head" ]
+  [ -z "$tail" ]
+}
+
 @test "lib.sh: url_host gives no host for a URL with a user name or a port" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   local url
@@ -1715,6 +1753,42 @@ cooldown_day: 7"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Checked: 1, Updated: 0, Errors: 1"* ]]
+}
+
+@test "update-readme: fails the row of a YAML of more than one document or of no map" {
+  printf 'name: multi\nstrategy: github-release\n---\nname: multi\n' >"$TEST_TMPDIR/packages/multi.yml"
+  printf 'name: trail\nstrategy: github-release\n---\n' >"$TEST_TMPDIR/packages/trail.yml"
+  printf 'scalar\n' >"$TEST_TMPDIR/packages/scalar.yml"
+  printf -- '- seq\n' >"$TEST_TMPDIR/packages/seq.yml"
+  create_test_package "pkg" "github-release" "current: '1.0'"
+  printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  local name
+  for name in multi trail scalar seq; do
+    grep -qF "<tr><td><a href=\"https://aur.archlinux.org/pkgbase/$name\">$name</a></td><td>-</td><td nowrap>-</td><td nowrap>-</td><td nowrap>❌ failed</td></tr>" "$TEST_TMPDIR/README.md"
+  done
+  grep -qF '<td>1.0</td><td nowrap>github-release</td>' "$TEST_TMPDIR/README.md"
+}
+
+@test "update-readme: reads the YAML of all packages in one yq call" {
+  local real one name
+  real=$(command -v yq)
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
+  create_test_package "pkg-a" "github-release" "current: '1.0'"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  one=$(wc -l <"$TEST_TMPDIR/yq.calls")
+  for name in pkg-b pkg-c pkg-d; do
+    create_test_package "$name" "github-release" "current: '1.0'"
+  done
+  : >"$TEST_TMPDIR/yq.calls"
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq "$one" ]
+  grep -qF '<a href="https://aur.archlinux.org/pkgbase/pkg-d">pkg-d</a></td><td>1.0</td>' "$TEST_TMPDIR/README.md"
 }
 
 # The statuses and the issues of such a YAML go by its file name
@@ -6701,6 +6775,21 @@ arch_out:
   grep -qF '<td nowrap>⚠️ 28+23 without riscv64 aarch64</td></tr>' "$TEST_TMPDIR/README.md"
 }
 
+@test "update-readme: names no arch out of a package whose arch_out is a list" {
+  create_test_package "pkg-a" "github-release" "upstream:
+  project: owner/repo
+current: '28+23'
+arch_out:
+  - riscv64
+  - aarch64"
+  echo "up_to_date" >"$TEST_TMPDIR/.status/pkg-a"
+  printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
+  git -C "$TEST_TMPDIR" init -q
+  run "$TEST_TMPDIR/scripts/update-readme.sh"
+  [ "$status" -eq 0 ]
+  grep -qF '<td nowrap>✅ up to date</td></tr>' "$TEST_TMPDIR/README.md"
+}
+
 # GitHub keeps nowrap on an HTML table cell, and a Markdown cell takes none
 @test "update-readme: keeps strategy, date and status on one line" {
   create_test_package "pkg-a" "github-release" "upstream:
@@ -6873,6 +6962,24 @@ EOF
   run require_cmd yq
   [ "$status" -eq 1 ]
   [[ "$output" == *"yq is older than the scripts need, and this one prints: yq (https://github.com/mikefarah/yq/) version 4.35.2"* ]]
+}
+
+@test "lib.sh: require_cmd yq checks one yq once a run and another yq again" {
+  local real
+  real=$(command -v yq)
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' '#!/bin/sh' "echo call >>\"$TEST_TMPDIR/yq.calls\"" "exec $real \"\$@\"" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  mkdir "$TEST_TMPDIR/other"
+  cp "$MOCK_DIR/yq" "$TEST_TMPDIR/other/yq"
+  twice() { require_cmd yq && require_cmd yq; }
+  run twice
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 2 ]
+  other() { require_cmd yq && PATH="$TEST_TMPDIR/other:$PATH" require_cmd yq; }
+  run other
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/yq.calls")" -eq 6 ]
 }
 
 # Prints the four values that load_config of lib.sh reads from the
@@ -7059,6 +7166,12 @@ EOF
   run "$TEST_TMPDIR/scripts/check-all.sh" --help
   [ "$status" -eq 0 ]
   [ "$output" = "$(awk 'NR > 2 && !/^#/ { exit } NR > 2' "$PROJECT_DIR/scripts/check-all.sh")" ]
+}
+
+@test "lib.sh: a script started by its bare name in its directory sources the library" {
+  cd "$TEST_TMPDIR/scripts"
+  run bash check-all.sh --help
+  [ "$status" -eq 0 ]
 }
 
 @test "check-all: rejects unknown flag" {

@@ -64,10 +64,14 @@ jobs:
             echo "$name=$ref" >>"$GITHUB_OUTPUT"
           done
 
+      # shellcheck -x reads the library again for each script that sources it, in one thread, so each
+      # file gets a process of its own, four at a time
       - name: shellcheck
         env:
           IMAGE: ${{ steps.images.outputs.shellcheck }}
-        run: docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" -x -S warning scripts/*.sh scripts/lib/*.sh strategies/*.sh tests/helpers/*.sh tests/helpers/cov-shims/*
+        run: |
+          printf '%s\0' scripts/*.sh scripts/lib/*.sh strategies/*.sh tests/helpers/*.sh tests/helpers/cov-shims/* |
+            xargs -0 -n 1 -P 4 docker run --rm -v "$PWD:/src:ro" -w /src "$IMAGE" -x -S warning
 
       - name: shfmt
         env:
@@ -124,8 +128,8 @@ jobs:
           persona: pedantic
           advanced-security: false
 
-  # Runs the suite in parts, each on a runner of its own. --filter and --negative-filter of one
-  # regex split a file, and tests/workflows.bats checks that the parts run every test file once
+  # Runs the suite in parts, each on a runner of its own. --filter and --negative-filter split a file
+  # by test title, and tests/workflows.bats checks that the parts run every test once
   test-part:
     name: test-part (${{ matrix.part }})
     needs: image
@@ -136,22 +140,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: "scripts: check-all, lib.sh"
+          - part: "scripts: check-all a-h"
             files: tests/scripts.bats
-            filter: '^(check-all|lib\.sh)'
-          - part: "scripts: the rest"
+            filter: '^check-all: [a-h]'
+          - part: "scripts: other check-all, lib.sh, rbrules.sh"
             files: tests/scripts.bats
-            negative-filter: '^(check-all|lib\.sh)'
-          - part: "publish: check"
+            filter: '^(check-all|lib\.sh|rbrules\.sh)'
+            negative-filter: '^check-all: [a-h]'
+          - part: "scripts: the rest, stats, coverage"
+            files: tests/scripts.bats tests/stats.bats tests/coverage.bats
+            negative-filter: '^(check-all|lib\.sh|rbrules\.sh)'
+          - part: "publish: check, update-pkg"
             files: tests/publish.bats
-            filter: "^check"
-          - part: "publish: the rest"
-            files: tests/publish.bats
-            negative-filter: "^check"
-          - part: validate-pkg, strategies
-            files: tests/validate-pkg.bats tests/strategies.bats
-          - part: the other files
-            files: tests/workflows.bats tests/draft.bats tests/runner.bats tests/setup.bats tests/gpg-flow.bats tests/stats.bats tests/coverage.bats tests/signatures.bats
+            filter: '^(check|update-pkg)'
+          - part: "publish: the rest, runner"
+            files: tests/publish.bats tests/runner.bats
+            negative-filter: '^(check|update-pkg)'
+          - part: "validate-pkg: validate a-u"
+            files: tests/validate-pkg.bats
+            filter: '^validate: [a-u]'
+          - part: "validate-pkg: the rest, strategies, signatures"
+            files: tests/validate-pkg.bats tests/strategies.bats tests/signatures.bats
+            negative-filter: '^validate: [a-u]'
+          - part: workflows, draft, gpg-flow, setup
+            files: tests/workflows.bats tests/draft.bats tests/gpg-flow.bats tests/setup.bats
     # bundler installs the gems of the lock and stops on a gem whose checksum differs from it. The
     # bundler of the image runs, whatever version the lock names.
     env:

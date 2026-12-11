@@ -34,16 +34,22 @@ require_cmd() {
     log_err "Required command not found: $cmd${from:+, which comes with $from of Arch Linux}"
     exit 1
   fi
+  [[ "$cmd" == yq ]] || return 0
+  # The scripts a run starts inherit the path of the yq it checked, and another yq is checked again
+  local path=""
+  ! hash yq 2>/dev/null || path=${BASH_CMDS[yq]:-}
+  [[ -z "$path" || "${AURTOMATOR_YQ_CHECKED:-}" != "$path" ]] || return 0
   # The yq of Arch extra is a jq wrapper with another expression syntax
-  if [[ "$cmd" == yq ]] && version=$(yq --version 2>&1 | head -n 1) && [[ "$version" != *mikefarah/yq* ]]; then
+  if version=$(yq --version 2>&1 | head -n 1) && [[ "$version" != *mikefarah/yq* ]]; then
     log_err "yq must be mikefarah/yq, go-yq on Arch, and this one prints: $version"
     exit 1
   fi
   # Releases of mikefarah/yq before 4.40.1 lack -r, document_index or kind
-  if [[ "$cmd" == yq && $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
+  if [[ $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
     log_err "yq is older than the scripts need, and this one prints: $version"
     exit 1
   fi
+  [[ -z "$path" ]] || export AURTOMATOR_YQ_CHECKED="$path"
 }
 
 # Print the usage of command $1 of aurtomator.sh with arguments $2 when aurtomator.sh runs the
@@ -65,13 +71,47 @@ pkg_get() {
   yq -r "$query" "$file"
 }
 
+# Set the variables of pairs $2 $3, ... to yq expressions of YAML file $1 in one call, as pkg_get
+# prints them; a value of more than one line makes each expression a call of its own
+pkg_read() {
+  local read_file=$1 read_joined="" read_out read_i
+  shift
+  local -a read_names=() read_exprs=() read_values=()
+  while (($# > 1)); do
+    read_names+=("$1")
+    read_exprs+=("$2")
+    read_joined+="($2), "
+    shift 2
+  done
+  # The last line marks the end, so empty values at the end stay
+  read_out=$(yq -r "[${read_joined}\".\"] | .[]" "$read_file") || return 1
+  mapfile -t read_values <<<"$read_out"
+  if ((${#read_values[@]} == ${#read_names[@]} + 1)) && [[ "${read_values[-1]}" == . ]]; then
+    for read_i in "${!read_names[@]}"; do
+      printf -v "${read_names[read_i]}" '%s' "${read_values[read_i]}"
+    done
+    return 0
+  fi
+  for read_i in "${!read_names[@]}"; do
+    read_out=$(pkg_get "$read_file" "${read_exprs[read_i]}") || return 1
+    printf -v "${read_names[read_i]}" '%s' "$read_out"
+  done
+}
+
 # Print true or false for a boolean in any case or an alias of one, nothing for null, or fail
 # Usage: pkg_bool packages/my-package.yml .allow_downgrade
 pkg_bool() {
   local tag value=""
   tag=$(pkg_get "$1" "explode(.) | $2 | tag") || return 1
-  [[ "$tag" != "!!null" ]] || return 0
   [[ "$tag" != "!!bool" ]] || value=$(pkg_get "$1" "explode(.) | $2") || return 1
+  bool_from "$1" "$2" "$tag" "$value"
+}
+
+# pkg_bool of key $2 of package file $1 from the tag $3 and the value $4 of the key, read with explode(.)
+bool_from() {
+  [[ "$3" != "!!null" ]] || return 0
+  local value=""
+  [[ "$3" != "!!bool" ]] || value=$4
   case "${value,,}" in
     true | false) printf '%s\n' "${value,,}" ;;
     *)
@@ -98,10 +138,16 @@ pkg_set_current() {
 # Print the pkgver_dash of a package: _, ., drop for '', or nothing when unset
 # Usage: pkgver_dash packages/my-package.yml
 pkgver_dash() {
-  local file="$1" dash
-  [[ $(pkg_get "$file" '.pkgver_dash | tag') != "!!null" ]] || return 0
-  dash=$(pkg_get "$file" '.pkgver_dash')
-  printf '%s\n' "${dash:-drop}"
+  local file="$1" tag dash=""
+  tag=$(pkg_get "$file" '.pkgver_dash | tag')
+  [[ "$tag" == "!!null" ]] || dash=$(pkg_get "$file" '.pkgver_dash')
+  dash_from "$tag" "$dash"
+}
+
+# pkgver_dash from the tag $1 and the value $2 of pkgver_dash
+dash_from() {
+  [[ "$1" != "!!null" ]] || return 0
+  printf '%s\n' "${2:-drop}"
 }
 
 # The pkgver of upstream version $1: pkgver_dash $2 in place of each dash, none
@@ -237,12 +283,17 @@ MAX_ANSWER_MB="${MAX_ANSWER_MB:-}"
 max_answer_mb() {
   local mb
   mb=$(pkg_get "$1" '.upstream.max_answer_mb // ""') || return 1
-  [[ -n "$mb" ]] || return 0
-  if [[ ! "$mb" =~ ^[1-9][0-9]{0,2}$ ]] || ((mb > 500)); then
-    log_err "'upstream.max_answer_mb' must be a whole number from 1 to 500: $mb"
+  answer_mb_from "$mb"
+}
+
+# max_answer_mb from the value $1 of upstream.max_answer_mb
+answer_mb_from() {
+  [[ -n "$1" ]] || return 0
+  if [[ ! "$1" =~ ^[1-9][0-9]{0,2}$ ]] || (($1 > 500)); then
+    log_err "'upstream.max_answer_mb' must be a whole number from 1 to 500: $1"
     return 1
   fi
-  printf '%s\n' "$mb"
+  printf '%s\n' "$1"
 }
 
 # check-all.sh keeps two files in AURTOMATOR_HOSTS_DIR: silent lists the hosts
@@ -259,6 +310,18 @@ CONTROL_BYTES_RE=$'[\x01-\x08\x0a-\x1f\x7f]|\xc2[\x80-\x9f]'
 # Succeeds when text $1 holds a control character other than a tab, C1 ones in UTF-8 included
 has_control() {
   (LC_ALL=C && [[ "$1" =~ $CONTROL_BYTES_RE ]])
+}
+
+# Set variables $3 and $4 to the parts of text $1 before and after its first $2, or both to $1
+# without one; the part after is a substring, since ${1#*"$2"} grows with the square of the part before
+split_first() {
+  local split_head=${1%%"$2"*}
+  printf -v "$3" '%s' "$split_head"
+  if [[ "$split_head" == "$1" ]]; then
+    printf -v "$4" '%s' "$1"
+  else
+    printf -v "$4" '%s' "${1:${#split_head}+${#2}}"
+  fi
 }
 
 # Print the host of https URL $1 in lower case. URLs with a user name or a

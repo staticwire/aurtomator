@@ -4,8 +4,10 @@
 # check it, see https://aurtomator.dev/add-a-package/#draft-a-package
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd git
 require_cmd yq
 # check-update.sh checks the file at the end and needs vercmp

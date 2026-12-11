@@ -12,9 +12,9 @@ readonly SCRIPT_DIR
 source "${SCRIPT_DIR}/../scripts/lib/common.sh"
 
 pkg_file=$(pkg_file "$NAME")
-owner_repo=$(pkg_get "$pkg_file" .upstream.project)
-tag_version_regex=$(pkg_get "$pkg_file" '.upstream.tag_version_regex // ""')
-tag_version_replace=$(pkg_get "$pkg_file" '.upstream.tag_version_replace // ""')
+owner_repo="" tag_version_regex="" tag_version_replace=""
+pkg_read "$pkg_file" owner_repo .upstream.project tag_version_regex '.upstream.tag_version_regex // ""' \
+  tag_version_replace '.upstream.tag_version_replace // ""' || exit 1
 
 api="https://api.github.com/repos/${owner_repo}"
 

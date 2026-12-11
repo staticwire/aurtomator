@@ -5152,9 +5152,6 @@ current: '1.0.0'"
     AURTOMATOR_RETRY_DELAY=$value run aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/clone"
     [ "$status" -eq 1 ]
     [[ "$output" == *"'AURTOMATOR_RETRY_DELAY' must be a whole number of seconds from 0 to 999999: "* ]]
-    AURTOMATOR_CLONE_DELAY=$value run aur_clone ssh://aur@aur.archlinux.org/demo.git "$TEST_TMPDIR/clone"
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"'AURTOMATOR_CLONE_DELAY' must be a whole number of seconds from 0 to 999999: "* ]]
     AURTOMATOR_RETRY_DELAY=$value run aur_commit_push "$TEST_TMPDIR/clone" 1.0 github-release
     [ "$status" -eq 1 ]
     [[ "$output" == *"'AURTOMATOR_RETRY_DELAY' must be a whole number of seconds from 0 to 999999: "* ]]
@@ -7015,19 +7012,16 @@ make_unpushable_repo() {
   git -C "$TEST_TMPDIR/clone" add PKGBUILD
 }
 
-@test "aur_clone: waits the pauses the environment sets before an SSH clone" {
+@test "aur_clone: waits the pause the environment sets between attempts, and none before the first" {
+  local url
   mock_sleep_and_clone
-  AURTOMATOR_CLONE_DELAY=3 AURTOMATOR_RETRY_DELAY=7 run aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/clone"
-  [ "$status" -eq 1 ]
-  [ "$(cat "$TEST_TMPDIR/sleeps")" = $'3\n7\n7' ]
-  [[ "$output" == *"Clone attempt 2 failed, retrying in 7s"* ]]
-}
-
-@test "aur_clone: an HTTPS clone does not wait before the first attempt" {
-  mock_sleep_and_clone
-  AURTOMATOR_CLONE_DELAY=3 AURTOMATOR_RETRY_DELAY=7 run aur_clone https://example.invalid/demo.git "$TEST_TMPDIR/clone"
-  [ "$status" -eq 1 ]
-  [ "$(cat "$TEST_TMPDIR/sleeps")" = $'7\n7' ]
+  for url in ssh://aur@example.invalid/demo.git https://example.invalid/demo.git; do
+    : >"$TEST_TMPDIR/sleeps"
+    AURTOMATOR_RETRY_DELAY=7 run aur_clone "$url" "$TEST_TMPDIR/clone"
+    [ "$status" -eq 1 ]
+    [ "$(cat "$TEST_TMPDIR/sleeps")" = $'7\n7' ]
+    [[ "$output" == *"Clone attempt 2 failed, retrying in 7s"* ]]
+  done
 }
 
 @test "aur_commit_push: waits the pause the environment sets" {
@@ -7045,7 +7039,7 @@ make_unpushable_repo() {
   mock_sleep_and_clone
   printf '#!/usr/bin/env bash\nif [[ "$1" == clone || "$*" == *" push"* ]]; then\n  echo "fatal: the remote hung up" >&2\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   make_unpushable_repo
-  AURTOMATOR_CLONE_DELAY=0 AURTOMATOR_RETRY_DELAY=0 aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/other" \
+  AURTOMATOR_RETRY_DELAY=0 aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/other" \
     >"$TEST_TMPDIR/clone.out" 2>"$TEST_TMPDIR/clone.err" || true
   [ "$(grep -c 'fatal: the remote hung up' "$TEST_TMPDIR/clone.err")" -eq 3 ]
   [ "$(grep -c 'fatal: the remote hung up' "$TEST_TMPDIR/clone.out")" -eq 0 ]
@@ -7065,15 +7059,15 @@ make_unpushable_repo() {
   [ ! -e "$TEST_TMPDIR/sleeps" ]
 }
 
-@test "aur_clone and aur_commit_push: wait 2 s before an SSH clone and 5 s between attempts by default" {
+@test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
   mock_sleep_and_clone
   make_unpushable_repo
-  unset AURTOMATOR_CLONE_DELAY AURTOMATOR_RETRY_DELAY
+  unset AURTOMATOR_RETRY_DELAY
   run aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/other"
   [ "$status" -eq 1 ]
   run aur_commit_push "$TEST_TMPDIR/clone" 1.0.0 test
   [ "$status" -eq 1 ]
-  [ "$(cat "$TEST_TMPDIR/sleeps")" = $'2\n5\n5\n5\n5' ]
+  [ "$(cat "$TEST_TMPDIR/sleeps")" = $'5\n5\n5\n5' ]
 }
 
 # === _plain_value ===

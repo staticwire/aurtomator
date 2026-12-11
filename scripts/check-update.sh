@@ -5,8 +5,10 @@
 # Usage: ./scripts/check-update.sh <package-name>
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 require_cmd vercmp
 
@@ -19,21 +21,27 @@ readonly PKG_NAME
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 
-strategy=$(pkg_get "$PKG_FILE" .strategy)
+FLAGS=(.allow_downgrade .allow_version_jump .allow_missing_arch)
+declare -A flag_tags=() flag_values=()
+strategy="" current="" format="" dash_tag="" dash="" max_mb=""
+reads=(strategy .strategy current '.current // ""' format '.pkgver_format // ""'
+  dash_tag '.pkgver_dash | tag' dash .pkgver_dash max_mb '.upstream.max_answer_mb // ""')
+for flag in "${FLAGS[@]}"; do
+  reads+=("flag_tags[$flag]" "explode(.) | $flag | tag" "flag_values[$flag]" "explode(.) | $flag")
+done
+pkg_read "$PKG_FILE" "${reads[@]}" || exit 1
 # The strategy names a script under strategies/, and a / or a . would leave it
 if ! (LC_ALL=C && [[ "$strategy" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]); then
   log_err "$PKG_NAME: strategy must be a plain name: ${strategy@Q}"
   exit 1
 fi
 # The run reads a flag that is no boolean as its default, true for allow_missing_arch
-for flag in .allow_downgrade .allow_version_jump .allow_missing_arch; do
-  pkg_bool "$PKG_FILE" "$flag" >/dev/null || exit 1
+for flag in "${FLAGS[@]}"; do
+  bool_from "$PKG_FILE" "$flag" "${flag_tags[$flag]}" "${flag_values[$flag]}" >/dev/null || exit 1
 done
-current=$(pkg_get "$PKG_FILE" '.current // ""')
-dash=$(pkgver_dash "$PKG_FILE")
-format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
+dash=$(dash_from "$dash_tag" "$dash")
 # The strategy runs in a process of its own and reads the limit from here
-MAX_ANSWER_MB=$(max_answer_mb "$PKG_FILE") || exit 1
+MAX_ANSWER_MB=$(answer_mb_from "$max_mb") || exit 1
 export MAX_ANSWER_MB
 
 strategy_script="${AURTOMATOR_DIR}/strategies/${strategy}.sh"

@@ -7,8 +7,10 @@
 # Exit codes: 0 the value is on stdout, 1 failed, 3 pending
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 
 readonly PKG_NAME="${1:?Usage: check-asset.sh <package-name> <pkgver>}"

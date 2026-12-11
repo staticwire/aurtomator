@@ -1200,44 +1200,65 @@ jobs:
             done
           fi
 
-          TREE_ENTRIES="[]"
-          for file in "${changed[@]}"; do
-            # The Git Data API removes a path whose entry has no sha
-            if [[ -n "${removed[$file]:-}" ]]; then
-              TREE_ENTRIES=$(echo "$TREE_ENTRIES" | jq --arg path "$file" \
-                '. + [{"path": $path, "mode": "100644", "type": "blob", "sha": null}]')
-              continue
-            fi
-            from="$RESULTS/$file" mode=100644
-            if [[ "$file" == "$repo_runner" ]]; then
-              from=$release_runner mode=100755
-            fi
-            # Linux refuses one argument over 128 KiB, so the file goes on stdin
-            BLOB_SHA=$(base64 -w0 -- "$from" |
-              jq -Rs '{content: ., encoding: "base64"}' |
-              gh api "repos/$REPO/git/blobs" \
-                --jq '.sha' \
-                --method POST \
-                -H "Content-Type: application/json" \
-                --input -)
-            # Without pipefail a failed base64 hands jq no input, and gh writes an empty blob
-            if [[ "$BLOB_SHA" != "$(git_ws hash-object --stdin <"$from")" ]]; then
-              echo "::error::The blob of $file differs from the file"
+          entries="$RUNNER_TEMP/tree-entries"
+          declare -A sums=()
+          # Write the entries of the new tree to $entries, one line a file, with the text of each file,
+          # or with $1 set the sha of a blob request for it
+          write_entries() {
+            local file from mode sha
+            : >"$entries"
+            for file in "${changed[@]}"; do
+              # The Git Data API removes a path whose entry has no sha
+              if [[ -n "${removed[$file]:-}" ]]; then
+                jq -cn --arg path "$file" '{path: $path, mode: "100644", type: "blob", sha: null}' >>"$entries"
+                continue
+              fi
+              from="$RESULTS/$file" mode=100644
+              if [[ "$file" == "$repo_runner" ]]; then
+                from=$release_runner mode=100755
+              fi
+              sums[$file]=$(git_ws hash-object --stdin <"$from")
+              # Linux refuses one argument over 128 KiB, so jq reads each file and gh reads stdin
+              if [[ -z "$1" ]]; then
+                jq -cn --arg path "$file" --arg mode "$mode" --rawfile content "$from" \
+                  '{path: $path, mode: $mode, type: "blob", content: $content}' >>"$entries"
+                continue
+              fi
+              sha=$(base64 -w0 -- "$from" |
+                jq -Rs '{content: ., encoding: "base64"}' |
+                gh api "repos/$REPO/git/blobs" --jq '.sha' --method POST -H "Content-Type: application/json" --input -)
+              jq -cn --arg path "$file" --arg mode "$mode" --arg sha "$sha" \
+                '{path: $path, mode: $mode, type: "blob", sha: $sha}' >>"$entries"
+            done
+          }
+          # Set TREE_SHA to the tree of $entries, and fail when GitHub refuses it or a path of the tree
+          # differs from its file; jq reads bytes that are no UTF-8 as other characters
+          make_tree() {
+            local listing file
+            TREE_SHA=$(jq -n --arg base "$BASE_TREE" --slurpfile tree "$entries" '{base_tree: $base, tree: $tree}' |
+              gh api "repos/$REPO/git/trees" --jq '.sha' --method POST -H "Content-Type: application/json" --input -) ||
+              return 1
+            listing=$(gh api "repos/$REPO/git/trees/$TREE_SHA?recursive=1" \
+              --jq '.tree[] | select(.type == "blob") | .path + " " + .sha') || return 1
+            for file in "${changed[@]}"; do
+              if [[ -n "${removed[$file]:-}" ]]; then
+                ! grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$listing") || return 1
+              else
+                grep -qxF -- "$file ${sums[$file]}" <<<"$listing" || return 1
+              fi
+            done
+          }
+          # One tree request writes the text of every file, and a blob request for each file takes its place
+          # when GitHub refuses that tree or one of its blobs differs from the file
+          write_entries ""
+          if ! make_tree; then
+            echo "::notice::The tree with the text of the files failed or differs from them, so each file goes in a blob request"
+            write_entries blobs
+            if ! make_tree; then
+              echo "::error::The tree of the blob requests failed or differs from the files"
               exit 1
             fi
-            TREE_ENTRIES=$(echo "$TREE_ENTRIES" | jq \
-              --arg path "$file" \
-              --arg mode "$mode" \
-              --arg sha "$BLOB_SHA" \
-              '. + [{"path": $path, "mode": $mode, "type": "blob", "sha": $sha}]')
-          done
-
-          TREE_SHA=$(gh api "repos/$REPO/git/trees" \
-            --jq '.sha' \
-            --method POST \
-            -H "Content-Type: application/json" \
-            --input <(jq -n --arg base "$BASE_TREE" --argjson tree "$TREE_ENTRIES" \
-              '{base_tree: $base, tree: $tree}'))
+          fi
 
           COMMIT_SHA=$(gh api "repos/$REPO/git/commits" \
             -f message="$MESSAGE" \

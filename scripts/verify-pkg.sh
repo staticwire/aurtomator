@@ -8,8 +8,10 @@
 # prepare, 4 the AUR has the version, and a source of it has another checksum, which <prepared-dir>/moved names
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 require_cmd curl
 
@@ -155,7 +157,7 @@ mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 # Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones
 if [[ -n "$SOURCE" ]]; then
-  now=$("$(dirname "${BASH_SOURCE[0]}")/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
+  now=$("$SCRIPT_DIR/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
   # Tabs are IFS whitespace, so read would hand the tag to an empty fingerprint
   now_commit=${now%%$'\t'*} now_assets=${now#*$'\t'}
   now_assets=${now_assets%%$'\t'*}

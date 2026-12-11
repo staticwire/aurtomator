@@ -9,8 +9,10 @@
 # The run-as-builder action turns that code into a warning, so the run goes on.
 
 set -euo pipefail
+SCRIPT_DIR=${BASH_SOURCE[0]%/*}
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 
 readonly README="${AURTOMATOR_DATA_DIR}/README.md"
@@ -124,21 +126,28 @@ fi
 
 # === PACKAGES ===
 
-# The table is HTML, since a Markdown table cell takes no attributes. nowrap
-# keeps Strategy, Updated and Status on one line, and the package name wraps.
+# Set row to the HTML row of package $1 and values $2...: a Markdown cell takes no attributes,
+# and nowrap keeps Strategy, Updated and Status on one line while the package name wraps
 table_row() {
-  printf '\n<tr><td>%s</td><td>%s</td><td nowrap>%s</td><td nowrap>%s</td><td nowrap>%s</td></tr>' "$@"
+  local -a cells=()
+  while (($# > 0)); do
+    html_text "$1"
+    cells+=("$REPLY")
+    shift
+  done
+  printf -v row '\n<tr><td><a href="https://aur.archlinux.org/pkgbase/%s">%s</a></td><td>%s</td><td nowrap>%s</td><td nowrap>%s</td><td nowrap>%s</td></tr>' \
+    "${cells[0]}" "${cells[@]}"
 }
 
-# Print value $1 as HTML text on one line, for YAML that reached the branch without the
+# Set REPLY to value $1 as HTML text on one line, for YAML that reached the branch without the
 # validator: a blank line would end the HTML block of the table
 html_text() {
-  local text
-  text=$(printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' ' ')
+  local LC_ALL=C text
+  text=${1//[$'\001'-$'\037'$'\177']/ }
   text=${text//'&'/'&amp;'}
   text=${text//'<'/'&lt;'}
   text=${text//'>'/'&gt;'}
-  printf '%s' "${text//'"'/'&quot;'}"
+  REPLY=${text//'"'/'&quot;'}
 }
 
 # The cards stats-card.sh draws in stats/, as a link to the journal. GitHub
@@ -156,24 +165,48 @@ table_header=$'<table>\n<tr><th>Package</th><th>Version</th><th>Strategy</th><th
 row_list=() name_list=() mark_list=() attention=()
 
 pkg_count=0
+yaml_files=()
+for pkg_file in "${pkg_files[@]}"; do
+  name=${pkg_file##*/}
+  [[ -L "$pkg_file" ]] || ! is_package_name "${name%.yml}" || yaml_files+=("$name")
+done
+# One yq call reads every file, a line a document, each field after an x, since read joins the tabs
+# around an empty one. The value of a field is the one pkg_get prints, on one line.
+declare -A yaml_name=() yaml_current=() yaml_strategy=() yaml_updated=() yaml_arches=()
+while IFS=$'\t' read -r file index yname current strategy last_updated arches_out; do
+  stem=${file#x}
+  stem=${stem%.yml}
+  [[ -n "$stem" ]] || continue
+  # Files of more than one document have no name, as for pkg_get
+  if [[ "$index" != x0 ]]; then
+    yaml_name[$stem]=""
+    continue
+  fi
+  yaml_name[$stem]=${yname#x} yaml_current[$stem]=${current#x} yaml_strategy[$stem]=${strategy#x}
+  yaml_updated[$stem]=${last_updated#x} yaml_arches[$stem]=${arches_out#x}
+done < <(cd "${AURTOMATOR_DATA_DIR}/packages" && package_rows '[filename, document_index] + (if tag == "!!map" then
+  [.name, .current // "-", .strategy, .last_updated // "-",
+  (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] else [] end) |
+  map("x" + (tostring | sub("\n+$", "") | sub("[\t\n]", " "))) | join("\t")' "${yaml_files[@]}" 2>/dev/null)
+
 for pkg_file in "${pkg_files[@]}"; do
   name=${pkg_file##*/}
   name=${name%.yml}
   raw=""
+  is_package_name "$name" || continue
   # Rows go by the file name, as the statuses do. The runs fail a link and a YAML whose name is
   # not its file name, a YAML that yq cannot read among them.
-  if [[ -L "$pkg_file" ]] || ! package_name "$pkg_file" >/dev/null 2>&1; then
-    (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
+  if [[ -L "$pkg_file" || "${yaml_name[$name]-}" != "$name" ]]; then
     current="-" strategy="-" last_updated="-" status="❌ failed"
   else
-    current=$(pkg_get "$pkg_file" '.current // "-"')
-    strategy=$(pkg_get "$pkg_file" .strategy)
-    last_updated=$(pkg_get "$pkg_file" '.last_updated // "-"')
+    current=${yaml_current[$name]}
+    strategy=${yaml_strategy[$name]}
+    last_updated=${yaml_updated[$name]}
     # arch_out values that are no map count as none, as in the check
-    arches_out=$(pkg_get "$pkg_file" '.arch_out // {} | keys | join(" ")' 2>/dev/null) || arches_out=""
+    arches_out=${yaml_arches[$name]}
     status_file="${STATUS_DIR}/${name}"
     if [[ -f "$status_file" ]]; then
-      raw=$(cat "$status_file")
+      raw=$(<"$status_file")
       status=$(status_label "$raw" "$arches_out" "$current")
     elif [[ "$current" == "-" || "$current" == "null" ]]; then
       status="✨ new"
@@ -183,9 +216,7 @@ for pkg_file in "${pkg_files[@]}"; do
     fi
   fi
 
-  link="<a href=\"https://aur.archlinux.org/pkgbase/$(html_text "$name")\">$(html_text "$name")</a>"
-  row=$(table_row "$link" "$(html_text "$current")" "$(html_text "$strategy")" \
-    "$(html_text "$last_updated")" "$(html_text "$status")")
+  table_row "$name" "$current" "$strategy" "$last_updated" "$status"
   table_rows+=$row
   row_list+=("$row")
   name_list+=("$name")
@@ -251,6 +282,17 @@ write_letter_pages() {
   done
 }
 
+# Set rows to the first rows of attention that fit in room bytes, and kept to their count
+fit_attention() {
+  local LC_ALL=C row
+  rows="" kept=0
+  for row in "${attention[@]}"; do
+    ((${#rows} + ${#row} <= room)) || break
+    rows+=$row
+    kept=$((kept + 1))
+  done
+}
+
 readme_max=${AURTOMATOR_README_MAX_KIB:-400}
 if [[ ! "$readme_max" =~ ^[1-9][0-9]{0,5}$ ]]; then
   log_err "AURTOMATOR_README_MAX_KIB must be a number of KiB from 1: ${readme_max@Q}"
@@ -298,12 +340,7 @@ if (($(wc -c <"$new_readme") > readme_max * 1024)); then
     # Runs where most packages fail list most rows here, so the rows stop where the limit would pass
     write_readme "$block"$'\n\n'"$links"
     room=$((readme_max * 1024 - $(wc -c <"$new_readme") - ${#table_header} - 200))
-    rows="" kept=0
-    for row in "${attention[@]}"; do
-      (($(LC_ALL=C && printf '%s' "$rows$row" | wc -c) <= room)) || break
-      rows+=$row
-      kept=$((kept + 1))
-    done
+    fit_attention
     block+=$'\n\nNeeds attention:\n\n'"${table_header}${rows}"$'\n</table>'
     ((kept == ${#attention[@]})) || block+=$'\n\n'"$((${#attention[@]} - kept)) more packages need attention, in the pages below"
   fi
