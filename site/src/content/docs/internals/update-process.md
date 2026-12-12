@@ -49,7 +49,7 @@ check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --
 
 ## Prepare and publish
 
-PKGBUILDs are bash scripts, and steps 5 and 7 to 9 run them. Whoever can push to the AUR repository of a package, a co-maintainer for example, runs code there. The workflow splits the update so that this code never runs where the SSH key, the GPG key or the write token is: prepare runs it in a job of its own for each package, verify checks the checksums against the sources, and publish pushes files that neither job can change on the way.
+PKGBUILDs are bash scripts, and steps 5 and 7 to 9 run them. Whoever can push to the AUR repository of a package, a co-maintainer for example, runs code there. The workflow splits the update so that this code never runs where the SSH key, the GPG key or the write token is: prepare runs it in a container of its own for each package, verify checks the checksums against the sources, and publish pushes files that neither job can change on the way.
 
 **Prepare**, `update-pkg.sh --prepare <dir>`, holds no secrets:
 
