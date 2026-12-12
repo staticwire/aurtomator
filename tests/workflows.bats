@@ -1913,7 +1913,8 @@ BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
 # The workspace stays root's: builder gets its own directory, its SSH directory and its keyring
 @test "check-updates: nothing gives the workspace to builder" {
   local line count=0
-  run bash -c 'yq ".jobs[].steps[] | select(has(\"run\")) | .run" "$1"; yq ".runs.steps[] | .run" "$2"' _ "$CHECK_UPDATES" "$BUILDER_ACTION"
+  run bash -c 'yq ".jobs[].steps[] | select(has(\"run\")) | .run" "$1"; yq ".runs.steps[] | .run" "$2"; cat "$3"' _ \
+    "$CHECK_UPDATES" "$BUILDER_ACTION" "$BATS_TEST_DIRNAME/../scripts/copy-inputs.sh"
   [ "$status" -eq 0 ]
   for line in "${lines[@]}"; do
     [[ "$line" == *chown* && ! "$line" =~ ^[[:space:]]*# ]] || continue
@@ -1979,7 +1980,8 @@ run_builder_step() {
   local bin="$BATS_TEST_TMPDIR/bin" ws="$BATS_TEST_TMPDIR/ws" step=".jobs.$1.steps[] | select(.name == \"$2\")" args keep readme package
   local statuses handoff companions gitlab
   local action_dir="$BATS_TEST_TMPDIR/ws/aurtomator/.github/actions/run-as-builder"
-  mkdir -p "$bin" "$action_dir"
+  mkdir -p "$bin" "$action_dir" "$ws/aurtomator/scripts"
+  ln -sfn "$BATS_TEST_DIRNAME/../scripts/copy-inputs.sh" "$ws/aurtomator/scripts/copy-inputs.sh"
   printf '#!/bin/sh\necho "$*" >>"$CALL_LOGS/chown.log"\n' >"$bin/chown"
   printf '#!/bin/sh\necho "$*" >>"$CALL_LOGS/git.log"\n' >"$bin/git"
   rm -f "$BATS_TEST_TMPDIR/chown.log" "$BATS_TEST_TMPDIR/git.log"
