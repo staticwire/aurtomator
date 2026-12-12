@@ -2934,6 +2934,24 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_moved\n./status/_unverified\n./status/bar\n./status/foo' ]
 }
 
+# prepare-batch.sh uploads the handoff alone, and copies of other files would fill the runner
+# disk that the packages of a batch share
+@test "check-updates: Hand over of one package copies no status, YAML, README or page" {
+  local work="$BATS_TEST_TMPDIR/work"
+  make_handoff
+  mkdir -p "$work/.status" "$work/packages" "$work/table"
+  echo "new_version: 2.0" >"$work/.status/foo"
+  echo "name: foo" >"$work/packages/foo.yml"
+  echo readme >"$work/README.md"
+  echo page >"$work/table/a.md"
+  HAND_OVER_PACKAGE=foo run_hand_over_step
+  [ "$status" -eq 0 ]
+  [ -f "$BATS_TEST_TMPDIR/data/upload/prepared/foo/PKGBUILD" ]
+  run find "$BATS_TEST_TMPDIR/data/statuses" "$BATS_TEST_TMPDIR/results" -type f
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # Links would put a file that root can read into an artifact anyone with
 # read access to the repository can download
 @test "check-updates: Hand over copies no link, also one that find lists" {

@@ -56,13 +56,15 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
       # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
       if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
         [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
-        # Jobs of one package hand over that package alone
+        # Packages of prepare hand over their own files alone
         [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
         [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
         take "handoff/$f" "$DATA/upload/$f" "$(handoff_max "$f")"
       fi
     done
 fi
+# prepare-batch.sh uploads the handoff alone, and other copies would fill the disk of the batch
+[[ -z "${PACKAGE:-}" ]] || exit 0
 if [[ -d "$WORK/.status" && ! -L "$WORK/.status" ]]; then
   for f in "$WORK"/.status/*; do
     name=${f##*/}
