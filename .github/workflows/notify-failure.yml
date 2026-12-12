@@ -58,7 +58,7 @@ jobs:
             echo "::notice::No job of the run failed, so the canceled run gets no issue"
             exit 0
           else
-            # The name of a matrix job holds a package name, and a code span keeps an @ in it from
+            # Jobs of rules hold a package name in their names, and a code span keeps an @ in it from
             # mentioning a user; a package name holds no backtick
             # shellcheck disable=SC2016
             failed="\`$(sed ':a;N;$!ba;s/\n/`, `/g' <<<"$names")\`"

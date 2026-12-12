@@ -6032,7 +6032,7 @@ EOF
   GH_JOBS_JSON='{"jobs":[
     {"name":"pins","conclusion":"cancelled","runner_name":"GitHub Actions 2","started_at":"2026-11-13T09:55:00Z","completed_at":"2026-11-13T09:59:10Z"},
     {"name":"check-updates / check","conclusion":"cancelled","runner_name":"GitHub Actions 3","started_at":"2026-11-13T10:00:00Z","completed_at":"2026-11-13T10:30:40Z"},
-    {"name":"check-updates / prepare (demo)","conclusion":"cancelled","runner_name":"GitHub Actions 4","started_at":"2026-11-13T10:00:00Z","completed_at":"2026-11-13T10:02:00Z"},
+    {"name":"check-updates / prepare (1)","conclusion":"cancelled","runner_name":"GitHub Actions 4","started_at":"2026-11-13T10:00:00Z","completed_at":"2026-11-13T10:02:00Z"},
     {"name":"check-updates / status","conclusion":"cancelled","runner_name":"GitHub Actions 5","started_at":"2026-11-13T10:00:00Z","completed_at":"2026-11-13T10:19:10Z"}]}' run_notify_step
   [ "$status" -eq 0 ]
   grep -qF 'failed in `pins`, `check-updates / check`, `check-updates / status`.' "$GH_LOG"
@@ -6052,9 +6052,9 @@ EOF
 
 # The AUR takes a package name that starts with @, which outside a code span mentions a user
 @test "notify-failure: names a failed job of a package in a code span" {
-  GH_JOBS_JSON='{"jobs":[{"name":"check-updates / prepare (@owner)","conclusion":"failure"}]}' run_notify_step
+  GH_JOBS_JSON='{"jobs":[{"name":"check-updates / rules (@owner)","conclusion":"failure"}]}' run_notify_step
   [ "$status" -eq 0 ]
-  grep -qF 'failed in `check-updates / prepare (@owner)`.' "$GH_LOG"
+  grep -qF 'failed in `check-updates / rules (@owner)`.' "$GH_LOG"
 }
 
 @test "notify-failure: opens nothing for jobs canceled before their timeout-minutes" {
