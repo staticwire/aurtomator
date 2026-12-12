@@ -80,9 +80,9 @@ make_disk() {
 # Prints the status of cause $1
 cause_status() {
   case "$1" in
-    memory) echo "update_failed: prepare ran out of its $mem MiB of memory" ;;
+    memory) echo "update_failed: prepare ran out of its share of memory" ;;
     time) echo "update_failed: prepare ran past its time limit of $limit s" ;;
-    disk) echo "update_failed: prepare filled its $disk MiB of disk" ;;
+    disk) echo "update_failed: prepare filled its share of disk" ;;
     deadline) echo "update_failed: the prepare job had no time left for this package" ;;
   esac
 }

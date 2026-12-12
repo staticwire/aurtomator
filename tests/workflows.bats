@@ -7416,6 +7416,21 @@ uploaded() {
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"disk"* ]]
 }
 
+# The issues of failed packages get a comment when the status of a package changes, and the
+# shares change with the runner of each run
+@test "prepare-batch: gives a package killed for memory or with a full disk one status at any share" {
+  local mode first
+  for mode in oom full; do
+    set_mode foo "$mode"
+    FAKE_MEM_KB=10485760 FAKE_FREE_MB=24576 run_prepare_batch foo
+    [ "$status" -eq 0 ]
+    first=$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")
+    FAKE_MEM_KB=10481664 FAKE_FREE_MB=24572 run_prepare_batch foo
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "$first" ]
+  done
+}
+
 @test "prepare-batch: keeps the status that check-all.sh wrote" {
   set_mode foo oom-status
   run_prepare_batch foo
