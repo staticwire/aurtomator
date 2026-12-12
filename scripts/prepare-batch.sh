@@ -152,9 +152,12 @@ run_package() {
     fi
   fi
   if [[ -n "$dev" ]]; then
-    mkdir "$dir/data"
-    sudo env DATA="$dir/data" WORK="$work" RESULTS="$dir/results" PACKAGE="$pkg" "$code/scripts/hand-over.sh" \
-      >>"$host" 2>&1 || broke="Hand over"
+    # hand-over.sh needs that no process of the package runs, so only removed containers hand over
+    if [[ -z "$broke" ]]; then
+      mkdir "$dir/data"
+      sudo env DATA="$dir/data" WORK="$work" RESULTS="$dir/results" PACKAGE="$pkg" "$code/scripts/hand-over.sh" \
+        >>"$host" 2>&1 || broke="Hand over"
+    fi
     if sudo umount "$dir/disk" >>"$host" 2>&1 && sudo losetup -d "$dev" >>"$host" 2>&1; then
       rm -f "$dir/disk.img"
     else

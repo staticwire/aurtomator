@@ -7378,6 +7378,19 @@ uploaded() {
   grep -qx 'docker rm -f aurtomator-0' "$BATS_TEST_TMPDIR/host/calls.log"
 }
 
+# hand-over.sh reads the disk of a package only once no process of the package is left
+@test "prepare-batch: hands over nothing of a package whose container Docker cannot remove" {
+  FAKE_STUCK=aurtomator-0 SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo'"* ]]
+  [ "$(grep -c '^umount ' "$BATS_TEST_TMPDIR/host/calls.log")" -eq 2 ]
+  run uploaded
+  [ "$output" = "./prepared/bar/.SRCINFO
+./prepared/bar/PKGBUILD
+./prepared/bar/base
+./status/bar" ]
+}
+
 @test "prepare-batch: gives a package that filled its disk a status" {
   set_mode foo full
   run_prepare_batch foo
