@@ -165,12 +165,13 @@ run_package() {
   ((after == before)) || figures+=", $((after - before)) OOM kills"
   {
     flock 9
-    if [[ -d "$dir/data/upload" ]] && ! sudo cp -a "$dir/data/upload/." "$DATA/upload/"; then
+    # Hand over writes files of mode 0644, and the upload stays the runner user's
+    if [[ -d "$dir/data/upload" ]] && ! cp -R "$dir/data/upload/." "$DATA/upload/" 2>>"$host"; then
       broke="Hand over"
     fi
     if [[ -n "$cause" && ! -e "$DATA/upload/status/$pkg" ]]; then
-      sudo mkdir -p "$DATA/upload/status"
-      cause_status "$cause" | sudo tee "$DATA/upload/status/$pkg" >/dev/null
+      mkdir -p "$DATA/upload/status"
+      cause_status "$cause" >"$DATA/upload/status/$pkg"
     fi
     # The key of the status alone, since the package wrote the rest
     key=$(sed -n '1s/^\([a-z_]*\):.*/\1/p' "$DATA/upload/status/$pkg" 2>/dev/null) || key=""

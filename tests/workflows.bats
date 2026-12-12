@@ -1119,7 +1119,7 @@ action_run() {
 
 @test "check-updates: each job of builder adds builder after the checkouts and stops it with the actions" {
   local job at
-  for job in check prepare rules verify publish; do
+  for job in check rules verify publish; do
     echo "$job"
     at=$(step_index "$job" "Checkout aurtomator")
     run yq -o=json -I=0 ".jobs.$job.steps[$((at + 1))] | [.name, .uses]" "$CHECK_UPDATES"
@@ -1193,7 +1193,8 @@ action_run() {
 }
 
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
-# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default
+# $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default,
+# and nproc prints $FAKE_NPROC, 4 by default
 run_decide_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" results="$BATS_TEST_TMPDIR/results" pair
   local data="$BATS_TEST_TMPDIR/data"
@@ -1213,7 +1214,8 @@ run_decide_step() {
   fi
   printf '#!/bin/sh\nexit 97\n' >"$bin/sudo"
   printf '#!/bin/sh\nexit 97\n' >"$bin/git"
-  chmod +x "$bin/sudo" "$bin/git"
+  printf '#!/bin/sh\necho "${FAKE_NPROC:-4}"\n' >"$bin/nproc"
+  chmod +x "$bin/sudo" "$bin/git" "$bin/nproc"
   step_run check Decide >"$BATS_TEST_TMPDIR/step.sh"
   : >"$BATS_TEST_TMPDIR/output"
   (cd "$ws" && PATH="$bin:$PATH" DATA="$data" RESULTS="$results" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" \
@@ -1226,38 +1228,38 @@ run_decide_step() {
 @test "check-updates: Decide prepares when a package is outdated" {
   run run_decide_step pkg="new_version: 2.0.0" other=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="available_downgrade: 1.0.0"
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="new_build: 1.0.0" _assets=$'pkg\t1.0.0-b'
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="arch_back: 1.0.0 aarch64" _arches=$'pkg\t1.0.0\t\t'
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="source_check: 1.0.0"
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide prepares nothing while an asset is pending" {
   README_CHANGED=1 run run_decide_step pkg="pending: 2.0.0"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide prepares nothing while an update waits for its cooldown" {
   README_CHANGED=1 run run_decide_step pkg="cooldown: 2026-11-12"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   run run_decide_step pkg="cooldown: 2026-11-12"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide publishes only a change of the README" {
   README_CHANGED=1 run run_decide_step pkg="check_failed: API down"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   README_CHANGED=1 run run_decide_step pkg="downgrade_skipped: 1.0.0"
-  [ "$output" = $'prepare=false\nwork=true\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # Errors of failed checks hold lines of the server, as of a git ERR packet
@@ -1266,13 +1268,13 @@ run_decide_step() {
   printf 'name: pkg\n' >"$BATS_TEST_TMPDIR/ws/packages/pkg.yml"
   run run_decide_step pkg=$'check_failed: fatal: remote error: access denied\nnew_version: 9.9.9'
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide does nothing when nothing changed" {
   run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # Past the limit of the README a status can change on a page of the package table alone, such as the
@@ -1311,7 +1313,7 @@ run_decide_step() {
 @test "check-updates: Decide counts a missing copy of the README as unchanged" {
   NO_README_COPY=1 run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # aurtomator/aurtomator.sh is the runner of the release, and aurtomator.sh of
@@ -1321,7 +1323,7 @@ run_decide_step() {
   echo "old runner" >"$BATS_TEST_TMPDIR/ws/aurtomator.sh"
   run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide leaves an equal runner and a link alone" {
@@ -1329,12 +1331,12 @@ run_decide_step() {
   cp "$BATS_TEST_DIRNAME/../aurtomator.sh" "$BATS_TEST_TMPDIR/ws/aurtomator.sh"
   run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   echo "old runner" >"$BATS_TEST_TMPDIR/old"
   ln -sfn "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/ws/aurtomator.sh"
   run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide leaves the runner when the checkout of aurtomator holds none" {
@@ -1342,14 +1344,14 @@ run_decide_step() {
   echo "old runner" >"$BATS_TEST_TMPDIR/ws/aurtomator.sh"
   AURTOMATOR_TREE="$BATS_TEST_TMPDIR/bare" run run_decide_step pkg=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=false\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=false\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide lists the outdated packages for the jobs of prepare" {
   run run_decide_step b="new_version: 2.0.0" a="available_downgrade: 1.0.0" c="new_build: 1.0.0" \
     d=up_to_date e="pending: 2.0.0" f="check_failed: down" _assets=$'c\t1.0.0-b'
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["a","b","c"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"a b c"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_deferred" ]
 }
 
@@ -1357,35 +1359,33 @@ run_decide_step() {
   run run_decide_step "bad name=new_version: 2.0.0" "-x=new_version: 2.0.0" "Demo=new_version: 2.0.0" \
     "_x=new_version: 2.0.0" pkg="new_version: 2.0.0"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # builder of check writes the statuses, so a name without a package YAML would start a job
 @test "check-updates: Decide prepares no name without a package YAML" {
   NO_YAML="ghost a0" run run_decide_step ghost="new_version: 2.0.0" a0="arch_back: 1.0.0 aarch64" pkg="new_version: 2.0.0"
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["pkg"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # verify and publish take about 10 s a package of their 20 minutes
 @test "check-updates: Decide prepares 100 packages and leaves the rest for the next run" {
-  local pairs=() i expected=""
+  local pairs=() i
   for i in $(seq -w 1 102); do
     pairs+=("p$i=new_version: 2.0.0")
-  done
-  for i in $(seq -w 1 100); do
-    expected+="\"p$i\","
   done
   run run_decide_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "prepare=true" ]
-  [ "${lines[3]}" = "to-prepare=[${expected%,}]" ]
+  [ "$(jq -r '[.include[].packages | split(" ")[]] | sort | join(" ")' <<<"${lines[3]#prepare-matrix=}")" = \
+    "$(seq -f 'p%03g' 1 100 | paste -sd ' ')" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/statuses/_deferred")" = $'p101\np102' ]
   grep -qxF '::warning::2 outdated packages wait for the next run, which prepares at most 100' "$BATS_TEST_TMPDIR/decide.out"
 }
 
 @test "check-updates: Decide prepares in the next run the packages it left out" {
-  local pairs=() i deferred name
+  local pairs=() i deferred name prepared
   for i in $(seq -w 1 102); do
     pairs+=("p$i=new_version: 2.0.0")
   done
@@ -1395,16 +1395,46 @@ run_decide_step() {
   [ "$(wc -l <<<"$deferred")" -eq 2 ]
   RUN_NUMBER=2 run run_decide_step "${pairs[@]}"
   [ "$status" -eq 0 ]
-  [[ "${lines[3]}" == to-prepare=* ]]
+  prepared=" $(jq -r '.include[].packages' <<<"${lines[3]#prepare-matrix=}" | paste -sd ' ') "
   for name in $deferred; do
-    [[ "${lines[3]}" == *"\"$name\""* ]]
+    [[ "$prepared" == *" $name "* ]]
   done
+}
+
+@test "check-updates: Decide runs as many slots as the runner has CPUs, at most 4" {
+  FAKE_NPROC=1 run run_decide_step pkg="new_version: 2.0.0"
+  [ "$status" -eq 0 ]
+  [ "${lines[4]}" = "slots=1" ]
+  FAKE_NPROC=2 run run_decide_step pkg="new_version: 2.0.0"
+  [ "$status" -eq 0 ]
+  [ "${lines[4]}" = "slots=2" ]
+  FAKE_NPROC=8 run run_decide_step pkg="new_version: 2.0.0"
+  [ "$status" -eq 0 ]
+  [ "${lines[4]}" = "slots=4" ]
+}
+
+@test "check-updates: Decide deals the packages round-robin into batches of 5 packages a slot at most" {
+  local pairs=() i
+  for i in $(seq -w 1 13); do
+    pairs+=("p$i=new_version: 2.0.0")
+  done
+  FAKE_NPROC=1 run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "${lines[3]}" = 'prepare-matrix={"include":[{"batch":1,"packages":"p01 p04 p07 p10 p13"},{"batch":2,"packages":"p02 p05 p08 p11"},{"batch":3,"packages":"p03 p06 p09 p12"}]}' ]
+  pairs=()
+  for i in $(seq -w 1 100); do
+    pairs+=("p$i=new_version: 2.0.0")
+  done
+  run run_decide_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.include[] | [.batch, (.packages | split(" ") | length)]]' <<<"${lines[3]#prepare-matrix=}")" = \
+    '[[1,20],[2,20],[3,20],[4,20],[5,20]]' ]
 }
 
 @test "check-updates: Decide removes the _without and the _deferred of builder" {
   run run_decide_step pkg="new_version: 2.0.0" _without="" _deferred=other
   [ "$status" -eq 0 ]
-  [ "${lines[3]}" = 'to-prepare=["pkg"]' ]
+  [ "${lines[3]}" = 'prepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_without" ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_deferred" ]
 }
@@ -1425,26 +1455,26 @@ decide_stats() {
   echo "name: a" >"$BATS_TEST_TMPDIR/ws/packages/a.yml"
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   decide_stats 2026-11-10
   rm "$BATS_TEST_TMPDIR/ws/stats/card.svg"
   run run_decide_step a=up_to_date
-  [ "$output" = $'prepare=false\nwork=true\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   decide_stats 2026-11-10
   rm "$BATS_TEST_TMPDIR/ws/stats/events.csv"
   run run_decide_step a=up_to_date
-  [ "$output" = $'prepare=false\nwork=true\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 @test "check-updates: Decide publishes once the windows of the card moved" {
   decide_stats 2026-11-09
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=true\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=true\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   decide_stats 2026-11-10
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # Journals root cannot read would set work in every run, and publish would
@@ -1455,20 +1485,20 @@ decide_stats() {
   ln -sf /dev/zero "$ws/stats/events.csv"
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   grep -qx "::warning::'stats/events.csv' is a link or no regular file, so this run records no statistics" \
     "$BATS_TEST_TMPDIR/decide.out"
   rm -r "$ws/stats"
   echo x >"$ws/stats"
   run run_decide_step a=up_to_date
-  [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   grep -qx "::warning::'stats' is a link or no directory, so this run records no statistics" "$BATS_TEST_TMPDIR/decide.out"
   rm "$ws/stats"
   decide_stats 2026-11-09
   mv "$ws/stats" "$ws/other"
   ln -s other "$ws/stats"
   run run_decide_step a=up_to_date
-  [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
   grep -qx "::warning::'stats' is a link or no directory, so this run records no statistics" "$BATS_TEST_TMPDIR/decide.out"
 }
 
@@ -1477,7 +1507,7 @@ decide_stats() {
   echo 'time,package' >"$BATS_TEST_TMPDIR/ws/stats/events.csv"
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=false\nwork=false\npackages=true\nto-prepare=[]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
 }
 
 # Decide, Record statistics and the commit step read the copies of Hand over
@@ -1490,7 +1520,7 @@ decide_stats() {
 @test "check-updates: update-readme.sh runs as builder after check-all.sh, in check and publish" {
   run yq -o=json -I=0 '[.jobs[].steps[] | select(.uses == "./aurtomator/.github/actions/run-as-builder") | .with.readme // "false"]' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
-  [ "$output" = '["true","false","false","false","true"]' ]
+  [ "$output" = '["true","false","false","true"]' ]
   run run_blocks "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
   [[ "$output" != *"update-readme.sh"* ]]
@@ -1506,6 +1536,36 @@ decide_stats() {
   [ "$status" -eq 0 ]
   [ "$(cat "$ws/handoff-out/3/prepared/foo/PKGBUILD")" = "pkgbuild" ]
   [ ! -e "$ws/upload" ]
+  # prepare-batch.sh makes no upload when the host fails its checks
+  rm -rf "$ws"
+  mkdir "$ws"
+  run env -C "$ws" ATTEMPT=3 DATA="$ws" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$ws/handoff-out")" ]
+}
+
+# The packages of a batch run in the containers of prepare-batch.sh on the runner VM, so the job
+# has no container and no step of builder, and the packages that handed over go up after a failure
+@test "check-updates: prepare runs each batch of Decide through prepare-batch.sh" {
+  local now deadline skipped="always() && steps.prepare.outcome != 'skipped'"
+  run yq -o=json -I=0 '.jobs.prepare | [.name, has("container"), .strategy.matrix, .strategy["fail-fast"], .["timeout-minutes"]]' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = '["prepare (${{ matrix.batch }})",false,"${{ fromJSON(needs.check.outputs.prepare-matrix) }}",false,30]' ]
+  run yq -o=json -I=0 'explode(.) | [.jobs.prepare.steps[].name]' "$CHECK_UPDATES"
+  [ "$output" = '["Start","Install dependencies","Checkout","Checkout aurtomator","Download statuses","Prepare updates","Name the attempt","Upload handoff","Drop the checkouts"]' ]
+  [ "$(step_run prepare "Prepare updates")" = $'mkdir "$DATA"\n./aurtomator/scripts/prepare-batch.sh' ]
+  run yq -o=json -I=0 '.jobs.prepare.steps[] | select(.name == "Prepare updates") | [.id, .env.PACKAGES, .env.SLOTS, .env.DEADLINE]' "$CHECK_UPDATES"
+  [ "$output" = '["prepare","${{ matrix.packages }}","${{ needs.check.outputs.slots }}","${{ steps.start.outputs.deadline }}"]' ]
+  run yq -o=json -I=0 '[.jobs.prepare.steps[] | select(.name == "Name the attempt" or .name == "Upload handoff") | [.if, .with.name]]' "$CHECK_UPDATES"
+  [ "$output" = "[[\"$skipped\",null],[\"$skipped\",\"handoff-\${{ matrix.batch }}-\${{ github.run_attempt }}\"]]" ]
+  # Packages start while their time limit ends 27 minutes after Start
+  step_run prepare Start >"$BATS_TEST_TMPDIR/step.sh"
+  now=$EPOCHSECONDS
+  run env GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  deadline=$(sed -n 's/^deadline=//p' "$BATS_TEST_TMPDIR/output")
+  [ "$((deadline - now))" -ge 1620 ]
+  [ "$((deadline - now))" -le 1622 ]
 }
 
 # Helper: the prepared files of attempt $1 of a job of prepare for package
@@ -1783,11 +1843,11 @@ run_take_rules() {
 @test "check-updates: Decide lists the packages of _rules among those to prepare for the jobs of rules" {
   run run_decide_step a="new_version: 2.0.0" b="new_version: 2.0.0" c=up_to_date _rules=$'b\nc\nzz\nBad name\n../x\nb'
   [ "$status" -eq 0 ]
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["a","b"]\nrules=true\nto-rules=["b"]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"a b"}]}\nslots=4\nrules=true\nto-rules=["b"]' ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/statuses/_rules")" = b ]
   rm -rf "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/ws/packages"
   run run_decide_step a="new_version: 2.0.0" _rules=c
-  [ "$output" = $'prepare=true\nwork=true\npackages=true\nto-prepare=["a"]\nrules=false\nto-rules=[]' ]
+  [ "$output" = $'prepare=true\nwork=true\npackages=true\nprepare-matrix={"include":[{"batch":1,"packages":"a"}]}\nslots=4\nrules=false\nto-rules=[]' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_rules" ]
 }
 
@@ -1798,7 +1858,7 @@ run_take_rules() {
     if [[ "$step" == "Stop builder" ]]; then
       run action_run stop-builder "$step"
     elif [[ "$step" == "Hand over" ]]; then
-      [ "$(step_run prepare "$step")" = "./aurtomator/scripts/hand-over.sh" ]
+      [ "$(step_run check "$step")" = "./aurtomator/scripts/hand-over.sh" ]
       run cat "$BATS_TEST_DIRNAME/../scripts/hand-over.sh"
     else
       run step_run prepare "$step"
@@ -1822,7 +1882,7 @@ step_index() {
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
   local job builder hand
-  for job in check prepare verify publish; do
+  for job in check verify publish; do
     echo "$job"
     builder=$(yq ".jobs.$job.steps | to_entries | map(select(.value.uses == \"./aurtomator/.github/actions/run-as-builder\")) | .[0].key" "$CHECK_UPDATES")
     hand=$((builder + 2))
@@ -1933,12 +1993,12 @@ builder_steps() {
     select(.uses == "./aurtomator/.github/actions/run-as-builder") | $job + "\t" + .name' "$CHECK_UPDATES"
 }
 
-@test "check-updates: check-all.sh runs only through the run-as-builder action" {
+@test "check-updates: check-all.sh runs only through the run-as-builder action and prepare-batch.sh" {
   run run_blocks "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
   [[ "$output" != *"scripts/check-all.sh"* ]]
   run builder_steps
-  [ "${#lines[@]}" -eq 5 ]
+  [ "${#lines[@]}" -eq 4 ]
 }
 
 # builder parses the answers of upstreams in check, so the tokens stay with root, which parses none.
@@ -1975,7 +2035,7 @@ builder_steps() {
 
 # Runs the run-as-builder action with the inputs of step $2 of job $1 in $BATS_TEST_TMPDIR/ws,
 # with /data of the inputs in $BATS_TEST_TMPDIR/data and mocks of sudo, chown and git that log
-# their calls
+# their calls; $PACKAGE_INPUT and $COMPANIONS_INPUT take the place of the inputs of the step
 run_builder_step() {
   local bin="$BATS_TEST_TMPDIR/bin" ws="$BATS_TEST_TMPDIR/ws" step=".jobs.$1.steps[] | select(.name == \"$2\")" args keep readme package
   local statuses handoff companions gitlab
@@ -2022,6 +2082,7 @@ EOF
   keep=$(yq "$step | .with[\"keep-env\"] // \"\"" "$CHECK_UPDATES")
   readme=$(yq "$step | .with.readme // \"false\"" "$CHECK_UPDATES")
   companions=$(yq "$step | .with.companions // \"false\"" "$CHECK_UPDATES")
+  companions=${COMPANIONS_INPUT-$companions}
   package=$(yq "$step | .with.package // \"\"" "$CHECK_UPDATES")
   # shellcheck disable=SC2016
   package=${package//'${{ matrix.package }}'/${MATRIX_PACKAGE-foo}}
@@ -2049,7 +2110,6 @@ sudo_commands() {
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   expected=(
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
-    "prepare${tab}Prepare updates${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --prepare handoff cwd=$work${tab}"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
     "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
     "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
@@ -2072,7 +2132,7 @@ sudo_commands() {
 @test "run-as-builder: ends the processes of builder after check-all.sh, before the token" {
   local i stopped=-1 token=-1
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
-  STOP_FILE="$BATS_TEST_TMPDIR/stopped" LEFTOVER=1 SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  STOP_FILE="$BATS_TEST_TMPDIR/stopped" LEFTOVER=1 SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   for i in "${!lines[@]}"; do
     [[ "${lines[i]}" != stopped ]] || stopped=$i
@@ -2400,7 +2460,7 @@ make_builder_inputs() {
   printf 'foo\t2.0-x\nbar\t3.0-x\n' >"$BATS_TEST_TMPDIR/data/status/_assets"
   printf 'foo\t2.0\taarch64\t\nbar\t3.0\t\t\n' >"$BATS_TEST_TMPDIR/data/status/_arches"
   printf 'bar\tnotice\tNote\n' >"$BATS_TEST_TMPDIR/data/status/_alerts"
-  PACKAGE_INPUT=foo SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  PACKAGE_INPUT=foo COMPANIONS_INPUT=false SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status ./.status/_alerts ./.status/_arches ./.status/_assets ./.status/_upstream ./.status/foo ./packages ./packages/foo.yml)" ]
@@ -2433,7 +2493,7 @@ make_builder_inputs() {
   printf 'bar\t3.0\t\t\nfoo\t2.0\taarch64\t\n' >"$BATS_TEST_TMPDIR/data/status/_arches"
   printf 'bar\thold\tSplit package\nfoo\tnotice\tRead the notes\nfoo2\tnotice\tOther\n' >"$BATS_TEST_TMPDIR/data/status/_alerts"
   printf 'bar\tb\t\t\tv3\to/r\t\t\nfoo\tf\t\taccept\tv2\to/r\t\t\n' >"$BATS_TEST_TMPDIR/data/status/_sources"
-  PACKAGE_INPUT=foo SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  PACKAGE_INPUT=foo COMPANIONS_INPUT=false SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   [ "$(cat "$work/.status/_assets")" = $'foo\t2.0-x' ]
   [ "$(cat "$work/.status/_arches")" = $'foo\t2.0\taarch64\t' ]
@@ -2448,7 +2508,7 @@ make_builder_inputs() {
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   make_builder_inputs
   printf '100\t9.9-z\n1e2\t2.0-x\n' >"$BATS_TEST_TMPDIR/data/status/_assets"
-  PACKAGE_INPUT=1e2 SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  PACKAGE_INPUT=1e2 COMPANIONS_INPUT=false SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   [ "$(cat "$work/.status/_assets")" = $'1e2\t2.0-x' ]
 }
@@ -2461,7 +2521,7 @@ make_builder_inputs() {
     mv "$BATS_TEST_TMPDIR/$input" "$BATS_TEST_TMPDIR/real-${input##*/}"
     ln -s "$BATS_TEST_TMPDIR/real-${input##*/}" "$BATS_TEST_TMPDIR/$input"
   done
-  PACKAGE_INPUT=foo SUDO_OUT=ok run_builder_step prepare "Prepare updates"
+  PACKAGE_INPUT=foo COMPANIONS_INPUT=false SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   [ -z "$(ls -A "$work")" ]
 }
@@ -2520,7 +2580,7 @@ make_builder_inputs() {
   local steps step token runs
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   mapfile -t steps < <(builder_steps)
-  [ "${#steps[@]}" -eq 5 ]
+  [ "${#steps[@]}" -eq 4 ]
   for step in "${steps[@]}"; do
     echo "$step"
     rm -rf "$BATS_TEST_TMPDIR/work"
@@ -2546,7 +2606,7 @@ make_builder_inputs() {
   local steps step
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   mapfile -t steps < <(builder_steps)
-  [ "${#steps[@]}" -eq 5 ]
+  [ "${#steps[@]}" -eq 4 ]
   for step in "${steps[@]}"; do
     echo "$step"
     rm -rf "$BATS_TEST_TMPDIR/work"
@@ -2558,9 +2618,9 @@ make_builder_inputs() {
 
 # check requires a branch before it installs anything, and the action of Add builder comes with the
 # checkout of aurtomator
-@test "check-updates: check, prepare, rules, verify and publish install first and check out before Add builder" {
+@test "check-updates: check, rules, verify and publish install first and check out before Add builder" {
   local job first
-  for job in check prepare rules verify publish; do
+  for job in check rules verify publish; do
     echo "$job"
     first=0
     [[ "$job" != check ]] || first=1
@@ -2570,12 +2630,16 @@ make_builder_inputs() {
   done
 }
 
-@test "check-updates: only Add builder adds a user, builder with the uid 2000" {
+@test "check-updates: only Add builder and the image of prepare add a user, builder with the uid 2000" {
   local file
   # has() does not follow an alias, so explode() writes out each one first
-  run yq 'explode(.) | .jobs[].steps[] | select(has("run")) | .run' "$CHECK_UPDATES"
+  run yq 'explode(.) | .jobs | to_entries[] | .key as $job | .value.steps[] | select(has("run")) |
+    select(.run | test("useradd")) | $job + ": " + .name' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
-  [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -c useradd)" -eq 0 ]
+  [ "$output" = "prepare: Install dependencies" ]
+  run step_run prepare "Install dependencies"
+  [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -oE 'useradd [^|]*builder')" = \
+    $'useradd -m -u 2000 -g 2000 builder\nuseradd -M -U -u 2000 -s /usr/sbin/nologin builder' ]
   for file in "$GITHUB_DIR"/actions/*/action.yml; do
     run yq '.runs.steps[] | select(has("run")) | .run' "$file"
     if [[ "$file" == */add-builder/action.yml ]]; then
@@ -5467,7 +5531,7 @@ exit "${PACMAN_RC:-0}"
 
 @test "check-updates: each job with a checkout closes its files before downloads and builder" {
   local job at key
-  for job in check prepare rules verify publish; do
+  for job in check rules verify publish; do
     echo "$job"
     at=$(step_index "$job" "Add builder")
     [ "$at" -eq $(($(step_index "$job" "Checkout aurtomator") + 1)) ]
@@ -5482,16 +5546,20 @@ exit "${PACMAN_RC:-0}"
 }
 
 # Pull requests can commit any directory into the checkout, and the jobs that check it out
-# read and write the files of the run under /data alone
-@test "check-updates: the jobs with a checkout keep the files of the run in /data" {
-  run yq '[(.jobs.check, .jobs.prepare, .jobs.rules, .jobs.verify, .jobs.publish) | .steps[] |
+# read and write the files of the run under /data alone, prepare on the runner VM under the runner temp
+@test "check-updates: the jobs with a checkout keep the files of the run in /data or the runner temp" {
+  run yq '[(.jobs.check, .jobs.rules, .jobs.verify, .jobs.publish) | .steps[] |
     select(.uses // "" | test("^actions/(up|down)load-artifact@")) | .with.path] |
     (length | tostring) + " " + (map(test("^/data/[a-z-]+/?$")) | all | tostring)' "$CHECK_UPDATES"
-  [ "$output" = "12 true" ]
+  [ "$output" = "10 true" ]
+  run yq '([.jobs.prepare.steps[] | select(.uses // "" | test("^actions/(up|down)load-artifact@")) | .with.path] +
+    [.jobs.prepare.steps[] | (.env.STATUSES, .env.DATA) | select(.)]) |
+    (length | tostring) + " " + (map(test("^\\$\\{\\{ runner.temp \\}\\}/[a-z/-]+$")) | all | tostring)' "$CHECK_UPDATES"
+  [ "$output" = "5 true" ]
   run yq '[.jobs[].steps[] | select(.uses // "" | test("run-as-builder$")) | .with | (.statuses, .handoff) | select(.)] |
     sort | unique | join(",")' "$CHECK_UPDATES"
   [ "$output" = "/data/handoff,/data/status" ]
-  run yq '[.jobs[].steps[] | select(.env.DATA) | .env.DATA] | unique | join(",")' "$CHECK_UPDATES"
+  run yq '[.jobs | del(.prepare) | .[].steps[] | select(.env.DATA) | .env.DATA] | unique | join(",")' "$CHECK_UPDATES"
   [ "$output" = "/data" ]
 }
 
@@ -6021,7 +6089,7 @@ EOF
   [ -n "$table" ]
   calling_workflow 1 >"$calling"
   [ "$(jq -cS . <<<"$table")" = "$({ yq -o=json '.jobs' "$workflow" && yq -o=json '{"pins": .jobs.pins}' "$calling"; } |
-    jq -cS -s 'add | to_entries | map({(.value.name // .key): .value."timeout-minutes"}) | add')" ]
+    jq -cS -s 'add | to_entries | map({(.value.name // .key | sub(" [(].*$"; "")): .value."timeout-minutes"}) | add')" ]
 }
 
 @test "notify-failure: opens the issue when the jobs cannot be listed" {
@@ -7228,6 +7296,16 @@ uploaded() {
 ./status/bar
 ./status/foo" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "new_version: 2.0" ]
+}
+
+# The step after the script moves the upload as the runner user, which needs write access to it
+@test "prepare-batch: writes the upload as the runner user, statuses of the host included" {
+  set_mode bar oom
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" == *memory* ]]
+  run grep -F "$BATS_TEST_TMPDIR/data/upload" "$BATS_TEST_TMPDIR/host/calls.log"
+  [ "$status" -eq 1 ]
 }
 
 @test "prepare-batch: writes the output of a package to its own disk and prints its first 16 MiB" {
