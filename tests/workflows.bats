@@ -1797,6 +1797,9 @@ run_take_rules() {
     echo "$step"
     if [[ "$step" == "Stop builder" ]]; then
       run action_run stop-builder "$step"
+    elif [[ "$step" == "Hand over" ]]; then
+      [ "$(step_run prepare "$step")" = "./aurtomator/scripts/hand-over.sh" ]
+      run cat "$BATS_TEST_DIRNAME/../scripts/hand-over.sh"
     else
       run step_run prepare "$step"
     fi
@@ -2731,8 +2734,8 @@ EOF
   [[ "$output" == *"::error::"* ]]
 }
 
-# Runs the Hand over step of prepare in $BATS_TEST_TMPDIR/ws, with work/ of builder, results/
-# of root and a new data/ beside it; sudo runs the command of -u builder as the test user
+# Runs hand-over.sh in $BATS_TEST_TMPDIR/ws, with work/ of builder, results/ of root and
+# a new data/ beside it; sudo runs the command of -u builder as the test user
 run_hand_over_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
   rm -rf "$BATS_TEST_TMPDIR/data"
@@ -2747,11 +2750,9 @@ EOF
   chmod +x "$bin/sudo"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   : >"$SUDO_LOG"
-  step_run prepare "Hand over" >"$BATS_TEST_TMPDIR/step.sh"
-  # shellcheck disable=SC2086
   run env -C "$BATS_TEST_TMPDIR/ws" PATH="$bin:$PATH" SUDO_LOG="$SUDO_LOG" WORK="$BATS_TEST_TMPDIR/work" \
     DATA="$BATS_TEST_TMPDIR/data" RESULTS="$BATS_TEST_TMPDIR/results" PACKAGE="${HAND_OVER_PACKAGE:-}" \
-    sh ${HAND_OVER_SHELL:--e} "$BATS_TEST_TMPDIR/step.sh"
+    "$BATS_TEST_DIRNAME/../scripts/hand-over.sh"
 }
 
 # Writes the files that prepare hands over for the package foo into the
@@ -2993,17 +2994,12 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
 # prepare hands over no status/ when no update failed. bashcov exports
 # SHELLOPTS, so in CI the step runs with pipefail.
 @test "check-updates: Hand over copies a handoff without statuses" {
-  local ws="$BATS_TEST_TMPDIR/ws" shell
-  for shell in "-e" "-eo pipefail"; do
-    echo "$shell"
-    rm -rf "$ws" "$BATS_TEST_TMPDIR/work"
-    make_handoff
-    rm -r "$BATS_TEST_TMPDIR/work/handoff/status"
-    HAND_OVER_SHELL="$shell" run_hand_over_step
-    [ "$status" -eq 0 ]
-    run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
-    [ "$output" = $'./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base' ]
-  done
+  make_handoff
+  rm -r "$BATS_TEST_TMPDIR/work/handoff/status"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = $'./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base' ]
 }
 
 @test "check-updates: Hand over copies nothing without a directory of builder" {

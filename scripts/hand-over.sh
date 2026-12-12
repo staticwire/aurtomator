@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+#
+# hand-over.sh - Copy what builder wrote in WORK as data, once no process of builder runs:
+# the handoff into DATA/upload, the statuses into DATA/statuses, and the README, the YAMLs
+# and the table pages into RESULTS. With PACKAGE set, only the handoff of that package.
+
+set -euo pipefail
+
+mkdir "$DATA/upload" "$DATA/statuses"
+install -d -m 0700 "$RESULTS" "$RESULTS/packages"
+[[ -d "$WORK" && ! -L "$WORK" ]] || exit 0
+# Copies $WORK/$1 to $2 when it is a regular file of at most $3 bytes. builder reads it,
+# so a link reaches only what builder can read, and head stops one byte past the limit.
+take() {
+  [[ -f "$WORK/$1" && ! -L "$WORK/$1" ]] || return 0
+  mkdir -p "$(dirname "$2")"
+  # The redirect is root's on purpose
+  # shellcheck disable=SC2024
+  sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
+  if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
+    rm -f -- "$2"
+    echo "::warning::$1 is larger than $3 bytes, so 'Hand over' skips it"
+  fi
+}
+# No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
+# one commit id, a status keeps at most 3900 bytes of an error, and keys are export-minimal
+handoff_max() {
+  case "$1" in
+    */base) echo 64 ;;
+    status/* | */keys/pgp/*) echo 65536 ;;
+    *) echo 1048576 ;;
+  esac
+}
+results_max=16777216
+# Package names never start with a dot, so . and .. do not match
+name_re='[a-z0-9][a-z0-9.+_-]*'
+if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
+  # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
+  declare -A key_count=() key_bytes=() keys_over=()
+  while IFS=' ' read -r -d '' size f; do
+    [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
+    name=${BASH_REMATCH[1]}
+    key_count[$name]=$((${key_count[$name]:-0} + 1))
+    key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
+  done < <(cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+  for name in "${!key_count[@]}"; do
+    count=${key_count[$name]} bytes=${key_bytes[$name]}
+    if ((count > 32 || bytes > 262144)); then
+      keys_over[$name]=1
+      echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'Hand over' takes none of them"
+    fi
+  done
+  # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
+  (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
+    while IFS= read -r -d '' f; do
+      # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
+      if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
+        [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
+        # Jobs of one package hand over that package alone
+        [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
+        [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
+        take "handoff/$f" "$DATA/upload/$f" "$(handoff_max "$f")"
+      fi
+    done
+fi
+if [[ -d "$WORK/.status" && ! -L "$WORK/.status" ]]; then
+  for f in "$WORK"/.status/*; do
+    name=${f##*/}
+    # The records of the run, such as _upstream, start with _
+    [[ "$name" =~ ^(${name_re}|_[a-z]+)$ ]] || continue
+    take ".status/$name" "$DATA/statuses/$name" "$results_max"
+  done
+fi
+take README.md "$RESULTS/README.md" "$results_max"
+if [[ -d "$WORK/packages" && ! -L "$WORK/packages" ]]; then
+  for f in "$WORK"/packages/*.yml; do
+    name=${f##*/}
+    [[ "$name" =~ ^${name_re}\.yml$ ]] || continue
+    take "packages/$name" "$RESULTS/packages/$name" "$results_max"
+  done
+fi
+# Past its limit, the README leaves the package table to a page for each first letter
+if [[ -d "$WORK/table" && ! -L "$WORK/table" ]]; then
+  for f in "$WORK"/table/*.md; do
+    name=${f##*/}
+    [[ "$name" =~ ^(0-9|[a-z])(-[1-9][0-9]*)?\.md$ ]] || continue
+    take "table/$name" "$RESULTS/table/$name" "$results_max"
+  done
+fi
