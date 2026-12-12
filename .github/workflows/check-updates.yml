@@ -145,7 +145,8 @@ jobs:
       issues: read # check-all.sh reads the sources that the open issues of moved sources name
     outputs:
       prepare: ${{ steps.decide.outputs.prepare }}
-      to-prepare: ${{ steps.decide.outputs.to-prepare }}
+      prepare-matrix: ${{ steps.decide.outputs.prepare-matrix }}
+      slots: ${{ steps.decide.outputs.slots }}
       rules: ${{ steps.decide.outputs.rules }}
       to-rules: ${{ steps.decide.outputs.to-rules }}
       work: ${{ steps.decide.outputs.work }}
@@ -223,88 +224,7 @@ jobs:
           DATA: /data
           WORK: /work
           RESULTS: /results
-        run: |
-          mkdir "$DATA/upload" "$DATA/statuses"
-          install -d -m 0700 "$RESULTS" "$RESULTS/packages"
-          [[ -d "$WORK" && ! -L "$WORK" ]] || exit 0
-          # Copies $WORK/$1 to $2 when it is a regular file of at most $3 bytes. builder reads it,
-          # so a link reaches only what builder can read, and head stops one byte past the limit.
-          take() {
-            [[ -f "$WORK/$1" && ! -L "$WORK/$1" ]] || return 0
-            mkdir -p "$(dirname "$2")"
-            # The redirect is root's on purpose
-            # shellcheck disable=SC2024
-            sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
-            if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
-              rm -f -- "$2"
-              echo "::warning::$1 is larger than $3 bytes, so 'Hand over' skips it"
-            fi
-          }
-          # No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
-          # one commit id, a status keeps at most 3900 bytes of an error, and keys are export-minimal
-          handoff_max() {
-            case "$1" in
-              */base) echo 64 ;;
-              status/* | */keys/pgp/*) echo 65536 ;;
-              *) echo 1048576 ;;
-            esac
-          }
-          results_max=16777216
-          # Package names never start with a dot, so . and .. do not match
-          name_re='[a-z0-9][a-z0-9.+_-]*'
-          if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
-            # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
-            declare -A key_count=() key_bytes=() keys_over=()
-            while IFS=' ' read -r -d '' size f; do
-              [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
-              name=${BASH_REMATCH[1]}
-              key_count[$name]=$((${key_count[$name]:-0} + 1))
-              key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
-            done < <(cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
-            for name in "${!key_count[@]}"; do
-              count=${key_count[$name]} bytes=${key_bytes[$name]}
-              if ((count > 32 || bytes > 262144)); then
-                keys_over[$name]=1
-                echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'Hand over' takes none of them"
-              fi
-            done
-            # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
-            (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
-              while IFS= read -r -d '' f; do
-                # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
-                if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
-                  [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
-                  # Jobs of one package hand over that package alone
-                  [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
-                  [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
-                  take "handoff/$f" "$DATA/upload/$f" "$(handoff_max "$f")"
-                fi
-              done
-          fi
-          if [[ -d "$WORK/.status" && ! -L "$WORK/.status" ]]; then
-            for f in "$WORK"/.status/*; do
-              name=${f##*/}
-              # The records of the run, such as _upstream, start with _
-              [[ "$name" =~ ^(${name_re}|_[a-z]+)$ ]] || continue
-              take ".status/$name" "$DATA/statuses/$name" "$results_max"
-            done
-          fi
-          take README.md "$RESULTS/README.md" "$results_max"
-          if [[ -d "$WORK/packages" && ! -L "$WORK/packages" ]]; then
-            for f in "$WORK"/packages/*.yml; do
-              name=${f##*/}
-              [[ "$name" =~ ^${name_re}\.yml$ ]] || continue
-              take "packages/$name" "$RESULTS/packages/$name" "$results_max"
-            done
-          fi
-          # Past its limit, the README leaves the package table to a page for each first letter
-          if [[ -d "$WORK/table" && ! -L "$WORK/table" ]]; then
-            for f in "$WORK"/table/*.md; do
-              name=${f##*/}
-              [[ "$name" =~ ^(0-9|[a-z])(-[1-9][0-9]*)?\.md$ ]] || continue
-              take "table/$name" "$RESULTS/table/$name" "$results_max"
-            done
-          fi
+        run: ./aurtomator/scripts/hand-over.sh
 
       - name: Decide
         id: decide
@@ -313,7 +233,7 @@ jobs:
           RESULTS: /results
         run: |
           # verify and publish take about 10 s a package of their 20 minutes, so prepare takes 100
-          # outdated packages, below the 256 jobs that a matrix runs
+          # outdated packages
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
           # Only --publish writes _without and only this step writes _deferred and the _rules that
           # publish reads, so the step takes _rules of builder as a list of names and deletes the rest
@@ -336,7 +256,7 @@ jobs:
               "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | "source_check: "*) ;;
               *) continue ;;
             esac
-            # builder writes the statuses, so a name takes a prepare job only with its YAML
+            # builder writes the statuses, so a name goes to prepare only with its YAML
             [[ -f "packages/$name.yml" ]] || continue
             outdated+=("$name")
           done
@@ -355,13 +275,23 @@ jobs:
             fi
           done
           prepare=false
-          list='[]'
-          if ((${#to_prepare[@]} > 0)); then
-            prepare=true
-            # The pattern lets no quote or backslash into a name
-            list=$(printf '"%s",' "${to_prepare[@]}")
-            list="[${list%,}]"
-          fi
+          ((${#to_prepare[@]} == 0)) || prepare=true
+          # Jobs of prepare run a slot a CPU, at most 4, and 5 packages a slot. The packages go to the
+          # batches round-robin, so two batches differ by one package at most.
+          slots=$(nproc)
+          ((slots <= 4)) || slots=4
+          size=$((5 * slots))
+          jobs=$(((${#to_prepare[@]} + size - 1) / size))
+          batches=()
+          for i in "${!to_prepare[@]}"; do
+            batches[i % jobs]+=" ${to_prepare[i]}"
+          done
+          # The pattern lets no quote or backslash into a name
+          matrix=""
+          for i in "${!batches[@]}"; do
+            matrix+="{\"batch\":$((i + 1)),\"packages\":\"${batches[i]# }\"},"
+          done
+          matrix="{\"include\":[${matrix%,}]}"
           rules=false
           rules_list='[]'
           if ((${#to_rules[@]} > 0)); then
@@ -414,7 +344,8 @@ jobs:
             echo "prepare=$prepare"
             echo "work=$work"
             echo "packages=$packages"
-            echo "to-prepare=$list"
+            echo "prepare-matrix=$matrix"
+            echo "slots=$slots"
             echo "rules=$rules"
             echo "to-rules=$rules_list"
           } >>"$GITHUB_OUTPUT"
@@ -435,29 +366,41 @@ jobs:
         if: always()
         run: rm -rf -- .git aurtomator
 
-  # Every step that executes a PKGBUILD from the AUR runs here, without secrets or a token.
-  # Each package gets a job of its own, so the code of a PKGBUILD reaches only its package.
+  # Every step that executes a PKGBUILD from the AUR runs here, without secrets or a token. Each
+  # package runs in a container of its own, so the code of a PKGBUILD reaches only its package.
   prepare:
-    name: prepare
+    name: prepare (${{ matrix.batch }})
     needs: [image, check]
     if: needs.check.outputs.prepare == 'true'
     runs-on: ubuntu-latest
-    container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        package: ${{ fromJSON(needs.check.outputs.to-prepare) }}
-    # Hand over takes the files of this package alone
-    env:
-      PACKAGE: ${{ matrix.package }}
+      matrix: ${{ fromJSON(needs.check.outputs.prepare-matrix) }}
 
     steps:
+      # Packages start while their time limit ends 3 minutes before the limit of the job, which
+      # leaves time for the upload
+      - name: Start
+        id: start
+        run: echo "deadline=$((EPOCHSECONDS + 27 * 60))" >>"$GITHUB_OUTPUT"
+
+      # The image of the packages adds the tools of prepare and builder with the uid 2000 to the
+      # pinned image, and the host gets builder too, as which Hand over reads
       - name: Install dependencies
+        env:
+          BASE: ${{ needs.image.outputs.ref }}
         run: |
+          docker run -i --name aurtomator-image "$BASE" bash -e <<'EOF'
           pacman-key --init
           pacman -Sy --noconfirm --needed archlinux-keyring
           pacman -Su --noconfirm --needed git openssh namcap jq go-yq pacman-contrib
+          groupadd -g 2000 builder
+          useradd -m -u 2000 -g 2000 builder
+          EOF
+          docker commit aurtomator-image aurtomator-prepare
+          docker rm aurtomator-image
+          sudo useradd -M -U -u 2000 -s /usr/sbin/nologin builder
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -472,45 +415,46 @@ jobs:
           path: aurtomator
           persist-credentials: false
 
-      - name: Add builder
-        uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
-
       # By the id of the upload, never by name. Empty ids would download every artifact of
       # the run, and no artifact has the id 0.
       - name: Download statuses
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.check.outputs.checked-id || '0' }}
-          path: /data/status
+          path: ${{ runner.temp }}/status
 
       - name: Prepare updates
-        uses: ./aurtomator/.github/actions/run-as-builder # zizmor: ignore[self-repository] run-as-builder runs the scripts of the aurtomator/ checkout
-        with:
-          args: --prepare handoff
-          package: ${{ matrix.package }}
-          statuses: /data/status
+        id: prepare
+        env:
+          PACKAGES: ${{ matrix.packages }}
+          SLOTS: ${{ needs.check.outputs.slots }}
+          IMAGE: aurtomator-prepare
+          STATUSES: ${{ runner.temp }}/status
+          DATA: ${{ runner.temp }}/data
+          DEADLINE: ${{ steps.start.outputs.deadline }}
+          SCRATCH: /srv/aurtomator
+        run: |
+          mkdir "$DATA"
+          ./aurtomator/scripts/prepare-batch.sh
 
-      - name: Stop builder
-        id: stop
-        if: always()
-        uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
-
-      - *hand-over
-
-      # Each attempt gets a directory of its own, so verify can take the newest one of a package
+      # Each attempt gets a directory of its own, so verify can take the newest one of a package.
+      # Failed packages fail the step after the others handed over, and those still go up.
       - name: Name the attempt
+        if: always() && steps.prepare.outcome != 'skipped'
         env:
           ATTEMPT: ${{ github.run_attempt }}
-          DATA: /data
+          DATA: ${{ runner.temp }}/data
         run: |
           mkdir "$DATA/handoff-out"
-          mv "$DATA/upload" "$DATA/handoff-out/$ATTEMPT"
+          # prepare-batch.sh makes the upload once the host passed its checks
+          [ ! -d "$DATA/upload" ] || mv "$DATA/upload" "$DATA/handoff-out/$ATTEMPT"
 
       - name: Upload handoff
+        if: always() && steps.prepare.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: handoff-${{ matrix.package }}-${{ github.run_attempt }}
-          path: /data/handoff-out/
+          name: handoff-${{ matrix.batch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/data/handoff-out/
           # .SRCINFO starts with a dot
           include-hidden-files: true
           if-no-files-found: error
