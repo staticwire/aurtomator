@@ -7086,3 +7086,239 @@ EOF
     [ "$output" = "::error::'sudo' passes $name to 'builder'" ]
   done
 }
+
+# Runs prepare-batch.sh for the packages $@ in $BATS_TEST_TMPDIR/ws, each with its YAML and its
+# status, with the host commands of tests/helpers/fake-host.sh; FAKE_* shape the host
+run_prepare_batch() {
+  local ws="$BATS_TEST_TMPDIR/ws" host="$BATS_TEST_TMPDIR/host" cmd pkg
+  # PATH skips a file that cannot run, and the script would reach the sudo and docker of the host
+  [ -x "$BATS_TEST_DIRNAME/helpers/fake-host.sh" ]
+  rm -rf "$ws" "$host" "$BATS_TEST_TMPDIR/status" "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/scratch"
+  mkdir -p "$ws/packages" "$host/bin" "$host/units" "$host/cgroup" "$BATS_TEST_TMPDIR/mode" "$BATS_TEST_TMPDIR/status" \
+    "$BATS_TEST_TMPDIR/data"
+  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown; do
+    ln -s "$BATS_TEST_DIRNAME/helpers/fake-host.sh" "$host/bin/$cmd"
+  done
+  [[ -n "${NO_CGROUP2:-}" ]] || : >"$host/cgroup/cgroup.controllers"
+  printf 'MemTotal: 16777216 kB\nMemAvailable: %s kB\n' "${FAKE_MEM_KB:-10485760}" >"$host/meminfo"
+  for pkg in "$@"; do
+    printf 'name: %s\n' "$pkg" >"$ws/packages/$pkg.yml"
+    printf 'new_version: 2.0\n' >"$BATS_TEST_TMPDIR/status/$pkg"
+  done
+  printf '%s\t1.0\n' "$@" other >"$BATS_TEST_TMPDIR/status/_arches"
+  run env -C "$ws" PATH="$host/bin:$PATH" FAKE_HOST="$host" FAKE_MODES="$BATS_TEST_TMPDIR/mode" \
+    AURTOMATOR_CGROUP_ROOT="$host/cgroup" AURTOMATOR_MEMINFO="$host/meminfo" PACKAGES="$*" SLOTS="${SLOTS:-4}" IMAGE=prep \
+    STATUSES="$BATS_TEST_TMPDIR/status" DATA="$BATS_TEST_TMPDIR/data" DEADLINE="${DEADLINE:-$((EPOCHSECONDS + 3600))}" \
+    SCRATCH="$BATS_TEST_TMPDIR/scratch" GITHUB_REPOSITORY=owner/aur-packages \
+    timeout 60 "$BATS_TEST_DIRNAME/../scripts/prepare-batch.sh"
+}
+
+# Makes the container of package $1 run as $2 of tests/helpers/fake-host.sh
+set_mode() {
+  mkdir -p "$BATS_TEST_TMPDIR/mode"
+  echo "$2" >"$BATS_TEST_TMPDIR/mode/$1"
+}
+
+# Prints the files under DATA/upload
+uploaded() {
+  (cd "$BATS_TEST_TMPDIR/data/upload" && find . -type f | LC_ALL=C sort)
+}
+
+@test "prepare-batch: fails, names what the host lacks and starts no container" {
+  local host="$BATS_TEST_TMPDIR/host"
+  NO_CGROUP2=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"cgroup v2"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_DRIVER=cgroupfs run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"cgroupfs"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_SUDO_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"sudo"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_DIO=0 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"direct I/O"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_NO_SLICE=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"aurtoslot1.slice"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+}
+
+@test "prepare-batch: runs at most as many slots as CPUs and packages, and shares memory and disk among them" {
+  local host="$BATS_TEST_TMPDIR/host"
+  FAKE_NPROC=2 run_prepare_batch a b c
+  [ "$status" -eq 0 ]
+  # 10 GiB of MemAvailable less 2 GiB, and 24 GiB of free disk less 8 GiB, for 2 slots
+  [ "$(cat "$host/units/aurtoslot1.slice")" = $'[Slice]\nMemoryAccounting=yes\nMemoryHigh=3221225472\nMemoryMax=4294967296\nMemorySwapMax=0' ]
+  cmp "$host/units/aurtoslot1.slice" "$host/units/aurtoslot2.slice"
+  [ ! -e "$host/units/aurtoslot3.slice" ]
+  run awk '{ print $1 }' "$host/attached.log"
+  [ "$output" = $'1048576\n8589934592\n8589934592\n8589934592' ]
+  SLOTS=4 run_prepare_batch a
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^MemoryMax=//p' "$host/units/aurtoslot1.slice")" = 8589934592 ]
+  [ ! -e "$host/units/aurtoslot2.slice" ]
+}
+
+@test "prepare-batch: fails when a share falls below its least size" {
+  FAKE_MEM_KB=2097152 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-0.args" ]
+  FAKE_FREE_MB=9000 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-0.args" ]
+}
+
+@test "prepare-batch: runs each package in a hardened container in the slice of its slot" {
+  local host="$BATS_TEST_TMPDIR/host" i expected
+  SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  for i in 0 1; do
+    expected=(--name "aurtomator-$i" --log-driver none --user 2000:2000 --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m
+      --cap-drop ALL --security-opt no-new-privileges --init --pids-limit 1024 --network "aurtomator-$i"
+      --cgroup-parent aurtoslot1.slice -e HOME=/work/home -e TMPDIR=/work/tmp -e GITHUB_REPOSITORY -w /work
+      -v "$BATS_TEST_TMPDIR/scratch/p$i/disk/work:/work" -v "$(cd "$BATS_TEST_DIRNAME/.." && pwd):/opt/aurtomator:ro"
+      prep bash -c)
+    [ "$(head -n "${#expected[@]}" "$host/run-aurtomator-$i.args")" = "$(printf '%s\n' "${expected[@]}")" ]
+    grep -qxF '/opt/aurtomator/scripts/check-all.sh --prepare handoff' "$host/run-aurtomator-$i.args"
+    grep -qx "docker network create aurtomator-$i" "$host/calls.log"
+    grep -qx "docker rm -f aurtomator-$i" "$host/calls.log"
+    grep -qx "docker network rm aurtomator-$i" "$host/calls.log"
+  done
+}
+
+@test "prepare-batch: gives each container the files of its package alone" {
+  local host="$BATS_TEST_TMPDIR/host"
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [ "$(cat "$host/inputs-foo")" = $'./.status/_arches\n./.status/foo\n./packages/foo.yml' ]
+  [ "$(cat "$host/arches-foo")" = $'foo\t1.0' ]
+  [ "$(cat "$host/inputs-bar")" = $'./.status/_arches\n./.status/bar\n./packages/bar.yml' ]
+  [ "$(cat "$host/arches-bar")" = $'bar\t1.0' ]
+}
+
+@test "prepare-batch: puts each package on a disk of its own with direct I/O and removes it after" {
+  local host="$BATS_TEST_TMPDIR/host"
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^losetup --find --show --direct-io=on .*/disk.img$' "$host/calls.log")" = 2 ]
+  [ "$(grep -c '^mount -o nosuid,nodev /dev/loop[0-9]* .*/disk$' "$host/calls.log")" = 2 ]
+  [ "$(grep -c '^umount .*/disk$' "$host/calls.log")" = 2 ]
+  # The two disks and the loop device of the start check
+  [ "$(grep -c '^losetup -d /dev/loop' "$host/calls.log")" = 3 ]
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/scratch")" ]
+}
+
+@test "prepare-batch: hands over the files of every package of the batch" {
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  run uploaded
+  [ "$output" = "./prepared/bar/.SRCINFO
+./prepared/bar/PKGBUILD
+./prepared/bar/base
+./prepared/foo/.SRCINFO
+./prepared/foo/PKGBUILD
+./prepared/foo/base
+./status/bar
+./status/foo" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "new_version: 2.0" ]
+}
+
+@test "prepare-batch: writes the output of a package to its own disk and prints its first 16 MiB" {
+  set_mode foo loud
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/host/stdout-foo")" = "$BATS_TEST_TMPDIR/scratch/p0/disk/log" ]
+  # The 17 MiB line of the package, cut where the job log ends its output
+  [ "$(printf '%s\n' "$output" | awk '{ if (length($0) > m) m = length($0) } END { print m }')" = 16777216 ]
+  [[ "$output" != *"second line of foo"* ]]
+}
+
+@test "prepare-batch: prints the output of each package as one group with workflow commands stopped" {
+  local line pkg="" open=0 stopped=0 token="" seen=()
+  run_prepare_batch foo bar baz
+  [ "$status" -eq 0 ]
+  for line in "${lines[@]}"; do
+    case "$line" in
+      "::group::"*)
+        [ "$open" -eq 0 ]
+        open=1 pkg=${line#::group::}
+        seen+=("$pkg")
+        ;;
+      "::stop-commands::"*)
+        [ "$open" -eq 1 ]
+        stopped=1 token=${line#::stop-commands::}
+        ;;
+      "::$token::")
+        stopped=0
+        ;;
+      "::endgroup::")
+        [ "$stopped" -eq 0 ]
+        open=0
+        ;;
+      "::error::line of "* | "second line of "*)
+        [ "$stopped" -eq 1 ]
+        [ "${line##* }" = "$pkg" ]
+        ;;
+    esac
+  done
+  [ "$open" -eq 0 ]
+  [ "$(printf '%s\n' "${seen[@]}" | LC_ALL=C sort | paste -sd ' ')" = "bar baz foo" ]
+  # The memory peak that the container read, 3145728 bytes
+  [[ "$output" == *"'foo'"*" 3 MiB"* ]]
+}
+
+@test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
+  DEADLINE=$((EPOCHSECONDS + 60)) run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-0.args" ]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-1.args" ]
+  run uploaded
+  [ "$output" = $'./status/bar\n./status/foo' ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+}
+
+@test "prepare-batch: gives a package killed for memory a status and goes on" {
+  set_mode foo oom
+  SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"memory"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
+
+@test "prepare-batch: gives a package past its time limit a status and removes its container" {
+  set_mode foo hang
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+  grep -qx 'docker rm -f aurtomator-0' "$BATS_TEST_TMPDIR/host/calls.log"
+}
+
+@test "prepare-batch: gives a package that filled its disk a status" {
+  set_mode foo full
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"disk"* ]]
+}
+
+@test "prepare-batch: keeps the status that check-all.sh wrote" {
+  set_mode foo oom-status
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: written by check-all.sh" ]
+}
+
+@test "prepare-batch: fails when check-all.sh fails on its own, after every package ran and handed over" {
+  set_mode foo fail
+  SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo'"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: broken" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
