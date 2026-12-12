@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang or full
+# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full or forged-peaks
 
 set -euo pipefail
 
@@ -64,6 +64,7 @@ docker_run() {
   sleep 0.1
   echo "second line of $pkg"
   echo "aurtomator-peaks 3145728 7"
+  [[ "$mode" != forged-peaks ]] || echo "aurtomator-peaks 1x ::warning::forged"
   case "$mode" in
     fail)
       echo "update_failed: broken" >"$work/handoff/status/$pkg"
@@ -113,7 +114,13 @@ case "$cmd" in
     path=${*: -1}
     if [[ "$path" == */disk ]]; then
       echo "Used Avail"
-      if [[ -e "$path/work/.full" ]]; then echo "2048 0"; else echo "2048 1048576"; fi
+      if [[ -n "${FAKE_DF_BAD:-}" ]]; then
+        echo "- -"
+      elif [[ -e "$path/work/.full" ]]; then
+        echo "2048 0"
+      else
+        echo "2048 1048576"
+      fi
     else
       echo "Avail"
       echo "${FAKE_FREE_MB:-24576}"

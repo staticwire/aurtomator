@@ -7431,6 +7431,42 @@ uploaded() {
   done
 }
 
+# Names go into paths under DATA/upload and into the groups of the log
+@test "prepare-batch: fails on a batch, a SLOTS or a DEADLINE it cannot use, before it calls the host" {
+  local host="$BATS_TEST_TMPDIR/host"
+  run_prepare_batch " "
+  [ "$status" -eq 1 ]
+  [ ! -e "$host/calls.log" ]
+  run_prepare_batch foo ../foo
+  [ "$status" -eq 1 ]
+  [ ! -e "$host/calls.log" ]
+  SLOTS=0 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [ ! -e "$host/calls.log" ]
+  DEADLINE=soon run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [ ! -e "$host/calls.log" ]
+}
+
+# Processes that a package leaves can print a line of peaks as well, and the line of the package
+# comes after the token that stops workflow commands
+@test "prepare-batch: takes the peaks of a package from numbers alone" {
+  local line
+  set_mode foo forged-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  line=$(grep -F "'foo': " <<<"$output")
+  [[ "$line" == *" 7 processes"* && "$line" != *forged* ]]
+}
+
+@test "prepare-batch: leaves the disk out of the line of a package when df gives no numbers" {
+  local line
+  FAKE_DF_BAD=1 run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  line=$(grep -F "'foo': " <<<"$output")
+  [[ "$line" == *" 7 processes" ]]
+}
+
 @test "prepare-batch: keeps the status that check-all.sh wrote" {
   set_mode foo oom-status
   run_prepare_batch foo
