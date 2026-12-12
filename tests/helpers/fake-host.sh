@@ -64,7 +64,10 @@ docker_run() {
   sleep 0.1
   echo "second line of $pkg"
   echo "aurtomator-peaks 3145728 7"
-  [[ "$mode" != forged-peaks ]] || echo "aurtomator-peaks 1x ::warning::forged"
+  if [[ "$mode" == forged-peaks ]]; then
+    echo "aurtomator-peaks 1x 9"
+    echo "aurtomator-peaks 1 ::warning::forged"
+  fi
   case "$mode" in
     fail)
       echo "update_failed: broken" >"$work/handoff/status/$pkg"
@@ -114,8 +117,8 @@ case "$cmd" in
     path=${*: -1}
     if [[ "$path" == */disk ]]; then
       echo "Used Avail"
-      if [[ -n "${FAKE_DF_BAD:-}" ]]; then
-        echo "- -"
+      if [[ -n "${FAKE_DF:-}" ]]; then
+        echo "$FAKE_DF"
       elif [[ -e "$path/work/.full" ]]; then
         echo "2048 0"
       else

@@ -7460,11 +7460,13 @@ uploaded() {
 }
 
 @test "prepare-batch: leaves the disk out of the line of a package when df gives no numbers" {
-  local line
-  FAKE_DF_BAD=1 run_prepare_batch foo
-  [ "$status" -eq 0 ]
-  line=$(grep -F "'foo': " <<<"$output")
-  [[ "$line" == *" 7 processes" ]]
+  local df line
+  for df in "- 1048576" "2048 -"; do
+    FAKE_DF=$df run_prepare_batch foo
+    [ "$status" -eq 0 ]
+    line=$(grep -F "'foo': " <<<"$output")
+    [[ "$line" == *" 7 processes" ]]
+  done
 }
 
 @test "prepare-batch: keeps the status that check-all.sh wrote" {
