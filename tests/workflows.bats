@@ -4747,10 +4747,23 @@ run_newer_step() {
   cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
+filter=""
+for arg; do
+  [[ "$prev" != --jq ]] || filter=$arg
+  prev=$arg
+done
+# GH_NEWEST is the number of the newest completed run, of id 5000 more, and $GH_JOBS/<id> holds the jobs of a run
+# when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
   "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
-    echo "$GH_NEWEST" ;;
+    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" ;;
+  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
+    id=${2#repos/owner/fork/actions/runs/}
+    id=${id%%/*}
+    jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
+    jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -4759,7 +4772,27 @@ EOF
   : >"$BATS_TEST_TMPDIR/gh.log"
   : >"$BATS_TEST_TMPDIR/output"
   run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
-    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" GH_RUNS="${GH_RUNS:-}" \
+    GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Runs canceled or failed before publish and status pushed nothing and wrote no issue
+@test "check-updates: Find newer runs counts the newer runs that ran publish or status alone" {
+  local jobs="$BATS_TEST_TMPDIR/jobs"
+  mkdir -p "$jobs"
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "cancelled"},
+    {"name": "check-updates / status", "conclusion": "skipped"}]}' >"$jobs/5042"
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"},
+    {"name": "check-updates / publish", "conclusion": "cancelled"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # Any attempt of a newer run counts, and the newest such run names itself in the warning
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "failure"}]}' >"$jobs/5041"
+  GH_RUNS=$'41 5041\n42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {

@@ -1316,12 +1316,27 @@ jobs:
             echo "::error::GitHub gives no workflow and start of run $GITHUB_RUN_ID"
             exit 1
           }
-          newest=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
-            -f created=">=$created" -f per_page=100 --jq '[.workflow_runs[].run_number] | max // 0')
-          [[ "$newest" =~ ^[0-9]+$ ]] || {
-            echo "::error::GitHub gives no run number for the completed runs of workflow $workflow"
-            exit 1
-          }
+          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
+            -f created=">=$created" -f per_page=100 --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
+          # Runs canceled or failed before publish and status pushed nothing and wrote no issue, so newer runs
+          # count from the highest number down once an attempt of theirs ran one of these jobs
+          newest=0
+          while read -r number id; do
+            [[ -n "$number$id" ]] || continue
+            [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
+              echo "::error::GitHub gives no run number and id for the completed runs of workflow $workflow"
+              exit 1
+            }
+            ((number > GITHUB_RUN_NUMBER)) || continue
+            # shellcheck disable=SC2016 # $n is a variable of jq
+            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
+              --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
+                (.conclusion == "success" or .conclusion == "failure")) | .name')
+            if [[ -n "$ran" ]]; then
+              newest=$number
+              break
+            fi
+          done <<<"$(sort -rn <<<"$runs")"
           if ((newest > GITHUB_RUN_NUMBER)); then
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
