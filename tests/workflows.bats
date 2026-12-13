@@ -7654,7 +7654,7 @@ second line of foo
   run_prepare_batch foo
   [ "$status" -eq 0 ]
   # The runner also ends a line at a carriage return
-  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\n'* ]]
+  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\r# #[group]z\n'* ]]
   [[ "$output" != *"##["* ]]
 }
 

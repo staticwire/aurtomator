@@ -83,7 +83,7 @@ docker_run() {
       echo "aurtomator-peaks 1048576000 99"
       head -c 5000 /dev/zero | tr '\0' a
       ;;
-    forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\n' "$pkg" ;;
+    forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\r##[group]z\n' "$pkg" ;;
     *) echo "second line of $pkg" ;;
   esac
   # The peaks line of the container follows the output of the package
