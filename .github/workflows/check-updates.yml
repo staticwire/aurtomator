@@ -1318,9 +1318,9 @@ jobs:
           }
           runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
             -f created=">=$created" -f per_page=100 --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
-          # Runs canceled or failed before publish and status pushed nothing and wrote no issue, so newer runs
-          # count from the highest number down once an attempt of theirs ran one of these jobs
-          newest=0
+          # Every newer run holds back the closes of this attempt, and runs that started publish or status in an attempt
+          # hold back its issues but the notices; jobs canceled on a runner started, as notify-failure.yml reads them
+          highest=0 newest=0
           while read -r number id; do
             [[ -n "$number$id" ]] || continue
             [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
@@ -1328,10 +1328,12 @@ jobs:
               exit 1
             }
             ((number > GITHUB_RUN_NUMBER)) || continue
+            ((highest > 0)) || highest=$number
             # shellcheck disable=SC2016 # $n is a variable of jq
             ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
               --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
-                (.conclusion == "success" or .conclusion == "failure")) | .name')
+                (.conclusion == "success" or .conclusion == "failure" or (.conclusion == "cancelled" and
+                  .runner_name != null and .started_at != null and .completed_at != null))) | .name')
             if [[ -n "$ran" ]]; then
               newest=$number
               break
@@ -1342,11 +1344,15 @@ jobs:
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
           fi
+          if ((highest > GITHUB_RUN_NUMBER)); then
+            echo "::notice::Run $highest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt closes no issue"
+            echo "newer=true" >>"$GITHUB_OUTPUT"
+          fi
 
       # Runs before Create issues, since an open issue of a package holds back a new one. After
       # a failed publish it does not run, so a status that publish did not write closes no issue.
       - name: Close resolved issues
-        if: steps.newer.outputs.older != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+        if: steps.newer.outputs.newer != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1546,7 +1552,7 @@ jobs:
       # Host issues rest on the statuses of check alone, so they close after a failed publish too,
       # and before Create issues, which opens no package issue under an open host issue
       - name: Close resolved host issues
-        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -2030,7 +2036,7 @@ jobs:
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
       # that day, and closes once a run signs with a key of another end or with none.
       - name: Warn of the end of the signing key
-        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''
+        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true' && needs.publish.outputs.key-expires != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

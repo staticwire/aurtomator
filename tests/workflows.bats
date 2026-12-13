@@ -4793,7 +4793,7 @@ EOF
     GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-# Runs canceled or failed before publish and status pushed nothing and wrote no issue
+# Runs canceled or failed before publish and status pushed nothing and wrote no notice, and every newer run holds back the closes
 @test "check-updates: Find newer runs counts the newer runs that ran publish or status alone" {
   local jobs="$BATS_TEST_TMPDIR/jobs"
   mkdir -p "$jobs"
@@ -4803,20 +4803,29 @@ EOF
     {"name": "check-updates / publish", "conclusion": "cancelled"}]}' >"$jobs/5043"
   GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
+  [[ "$output" == *"::notice::Run 43 of this workflow"* && "$output" != *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nnewer=true' ]
   # Any attempt of a newer run counts, and the newest such run names itself in the warning
   echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "failure"}]}' >"$jobs/5041"
   GH_RUNS=$'41 5041\n42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  # Jobs canceled on a runner after their start count, as job publish canceled by hand after some pushes
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "success"}, {"name": "check-updates / publish",
+    "conclusion": "cancelled", "runner_name": "GitHub Actions 7", "started_at": "2026-12-10T09:00:00Z",
+    "completed_at": "2026-12-10T09:05:00Z"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
   GH_NEWEST=41 run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
   GH_NEWEST=40 run_newer_step 2
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
@@ -4927,8 +4936,8 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
     ((at > newer))
     condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
-    # Create issues writes the notices of pushes alone in older re-runs
-    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ||
+    # Create issues writes the notices of pushes alone in older re-runs, and the other steps skip re-runs of runs before a newer one
+    [[ "$condition" == *"steps.newer.outputs.newer != 'true'"* ||
       "$(yq ".jobs.issues.steps[$at].env.NOTICES_ONLY" "$CHECK_UPDATES")" == "\${{ steps.newer.outputs.older == 'true' }}" ]]
     [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
   done
@@ -6122,7 +6131,7 @@ EOF
   run yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .id' "$CHECK_UPDATES"
   [ "$output" = gpg ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''" ]
+  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true' && needs.publish.outputs.key-expires != ''" ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
   [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
   run yq '.jobs.publish.outputs["key-ending"]' "$CHECK_UPDATES"
