@@ -25,8 +25,8 @@ if [[ -n "$out_file" ]]; then
   exec >"$out_file"
 fi
 
-# Failed requests, as curl -f writes them with the -w texts of http_get and
-# http_get_json: the URL on stdout for the latter, the error on stderr
+# Failed requests with no body, as curl writes them with the -w texts of http_get
+# and http_get_json: the URL on stdout for the latter, the error on stderr
 http_error() {
   [[ "$write_out" != '\n%{url_effective}'* ]] || printf '\n%s' "$url" >&"$stdout_fd"
   [[ "$write_out" != *'%{onerror}%{stderr}'* ]] ||
@@ -54,8 +54,8 @@ case "$url" in
     echo '<!DOCTYPE html><html><body><h1>Are you Human?</h1></body></html>'
     ;;
 
-  # GitHub Release: a body without tag_name. Real 404s are exit 22 with
-  # no body, see the tests of curl exit codes.
+  # GitHub Release: a body without tag_name. Real 404s exit 22, and http_get
+  # prints no body, see the tests of curl exit codes.
   *api.github.com/repos/null-owner/null-repo/releases/latest)
     echo '{"message": "Not Found"}'
     ;;

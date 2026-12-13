@@ -2660,11 +2660,11 @@ EOF
   create_test_package "test-404" "github-release" "upstream:
   project: owner/repo"
 
-  # On a 404 curl -f writes no body and exits 22, and the -w of http_get
-  # writes the URL and the error to stderr
+  # On a 404 curl exits 22, and the -w of http_get writes the URL, the error
+  # and the status code to stderr
   cat >"$TEST_TMPDIR/mock-bin/curl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\tThe requested URL returned error: 404\t' "${@: -1}" >&2
+printf '%s\tThe requested URL returned error: 404\t404\t' "${@: -1}" >&2
 exit 22
 EOF
   chmod +x "$TEST_TMPDIR/mock-bin/curl"
