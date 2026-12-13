@@ -1762,13 +1762,17 @@ run_take_step() {
     './prepared/foo/.SRCINFO new' './prepared/foo/PKGBUILD new' './prepared/foo/base new')" ]
 }
 
-@test "check-updates: verify takes the failure of a newer attempt over older prepared files" {
+# Re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
+@test "check-updates: verify takes the prepared files of an older attempt over a status alone of a newer one" {
+  local dir="$BATS_TEST_TMPDIR/ws/handoffs/2/status"
   add_attempt 1 foo old
-  mkdir -p "$BATS_TEST_TMPDIR/ws/handoffs/2/status"
-  echo "update_failed: boom" >"$BATS_TEST_TMPDIR/ws/handoffs/2/status/foo"
+  mkdir -p "$dir"
+  echo "update_failed: boom" >"$dir/foo"
+  echo "update_failed: late" >"$dir/bar"
   run run_take_step
   [ "$status" -eq 0 ]
-  [ "$output" = "./status/foo update_failed: boom" ]
+  [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old' \
+    './status/bar update_failed: late')" ]
 }
 
 @test "check-updates: verify takes no link, no other name and no other attempt directory" {
@@ -1789,6 +1793,22 @@ run_take_step() {
   run run_take_step
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO kept' './prepared/foo/PKGBUILD kept')" ]
+}
+
+# Verify copies no linked file, so an attempt whose PKGBUILD or package directory is a link prepared nothing
+@test "check-updates: verify takes the prepared files of an older attempt over linked ones of a newer one" {
+  local ws="$BATS_TEST_TMPDIR/ws" elsewhere="$BATS_TEST_TMPDIR/elsewhere"
+  add_attempt 1 foo old
+  add_attempt 1 bar old
+  add_attempt 2 foo new
+  ln -sf "$ws/handoffs/2/prepared/foo/base" "$ws/handoffs/2/prepared/foo/PKGBUILD"
+  mkdir -p "$elsewhere/bar"
+  echo linked | tee "$elsewhere/bar/PKGBUILD" "$elsewhere/bar/.SRCINFO" "$elsewhere/bar/base" >/dev/null
+  ln -s "$elsewhere/bar" "$ws/handoffs/2/prepared/bar"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' './prepared/bar/.SRCINFO old' './prepared/bar/PKGBUILD old' './prepared/bar/base old' \
+    './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ]
 }
 
 @test "check-updates: verify takes nothing without handoffs" {
@@ -3469,6 +3489,9 @@ fi
 [[ -z "${GH_FAIL:-}" ]] || exit 1
 label=${2#*labels=}
 label=${label%%&*}
+# Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
+listed=${GH_TITLES:-} from=41 foreign=${GH_OTHER_TITLES:-}
+[[ "$2" != *"&state=closed&"* ]] || listed=${GH_CLOSED_TITLES:-} from=61 foreign=""
 # The first list of label GH_FAIL_LABEL fails, as one answer of HTTP 502 does
 if [[ "$label" == "${GH_FAIL_LABEL:-}" && ! -e "$GH_LOG.failed" ]]; then
   : >"$GH_LOG.failed"
@@ -3491,14 +3514,14 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
-others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
-# Issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
+titles=$(grep "^$emoji" <<<"$listed") || true
+others=$(grep "^$emoji" <<<"$foreign") || true
+# Open issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
 # come first, and gh reads the pages after the first with --paginate alone
-json=$(jq -n --arg t "$titles" --arg o "$others" '
+json=$(jq -n --arg t "$titles" --arg o "$others" --argjson f "$from" '
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
     map({number: (.key + $from), title: .value, user: {login: $login}});
-  issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]")')
+  issues($o; 31; "mallory") + issues($t; $f; "github-actions[bot]")')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3519,6 +3542,7 @@ EOF
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4739,10 +4763,23 @@ run_newer_step() {
   cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
+filter="" prev=""
+for arg; do
+  [[ "$prev" != --jq ]] || filter=$arg
+  prev=$arg
+done
+# GH_NEWEST is the number of the newest completed run, of id 5000 more, and $GH_JOBS/<id> holds the jobs of a run
+# when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
   "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
-    echo "$GH_NEWEST" ;;
+    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" ;;
+  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
+    id=${2#repos/owner/fork/actions/runs/}
+    id=${id%%/*}
+    jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
+    jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -4751,7 +4788,27 @@ EOF
   : >"$BATS_TEST_TMPDIR/gh.log"
   : >"$BATS_TEST_TMPDIR/output"
   run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
-    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" GH_RUNS="${GH_RUNS:-}" \
+    GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Runs canceled or failed before publish and status pushed nothing and wrote no issue
+@test "check-updates: Find newer runs counts the newer runs that ran publish or status alone" {
+  local jobs="$BATS_TEST_TMPDIR/jobs"
+  mkdir -p "$jobs"
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "cancelled"},
+    {"name": "check-updates / status", "conclusion": "skipped"}]}' >"$jobs/5042"
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"},
+    {"name": "check-updates / publish", "conclusion": "cancelled"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  # Any attempt of a newer run counts, and the newest such run names itself in the warning
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "failure"}]}' >"$jobs/5041"
+  GH_RUNS=$'41 5041\n42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
@@ -4795,20 +4852,45 @@ EOF
 @test "check-updates: the issue step of an older re-run writes the notices of its own pushes alone" {
   local pairs
   run yq -o=json -I=0 '.jobs.issues.steps[] | select(.name == "Create issues") | [.if, .env.NOTICES_ONLY]' "$CHECK_UPDATES"
-  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
-  [ "$(yq '.jobs.publish.outputs.attempt' "$CHECK_UPDATES")" = '${{ github.run_attempt }}' ]
+  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success'\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
   mapfile -t pairs < <(host_failures 5 api.github.com a)
   NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
-    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" \
+    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" quux="rebuilt: 3.0" \
+    corge="arch_added: 4.0 aarch64" \
     _alerts=$'foo\tnotice\tCreate the package for the old major\nqux\tnotice\tCheck the old version' \
-    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64' _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
+    _others=$'foo\t29+1-1\tc1\tJane\tFix' \
+    _without=$'foo\t29+1\taarch64\nbaz\t2.0\tarmv7h\nquux\t3.0\tarmv7h\nqux\t1.0\taarch64\ncorge\t4.0\triscv64' \
+    _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment)' "$GH_LOG")" = "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -
 issue create --title 🔔 qux: 1.0 notice --label update-notice --body-file -
 issue create --title ⚠️ foo: 29+1 without aarch64 --label arch-missing --body-file -
+issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body-file -
+issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
+issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
+@test "check-updates: re-runs write no notice of a push that a closed issue holds" {
+  local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
+  key=$(printf '7%.0s' {1..64})
+  for attempt in 2 1; do
+    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+      bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
+    [ "$status" -eq 0 ]
+    grep -c '^issue create' "$GH_LOG" >"$BATS_TEST_TMPDIR/created.$attempt" || true
+  done
+  [ "$(cat "$BATS_TEST_TMPDIR/created.2")" = 0 ]
+  # First attempts read no closed issue
+  [ "$(cat "$BATS_TEST_TMPDIR/created.1")" = 3 ]
+  # Closed notices of other commits by others hold no notice back
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
+    _others=$'bar\t3.0-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 bar: commits by others in the AUR --label update-notice --body-file -" ]
 }
 
 @test "check-updates: the steps that write issues wait for Find newer runs" {
@@ -4823,7 +4905,9 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
     ((at > newer))
     condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
-    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ]]
+    # Create issues writes the notices of pushes alone in older re-runs
+    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ||
+      "$(yq ".jobs.issues.steps[$at].env.NOTICES_ONLY" "$CHECK_UPDATES")" == "\${{ steps.newer.outputs.older == 'true' }}" ]]
     [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
   done
 }
@@ -7387,7 +7471,7 @@ run_prepare_batch() {
   rm -rf "$ws" "$host" "$BATS_TEST_TMPDIR/status" "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/scratch"
   mkdir -p "$ws/packages" "$host/bin" "$host/units" "$host/cgroup" "$BATS_TEST_TMPDIR/mode" "$BATS_TEST_TMPDIR/status" \
     "$BATS_TEST_TMPDIR/data"
-  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock; do
+  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock nft; do
     ln -s "$BATS_TEST_DIRNAME/helpers/fake-host.sh" "$host/bin/$cmd"
   done
   [[ -n "${NO_CGROUP2:-}" ]] || : >"$host/cgroup/cgroup.controllers"
@@ -7488,10 +7572,30 @@ uploaded() {
     [ "$(head -n "${#expected[@]}" "$host/run-aurtomator-$i.args")" = "$(printf '%s\n' "${expected[@]}")" ]
     grep -qxF '/opt/aurtomator/scripts/check-all.sh --prepare handoff' "$host/run-aurtomator-$i.args"
     grep -q "^timeout --kill-after=10 420 docker run --name aurtomator-$i " "$host/calls.log"
-    grep -qx "docker network create aurtomator-$i" "$host/calls.log"
+    grep -qx "docker network create -o com.docker.network.bridge.name=aurto$i aurtomator-$i" "$host/calls.log"
     grep -qx "docker rm -f aurtomator-$i" "$host/calls.log"
     grep -qx "docker network rm aurtomator-$i" "$host/calls.log"
   done
+}
+
+@test "prepare-batch: drops what the bridges of the packages send to the cloud and the runner, before the first network" {
+  local host="$BATS_TEST_TMPDIR/host" forward input
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  forward=$(sed -n '/chain forward {/,/}$/p' "$host/nft.rules" | tr -s ' \t' ' ')
+  input=$(sed -n '/chain input {/,/}$/p' "$host/nft.rules" | tr -s ' \t' ' ')
+  [[ "$forward" == *' hook forward '* && "$input" == *' hook input '* ]]
+  [[ "$forward" == *'iifname "aurto*" ip daddr { 169.254.0.0/16, 168.63.129.16 } drop'* ]]
+  [[ "$input" == *'iifname "aurto*" drop'* ]]
+  [ "$(grep -c accept "$host/nft.rules")" -eq 2 ]
+  [ "$(grep -m 1 -e '^nft -f -$' -e '^docker network create ' "$host/calls.log")" = "nft -f -" ]
+}
+
+@test "prepare-batch: fails and starts no container when nftables refuses its table" {
+  FAKE_NFT_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-0.args" ]
 }
 
 @test "prepare-batch: gives each container the files of its package alone" {
@@ -7607,7 +7711,7 @@ second line of foo
   run_prepare_batch foo
   [ "$status" -eq 0 ]
   # The runner also ends a line at a carriage return
-  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\n'* ]]
+  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\r# #[group]z\n'* ]]
   [[ "$output" != *"##["* ]]
 }
 
@@ -7625,7 +7729,8 @@ second line of foo
   set_mode foo no-newline
   run_prepare_batch foo
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nsecond line of fooaurtomator-peaks 3145728 7\n'* ]]
+  [[ "$output" == *$'\nsecond line of foo\n'* && "$output" != *"of fooaurtomator-peaks"* ]]
+  [[ "$(grep -F "'foo': " <<<"$output")" == *", at most 3 MiB of memory and 7 processes"* ]]
 }
 
 @test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
@@ -7780,6 +7885,24 @@ second line of foo
   [[ "$output" == *"⚠️ 'bar': status missing,"* ]]
 }
 
+@test "prepare-batch: reads the key of a status without a colon" {
+  set_mode foo bare-status
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"✅ 'foo': status up_to_date,"* ]]
+}
+
+# Package code writes its own status, and the line of the package prints the key after workflow commands start again
+@test "prepare-batch: takes no key from a status line with other text around it" {
+  set_mode foo own-status
+  set_mode bar own-status
+  printf 'up\r::error::forged\n' >"$BATS_TEST_TMPDIR/mode/foo.status"
+  printf 'x\r##[group]forged\n' >"$BATS_TEST_TMPDIR/mode/bar.status"
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️ 'foo': status missing,"* && "$output" == *"⚠️ 'bar': status missing,"* ]]
+}
+
 @test "prepare-batch: fails when Hand over or the copy of its upload fails" {
   FAKE_HANDOVER_RC=1 run_prepare_batch foo
   [ "$status" -eq 1 ]
@@ -7832,5 +7955,5 @@ second line of foo
   set_mode foo early-peaks
   run_prepare_batch foo
   [ "$status" -eq 0 ]
-  [[ "$(grep -F "'foo': " <<<"$output")" != *processes* ]]
+  [[ "$(grep -F "'foo': " <<<"$output")" == *", at most 3 MiB of memory and 7 processes"* ]]
 }

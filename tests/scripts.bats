@@ -1838,7 +1838,7 @@ cooldown_day: 7"
   printf '%s\n' "# test" "<!-- PACKAGES:START -->" "<!-- PACKAGES:END -->" >"$TEST_TMPDIR/README.md"
   run "$TEST_TMPDIR/scripts/update-readme.sh"
   [ "$status" -eq 0 ]
-  grep -qF '<td>1.2.3</td><td nowrap>null</td><td nowrap>2026-01-01</td>' "$TEST_TMPDIR/README.md"
+  grep -qF '<td>1.2.3</td><td nowrap>-</td><td nowrap>2026-01-01</td>' "$TEST_TMPDIR/README.md"
 }
 
 @test "update-readme: reads the YAML of all packages in one yq call" {

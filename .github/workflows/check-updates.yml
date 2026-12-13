@@ -626,7 +626,8 @@ jobs:
           merge-multiple: true
           path: /data/handoffs
 
-      # The newest attempt that handed over a package wins
+      # The newest attempt that prepared the files of a package wins, else the newest that handed over its status,
+      # since re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
       - name: Take the newest handoffs
         env:
           DATA: /data
@@ -635,7 +636,7 @@ jobs:
           mkdir "$DATA/handoff"
           cd "$DATA" || exit 1
           [[ -d handoffs && ! -L handoffs ]] || exit 0
-          declare -A newest=()
+          declare -A newest=() prepared=()
           for dir in handoffs/*/; do
             attempt=${dir#handoffs/}
             attempt=${attempt%/}
@@ -644,13 +645,15 @@ jobs:
             fi
             for f in "handoffs/$attempt"/prepared/* "handoffs/$attempt"/status/*; do
               name=${f##*/}
-              if [[ "$name" =~ $name_re ]] && ((attempt > ${newest[$name]:-0})); then
-                newest[$name]=$attempt
+              [[ "$name" =~ $name_re ]] || continue
+              ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
+              if [[ -f "$f/PKGBUILD" && ! -L "$f/PKGBUILD" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
+                prepared[$name]=$attempt
               fi
             done
           done
           for name in "${!newest[@]}"; do
-            src="handoffs/${newest[$name]}"
+            src="handoffs/${prepared[$name]:-${newest[$name]}}"
             files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
             # The key files of the package, under no linked directory, at most 32 of 256 KiB in all
             dir="$src/prepared/$name"
@@ -732,8 +735,6 @@ jobs:
       contents: write # commits README.md, packages/, stats/ and aurtomator.sh
     outputs:
       published-id: ${{ steps.upload.outputs.artifact-id }}
-      # Jobs outside a re-run keep the outputs of the attempt that ran them
-      attempt: ${{ github.run_attempt }}
       key-expires: ${{ steps.gpg.outputs.key-expires }}
       key-ending: ${{ steps.gpg.outputs.key-ending }}
 
@@ -1315,14 +1316,29 @@ jobs:
             echo "::error::GitHub gives no workflow and start of run $GITHUB_RUN_ID"
             exit 1
           }
-          newest=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
-            -f created=">=$created" -f per_page=100 --jq '[.workflow_runs[].run_number] | max // 0')
-          [[ "$newest" =~ ^[0-9]+$ ]] || {
-            echo "::error::GitHub gives no run number for the completed runs of workflow $workflow"
-            exit 1
-          }
+          runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
+            -f created=">=$created" -f per_page=100 --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
+          # Runs canceled or failed before publish and status pushed nothing and wrote no issue, so newer runs
+          # count from the highest number down once an attempt of theirs ran one of these jobs
+          newest=0
+          while read -r number id; do
+            [[ -n "$number$id" ]] || continue
+            [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
+              echo "::error::GitHub gives no run number and id for the completed runs of workflow $workflow"
+              exit 1
+            }
+            ((number > GITHUB_RUN_NUMBER)) || continue
+            # shellcheck disable=SC2016 # $n is a variable of jq
+            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
+              --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
+                (.conclusion == "success" or .conclusion == "failure")) | .name')
+            if [[ -n "$ran" ]]; then
+              newest=$number
+              break
+            fi
+          done <<<"$(sort -rn <<<"$runs")"
           if ((newest > GITHUB_RUN_NUMBER)); then
-            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of its own pushes alone"
+            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
           fi
 
@@ -1567,12 +1583,10 @@ jobs:
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$open"
 
-      # The re-run of a run older than a completed one writes the notices of the pushes of its own
-      # publish job alone, since no later run writes them
+      # The re-run of a run older than a completed one writes the notices of the pushes of its run
+      # alone, since no later run writes them
       - name: Create issues
-        if: >-
-          always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' &&
-          (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1665,6 +1679,21 @@ jobs:
             fi
             body=$(lib "$5" "$6" "$RUN_URL")
             create_issue "$1" "$4" "$body"
+          }
+
+          # Publish of a re-run reports the pushes of the earlier attempts, and a newer run or the maintainer can close
+          # their notices in between, so re-runs list the closed issues of label $1 once and write no notice twice
+          declare -A closed=()
+          use_closed() {
+            [[ -z "${closed[$1]+set}" ]] || return 0
+            closed[$1]=""
+            [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || return 0
+            listed=$(lib open_issues "$1" closed)
+            closed[$1]=$listed
+          }
+          # Prints the numbers of the closed issues of label $1 with title $2 that use_closed listed
+          closed_numbers() {
+            awk -v t="$2" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"${closed[$1]}"
           }
 
           # Opens the issue of the moved source of package $1 with status file $2, or writes the body of the open
@@ -1830,8 +1859,14 @@ jobs:
               "updated: "* | "downgrade: "*)
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
-                  open_issue update-notice 1d76db "Published update needs a hand edit" "🔔 $pkg_name: ${status#*: } notice" alert_issue_body "$status_file"
-                  keep_notice "🔔 $pkg_name: ${status#*: } notice" "$body"
+                  title="🔔 $pkg_name: ${status#*: } notice"
+                  use_closed update-notice
+                  if [[ -n "$(closed_numbers update-notice "$title")" ]]; then
+                    echo "Issue closed: $title"
+                    continue
+                  fi
+                  open_issue update-notice 1d76db "Published update needs a hand edit" "$title" alert_issue_body "$status_file"
+                  keep_notice "$title" "$body"
                   [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
@@ -1842,31 +1877,53 @@ jobs:
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
               [[ -n "$pkg_name" ]] || continue
+              status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
+              [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
+                "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue
               use_label arch-missing e99695 "Published without some arches"
               if awk -v p="⚠️ $pkg_name: " 'index($0, p) == 1 { found = 1 } END { exit !found }' <<<"${titles[arch-missing]}"; then
                 echo "Issue already open for the arches of $pkg_name"
                 continue
               fi
+              title="⚠️ $pkg_name: $version without $arches"
+              use_closed arch-missing
+              if [[ -n "$(closed_numbers arch-missing "$title")" ]]; then
+                echo "Issue closed: $title"
+                continue
+              fi
               body=$(lib arch_issue_body "$pkg_name" "$version" "$arches" "$RUN_URL")
-              create_issue arch-missing "⚠️ $pkg_name: $version without $arches" "$body"
+              create_issue arch-missing "$title" "$body"
             done <"$STATUS_DIR/_without"
           fi
 
           # Pushes over commits of others in the AUR give one notice a package, which the next run closes; later pushes
           # comment their list on it, unless the notice or a comment of this workflow ends with the key of the list
+          # Prints the body of issue $1 and the comments of this workflow on it
+          posted() {
+            gh issue view "$1" --json body --jq .body &&
+              gh api "repos/$GITHUB_REPOSITORY/issues/$1/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
+          }
           others_notice() {
-            local title="🔔 $1: commits by others in the AUR" key number old body
+            local title="🔔 $1: commits by others in the AUR" key number numbers old body
+            key=$(lib others_key "$STATUS_DIR/$1")
+            use_closed update-notice
+            numbers=$(closed_numbers update-notice "$title")
+            for number in $numbers; do
+              old=$(posted "$number")
+              if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
+                echo "Issue closed: $title"
+                return 0
+              fi
+            done
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
               body=$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")
               create_issue update-notice "$title" "$body"
               keep_notice "$title" "$body"
               return 0
             fi
-            key=$(lib others_key "$STATUS_DIR/$1")
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-notice]}")
-            old=$(gh issue view "$number" --json body --jq .body)
-            old+=$'\n'$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            old=$(posted "$number")
             if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
               echo "Issue already open: $title"
               return 0

@@ -57,6 +57,21 @@ check_host() {
   rm -f "$SCRATCH/check.img"
 }
 
+# The bridges aurto<index> of the packages reach neither this host nor the addresses of the cloud.
+# Drops of nftables are final in every table, so no rule of Docker accepts these packets again.
+close_network() {
+  printf '%s\n' 'table inet aurtomator {' \
+    '  chain forward {' \
+    '    type filter hook forward priority filter - 1; policy accept;' \
+    '    iifname "aurto*" ip daddr { 169.254.0.0/16, 168.63.129.16 } drop' \
+    '  }' \
+    '  chain input {' \
+    '    type filter hook input priority filter - 1; policy accept;' \
+    '    iifname "aurto*" drop' \
+    '  }' \
+    '}' | sudo nft -f - || die "Prepare cannot close the networks of the packages to the cloud and this host"
+}
+
 # Prints the OOM kills in slice $1 so far
 oom_kills() {
   awk '$1 == "oom_kill" { print $2; found = 1 } END { exit !found }' "$cgroup_root/$1/memory.events"
@@ -117,7 +132,8 @@ run_package() {
     ! sudo mkdir -m 0700 "$work/home" "$work/tmp" >>"$host" 2>&1 ||
     ! sudo chown builder:builder "$work/home" "$work/tmp" >>"$host" 2>&1; then
     broke="copying its inputs"
-  elif ! before=$(oom_kills "$slice") || ! docker network create "$name" >/dev/null 2>>"$host"; then
+  elif ! before=$(oom_kills "$slice") ||
+    ! docker network create -o "com.docker.network.bridge.name=aurto$i" "$name" >/dev/null 2>>"$host"; then
     broke="starting its container"
   else
     t0=$SECONDS
@@ -129,14 +145,14 @@ run_package() {
       >"$dir/disk/log" 2>&1 || rc=$?
     docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
     docker network rm "$name" >/dev/null 2>>"$host" || true
-    # The line of the package shows the peaks, so the group leaves out their line. The job log marks
-    # groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
-    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${/^aurtomator-peaks /d}' >"$log"
+    # The line of the package shows the peaks, which end the last line also after output without a final newline. The
+    # job log marks groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
+    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${s/aurtomator-peaks [0-9]* [0-9]*$//; /^$/d}' >"$log"
     if (($(stat -c %s "$dir/disk/log") > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi
-    figures=$(tail -c 4096 "$dir/disk/log" | awk '$1 == "aurtomator-peaks" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
-      f = ", at most " int($2 / 1048576) " MiB of memory and " $3 " processes" } END { print f }')
+    figures=$(tail -c 4096 "$dir/disk/log" | awk 'match($0, /aurtomator-peaks [0-9]+ [0-9]+$/) { split(substr($0, RSTART), p, " ")
+      f = ", at most " int(p[2] / 1048576) " MiB of memory and " p[3] " processes" } END { print f }')
     after=$(oom_kills "$slice") || after=$before
     usage=$(df -B1K --output=used,avail "$dir/disk" | tail -n 1) || usage=""
     read -r used avail <<<"$usage" || true
@@ -179,7 +195,7 @@ run_package() {
       cause_status "$cause" >"$DATA/upload/status/$pkg"
     fi
     # The key of the status alone, since the package wrote the rest
-    key=$(sed -n '1s/^\([a-z_]*\):.*/\1/p' "$DATA/upload/status/$pkg" 2>/dev/null) || key=""
+    key=$(sed -n '1s/^\([a-z_]*\)\(:.*\)\{0,1\}$/\1/p' "$DATA/upload/status/$pkg" 2>/dev/null) || key=""
     if [[ -n "$broke" ]]; then
       mark="❌" line="$broke failed"
     elif [[ -n "$cause" ]]; then
@@ -231,6 +247,7 @@ cpus=$(nproc)
 ((slots <= ${#pkgs[@]})) || slots=${#pkgs[@]}
 
 check_host
+close_network
 avail_mem=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "$meminfo")
 free_disk=$(df -B1M --output=avail "$SCRATCH" | tail -n 1 | tr -d ' ')
 mem=$(((avail_mem - mem_reserve) / slots))
@@ -239,7 +256,7 @@ disk=$(((free_disk - disk_reserve) / slots))
 ((disk >= disk_least)) || die "Each of $slots slots gets $disk MiB of disk, less than $disk_least MiB"
 
 # Writes of a package stay under memory.high, and only the rest of its memory reaches memory.max.
-# CPUWeight turns on the cpu controller, so busy slices get equal parts of the CPUs.
+# Busy slices and system.slice share the CPUs in equal parts by CPUWeight, however many processes run.
 for ((slot = 1; slot <= slots; slot++)); do
   printf '[Slice]\nMemoryAccounting=yes\nMemoryHigh=%s\nMemoryMax=%s\nMemorySwapMax=0\nCPUWeight=100\n' \
     $((mem * 1048576 * 3 / 4)) $((mem * 1048576)) | sudo tee "/etc/systemd/system/aurtoslot$slot.slice" >/dev/null

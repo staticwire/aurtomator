@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, oom, oom-ok, oom-status,
+# and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, own-status, oom, oom-ok, oom-status,
 # hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, no-newline or forged-group
 
 set -euo pipefail
@@ -83,7 +83,7 @@ docker_run() {
       echo "aurtomator-peaks 1048576000 99"
       head -c 5000 /dev/zero | tr '\0' a
       ;;
-    forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\n' "$pkg" ;;
+    forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\r##[group]z\n' "$pkg" ;;
     *) echo "second line of $pkg" ;;
   esac
   # The peaks line of the container follows the output of the package
@@ -99,6 +99,15 @@ docker_run() {
       exit 0
       ;;
     no-status) exit 0 ;;
+    bare-status)
+      echo up_to_date >"$work/handoff/status/$pkg"
+      exit 0
+      ;;
+    # The status that package code writes itself, from $FAKE_MODES/<package>.status
+    own-status)
+      cat "$FAKE_MODES/$pkg.status" >"$work/handoff/status/$pkg"
+      exit 0
+      ;;
   esac
   echo "new_version: 2.0" >"$work/handoff/status/$pkg"
 }
@@ -198,4 +207,9 @@ case "$cmd" in
     fi
     ;;
   nproc) echo "${FAKE_NPROC:-4}" ;;
+  # Keeps the ruleset of nft -f - in $FAKE_HOST/nft.rules
+  nft)
+    cat >"$FAKE_HOST/nft.rules"
+    exit "${FAKE_NFT_RC:-0}"
+    ;;
 esac
