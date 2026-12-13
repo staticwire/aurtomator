@@ -4912,8 +4912,9 @@ $1"
   [ "$(awk '$0 == "+" { n++; if (n > m) m = n } $0 == "-" { n-- } END { print m }' "$TEST_TMPDIR/clones")" -eq 4 ]
 }
 
-# The proxy of the AUR takes 50 connections in 10 s from one address, and the 4 clones share one pace
-@test "alerts.sh: requirements_missing starts the AUR clones at least 300 ms apart" {
+# The proxy of the AUR takes 50 connections in 10 s from one address, and the 4 clones share one pace.
+# The memory of the hosts holds the one request of a check.
+@test "alerts.sh: requirements_missing paces the AUR clones 300 ms apart, out of the memory of the hosts" {
   local name meta=()
   for name in p1 p2 p3 p4 p5 p6; do
     create_test_package "$name" step "current: '1.0'"
@@ -4922,8 +4923,8 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"\nexec "%s/aur-bin/git" "$@"\n' \
-    "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   keep_host_memory
   run_archdb 'requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
@@ -4932,6 +4933,8 @@ $1"
   [ "$(wc -l <"$TEST_TMPDIR/starts")" -eq 6 ]
   # The pace holds the time of each start, and the git of a clone writes its own a moment later
   [ "$(sort -n "$TEST_TMPDIR/starts" | awk 'NR > 1 && $1 - last < 250000 { n++ } { last = $1 } END { print n + 0 }')" -eq 0 ]
+  [ -e "$TEST_TMPDIR/requests" ]
+  [ ! -s "$TEST_TMPDIR/requests" ]
 }
 
 # The list runs after the loop in the same 30 minutes of the job, so it takes the share of the budget
@@ -9677,6 +9680,11 @@ current: 28+22"
   [ "$status" -eq 0 ]
   cmp "$output" "$TEST_TMPDIR/.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clone-urls")" -eq 1 ]
+  # The run keeps the .SRCINFO that it read first
+  echo kept >"$AURTOMATOR_RUN_CACHE/aur/jdk-temurin-ea-bin.SRCINFO"
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 0 ]
+  [ "$(cat "$AURTOMATOR_RUN_CACHE/aur/jdk-temurin-ea-bin.SRCINFO")" = kept ]
 }
 
 @test "check-arch: prints two empty lines when every arch answers" {
