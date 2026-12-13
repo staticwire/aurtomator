@@ -7114,8 +7114,9 @@ pin_release() {
   [[ "$output" == *"::error::owner/aurtomator has no release v1.2.0"* ]]
 }
 
-# Runs the step of the image job that checks the attestation of the release archive, with a gh that
-# logs its arguments, writes the two files it downloads and fails with $DOWNLOAD_RC and $VERIFY_RC
+# Runs the attestation step of the image job of $ATTEST_WORKFLOW, check-updates.yml by default, with a gh
+# that logs its arguments, writes the two files it downloads and fails with $DOWNLOAD_RC and $VERIFY_RC;
+# the archive holds aurtomator-$ARCHIVE_PREFIX/VERSION with $ARCHIVE_VERSION, both 1.2.0 by default
 run_attestation_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/runner"
@@ -7126,7 +7127,11 @@ printf '%s\n' "$*" >>"$GH_LOG"
 case "$1 $2" in
   "release download")
     [ "${DOWNLOAD_RC:-0}" -eq 0 ] || exit "$DOWNLOAD_RC"
-    : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz"
+    prefix=${ARCHIVE_PREFIX:-1.2.0}
+    mkdir -p "$RUNNER_TEMP/archive/aurtomator-$prefix"
+    echo "${ARCHIVE_VERSION:-1.2.0}" >"$RUNNER_TEMP/archive/aurtomator-$prefix/VERSION"
+    tar -czf "$RUNNER_TEMP/aurtomator-1.2.0.tar.gz" -C "$RUNNER_TEMP/archive" "aurtomator-$prefix"
+    rm -rf "$RUNNER_TEMP/archive"
     : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz.sigstore.json"
     ;;
   "attestation verify")
@@ -7137,7 +7142,8 @@ case "$1 $2" in
 esac
 EOF
   chmod +x "$bin/gh"
-  yq '.jobs.image.steps[] | select(.name == "Check the attestation") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/attest.sh"
+  yq '.jobs.image.steps[] | select(.name == "Check the attestation") | .run' "${ATTEST_WORKFLOW:-$CHECK_UPDATES}" \
+    >"$BATS_TEST_TMPDIR/attest.sh"
   : >"$BATS_TEST_TMPDIR/gh.log"
   run env PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner" \
     REPO=owner/aurtomator SHA=1111111111111111111111111111111111111111 TAG=v1.2.0 GH_TOKEN=token \
@@ -7159,6 +7165,15 @@ EOF
   [ -z "$output" ]
   [ "$(cat "$BATS_TEST_TMPDIR/gh.log")" = "release download v1.2.0 -R owner/aurtomator -p $archive -p $archive.sigstore.json -D $dir
 attestation verify $dir/$archive --bundle $dir/$archive.sigstore.json -R owner/aurtomator --signer-workflow owner/aurtomator/.github/workflows/release-please.yml --source-ref refs/heads/main --source-digest 1111111111111111111111111111111111111111 --deny-self-hosted-runners" ]
+  # The archive of an older release, and an archive of an older commit under the new tag
+  for workflow in "$CHECK_UPDATES" "$VALIDATE"; do
+    for prefix in 1.1.0 1.2.0; do
+      rm -f "$dir"/*
+      ATTEST_WORKFLOW=$workflow ARCHIVE_PREFIX=$prefix ARCHIVE_VERSION=1.1.0 run_attestation_step
+      [ "$status" -eq 1 ]
+      [ "$output" = "::error::The archive $archive of release v1.2.0 of owner/aurtomator holds no VERSION 1.2.0" ]
+    done
+  done
   rm -f "$dir"/*
   VERIFY_RC=1 run_attestation_step
   [ "$status" -eq 1 ]

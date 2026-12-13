@@ -113,6 +113,11 @@ jobs:
             echo "::error::'gh attestation verify' finds no attestation of release-please.yml of $REPO on main at $SHA for $archive"
             exit 1
           fi
+          # The attestation binds the archive to its commit alone, so an older archive passes it under a new tag
+          if [[ "$(tar -xzOf "$RUNNER_TEMP/$archive" "aurtomator-${TAG#v}/VERSION" 2>/dev/null)" != "${TAG#v}" ]]; then
+            echo "::error::The archive $archive of release $TAG of $REPO holds no VERSION ${TAG#v}"
+            exit 1
+          fi
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

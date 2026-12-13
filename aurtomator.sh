@@ -244,6 +244,11 @@ check_attested() {
     printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
     exit 1
   fi
+  # The attestation binds the archive to its commit alone, so an older archive passes it under a new tag
+  if [[ "$(tar -xzOf "$dir/$archive" "aurtomator-${1#v}/VERSION" 2>/dev/null)" != "${1#v}" ]]; then
+    echo "The archive $archive of the release $1 of $repo holds no VERSION ${1#v}" >&2
+    exit 1
+  fi
   rm -rf -- "$dir"
   trap - EXIT
   attested+="$1 "
