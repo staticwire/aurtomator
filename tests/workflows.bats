@@ -7380,16 +7380,22 @@ EOF
 # Runs prepare-batch.sh for the packages $@ in $BATS_TEST_TMPDIR/ws, each with its YAML and its
 # status, with the host commands of tests/helpers/fake-host.sh; FAKE_* shape the host
 run_prepare_batch() {
-  local ws="$BATS_TEST_TMPDIR/ws" host="$BATS_TEST_TMPDIR/host" cmd pkg
+  local ws="$BATS_TEST_TMPDIR/ws" host="$BATS_TEST_TMPDIR/host" cmd pkg real_timeout
   # PATH skips a file that cannot run, and the script would reach the sudo and docker of the host
   [ -x "$BATS_TEST_DIRNAME/helpers/fake-host.sh" ]
+  real_timeout=$(command -v timeout)
   rm -rf "$ws" "$host" "$BATS_TEST_TMPDIR/status" "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/scratch"
   mkdir -p "$ws/packages" "$host/bin" "$host/units" "$host/cgroup" "$BATS_TEST_TMPDIR/mode" "$BATS_TEST_TMPDIR/status" \
     "$BATS_TEST_TMPDIR/data"
-  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown; do
+  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock; do
     ln -s "$BATS_TEST_DIRNAME/helpers/fake-host.sh" "$host/bin/$cmd"
   done
   [[ -n "${NO_CGROUP2:-}" ]] || : >"$host/cgroup/cgroup.controllers"
+  # STALE_SLICE is the unit of aurtoslot1.slice that systemd read in an earlier job
+  if [[ -n "${STALE_SLICE:-}" ]]; then
+    mkdir -p "$host/loaded"
+    printf '%s\n' "$STALE_SLICE" >"$host/loaded/aurtoslot1.slice"
+  fi
   printf 'MemTotal: 16777216 kB\nMemAvailable: %s kB\n' "${FAKE_MEM_KB:-10485760}" >"$host/meminfo"
   for pkg in "$@"; do
     printf 'name: %s\n' "$pkg" >"$ws/packages/$pkg.yml"
@@ -7400,7 +7406,7 @@ run_prepare_batch() {
     AURTOMATOR_CGROUP_ROOT="$host/cgroup" AURTOMATOR_MEMINFO="$host/meminfo" PACKAGES="$*" SLOTS="${SLOTS:-4}" IMAGE=prep \
     STATUSES="$BATS_TEST_TMPDIR/status" DATA="$BATS_TEST_TMPDIR/data" DEADLINE="${DEADLINE:-$((EPOCHSECONDS + 3600))}" \
     SCRATCH="$BATS_TEST_TMPDIR/scratch" GITHUB_REPOSITORY=owner/aur-packages \
-    timeout 60 "$BATS_TEST_DIRNAME/../scripts/prepare-batch.sh"
+    "$real_timeout" 60 "$BATS_TEST_DIRNAME/../scripts/prepare-batch.sh"
 }
 
 # Makes the container of package $1 run as $2 of tests/helpers/fake-host.sh
@@ -7423,6 +7429,10 @@ uploaded() {
   FAKE_DRIVER=cgroupfs run_prepare_batch foo
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"cgroupfs"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_INFO_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"docker info"* ]]
   [ ! -e "$host/run-aurtomator-0.args" ]
   FAKE_SUDO_RC=1 run_prepare_batch foo
   [ "$status" -eq 1 ]
@@ -7477,6 +7487,7 @@ uploaded() {
       prep bash -c)
     [ "$(head -n "${#expected[@]}" "$host/run-aurtomator-$i.args")" = "$(printf '%s\n' "${expected[@]}")" ]
     grep -qxF '/opt/aurtomator/scripts/check-all.sh --prepare handoff' "$host/run-aurtomator-$i.args"
+    grep -q "^timeout --kill-after=10 420 docker run --name aurtomator-$i " "$host/calls.log"
     grep -qx "docker network create aurtomator-$i" "$host/calls.log"
     grep -qx "docker rm -f aurtomator-$i" "$host/calls.log"
     grep -qx "docker network rm aurtomator-$i" "$host/calls.log"
@@ -7498,6 +7509,8 @@ uploaded() {
   run_prepare_batch foo bar
   [ "$status" -eq 0 ]
   [ "$(grep -c '^losetup --find --show --direct-io=on .*/disk.img$' "$host/calls.log")" = 2 ]
+  # Root reserves no blocks, and work/ belongs to the user of the container
+  grep -qxF "mkfs.ext4 -q -F -m 0 -E root_owner=2000:2000 $BATS_TEST_TMPDIR/scratch/p0/disk.img" "$host/calls.log"
   [ "$(grep -c '^mount -o nosuid,nodev /dev/loop[0-9]* .*/disk$' "$host/calls.log")" = 2 ]
   [ "$(grep -c '^umount .*/disk$' "$host/calls.log")" = 2 ]
   # The two disks and the loop device of the start check
@@ -7631,6 +7644,8 @@ second line of foo
   [ "$status" -eq 0 ]
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"memory"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+  # The slice of the slot counts the kill of foo, which bar did not cause
+  [[ "$(grep -F "'bar': " <<<"$output")" != *"OOM kills"* ]]
 }
 
 @test "prepare-batch: gives a package past its time limit a status and removes its container" {
@@ -7647,6 +7662,9 @@ second line of foo
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::'foo'"* ]]
   [ "$(grep -c '^umount ' "$BATS_TEST_TMPDIR/host/calls.log")" -eq 2 ]
+  # The directory of a failed package stays for a look, without its unmounted disk
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  [ ! -e "$BATS_TEST_TMPDIR/scratch/p0/disk.img" ]
   run uploaded
   [ "$output" = "./prepared/bar/.SRCINFO
 ./prepared/bar/PKGBUILD
@@ -7728,4 +7746,91 @@ second line of foo
   [[ "$output" == *"::error::'foo'"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: broken" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
+
+# The disk of each package holds the files of builder, and the log of the runner user
+@test "prepare-batch: keeps the files of each package from other users" {
+  local host="$BATS_TEST_TMPDIR/host" work="$BATS_TEST_TMPDIR/scratch/p0/disk/work"
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$BATS_TEST_TMPDIR/scratch")" = 711 ]
+  # The disk, its log, and the home and tmp of builder while the container runs
+  [ "$(cat "$host/modes-foo")" = "711 600 700 700" ]
+  grep -qxF "chown builder:builder $work/home $work/tmp" "$host/calls.log"
+}
+
+# check-all.sh ends with 0 after the failures it records, and timeout ends with 137 when it has to
+# kill docker past the limit
+@test "prepare-batch: gives a status for the end of a container alone" {
+  set_mode foo slow
+  set_mode bar oom-ok
+  SLOTS=1 AURTOMATOR_PREPARE_LIMIT=1 run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+  [[ "$output" == *"✅ 'bar': status new_version,"* ]]
+}
+
+@test "prepare-batch: warns about a package whose status is a failure or missing" {
+  set_mode foo failed-status
+  set_mode bar no-status
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️ 'foo': status update_failed,"* ]]
+  [[ "$output" == *"⚠️ 'bar': status missing,"* ]]
+}
+
+@test "prepare-batch: fails when Hand over or the copy of its upload fails" {
+  FAKE_HANDOVER_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': Hand over failed"* ]]
+  FAKE_CP_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': Hand over failed"* ]]
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  [ ! -e "$BATS_TEST_TMPDIR/scratch/p0/disk.img" ]
+}
+
+# The runner reads workflow commands of the host after the token
+@test "prepare-batch: fails when the disk of a package stays mounted, and shows why after the output of the package" {
+  local group token
+  FAKE_UMOUNT_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': removing its disk failed"* ]]
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  token=$(sed -n 's/^::stop-commands:://p' <<<"$group")
+  [[ "$group" == *$'\nsecond line of foo\n::'"$token"$'::\numount: target is busy\n::endgroup::' ]]
+}
+
+@test "prepare-batch: fails when a slot stops on an error of its own" {
+  set_mode foo no-log
+  run_prepare_batch foo
+  [ "$status" -eq 1 ]
+}
+
+# Each slot takes packages until none is left, and prints the group of each
+@test "prepare-batch: takes the next package and prints a group under locks that the slots share" {
+  local host="$BATS_TEST_TMPDIR/host"
+  SLOTS=2 run_prepare_batch foo bar baz
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx 'flock 8' "$host/calls.log")" -eq 5 ]
+  [ "$(grep -cx 'flock 9' "$host/calls.log")" -eq 3 ]
+}
+
+# systemd reads a unit file again only after daemon-reload, and a runner can keep the slices of an
+# earlier job
+@test "prepare-batch: starts each slice with the unit it writes" {
+  STALE_SLICE=$'[Slice]\nMemoryMax=1' run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/host/cgroup/aurtoslot1.slice/memory.max")" = 8589934592 ]
+}
+
+# The peaks line of the container comes last, and a line of the package more than 4 KiB before it
+# is no figure
+@test "prepare-batch: takes the peaks from the end of the output alone" {
+  set_mode foo early-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$(grep -F "'foo': " <<<"$output")" != *processes* ]]
 }

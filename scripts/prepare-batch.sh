@@ -12,7 +12,7 @@ code=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)
 cgroup_root=${AURTOMATOR_CGROUP_ROOT:-/sys/fs/cgroup}
 meminfo=${AURTOMATOR_MEMINFO:-/proc/meminfo}
 # update-pkg.sh stops at 300 s and is killed 30 s later, and check-all.sh around it gets the rest
-limit=420
+limit=${AURTOMATOR_PREPARE_LIMIT:-420}
 # The runner, Docker and these scripts keep this memory and disk, in MiB
 mem_reserve=2048 disk_reserve=8192
 mem_least=1024 disk_least=2048

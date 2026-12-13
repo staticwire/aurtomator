@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full, forged-peaks, own-peaks,
-# no-newline or forged-group
+# and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, oom, oom-ok, oom-status,
+# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, no-newline or forged-group
 
 set -euo pipefail
 
 cmd=${0##*/}
-printf '%s %s\n' "$cmd" "$*" >>"$FAKE_HOST/calls.log"
+# cp runs as the runner user, and its copy of the upload stays out of the log of the host
+[[ "$cmd" == cp ]] || printf '%s %s\n' "$cmd" "$*" >>"$FAKE_HOST/calls.log"
 
 # Adds one to oom_kill in memory.events of slice $1
 bump_oom() {
@@ -36,8 +37,11 @@ docker_run() {
   (cd "$work" && find . -path ./home -prune -o -path ./tmp -prune -o -type f -print | LC_ALL=C sort) >"$FAKE_HOST/inputs-$pkg"
   cat "$work/.status/_arches" >"$FAKE_HOST/arches-$pkg"
   readlink "/proc/$$/fd/1" >"$FAKE_HOST/stdout-$pkg"
+  # The modes of the disk, its log, and the home and tmp of builder
+  stat -c %a "${work%/work}" "${work%/work}/log" "$work/home" "$work/tmp" | paste -sd ' ' >"$FAKE_HOST/modes-$pkg"
   mode=$(cat "$FAKE_MODES/$pkg" 2>/dev/null || echo ok)
   case "$mode" in
+    oom-ok) bump_oom "$slice" ;;
     oom | oom-status)
       bump_oom "$slice"
       if [[ "$mode" == oom-status ]]; then
@@ -47,6 +51,15 @@ docker_run() {
       exit 137
       ;;
     hang) exit 124 ;;
+    # timeout ends with 137 when it kills docker after the limit
+    slow)
+      sleep 1.1
+      exit 137
+      ;;
+    no-log)
+      rm -f -- "$(<"$FAKE_HOST/stdout-$pkg")"
+      exit 0
+      ;;
     full)
       : >"$work/.full"
       exit 1
@@ -66,6 +79,10 @@ docker_run() {
   case "$mode" in
     own-peaks) printf 'second line of %s\naurtomator-peaks 1 2\n' "$pkg" ;;
     no-newline) printf 'second line of %s' "$pkg" ;;
+    early-peaks)
+      echo "aurtomator-peaks 1048576000 99"
+      head -c 5000 /dev/zero | tr '\0' a
+      ;;
     forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\n' "$pkg" ;;
     *) echo "second line of $pkg" ;;
   esac
@@ -76,10 +93,12 @@ docker_run() {
     echo "aurtomator-peaks 1 ::warning::forged"
   fi
   case "$mode" in
-    fail)
+    fail | failed-status)
       echo "update_failed: broken" >"$work/handoff/status/$pkg"
-      exit 1
+      [[ "$mode" == failed-status ]] || exit 1
+      exit 0
       ;;
+    no-status) exit 0 ;;
   esac
   echo "new_version: 2.0" >"$work/handoff/status/$pkg"
 }
@@ -92,11 +111,15 @@ case "$cmd" in
     elif [[ "$1" == tee && "${2:-}" == /etc/systemd/system/* ]]; then
       exec tee "$FAKE_HOST/units/${2##*/}"
     fi
+    [[ -z "${FAKE_HANDOVER_RC:-}" || "$*" != *hand-over.sh ]] || exit "$FAKE_HANDOVER_RC"
     exec "$@"
     ;;
   docker)
     case "$1" in
-      info) echo "${FAKE_DRIVER:-systemd}" ;;
+      info)
+        echo "${FAKE_DRIVER:-systemd}"
+        exit "${FAKE_INFO_RC:-0}"
+        ;;
       run)
         shift
         printf '%s\n' "$@" >"$FAKE_HOST/run-$(printf '%s\n' "$@" | awk 'prev == "--name" { print } { prev = $0 }').args"
@@ -116,11 +139,39 @@ case "$cmd" in
         ;;
     esac
     ;;
+  # systemd reads a unit file at its first start, and again only after daemon-reload; the slice
+  # gets the MemoryMax of the unit it read
   systemctl)
-    if [[ "$1" == start && -z "${FAKE_NO_SLICE:-}" ]]; then
-      mkdir -p "$AURTOMATOR_CGROUP_ROOT/$2"
+    if [[ "$1" == daemon-reload ]]; then
+      mkdir -p "$FAKE_HOST/loaded"
+      for unit in "$FAKE_HOST"/units/*; do
+        cat "$unit" >"$FAKE_HOST/loaded/${unit##*/}"
+      done
+    elif [[ "$1" == start && -z "${FAKE_NO_SLICE:-}" ]]; then
+      mkdir -p "$FAKE_HOST/loaded" "$AURTOMATOR_CGROUP_ROOT/$2"
+      [[ -e "$FAKE_HOST/loaded/$2" ]] || cat "$FAKE_HOST/units/$2" >"$FAKE_HOST/loaded/$2"
       echo "oom_kill 0" >"$AURTOMATOR_CGROUP_ROOT/$2/memory.events"
+      sed -n 's/^MemoryMax=//p' "$FAKE_HOST/loaded/$2" >"$AURTOMATOR_CGROUP_ROOT/$2/memory.max"
     fi
+    ;;
+  umount)
+    if [[ -n "${FAKE_UMOUNT_RC:-}" ]]; then
+      echo "umount: target is busy" >&2
+      exit "$FAKE_UMOUNT_RC"
+    fi
+    ;;
+  # Runs the command with no limit, which the tests leave to the run of the script
+  timeout)
+    while [[ "$1" == -* ]]; do
+      shift
+    done
+    shift
+    exec "$@"
+    ;;
+  cp | flock)
+    [[ "$cmd" != cp || -z "${FAKE_CP_RC:-}" ]] || exit "$FAKE_CP_RC"
+    PATH=${PATH#"$FAKE_HOST/bin:"}
+    exec "$cmd" "$@"
     ;;
   losetup)
     if [[ "$1" == --find ]]; then
