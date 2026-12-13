@@ -4790,8 +4790,13 @@ done
 # when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
-  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
-    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" ;;
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 "*)
+    # gh reads past the first page of 100 runs with --paginate alone
+    if [[ " $* " == *" --paginate "* ]]; then
+      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}"
+    else
+      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | head -n 100
+    fi ;;
   "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
@@ -4835,6 +4840,20 @@ EOF
   GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+}
+
+# GitHub lists the newest runs first, so runs that failed before publish can fill the first page
+@test "check-updates: Find newer runs reads every page of the newer runs" {
+  local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
+  mkdir -p "$jobs"
+  for number in {141..41}; do
+    runs+="$number 5$number"$'\n'
+    ((number == 41)) || echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"}]}' >"$jobs/5$number"
+  done
+  GH_RUNS=$runs run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
 }
 

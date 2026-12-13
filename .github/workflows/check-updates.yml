@@ -1321,7 +1321,7 @@ jobs:
             exit 1
           }
           runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
-            -f created=">=$created" -f per_page=100 --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
+            -f created=">=$created" -f per_page=100 --paginate --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
           # Every newer run holds back the closes of this attempt, and runs that started publish or status in an attempt
           # hold back its issues but the notices; jobs canceled on a runner started, as notify-failure.yml reads them
           highest=0 newest=0
