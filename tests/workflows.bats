@@ -4763,7 +4763,7 @@ run_newer_step() {
   cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
-filter=""
+filter="" prev=""
 for arg; do
   [[ "$prev" != --jq ]] || filter=$arg
   prev=$arg
