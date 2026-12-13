@@ -7370,6 +7370,21 @@ uploaded() {
   [[ "$output" == *"'foo'"*" 3 MiB"* ]]
 }
 
+@test "prepare-batch: shows in the group of a package its output alone" {
+  local group token
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  token=$(sed -n 's/^::stop-commands:://p' <<<"$group")
+  [[ "$token" =~ ^[0-9a-f]{32}$ ]]
+  [ "$group" = "::group::foo
+::stop-commands::$token
+::error::line of foo
+second line of foo
+::$token::
+::endgroup::" ]
+}
+
 @test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
   DEADLINE=$((EPOCHSECONDS + 60)) run_prepare_batch foo bar
   [ "$status" -eq 0 ]

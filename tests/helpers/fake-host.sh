@@ -95,8 +95,18 @@ case "$cmd" in
         printf '%s\n' "$@" >"$FAKE_HOST/run-$(printf '%s\n' "$@" | awk 'prev == "--name" { print } { prev = $0 }').args"
         docker_run "$@"
         ;;
-      # Docker cannot remove the container that FAKE_STUCK names
-      rm) [[ "${*: -1}" != "${FAKE_STUCK:-}" ]] ;;
+      # Docker cannot remove the container that FAKE_STUCK names, and prints the name of what it removes
+      rm)
+        [[ "${*: -1}" != "${FAKE_STUCK:-}" ]] || exit 1
+        echo "${*: -1}"
+        ;;
+      network)
+        if [[ "$2" == create ]]; then
+          echo 835ec90c8c139834e7be0a56999683a3ac7affb64cb766e001ef063a9406d320
+        else
+          echo "${*: -1}"
+        fi
+        ;;
     esac
     ;;
   systemctl)
