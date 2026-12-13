@@ -7387,7 +7387,7 @@ run_prepare_batch() {
   rm -rf "$ws" "$host" "$BATS_TEST_TMPDIR/status" "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/scratch"
   mkdir -p "$ws/packages" "$host/bin" "$host/units" "$host/cgroup" "$BATS_TEST_TMPDIR/mode" "$BATS_TEST_TMPDIR/status" \
     "$BATS_TEST_TMPDIR/data"
-  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock; do
+  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock nft; do
     ln -s "$BATS_TEST_DIRNAME/helpers/fake-host.sh" "$host/bin/$cmd"
   done
   [[ -n "${NO_CGROUP2:-}" ]] || : >"$host/cgroup/cgroup.controllers"
@@ -7488,10 +7488,30 @@ uploaded() {
     [ "$(head -n "${#expected[@]}" "$host/run-aurtomator-$i.args")" = "$(printf '%s\n' "${expected[@]}")" ]
     grep -qxF '/opt/aurtomator/scripts/check-all.sh --prepare handoff' "$host/run-aurtomator-$i.args"
     grep -q "^timeout --kill-after=10 420 docker run --name aurtomator-$i " "$host/calls.log"
-    grep -qx "docker network create aurtomator-$i" "$host/calls.log"
+    grep -qx "docker network create -o com.docker.network.bridge.name=aurto$i aurtomator-$i" "$host/calls.log"
     grep -qx "docker rm -f aurtomator-$i" "$host/calls.log"
     grep -qx "docker network rm aurtomator-$i" "$host/calls.log"
   done
+}
+
+@test "prepare-batch: drops what the bridges of the packages send to the cloud and the runner, before the first network" {
+  local host="$BATS_TEST_TMPDIR/host" forward input
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  forward=$(sed -n '/chain forward {/,/}$/p' "$host/nft.rules" | tr -s ' \t' ' ')
+  input=$(sed -n '/chain input {/,/}$/p' "$host/nft.rules" | tr -s ' \t' ' ')
+  [[ "$forward" == *' hook forward '* && "$input" == *' hook input '* ]]
+  [[ "$forward" == *'iifname "aurto*" ip daddr { 169.254.0.0/16, 168.63.129.16 } drop'* ]]
+  [[ "$input" == *'iifname "aurto*" drop'* ]]
+  [ "$(grep -c accept "$host/nft.rules")" -eq 2 ]
+  [ "$(grep -m 1 -e '^nft -f -$' -e '^docker network create ' "$host/calls.log")" = "nft -f -" ]
+}
+
+@test "prepare-batch: fails and starts no container when nftables refuses its table" {
+  FAKE_NFT_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/host/run-aurtomator-0.args" ]
 }
 
 @test "prepare-batch: gives each container the files of its package alone" {

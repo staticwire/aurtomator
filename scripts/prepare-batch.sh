@@ -57,6 +57,21 @@ check_host() {
   rm -f "$SCRATCH/check.img"
 }
 
+# The bridges aurto<index> of the packages reach neither this host nor the addresses of the cloud.
+# Drops of nftables are final in every table, so no rule of Docker accepts these packets again.
+close_network() {
+  printf '%s\n' 'table inet aurtomator {' \
+    '  chain forward {' \
+    '    type filter hook forward priority filter - 1; policy accept;' \
+    '    iifname "aurto*" ip daddr { 169.254.0.0/16, 168.63.129.16 } drop' \
+    '  }' \
+    '  chain input {' \
+    '    type filter hook input priority filter - 1; policy accept;' \
+    '    iifname "aurto*" drop' \
+    '  }' \
+    '}' | sudo nft -f - || die "Prepare cannot close the networks of the packages to the cloud and this host"
+}
+
 # Prints the OOM kills in slice $1 so far
 oom_kills() {
   awk '$1 == "oom_kill" { print $2; found = 1 } END { exit !found }' "$cgroup_root/$1/memory.events"
@@ -117,7 +132,8 @@ run_package() {
     ! sudo mkdir -m 0700 "$work/home" "$work/tmp" >>"$host" 2>&1 ||
     ! sudo chown builder:builder "$work/home" "$work/tmp" >>"$host" 2>&1; then
     broke="copying its inputs"
-  elif ! before=$(oom_kills "$slice") || ! docker network create "$name" >/dev/null 2>>"$host"; then
+  elif ! before=$(oom_kills "$slice") ||
+    ! docker network create -o "com.docker.network.bridge.name=aurto$i" "$name" >/dev/null 2>>"$host"; then
     broke="starting its container"
   else
     t0=$SECONDS
@@ -231,6 +247,7 @@ cpus=$(nproc)
 ((slots <= ${#pkgs[@]})) || slots=${#pkgs[@]}
 
 check_host
+close_network
 avail_mem=$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' "$meminfo")
 free_disk=$(df -B1M --output=avail "$SCRATCH" | tail -n 1 | tr -d ' ')
 mem=$(((avail_mem - mem_reserve) / slots))

@@ -198,4 +198,9 @@ case "$cmd" in
     fi
     ;;
   nproc) echo "${FAKE_NPROC:-4}" ;;
+  # Keeps the ruleset of nft -f - in $FAKE_HOST/nft.rules
+  nft)
+    cat >"$FAKE_HOST/nft.rules"
+    exit "${FAKE_NFT_RC:-0}"
+    ;;
 esac
