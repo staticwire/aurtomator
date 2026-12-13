@@ -7724,6 +7724,17 @@ uploaded() {
   [[ "$output" != *"second line of foo"* ]]
 }
 
+# The cut ends in output of the package, which can look like the peaks line of the container
+@test "prepare-batch: keeps the last line of the first 16 MiB of the output of a package" {
+  set_mode foo cut-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'aurtomator-peaks 5 5'
+  [[ "$output" != *"more of foo"* ]]
+  # The figures come from the peaks line of the container, 3145728 bytes
+  [[ "$output" == *"'foo'"*" 3 MiB"* ]]
+}
+
 @test "prepare-batch: prints the output of each package as one group with workflow commands stopped" {
   local line pkg="" open=0 stopped=0 token="" seen=()
   run_prepare_batch foo bar baz

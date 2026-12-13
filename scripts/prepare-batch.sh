@@ -120,7 +120,7 @@ run_package() {
   local slot=$1 i=$2
   local pkg=${pkgs[$i]} name="aurtomator-$i" dir="$SCRATCH/p$i" slice="aurtoslot$slot.slice"
   local log="$SCRATCH/p$i/log" host="$SCRATCH/p$i/host.log" work="$SCRATCH/p$i/disk/work"
-  local rc=0 cause="" broke="" start=$SECONDS t0 dev="" before=0 after=0 usage used="" avail="" figures="" key token mark line
+  local rc=0 cause="" broke="" start=$SECONDS t0 dev="" before=0 after=0 usage used="" avail="" figures="" key token mark line size peaks
   mkdir "$dir"
   : >"$log"
   : >"$host"
@@ -145,10 +145,14 @@ run_package() {
       >"$dir/disk/log" 2>&1 || rc=$?
     docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
     docker network rm "$name" >/dev/null 2>>"$host" || true
-    # The line of the package shows the peaks, which end the last line also after output without a final newline. The
-    # job log marks groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
-    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${s/aurtomator-peaks [0-9]* [0-9]*$//; /^$/d}' >"$log"
-    if (($(stat -c %s "$dir/disk/log") > log_max)); then
+    # The line of the package shows the peaks, which end the last line of an uncut log also after output without a final
+    # newline. The job log marks groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
+    size=$(stat -c %s "$dir/disk/log")
+    # shellcheck disable=SC2016 # the braces and dollars are sed
+    peaks='${s/aurtomator-peaks [0-9]* [0-9]*$//; /^$/d}'
+    ((size <= log_max)) || peaks=""
+    head -c "$log_max" "$dir/disk/log" | sed "s/##\[/# #[/g; $peaks" >"$log"
+    if ((size > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi
     figures=$(tail -c 4096 "$dir/disk/log" | awk 'match($0, /aurtomator-peaks [0-9]+ [0-9]+$/) { split(substr($0, RSTART), p, " ")
