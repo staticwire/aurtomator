@@ -1071,6 +1071,19 @@ SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.
   [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "$SAMPLE_AUTHORED" ]
 }
 
+# Titles can hold text in the form of a reference, and release-please writes the reference of the pull request last
+@test "release-please: names the author of the last reference of a line, when it links this repository" {
+  local forged='* take ([#317](https://evil.example/x)) ([abc](https://evil.example/y)) ([#322](https://github.com/owner/repo/issues/322)) ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))'
+  NOTES="$forged"$'\n* move ([#320](https://github.com/other/repo/issues/320))' LATEST=v0.20.0 GENERATED="$SAMPLE_GENERATED" \
+    VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "* take ([#317](https://evil.example/x)) ([abc](https://evil.example/y)) by @new-user in https://github.com/owner/repo/pull/322 ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
+* move ([#320](https://github.com/other/repo/issues/320))
+
+## New Contributors
+* @new-user made their first contribution in https://github.com/owner/repo/pull/322" ]
+}
+
 @test "release-please: adds no first-time authors when GitHub names none" {
   NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 GENERATED="${SAMPLE_GENERATED/$'\n\n## New Contributors\n'*$'\n\n'/$'\n\n'}" \
     VERSION=0.20.1 run_release_step "Name the authors in the notes"
