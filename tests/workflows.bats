@@ -4847,6 +4847,12 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true\nids=5043 5042' ]
+  # GitHub gives a job canceled in the queue the time it was created as its start, and no runner
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "cancelled", "runner_name": null,
+    "started_at": "2026-12-10T09:00:00Z", "completed_at": "2026-12-10T09:05:00Z"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nnewer=true\nids=5043 5042' ]
 }
 
 # Newer runs count from the highest number down, and the first counted run ends the reads of jobs
@@ -4933,6 +4939,18 @@ issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --bo
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
   ! grep -q '^issue close' "$GH_LOG"
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# The start of the run goes into the program of jq that lists the issues
+@test "check-updates: re-runs list no issues with a start of the run that is no time" {
+  local start
+  for start in '2026-12-10T08:00:00Z" or true or "' '2026-12-10 08:00:00Z' '2026-12-10T08:00:00Z x'; do
+    GITHUB_RUN_ATTEMPT=2 RUN_CREATED=$start run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
+    [ "$status" -ne 0 ] && ! grep -q 'state=closed' "$GH_LOG" && ! grep -q '^issue create' "$GH_LOG" || {
+      echo "$start: $output"
+      return 1
+    }
+  done
 }
 
 # Notices that newer runs wrote belong to newer pushes
