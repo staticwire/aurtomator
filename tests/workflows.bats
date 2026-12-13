@@ -786,8 +786,10 @@ RELEASE="$GITHUB_DIR/workflows/release-please.yml"
 # Runs step $1 of release-please.yml in a checkout whose manifest holds $MANIFEST, with a gh that
 # prints the tag ref as $TAG_TYPE, commit by default, and $TAG_SHA, $PEELED for the commit of an
 # annotated tag, $DRAFT, true by default, for whether the release is a draft, $ASSETS for the
-# names of its files, $RUN_URL for the newest run of the workflow on a commit and $DRAFT_IDS for
-# the drafts of the tag in the release list
+# names of its files, $NOTES for its notes, $RUN_URL for the newest run of the workflow on a
+# commit, $DRAFT_IDS for the drafts of the tag in the release list, $LATEST for the tag of the
+# latest release and $GENERATED for the notes GitHub generates; it copies the notes file of an
+# edit to notes.md
 run_release_step() {
   local bin="$BATS_TEST_TMPDIR/bin" ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$bin" "$ws/.github"
@@ -807,12 +809,28 @@ case "$1 $2" in
   "release view")
     if [[ " $* " == *" --json assets "* ]]; then
       [[ -z "${ASSETS:-}" ]] || printf '%s\n' "$ASSETS"
+    elif [[ " $* " == *" --json body "* ]]; then
+      printf '%s\n' "${NOTES:-}"
     else
       printf '%s\n' "${DRAFT:-true}"
     fi
     ;;
+  "release edit")
+    while (($#)); do
+      [[ "$1" != --notes-file ]] || cp "$2" "$NOTES_OUT"
+      shift
+    done
+    ;;
   "run list") printf '%s\n' "${RUN_URL:-}" ;;
   "api repos/owner/repo/releases?per_page=100") [[ -z "${DRAFT_IDS:-}" ]] || printf '%s\n' "$DRAFT_IDS" ;;
+  "api repos/owner/repo/releases/latest")
+    [[ -n "${LATEST:-}" ]] || exit 1
+    printf '%s\n' "$LATEST"
+    ;;
+  "api -X")
+    [[ -n "${GENERATED:-}" ]] || exit 1
+    printf '%s\n' "$GENERATED"
+    ;;
 esac
 EOF
   chmod +x "$bin/gh"
@@ -823,8 +841,9 @@ EOF
   cd "$ws"
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" REPO=owner/repo \
     SHA=abc123 TAG_SHA="${TAG_SHA:-}" TAG_TYPE="${TAG_TYPE:-}" PEELED="${PEELED:-}" DRAFT="${DRAFT:-}" \
-    VERSION="${VERSION:-}" BUNDLE="${BUNDLE:-}" ASSETS="${ASSETS:-}" \
-    RUN_URL="${RUN_URL:-}" DRAFT_IDS="${DRAFT_IDS:-}" bash -e "$BATS_TEST_TMPDIR/step.sh"
+    VERSION="${VERSION:-}" BUNDLE="${BUNDLE:-}" ASSETS="${ASSETS:-}" NOTES="${NOTES:-}" \
+    RUN_URL="${RUN_URL:-}" DRAFT_IDS="${DRAFT_IDS:-}" LATEST="${LATEST:-}" GENERATED="${GENERATED:-}" \
+    NOTES_OUT="$BATS_TEST_TMPDIR/notes.md" bash -eo pipefail "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # Sigstore bundles of actions/attest carry the attestation as a DSSE envelope
@@ -972,6 +991,132 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
   [ "$status" -ne 0 ]
   run grep -c . "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Notes that GitHub generates name the author of each pull request and the first-time authors
+SAMPLE_GENERATED='## What'"'"'s Changed
+* fix: cache the index by @maintainer in https://github.com/owner/repo/pull/317
+* build(deps): bump the codeql-action group with 2 updates by @dependabot[bot] in https://github.com/owner/repo/pull/318
+* revert: fix: cache the index (#317) by @new-user in https://github.com/owner/repo/pull/319
+* fix!: skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320
+* fix: show the message of HTTP errors by @new-user in https://github.com/owner/repo/pull/322
+* fix: parse the header by @someone-else in https://example.com/pull/323 at once by @maintainer in https://github.com/owner/repo/pull/323
+
+## New Contributors
+* @new-user made their first contribution in https://github.com/owner/repo/pull/322
+
+**Full Changelog**: https://github.com/owner/repo/compare/v0.20.0...v0.20.1'
+
+SAMPLE_NOTES='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.1) (2026-12-07)
+
+
+### BREAKING CHANGES
+
+* skip issue steps of older runs ([#320](https://github.com/owner/repo/issues/320))
+
+### Bug Fixes
+
+* **scripts:** show the message of HTTP errors ([#322](https://github.com/owner/repo/issues/322)) ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
+* skip issue steps of older runs ([#320](https://github.com/owner/repo/issues/320)) ([02613b2](https://github.com/owner/repo/commit/02613b2))
+* read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
+* cache the index ([#317](https://github.com/owner/repo/issues/317)) ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
+* parse the header ([#323](https://github.com/owner/repo/issues/323)) ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6)), closes [#300](https://github.com/owner/repo/issues/300)
+
+
+### Reverts
+
+* fix: cache the index ([#317](https://github.com/owner/repo/issues/317)) ([#319](https://github.com/owner/repo/issues/319)) ([5d6e7f8](https://github.com/owner/repo/commit/5d6e7f8))
+
+
+### Dependencies
+
+* **deps:** bump the codeql-action group with 2 updates ([#318](https://github.com/owner/repo/issues/318)) ([d97bc41](https://github.com/owner/repo/commit/d97bc41))'
+
+SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.1) (2026-12-07)
+
+
+### BREAKING CHANGES
+
+* skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320
+
+### Bug Fixes
+
+* **scripts:** show the message of HTTP errors by @new-user in https://github.com/owner/repo/pull/322 ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
+* skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320 ([02613b2](https://github.com/owner/repo/commit/02613b2))
+* read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
+* cache the index by @maintainer in https://github.com/owner/repo/pull/317 ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
+* parse the header by @maintainer in https://github.com/owner/repo/pull/323 ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6)), closes [#300](https://github.com/owner/repo/issues/300)
+
+
+### Reverts
+
+* fix: cache the index ([#317](https://github.com/owner/repo/issues/317)) by @new-user in https://github.com/owner/repo/pull/319 ([5d6e7f8](https://github.com/owner/repo/commit/5d6e7f8))
+
+
+### Dependencies
+
+* **deps:** bump the codeql-action group with 2 updates by @dependabot[bot] in https://github.com/owner/repo/pull/318 ([d97bc41](https://github.com/owner/repo/commit/d97bc41))
+
+## New Contributors
+* @new-user made their first contribution in https://github.com/owner/repo/pull/322'
+
+# GitHub shows the users that the notes mention under Contributors
+@test "release-please: names the author of each pull request and the first-time authors in the notes" {
+  NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 GENERATED="$SAMPLE_GENERATED" VERSION=0.20.1 \
+    run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  grep -qxF 'api repos/owner/repo/releases/latest --jq .tag_name' "$GH_LOG"
+  grep -qxF 'api -X POST repos/owner/repo/releases/generate-notes -f tag_name=v0.20.1 -f previous_tag_name=v0.20.0 --jq .body' "$GH_LOG"
+  grep -qE '^release edit v0\.20\.1 -R owner/repo --notes-file ' "$GH_LOG"
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "$SAMPLE_AUTHORED" ]
+}
+
+@test "release-please: adds no first-time authors when GitHub names none" {
+  NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 GENERATED="${SAMPLE_GENERATED/$'\n\n## New Contributors\n'*$'\n\n'/$'\n\n'}" \
+    VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "${SAMPLE_AUTHORED%$'\n\n## New Contributors\n'*}" ]
+}
+
+# Reruns of sign find the notes that the run before them edited
+@test "release-please: leaves notes that name the authors" {
+  NOTES="$SAMPLE_AUTHORED" LATEST=v0.20.0 GENERATED="$SAMPLE_GENERATED" VERSION=0.20.1 \
+    run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  run grep -c '^release edit' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "release-please: leaves the notes of a release without pull requests" {
+  NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 GENERATED='**Full Changelog**: https://github.com/owner/repo/compare/v0.20.0...v0.20.1' \
+    VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  run grep -c '^release edit' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+# The release goes out with the notes of release-please when GitHub generates none
+@test "release-please: warns and leaves the notes when GitHub generates no notes" {
+  NOTES="$SAMPLE_NOTES" GENERATED="$SAMPLE_GENERATED" VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  [ "$output" = "::warning::GitHub generated no notes for v0.20.1, so its notes name no authors" ]
+  run grep -c '^release edit' "$GH_LOG"
+  [ "$output" = "0" ]
+
+  NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  [ "$output" = "::warning::GitHub generated no notes for v0.20.1, so its notes name no authors" ]
+  run grep -c '^release edit' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+# The release goes out with the authors in its notes
+@test "release-please: names the authors of a draft before sign publishes it" {
+  local names
+  names=$(yq -r '.jobs.sign.steps[].name // ""' "$RELEASE")
+  [[ "$names" == *$'Name the authors in the notes\nAttach the archive and publish the release'* ]]
+  run yq -r '.jobs.sign.steps[] | select(.name == "Name the authors in the notes") | .if' "$RELEASE"
+  [ "$output" = "steps.find.outputs.version != ''" ]
 }
 
 # Makes a clone of the template in $SEED_DIR with an executable aurtomator.sh and a calling workflow

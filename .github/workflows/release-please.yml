@@ -130,6 +130,65 @@ jobs:
         with:
           subject-path: aurtomator-${{ steps.find.outputs.version }}.tar.gz
 
+      # GitHub shows the users that the notes mention under Contributors, and release-please names no
+      # author, so each pull request and the New Contributors section come from the notes GitHub generates
+      - name: Name the authors in the notes
+        if: steps.find.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.find.outputs.version }}
+        run: |
+          notes=$(gh release view "v$VERSION" -R "$REPO" --json body --jq .body)
+          if ! previous=$(gh api "repos/$REPO/releases/latest" --jq .tag_name) ||
+            ! generated=$(gh api -X POST "repos/$REPO/releases/generate-notes" -f tag_name="v$VERSION" -f previous_tag_name="$previous" --jq .body); then
+            echo "::warning::GitHub generated no notes for v$VERSION, so its notes name no authors"
+            exit 0
+          fi
+          file=$(mktemp)
+          awk '
+            FNR == NR {
+              if (match($0, / by @[A-Za-z0-9-]+(\[bot\])? in [^ ]+\/pull\/[0-9]+$/)) {
+                entry = substr($0, RSTART + 5)
+                number = entry
+                sub(/.*\/pull\//, "", number)
+                author[number] = substr(entry, 1, index(entry, " in ") - 1)
+                link[number] = substr(entry, index(entry, " in ") + 4)
+              }
+              if ($0 == "## New Contributors") {
+                section = 1
+              } else if ($0 == "") {
+                section = 0
+              }
+              if (section) {
+                first = first $0 "\n"
+              }
+              next
+            }
+            $0 == "## New Contributors" { first = "" }
+            # The pull request of a squash commit is the reference that the commit link or the line end follows
+            match($0, / \(\[#[0-9]+\]\([^)]*\)\)( \(\[[0-9a-f]+\]\([^)]*\)\)|$)/) {
+              head = substr($0, 1, RSTART - 1)
+              tail = substr($0, RSTART)
+              number = tail
+              sub(/^ \(\[#/, "", number)
+              sub(/\].*/, "", number)
+              sub(/^ \(\[#[0-9]+\]\([^)]*\)\)/, "", tail)
+              if (number in author) {
+                $0 = head " by @" author[number] " in " link[number] tail
+              }
+            }
+            { print }
+            END {
+              if (first != "") {
+                printf "\n%s", first
+              }
+            }
+          ' <(printf '%s\n' "$generated") <(printf '%s\n' "$notes") >"$file"
+          if [[ "$(<"$file")" != "$notes" ]]; then
+            gh release edit "v$VERSION" -R "$REPO" --notes-file "$file"
+          fi
+
       # Immutable releases lock their files once published, so the draft gets every file first,
       # and --clobber replaces the files that a failed run left
       - name: Attach the archive and publish the release
