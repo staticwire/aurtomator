@@ -626,8 +626,8 @@ jobs:
           merge-multiple: true
           path: /data/handoffs
 
-      # The newest attempt that prepared the files of a package wins, else the newest that handed over its status,
-      # since re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
+      # The newest attempt that handed over all three prepared files of a package wins, else the newest with its status:
+      # re-runs of prepare can end a package at the deadline or during its copy after an earlier attempt prepared it
       - name: Take the newest handoffs
         env:
           DATA: /data
@@ -647,7 +647,11 @@ jobs:
               name=${f##*/}
               [[ "$name" =~ $name_re ]] || continue
               ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
-              if [[ -f "$f/PKGBUILD" && ! -L "$f/PKGBUILD" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
+              whole=1
+              for file in PKGBUILD .SRCINFO base; do
+                [[ -f "$f/$file" && ! -L "$f/$file" ]] || whole=""
+              done
+              if [[ -n "$whole" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
                 prepared[$name]=$attempt
               fi
             done
