@@ -6,6 +6,7 @@
 # The URL is the last argument. curl takes the last -w and the last -o.
 write_out=""
 out_file=""
+with_body=""
 prev=""
 for arg in "$@"; do
   if [[ "$prev" == -w ]]; then
@@ -13,6 +14,7 @@ for arg in "$@"; do
   elif [[ "$prev" == -o ]]; then
     out_file="$arg"
   fi
+  [[ "$arg" != --fail-with-body ]] || with_body=1
   prev="$arg"
   url="$arg"
 done
@@ -25,9 +27,12 @@ if [[ -n "$out_file" ]]; then
   exec >"$out_file"
 fi
 
-# Failed requests, as curl -f writes them with the -w texts of http_get and
-# http_get_json: the URL on stdout for the latter, the error on stderr
+# Failed requests, as curl writes them with the -w texts of http_get and http_get_json: the URL on
+# stdout for the latter, the error on stderr, and with --fail-with-body the JSON of a GitHub 404
 http_error() {
+  if [[ -n "$with_body" && "$1" == 404 && "$url" == https://api.github.com/* ]]; then
+    printf '{"message": "Not Found", "status": "404"}'
+  fi
   [[ "$write_out" != '\n%{url_effective}'* ]] || printf '\n%s' "$url" >&"$stdout_fd"
   [[ "$write_out" != *'%{onerror}%{stderr}'* ]] ||
     printf '%s\tThe requested URL returned error: %s\t%s\t' "$url" "$1" "$1" >&2
@@ -54,8 +59,8 @@ case "$url" in
     echo '<!DOCTYPE html><html><body><h1>Are you Human?</h1></body></html>'
     ;;
 
-  # GitHub Release: a body without tag_name. Real 404s are exit 22 with
-  # no body, see the tests of curl exit codes.
+  # GitHub Release: a body without tag_name. Real 404s exit 22, and http_get
+  # prints no body, see the tests of curl exit codes.
   *api.github.com/repos/null-owner/null-repo/releases/latest)
     echo '{"message": "Not Found"}'
     ;;

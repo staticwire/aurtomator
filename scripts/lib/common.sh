@@ -444,10 +444,10 @@ download_temp() {
 # Args: $1=URL, the rest: curl options, which come after these and win. curl waits the
 # Retry-After of a server before a retry, so no retry starts 75 s after the first try.
 _curl_get() {
-  local arg body out rc=0
+  local arg body out message rc=0
   for arg in "${@:2}"; do
     if [[ "$arg" == -o || "$arg" == --output ]]; then
-      _curl_try "$@"
+      _curl_try "$1" -f "${@:2}"
       return
     fi
   done
@@ -457,23 +457,39 @@ _curl_get() {
     rm -f -- "$body"
     return 1
   }
-  _curl_try "$1" -o "$body" "${@:2}" >"$out" || rc=$?
-  cat -- "$body" "$out"
+  _curl_try "$1" --fail-with-body -o "$body" "${@:2}" >"$out" || rc=$?
+  if ((rc == 0)); then
+    cat -- "$body" "$out"
+  else
+    cat -- "$out"
+    # http_get reads the message of an error answer from the line after the fields of -w
+    message=$(_error_message "$body")
+    [[ -z "$message" ]] || printf '\n%s' "$message" >&2
+  fi
   rm -f -- "$body" "$out"
   return "$rc"
 }
 
+# Print the string in message of the first JSON document of answer file $1, of 64 KiB at most, as one
+# line of 200 characters with a space for each control, format and separator character of Unicode
+_error_message() {
+  local size
+  size=$(wc -c <"$1") || return 0
+  ((size <= 65536)) || return 0
+  yq -p json -r 'select(document_index == 0) | .message | sub("[\p{C}\p{Z}]", " ") | .[0:200]' "$1" 2>/dev/null || true
+}
+
 # Args: as _curl_get, whose options come before the rest
 _curl_try() {
-  curl --globoff -sfL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 \
+  curl --globoff -sL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 \
     --proto '=https' --proto-redir '=https' --max-filesize "${MAX_ANSWER_MB:-50}M" \
     -A "$USER_AGENT" -w "$HTTP_FAILURE" "${@:2}" "$1"
 }
 
-# GET a URL for a strategy. Failures print the URL of the last answer and the error.
-# Usage: http_get <url> [curl option]...
+# GET a URL for a strategy. Failures print the URL of the last answer, the error and the message
+# of a JSON error answer. Usage: http_get <url> [curl option]...
 http_get() {
-  local failure rc=0 url error code mitigated
+  local failure rc=0 url error code mitigated message=""
   request_begin "$1" || return 28
   # stdout goes out through fd 3, and stderr into failure
   { failure=$(_curl_get "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?
@@ -483,7 +499,10 @@ http_get() {
   fi
   if [[ "$failure" == *$'\t'* ]]; then
     IFS=$'\t' read -r url error code mitigated <<<"$failure"
-    failure="${url}: ${error}"
+    # With --fail-with-body the errormsg of curl names no status code
+    ((rc != 22)) || error="The requested URL returned error: ${code}"
+    [[ "$failure" != *$'\n'* ]] || message=${failure#*$'\n'}
+    failure="${url}: ${error}${message:+, $message}"
     if [[ "$mitigated" == challenge ]]; then
       failure+=", a Cloudflare challenge, which only a browser passes"
     fi

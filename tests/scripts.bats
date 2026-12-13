@@ -1404,15 +1404,19 @@ MOCKCURL
   run http_get https://example.invalid/a --max-redirs 5
   [ "$status" -eq 0 ]
   # The answer goes to a file, which curl truncates before a retry
-  [ "${output%% -o *}" = '--globoff -sfL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 --proto =https --proto-redir =https --max-filesize 50M -A aurtomator/1.0 -w %{onerror}%{stderr}%{url_effective}\t%{errormsg}\t%{http_code}\t%header{cf-mitigated}' ]
+  [ "${output%% -o *}" = '--globoff -sL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 --proto =https --proto-redir =https --max-filesize 50M -A aurtomator/1.0 -w %{onerror}%{stderr}%{url_effective}\t%{errormsg}\t%{http_code}\t%header{cf-mitigated} --fail-with-body' ]
   [[ "${output#* -o }" =~ ^/[^\ ]+\ --max-redirs\ 5\ https://example\.invalid/a$ ]]
 }
 
-# Helper: a curl that writes $CURL_STDERR to stderr, as its -w does on a
-# failure, and exits $CURL_RC
+# Helper: a curl that writes $CURL_BODY into the file of -o, $CURL_STDERR to
+# stderr, as its -w does on a failure, and exits $CURL_RC
 mock_curl_failure() {
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
+while (($# > 1)); do
+  [[ "$1" != -o ]] || printf '%s' "${CURL_BODY:-}" >"$2"
+  shift
+done
 printf '%b' "$CURL_STDERR" >&2
 exit "$CURL_RC"
 MOCKCURL
@@ -1425,6 +1429,64 @@ MOCKCURL
   CURL_RC=22 CURL_STDERR='https://example.com/b\tThe requested URL returned error: 404\t404\t' run http_get https://example.com/a
   [ "$status" -eq 22 ]
   [ "$output" = "https://example.com/b: The requested URL returned error: 404" ]
+}
+
+# curl keeps the error answer of a request read into memory, and writes none into the file of -o of a caller
+@test "lib.sh: http_get adds the message of an error answer that curl keeps" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/error-server.py" "$port" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run http_get "http://127.0.0.1:$port/a" --proto =http --proto-redir =http
+  [ "$status" -eq 22 ]
+  [ "$output" = "http://127.0.0.1:$port/a: The requested URL returned error: 404, Not Found" ]
+  : >"$TEST_TMPDIR/answer"
+  run http_get "http://127.0.0.1:$port/b" --proto =http --proto-redir =http -o "$TEST_TMPDIR/answer"
+  wait
+  [ "$status" -eq 22 ]
+  [ "$output" = "http://127.0.0.1:$port/b: The requested URL returned error: 404" ]
+  [ ! -s "$TEST_TMPDIR/answer" ]
+}
+
+@test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
+  local long
+  long=$(printf 'é%.0s' {1..250})
+  mock_curl_failure
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  CURL_RC=22 CURL_BODY="{\"message\": \"a\\nb\\tc\\u001bd\\u0085e\\u202ef\\u2066g\\u200bh\\u2028i\\u00a0j$long\"}" \
+    CURL_STDERR='https://example.com/b\tThe requested URL returned error: 422\t422\t' run http_get https://example.com/a
+  [ "$status" -eq 22 ]
+  [ "$output" = "https://example.com/b: The requested URL returned error: 422, a b c d e f g h i j$(printf 'é%.0s' {1..181})" ]
+}
+
+@test "lib.sh: http_get takes the message of the first JSON document of an error answer" {
+  local body
+  mock_curl_failure
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for body in '{"message": "Not Found"}{"message": "::error::second"}' $'{"message": "Not Found"}\n{"message": "::error::second"}'; do
+    CURL_RC=22 CURL_BODY="$body" CURL_STDERR='https://example.com/b\tThe requested URL returned error: 404\t404\t' \
+      run http_get https://example.com/a
+    [ "$status" -eq 22 ]
+    [ "$output" = "https://example.com/b: The requested URL returned error: 404, Not Found" ]
+  done
+}
+
+@test "lib.sh: http_get adds no message for an error answer without a string in message" {
+  local body
+  mock_curl_failure
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for body in '<html>message: Forbidden</html>' '{"message": {"text": "Forbidden"}}' '[{"message": "Forbidden"}]' \
+    "{\"message\": \"Forbidden\", \"pad\": \"$(printf 'a%.0s' {1..65536})\"}"; do
+    CURL_RC=22 CURL_BODY="$body" CURL_STDERR='https://example.com/b\tThe requested URL returned error: 403\t403\t' \
+      run http_get https://example.com/a
+    [ "$status" -eq 22 ]
+    [ "$output" = "https://example.com/b: The requested URL returned error: 403" ]
+  done
 }
 
 # anydesk.com sends this answer to every client without JavaScript,

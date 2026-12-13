@@ -57,9 +57,10 @@ fi
 if [[ -z "$release" ]]; then
   err_file=$(mktemp)
   trap 'rm -f "$err_file"' EXIT
-  # GitHub answers 404 for a tag without a release and for a draft
+  # GitHub answers 404 for a tag without a release and for a draft, and http_get adds its message
+  not_found='returned error: 404(, .*)?$'
   if ! release=$(github_api "${api}/releases/tags/$(url_path "$tag")" 2>"$err_file"); then
-    if [[ "$(<"$err_file")" != *"returned error: 404" ]]; then
+    if [[ ! "$(<"$err_file")" =~ $not_found ]]; then
       cat "$err_file" >&2
       log_err "Failed to read the release of tag ${tag} of ${project}"
       exit 1

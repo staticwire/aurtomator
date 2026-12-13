@@ -283,10 +283,11 @@ failure_issue_body() {
     "${1##*/}" "${kind//_/ }" "$2" "$(_code_block "${status#*: }")" "$(failure_key "$1")"
 }
 
-# Print the hash of status file $1 without the counts of curl, the cut in front with its partial line, the path of a
-# request that timed out and the mktemp names of the scripts, so one error gives the same key in every run
+# Print the hash of status file $1 without the counts of curl, the messages of HTTP errors, the cut in front with its
+# partial line, the path of a request that timed out and the mktemp names, so one error gives the same key in every run
 failure_key() {
   sed -E '1{/^([a-z_]+: )?\[first [0-9]+ bytes cut\]$/{s//\1[first bytes cut]/;n;d}}
+    /, a Cloudflare challenge, which only a browser passes$/!s/(: The requested URL returned error: [0-9]+), .*/\1/
     s/ after [0-9]+ (ms|milliseconds)/ after \1/g; s/ with [0-9]+ (out of [0-9]+ )?bytes received/ with bytes received/g
     s/ with [0-9]+ bytes (remaining|missing)/ with bytes \1/g
     s#^([a-z_]+: )?(https://[^/ ]+)[^ ]*: timed out after #\1\2: timed out after #

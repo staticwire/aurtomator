@@ -6317,6 +6317,20 @@ EOF
   [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
 }
 
+# The message of an error answer can name a request ID or the address of the client
+@test "failure_key: gives one key to the HTTP errors of one URL and code whatever their message" {
+  local key url=https://api.github.com/repos/o/r/releases/latest
+  echo "check_failed: $url: The requested URL returned error: 403, Limit for request 1A2B:3C4D" >"$TEST_TMPDIR/one"
+  echo "check_failed: $url: The requested URL returned error: 403, Limit for request 5E6F:7A8B" >"$TEST_TMPDIR/two"
+  key=$(failure_key "$TEST_TMPDIR/one")
+  [ "$(failure_key "$TEST_TMPDIR/two")" = "$key" ]
+  echo "check_failed: $url: The requested URL returned error: 404, Not Found" >"$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$key" ]
+  echo "check_failed: $url: The requested URL returned error: 403" >"$TEST_TMPDIR/one"
+  echo "check_failed: $url: The requested URL returned error: 403, a Cloudflare challenge, which only a browser passes" >"$TEST_TMPDIR/two"
+  [ "$(failure_key "$TEST_TMPDIR/two")" != "$(failure_key "$TEST_TMPDIR/one")" ]
+}
+
 # Names of files and URLs can look like the names of mktemp without being them
 @test "failure_key: tells apart names outside the temp paths of the scripts" {
   local file
