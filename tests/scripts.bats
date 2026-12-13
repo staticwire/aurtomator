@@ -1464,6 +1464,18 @@ MOCKCURL
   [ "$output" = "https://example.com/b: The requested URL returned error: 422, Bad line and [31m $(printf 'é%.0s' {1..182})" ]
 }
 
+@test "lib.sh: http_get takes the message of the first JSON document of an error answer" {
+  local body
+  mock_curl_failure
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for body in '{"message": "Not Found"}{"message": "::error::second"}' $'{"message": "Not Found"}\n{"message": "::error::second"}'; do
+    CURL_RC=22 CURL_BODY="$body" CURL_STDERR='https://example.com/b\tThe requested URL returned error: 404\t404\t' \
+      run http_get https://example.com/a
+    [ "$status" -eq 22 ]
+    [ "$output" = "https://example.com/b: The requested URL returned error: 404, Not Found" ]
+  done
+}
+
 @test "lib.sh: http_get adds no message for an error answer without a string in message" {
   local body
   mock_curl_failure

@@ -470,12 +470,13 @@ _curl_get() {
   return "$rc"
 }
 
-# Print the string in message of JSON answer file $1, of 64 KiB at most, as one line of 200 characters
+# Print the string in message of the first JSON document of answer file $1, of 64 KiB at most, as one
+# line of 200 characters
 _error_message() {
   local size
   size=$(wc -c <"$1") || return 0
   ((size <= 65536)) || return 0
-  yq -p json -r '.message | sub("\p{Cc}", " ") | .[0:200]' "$1" 2>/dev/null || true
+  yq -p json -r 'select(document_index == 0) | .message | sub("\p{Cc}", " ") | .[0:200]' "$1" 2>/dev/null || true
 }
 
 # Args: as _curl_get, whose options come before the rest
