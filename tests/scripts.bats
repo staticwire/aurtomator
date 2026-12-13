@@ -3143,6 +3143,8 @@ run_split() {
   [ "$(wc -l <"$TEST_TMPDIR/paths")" -ge 2 ]
   run grep -cv -- "^$AURTOMATOR_RUN_CACHE/" "$TEST_TMPDIR/paths"
   [ "$output" = 0 ]
+  # Each request removes its files once it ends
+  [ -z "$(find "$AURTOMATOR_RUN_CACHE" -name 'download.*')" ]
   printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" >>"%s"\nprintf "abc\\trefs/tags/v1.0.0\\n"\n' "$TEST_TMPDIR/refs-path" \
     >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
