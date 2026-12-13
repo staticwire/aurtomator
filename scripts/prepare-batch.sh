@@ -145,14 +145,14 @@ run_package() {
       >"$dir/disk/log" 2>&1 || rc=$?
     docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
     docker network rm "$name" >/dev/null 2>>"$host" || true
-    # The line of the package shows the peaks, so the group leaves out their line. The job log marks
-    # groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
-    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${/^aurtomator-peaks /d}' >"$log"
+    # The line of the package shows the peaks, which end the last line also after output without a final newline. The
+    # job log marks groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
+    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${s/aurtomator-peaks [0-9]* [0-9]*$//; /^$/d}' >"$log"
     if (($(stat -c %s "$dir/disk/log") > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi
-    figures=$(tail -c 4096 "$dir/disk/log" | awk '$1 == "aurtomator-peaks" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
-      f = ", at most " int($2 / 1048576) " MiB of memory and " $3 " processes" } END { print f }')
+    figures=$(tail -c 4096 "$dir/disk/log" | awk 'match($0, /aurtomator-peaks [0-9]+ [0-9]+$/) { split(substr($0, RSTART), p, " ")
+      f = ", at most " int(p[2] / 1048576) " MiB of memory and " p[3] " processes" } END { print f }')
     after=$(oom_kills "$slice") || after=$before
     usage=$(df -B1K --output=used,avail "$dir/disk" | tail -n 1) || usage=""
     read -r used avail <<<"$usage" || true

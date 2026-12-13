@@ -7672,7 +7672,8 @@ second line of foo
   set_mode foo no-newline
   run_prepare_batch foo
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\nsecond line of fooaurtomator-peaks 3145728 7\n'* ]]
+  [[ "$output" == *$'\nsecond line of foo\n'* && "$output" != *"of fooaurtomator-peaks"* ]]
+  [[ "$(grep -F "'foo': " <<<"$output")" == *", at most 3 MiB of memory and 7 processes"* ]]
 }
 
 @test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
@@ -7879,5 +7880,5 @@ second line of foo
   set_mode foo early-peaks
   run_prepare_batch foo
   [ "$status" -eq 0 ]
-  [[ "$(grep -F "'foo': " <<<"$output")" != *processes* ]]
+  [[ "$(grep -F "'foo': " <<<"$output")" == *", at most 3 MiB of memory and 7 processes"* ]]
 }
