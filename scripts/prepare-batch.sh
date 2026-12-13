@@ -256,7 +256,7 @@ disk=$(((free_disk - disk_reserve) / slots))
 ((disk >= disk_least)) || die "Each of $slots slots gets $disk MiB of disk, less than $disk_least MiB"
 
 # Writes of a package stay under memory.high, and only the rest of its memory reaches memory.max.
-# CPUWeight turns on the cpu controller, so busy slices get equal parts of the CPUs.
+# Busy slices and system.slice share the CPUs in equal parts by CPUWeight, however many processes run.
 for ((slot = 1; slot <= slots; slot++)); do
   printf '[Slice]\nMemoryAccounting=yes\nMemoryHigh=%s\nMemoryMax=%s\nMemorySwapMax=0\nCPUWeight=100\n' \
     $((mem * 1048576 * 3 / 4)) $((mem * 1048576)) | sudo tee "/etc/systemd/system/aurtoslot$slot.slice" >/dev/null
