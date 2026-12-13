@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full or forged-peaks
+# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full, forged-peaks, own-peaks
+# or no-newline
 
 set -euo pipefail
 
@@ -62,7 +63,12 @@ docker_run() {
   echo 0123abcd >"$dir/base"
   echo "::error::line of $pkg"
   sleep 0.1
-  echo "second line of $pkg"
+  case "$mode" in
+    own-peaks) printf 'second line of %s\naurtomator-peaks 1 2\n' "$pkg" ;;
+    no-newline) printf 'second line of %s' "$pkg" ;;
+    *) echo "second line of $pkg" ;;
+  esac
+  # The peaks line of the container follows the output of the package
   echo "aurtomator-peaks 3145728 7"
   if [[ "$mode" == forged-peaks ]]; then
     echo "aurtomator-peaks 1x 9"
@@ -95,8 +101,18 @@ case "$cmd" in
         printf '%s\n' "$@" >"$FAKE_HOST/run-$(printf '%s\n' "$@" | awk 'prev == "--name" { print } { prev = $0 }').args"
         docker_run "$@"
         ;;
-      # Docker cannot remove the container that FAKE_STUCK names
-      rm) [[ "${*: -1}" != "${FAKE_STUCK:-}" ]] ;;
+      # Docker cannot remove the container that FAKE_STUCK names, and prints the name of what it removes
+      rm)
+        [[ "${*: -1}" != "${FAKE_STUCK:-}" ]] || exit 1
+        echo "${*: -1}"
+        ;;
+      network)
+        if [[ "$2" == create ]]; then
+          echo 835ec90c8c139834e7be0a56999683a3ac7affb64cb766e001ef063a9406d320
+        else
+          echo "${*: -1}"
+        fi
+        ;;
     esac
     ;;
   systemctl)

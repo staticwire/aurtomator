@@ -117,7 +117,7 @@ run_package() {
     ! sudo mkdir -m 0700 "$work/home" "$work/tmp" >>"$host" 2>&1 ||
     ! sudo chown builder:builder "$work/home" "$work/tmp" >>"$host" 2>&1; then
     broke="copying its inputs"
-  elif ! before=$(oom_kills "$slice") || ! docker network create "$name" >>"$host" 2>&1; then
+  elif ! before=$(oom_kills "$slice") || ! docker network create "$name" >/dev/null 2>>"$host"; then
     broke="starting its container"
   else
     t0=$SECONDS
@@ -127,9 +127,10 @@ run_package() {
       --pids-limit 1024 --network "$name" --cgroup-parent "$slice" -e HOME=/work/home -e TMPDIR=/work/tmp \
       -e GITHUB_REPOSITORY -w /work -v "$work:/work" -v "$code:/opt/aurtomator:ro" "$IMAGE" bash -c "$inner" \
       >"$dir/disk/log" 2>&1 || rc=$?
-    docker rm -f "$name" >>"$host" 2>&1 || broke="removing its container"
-    docker network rm "$name" >>"$host" 2>&1 || true
-    head -c "$log_max" "$dir/disk/log" >"$log"
+    docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
+    docker network rm "$name" >/dev/null 2>>"$host" || true
+    # The line of the package shows the peaks, so the group leaves out their line
+    head -c "$log_max" "$dir/disk/log" | sed '${/^aurtomator-peaks /d}' >"$log"
     if (($(stat -c %s "$dir/disk/log") > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi

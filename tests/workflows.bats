@@ -1192,6 +1192,12 @@ action_run() {
   done
 }
 
+@test "check-updates: publish uploads its statuses only after Publish updates ran" {
+  run yq -o=json -I=0 '[.jobs.publish.steps[] | select(.name == "Publish updates" or .name == "Upload statuses") | [.id, .if]]' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "[[\"publish\",null],[\"upload\",\"always() && steps.publish.outcome != 'skipped'\"]]" ]
+}
+
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
 # $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default,
 # and nproc prints $FAKE_NPROC, 4 by default
@@ -7368,6 +7374,38 @@ uploaded() {
   [ "$(printf '%s\n' "${seen[@]}" | LC_ALL=C sort | paste -sd ' ')" = "bar baz foo" ]
   # The memory peak that the container read, 3145728 bytes
   [[ "$output" == *"'foo'"*" 3 MiB"* ]]
+}
+
+@test "prepare-batch: shows in the group of a package its output alone" {
+  local group token
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  token=$(sed -n 's/^::stop-commands:://p' <<<"$group")
+  [[ "$token" =~ ^[0-9a-f]{32}$ ]]
+  [ "$group" = "::group::foo
+::stop-commands::$token
+::error::line of foo
+second line of foo
+::$token::
+::endgroup::" ]
+}
+
+@test "prepare-batch: shows the lines of peaks that a package prints itself" {
+  local group
+  set_mode foo own-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  [[ "$group" == *$'\nsecond line of foo\naurtomator-peaks 1 2\n::'* ]]
+  [[ "$group" != *"3145728"* ]]
+}
+
+@test "prepare-batch: shows the last line of a package whose output ends with no newline" {
+  set_mode foo no-newline
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nsecond line of fooaurtomator-peaks 3145728 7\n'* ]]
 }
 
 @test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
