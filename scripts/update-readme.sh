@@ -171,7 +171,7 @@ for pkg_file in "${pkg_files[@]}"; do
   [[ -L "$pkg_file" ]] || ! is_package_name "${name%.yml}" || yaml_files+=("$name")
 done
 # One yq call reads every file, a line a document, each field after an x, since read joins the tabs
-# around an empty one. The value of a field is the one pkg_get prints, on one line.
+# around an empty one. Each row is one array, since yq drops missing keys from the sum of two arrays.
 declare -A yaml_name=() yaml_current=() yaml_strategy=() yaml_updated=() yaml_arches=()
 while IFS=$'\t' read -r file index yname current strategy last_updated arches_out; do
   stem=${file#x}
@@ -184,9 +184,9 @@ while IFS=$'\t' read -r file index yname current strategy last_updated arches_ou
   fi
   yaml_name[$stem]=${yname#x} yaml_current[$stem]=${current#x} yaml_strategy[$stem]=${strategy#x}
   yaml_updated[$stem]=${last_updated#x} yaml_arches[$stem]=${arches_out#x}
-done < <(cd "${AURTOMATOR_DATA_DIR}/packages" && package_rows '[filename, document_index] + (if tag == "!!map" then
-  [.name, .current // "-", .strategy, .last_updated // "-",
-  (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] else [] end) |
+done < <(cd "${AURTOMATOR_DATA_DIR}/packages" && package_rows '(if tag == "!!map" then
+  [filename, document_index, .name, .current // "-", .strategy, .last_updated // "-",
+  (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] else [filename, document_index] end) |
   map("x" + (tostring | sub("\n+$", "") | sub("[\t\n]", " "))) | join("\t")' "${yaml_files[@]}" 2>/dev/null)
 
 for pkg_file in "${pkg_files[@]}"; do
