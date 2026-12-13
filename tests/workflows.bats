@@ -3469,6 +3469,9 @@ fi
 [[ -z "${GH_FAIL:-}" ]] || exit 1
 label=${2#*labels=}
 label=${label%%&*}
+# Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
+listed=${GH_TITLES:-} from=41 foreign=${GH_OTHER_TITLES:-}
+[[ "$2" != *"&state=closed&"* ]] || listed=${GH_CLOSED_TITLES:-} from=61 foreign=""
 # The first list of label GH_FAIL_LABEL fails, as one answer of HTTP 502 does
 if [[ "$label" == "${GH_FAIL_LABEL:-}" && ! -e "$GH_LOG.failed" ]]; then
   : >"$GH_LOG.failed"
@@ -3491,14 +3494,14 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
-others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
-# Issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
+titles=$(grep "^$emoji" <<<"$listed") || true
+others=$(grep "^$emoji" <<<"$foreign") || true
+# Open issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
 # come first, and gh reads the pages after the first with --paginate alone
-json=$(jq -n --arg t "$titles" --arg o "$others" '
+json=$(jq -n --arg t "$titles" --arg o "$others" --argjson f "$from" '
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
     map({number: (.key + $from), title: .value, user: {login: $login}});
-  issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]")')
+  issues($o; 31; "mallory") + issues($t; $f; "github-actions[bot]")')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3519,6 +3522,7 @@ EOF
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4795,8 +4799,7 @@ EOF
 @test "check-updates: the issue step of an older re-run writes the notices of its own pushes alone" {
   local pairs
   run yq -o=json -I=0 '.jobs.issues.steps[] | select(.name == "Create issues") | [.if, .env.NOTICES_ONLY]' "$CHECK_UPDATES"
-  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
-  [ "$(yq '.jobs.publish.outputs.attempt' "$CHECK_UPDATES")" = '${{ github.run_attempt }}' ]
+  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success'\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
   mapfile -t pairs < <(host_failures 5 api.github.com a)
   NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
     bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" quux="rebuilt: 3.0" \
@@ -4813,6 +4816,26 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
 }
 
+# Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
+@test "check-updates: re-runs write no notice of a push that a closed issue holds" {
+  local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
+  key=$(printf '7%.0s' {1..64})
+  for attempt in 2 1; do
+    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+      bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
+    [ "$status" -eq 0 ]
+    grep -c '^issue create' "$GH_LOG" >"$BATS_TEST_TMPDIR/created.$attempt" || true
+  done
+  [ "$(cat "$BATS_TEST_TMPDIR/created.2")" = 0 ]
+  # First attempts read no closed issue
+  [ "$(cat "$BATS_TEST_TMPDIR/created.1")" = 3 ]
+  # Closed notices of other commits by others hold no notice back
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
+    _others=$'bar\t3.0-1\tc1\tJane\tFix'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 bar: commits by others in the AUR --label update-notice --body-file -" ]
+}
+
 @test "check-updates: the steps that write issues wait for Find newer runs" {
   local name names newer at condition
   mapfile -t names < <(yq '.jobs.issues.steps[] | select(.run // "" | test("issue_write")) | .name' "$CHECK_UPDATES")
@@ -4825,7 +4848,9 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
     ((at > newer))
     condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
-    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ]]
+    # Create issues writes the notices of pushes alone in older re-runs
+    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ||
+      "$(yq ".jobs.issues.steps[$at].env.NOTICES_ONLY" "$CHECK_UPDATES")" == "\${{ steps.newer.outputs.older == 'true' }}" ]]
     [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
   done
 }
