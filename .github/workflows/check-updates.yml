@@ -732,6 +732,8 @@ jobs:
       contents: write # commits README.md, packages/, stats/ and aurtomator.sh
     outputs:
       published-id: ${{ steps.upload.outputs.artifact-id }}
+      # Jobs outside a re-run keep the outputs of the attempt that ran them
+      attempt: ${{ github.run_attempt }}
       key-expires: ${{ steps.gpg.outputs.key-expires }}
       key-ending: ${{ steps.gpg.outputs.key-ending }}
 
@@ -1320,7 +1322,7 @@ jobs:
             exit 1
           }
           if ((newest > GITHUB_RUN_NUMBER)); then
-            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt opens and closes no issue"
+            echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of its own pushes alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
           fi
 
@@ -1565,11 +1567,16 @@ jobs:
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$open"
 
+      # The re-run of a run older than a completed one writes the notices of the pushes of its own
+      # publish job alone, since no later run writes them
       - name: Create issues
-        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
+        if: >-
+          always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' &&
+          (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1757,7 +1764,8 @@ jobs:
           }
 
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
-          hosts=$(lib failed_hosts "$STATUS_DIR")
+          hosts=""
+          [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=()
           while read -r host packages; do
             [[ -n "$host" ]] || continue
@@ -1786,6 +1794,7 @@ jobs:
             [[ "$pkg_name" == _* || -n "${shared[$pkg_name]:-}" ]] && continue
 
             status=$(cat "$status_file")
+            [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ]] || continue
             case "$status" in
               check_failed:*|update_failed:*)
                 kind="${status%%:*}"
@@ -1877,13 +1886,13 @@ jobs:
           fi
 
           upstream=$(cat "$STATUS_DIR/_upstream" 2>/dev/null || true)
-          if [[ "$upstream" == "newer: "* ]]; then
+          if [[ "$upstream" == "newer: "* && "$NOTICES_ONLY" != true ]]; then
             open_issue aurtomator-update 0e8a16 "Newer aurtomator release" "🚀 aurtomator ${upstream#newer: } available" upstream_issue_body "$STATUS_DIR/_upstream"
           fi
 
           # Packages whose YAML names no source of their requirements share one issue, which the list of
           # each run opens, edits or closes; runs without the list leave it as it is
-          if [[ -f "$STATUS_DIR/_requirements" ]]; then
+          if [[ -f "$STATUS_DIR/_requirements" && "$NOTICES_ONLY" != true ]]; then
             title="⚠️ Packages need a python or ruby key"
             body=$(lib requirements_issue_body "$STATUS_DIR/_requirements")
             # The body has room for 60000 characters, and the run summary names the packages past it

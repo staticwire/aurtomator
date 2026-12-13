@@ -3500,7 +3500,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4771,6 +4771,26 @@ EOF
       return 1
     }
   done
+}
+
+# No later run writes the notices of a push, and the newer run wrote the rest
+@test "check-updates: the issue step of an older re-run writes the notices of its own pushes alone" {
+  local pairs
+  run yq -o=json -I=0 '.jobs.issues.steps[] | select(.name == "Create issues") | [.if, .env.NOTICES_ONLY]' "$CHECK_UPDATES"
+  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
+  [ "$(yq '.jobs.publish.outputs.attempt' "$CHECK_UPDATES")" = '${{ github.run_attempt }}' ]
+  mapfile -t pairs < <(host_failures 5 api.github.com a)
+  NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
+    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major\nqux\tnotice\tCheck the old version' \
+    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64' _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment)' "$GH_LOG")" = "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -
+issue create --title 🔔 qux: 1.0 notice --label update-notice --body-file -
+issue create --title ⚠️ foo: 29+1 without aarch64 --label arch-missing --body-file -
+issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
+  ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
 }
 
 @test "check-updates: the steps that write issues wait for Find newer runs" {
