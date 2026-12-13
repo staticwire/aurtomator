@@ -1458,10 +1458,10 @@ MOCKCURL
   long=$(printf 'é%.0s' {1..250})
   mock_curl_failure
   source "$TEST_TMPDIR/scripts/lib.sh"
-  CURL_RC=22 CURL_BODY="{\"message\": \"Bad\\nline\\tand\\u001b[31m\\u0085$long\"}" \
+  CURL_RC=22 CURL_BODY="{\"message\": \"a\\nb\\tc\\u001bd\\u0085e\\u202ef\\u2066g\\u200bh\\u2028i\\u00a0j$long\"}" \
     CURL_STDERR='https://example.com/b\tThe requested URL returned error: 422\t422\t' run http_get https://example.com/a
   [ "$status" -eq 22 ]
-  [ "$output" = "https://example.com/b: The requested URL returned error: 422, Bad line and [31m $(printf 'é%.0s' {1..182})" ]
+  [ "$output" = "https://example.com/b: The requested URL returned error: 422, a b c d e f g h i j$(printf 'é%.0s' {1..181})" ]
 }
 
 @test "lib.sh: http_get takes the message of the first JSON document of an error answer" {
