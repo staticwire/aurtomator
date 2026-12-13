@@ -1337,6 +1337,7 @@ jobs:
               break
             fi
           done <<<"$(sort -rn <<<"$runs")"
+          echo "created=$created" >>"$GITHUB_OUTPUT"
           if ((newest > GITHUB_RUN_NUMBER)); then
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
@@ -1591,6 +1592,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
+          RUN_CREATED: ${{ steps.newer.outputs.created }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1682,13 +1684,13 @@ jobs:
           }
 
           # Publish of a re-run reports the pushes of the earlier attempts, and a newer run or the maintainer can close
-          # their notices in between, so re-runs list the closed issues of label $1 once and write no notice twice
+          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run
           declare -A closed=()
           use_closed() {
             [[ -z "${closed[$1]+set}" ]] || return 0
             closed[$1]=""
             [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || return 0
-            listed=$(lib open_issues "$1" closed)
+            listed=$(lib open_issues "$1" closed "$RUN_CREATED")
             closed[$1]=$listed
           }
           # Prints the numbers of the closed issues of label $1 with title $2 that use_closed listed

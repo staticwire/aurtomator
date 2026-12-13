@@ -479,11 +479,16 @@ host_close_comment() {
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
 }
 
-# Print the number and title of each issue of label $1 in state $2, open by default, that the workflow opened, one a
-# line. gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
+# Print the number and title of each issue of label $1 in state $2, open by default, that the workflow opened at time $3
+# or later, one a line. gh issue list --label searches, which stops at 1000 issues; `since` of the REST list reads updates
 open_issues() {
-  gh api "repos/${GITHUB_REPOSITORY:?}/issues?labels=$1&state=${2:-open}&per_page=100" --paginate \
-    --jq '.[] | select((.pull_request | not) and .user.login == "github-actions[bot]") | "\(.number) \(.title)"'
+  local since=""
+  if [[ -n "${3:-}" ]]; then
+    [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+    since=" and .created_at >= \"$3\""
+  fi
+  gh api "repos/${GITHUB_REPOSITORY:?}/issues?labels=$1&state=${2:-open}${3:+&since=$3}&per_page=100" --paginate \
+    --jq '.[] | select((.pull_request | not) and .user.login == "github-actions[bot]"'"$since"') | "\(.number) \(.title)"'
 }
 
 # Run gh with $@, an issue write, ISSUE_WRITE_PAUSE_MS after the last one, while ISSUE_WRITES counts at most

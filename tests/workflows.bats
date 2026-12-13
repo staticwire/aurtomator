@@ -3516,11 +3516,12 @@ while (($#)); do
 done
 titles=$(grep "^$emoji" <<<"$listed") || true
 others=$(grep "^$emoji" <<<"$foreign") || true
-# Open issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
-# come first, and gh reads the pages after the first with --paginate alone
-json=$(jq -n --arg t "$titles" --arg o "$others" --argjson f "$from" '
+# Open issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and come first,
+# and gh reads past page 1 with --paginate alone. Titles in $GH_LATER are created after the start of the run at 08:00
+json=$(jq -n --arg t "$titles" --arg o "$others" --argjson f "$from" --arg later "${GH_LATER:-}" '
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
-    map({number: (.key + $from), title: .value, user: {login: $login}});
+    map({number: (.key + $from), title: .value, user: {login: $login}, created_at:
+      (if .value | IN($later | split("\n") | .[]) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end)});
   issues($o; 31; "mallory") + issues($t; $f; "github-actions[bot]")')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
@@ -3542,8 +3543,8 @@ EOF
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
-    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" \
-    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
+    RUN_CREATED=2026-12-10T08:00:00Z RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
@@ -4802,23 +4803,23 @@ EOF
     {"name": "check-updates / publish", "conclusion": "cancelled"}]}' >"$jobs/5043"
   GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
   # Any attempt of a newer run counts, and the newest such run names itself in the warning
   echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "failure"}]}' >"$jobs/5041"
   GH_RUNS=$'41 5041\n42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true' ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
   GH_NEWEST=41 run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true' ]
   GH_NEWEST=40 run_newer_step 2
   [ "$status" -eq 0 ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
   # The first attempt runs before any newer run of the concurrency group
   GH_NEWEST=41 run_newer_step 1
   [ "$status" -eq 0 ]
@@ -4878,7 +4879,7 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
   key=$(printf '7%.0s' {1..64})
   for attempt in 2 1; do
-    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
       bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
     [ "$status" -eq 0 ]
     grep -c '^issue create' "$GH_LOG" >"$BATS_TEST_TMPDIR/created.$attempt" || true
@@ -4886,8 +4887,13 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   [ "$(cat "$BATS_TEST_TMPDIR/created.2")" = 0 ]
   # First attempts read no closed issue
   [ "$(cat "$BATS_TEST_TMPDIR/created.1")" = 3 ]
+  # Closed issues created before the run belong to earlier pushes, such as the push before a downgrade
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="downgrade: 2.0" \
+    bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create' "$GH_LOG")" = 3 ]
   # Closed notices of other commits by others hold no notice back
-  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
     _others=$'bar\t3.0-1\tc1\tJane\tFix'
   [ "$status" -eq 0 ]
   [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 bar: commits by others in the AUR --label update-notice --body-file -" ]
