@@ -4947,6 +4947,7 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
 # Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
 @test "check-updates: re-runs write no notice of a push that a closed issue holds" {
   local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
+  local longer='⚠️ foo: 2.0 without aarch64 armv7h'
   key=$(printf '7%.0s' {1..64})
   for attempt in 2 1; do
     GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
@@ -4962,6 +4963,10 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
   [ "$status" -eq 0 ]
   [ "$(grep -c '^issue create' "$GH_LOG")" = 3 ]
+  # Closed issues hold back their whole title alone
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$longer GH_LATER=$longer run_issue_step foo="updated: 2.0" _without=$'foo\t2.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ foo: 2.0 without aarch64 --label arch-missing --body-file -" ]
   # Closed notices of other commits by others hold no notice back
   GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
     _others=$'bar\t3.0-1\tc1\tJane\tFix'
