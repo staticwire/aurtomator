@@ -1020,7 +1020,7 @@ SAMPLE_NOTES='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.
 * skip issue steps of older runs ([#320](https://github.com/owner/repo/issues/320)) ([02613b2](https://github.com/owner/repo/commit/02613b2))
 * read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
 * cache the index ([#317](https://github.com/owner/repo/issues/317)) ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
-* parse the header ([#323](https://github.com/owner/repo/issues/323)) ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6))
+* parse the header ([#323](https://github.com/owner/repo/issues/323)) ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6)), closes [#300](https://github.com/owner/repo/issues/300)
 
 
 ### Reverts
@@ -1045,7 +1045,7 @@ SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.
 * skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320 ([02613b2](https://github.com/owner/repo/commit/02613b2))
 * read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
 * cache the index by @maintainer in https://github.com/owner/repo/pull/317 ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
-* parse the header by @maintainer in https://github.com/owner/repo/pull/323 ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6))
+* parse the header by @maintainer in https://github.com/owner/repo/pull/323 ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6)), closes [#300](https://github.com/owner/repo/issues/300)
 
 
 ### Reverts
