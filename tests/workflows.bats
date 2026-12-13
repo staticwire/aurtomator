@@ -4843,6 +4843,15 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
 }
 
+# Newer runs count from the highest number down, and the first counted run ends the reads of jobs
+@test "check-updates: Find newer runs reads the jobs of the newest counted run alone" {
+  GH_RUNS=$'41 5041\n43 5043\n42 5042' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(grep -c '/jobs?' "$BATS_TEST_TMPDIR/gh.log")" -eq 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+}
+
 # GitHub lists the newest runs first, so runs that failed before publish can fill the first page
 @test "check-updates: Find newer runs reads every page of the newer runs" {
   local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
