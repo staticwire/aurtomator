@@ -2341,11 +2341,16 @@ sudo_commands() {
   [[ "$output" == *"::warning::'update-readme.sh' ran out of its 180 s in this run"* ]]
 }
 
-# The commit removes the pages that a run with a README did not write, and a script killed in the
-# middle of its pages leaves the README of the checkout beside some of them
-@test "run-as-builder: hands over no README and no page of an update-readme.sh that ran out of time" {
+# The commit removes the pages that a run with a README did not write. update-readme.sh ends with 3
+# before its pages, and a script killed in the middle of them leaves the README of the checkout.
+@test "run-as-builder: hands over no README and no page of an update-readme.sh that failed or ran out of time" {
   local rc
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  mkdir -p "$BATS_TEST_TMPDIR/ws"
+  echo checkout >"$BATS_TEST_TMPDIR/ws/README.md"
+  SUDO_OUT=ok README_RC=3 run_builder_step check "Check updates"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/work/README.md" ]
   for rc in 124 137; do
     rm -rf "$BATS_TEST_TMPDIR/work"
     SUDO_OUT=ok README_RC=$rc README_PAGE="half a page" run_builder_step check "Check updates"
