@@ -988,6 +988,7 @@ jobs:
       # Setup GPG sets GPG_KEY_ID when the secret holds a key. git refuses an empty author name
       # or email in the environment.
       - name: Publish updates
+        id: publish
         uses: ./aurtomator/.github/actions/run-as-builder # zizmor: ignore[self-repository] run-as-builder runs the scripts of the aurtomator/ checkout
         env:
           GIT_AUTHOR_NAME: ${{ secrets.AUR_GIT_NAME || 'aurtomator' }}
@@ -1217,10 +1218,11 @@ jobs:
 
           echo "Committed: $COMMIT_SHA (verified)"
 
-      # The issues job reads these statuses, also after a failed step
+      # The issues job reads these statuses, also after Publish updates failed, and the statuses
+      # of check when Publish updates did not run
       - name: Upload statuses
         id: upload
-        if: always()
+        if: always() && steps.publish.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: published

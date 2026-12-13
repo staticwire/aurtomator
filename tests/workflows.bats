@@ -1192,6 +1192,12 @@ action_run() {
   done
 }
 
+@test "check-updates: publish uploads its statuses only after Publish updates ran" {
+  run yq -o=json -I=0 '[.jobs.publish.steps[] | select(.name == "Publish updates" or .name == "Upload statuses") | [.id, .if]]' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "[[\"publish\",null],[\"upload\",\"always() && steps.publish.outcome != 'skipped'\"]]" ]
+}
+
 # Runs the Decide step with the name=status pairs in $DATA/statuses/ and prints the step outputs;
 # $README_CHANGED and $NO_README_COPY change or drop the README copy in $RESULTS, $RUN_NUMBER is 0 by default,
 # and nproc prints $FAKE_NPROC, 4 by default
