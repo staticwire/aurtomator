@@ -7391,6 +7391,23 @@ second line of foo
 ::endgroup::" ]
 }
 
+@test "prepare-batch: shows the lines of peaks that a package prints itself" {
+  local group
+  set_mode foo own-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  [[ "$group" == *$'\nsecond line of foo\naurtomator-peaks 1 2\n::'* ]]
+  [[ "$group" != *"3145728"* ]]
+}
+
+@test "prepare-batch: shows the last line of a package whose output ends with no newline" {
+  set_mode foo no-newline
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nsecond line of fooaurtomator-peaks 3145728 7\n'* ]]
+}
+
 @test "prepare-batch: starts no package whose time limit ends past the deadline, and gives it a status" {
   DEADLINE=$((EPOCHSECONDS + 60)) run_prepare_batch foo bar
   [ "$status" -eq 0 ]
