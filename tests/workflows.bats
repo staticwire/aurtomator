@@ -3501,7 +3501,7 @@ if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]];
   exit 0
 fi
 # Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88;
-# GitHub returns no other run, and runs 7000 and 7001 give no workflow and number
+# runs 7000 and 7001 give no workflow and number, run 8000 fails, and GitHub holds no other run
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
   case "${2##*/}" in
     4000) run='{"workflow_id": 77, "run_number": 6}' ;;
@@ -3510,7 +3510,14 @@ if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
     6000) run='{"workflow_id": 88, "run_number": 12}' ;;
     7000) run='{"workflow_id": 77, "run_number": "5 x"}' ;;
     7001) run='{"workflow_id": "x 77", "run_number": 5}' ;;
-    *) exit 1 ;;
+    8000)
+      echo "gh: HTTP 502: Bad Gateway (https://api.github.com/$2)" >&2
+      exit 1
+      ;;
+    *)
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+      ;;
   esac
   jq -r "$4" <<<"$run"
   exit 0
@@ -4972,15 +4979,19 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   done
 }
 
-# Notices can name runs that GitHub does not return or returns without a workflow and number
-@test "check-updates: older re-runs count runs that GitHub does not return as newer runs" {
+# Notices can name runs that GitHub does not hold, and a read of a run can fail or give no workflow and number
+@test "check-updates: older re-runs write their notices past runs that GitHub does not hold and fail on other answers" {
   local runs=https://github.com/owner/fork/actions/runs run
-  for run in 9999 7000 7001; do
+  local both=$'issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -\nissue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -'
+  for run in 9999 8000 7000 7001; do
     NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
       GH_BODIES="{\"🔔 foo: 1.9 notice\": \"Run: $runs/$run\"}" run_issue_step foo="updated: 2.0" bar="updated: 3.0" \
       _alerts=$'foo\tnotice\tCheck it\nbar\tnotice\tCheck it'
-    [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] &&
-      [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -" ] || {
+    if [[ "$run" == 9999 ]]; then
+      [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "$both" ]
+    else
+      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG"
+    fi || {
       echo "$run: $output"
       return 1
     }
