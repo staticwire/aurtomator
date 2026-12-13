@@ -4870,8 +4870,24 @@ issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body
 issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
 issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
-  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
+  ! grep -q '^issue close' "$GH_LOG"
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# Notices created after the start of the run belong to the pushes of newer runs
+@test "check-updates: older re-runs write no notice of a package with a notice of a newer push" {
+  local newer=$'🔔 foo: 2.0 notice' state
+  for state in open closed; do
+    GH_TITLES=$'🔔 bar: 2.0 notice' GH_CLOSED_TITLES=""
+    [[ "$state" == closed ]] && GH_CLOSED_TITLES=$newer || GH_TITLES+=$'\n'$newer
+    NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_LATER=$newer run_issue_step foo="updated: 1.0" bar="updated: 3.0" \
+      _alerts=$'foo\tnotice\tCheck it\nbar\tnotice\tCheck it'
+    [ "$status" -eq 0 ]
+    [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -" ] || {
+      echo "$state: $(cat "$GH_LOG")"
+      return 1
+    }
+  done
 }
 
 # Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close

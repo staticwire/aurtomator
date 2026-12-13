@@ -1698,6 +1698,25 @@ jobs:
             awk -v t="$2" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"${closed[$1]}"
           }
 
+          # Notices created after the start of the run belong to newer pushes in older re-runs, so they list the open ones once
+          later="" later_listed=""
+          use_later() {
+            [[ -z "$later_listed" ]] || return 0
+            later_listed=1
+            later=$(lib open_issues update-notice open "$RUN_CREATED")
+          }
+          # Succeeds when use_later or use_closed listed a notice of package $1 for a version other than $2
+          later_notice() {
+            local number title version
+            while read -r number title; do
+              [[ -n "$number" && "$title" == "🔔 $1: "*" notice" ]] || continue
+              version=${title#"🔔 $1: "}
+              version=${version%" notice"}
+              [[ ! "$version" =~ ^[A-Za-z0-9._+]+$ || "$version" == "$2" ]] || return 0
+            done <<<"$later"$'\n'"${closed[update-notice]}"
+            return 1
+          }
+
           # Opens the issue of the moved source of package $1 with status file $2, or writes the body of the open
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
@@ -1867,9 +1886,17 @@ jobs:
                     echo "Issue closed: $title"
                     continue
                   fi
+                  if [[ "$NOTICES_ONLY" == true ]]; then
+                    use_later
+                    if later_notice "$pkg_name" "${status#*: }"; then
+                      echo "$pkg_name has a notice of a newer push, so the run writes no $title"
+                      continue
+                    fi
+                  fi
                   open_issue update-notice 1d76db "Published update needs a hand edit" "$title" alert_issue_body "$status_file"
                   keep_notice "$title" "$body"
-                  [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
+                  # The next run closes the notices of older versions that an older re-run leaves open
+                  [[ "$created" != true || "$NOTICES_ONLY" == true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac
