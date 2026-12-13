@@ -129,8 +129,9 @@ run_package() {
       >"$dir/disk/log" 2>&1 || rc=$?
     docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
     docker network rm "$name" >/dev/null 2>>"$host" || true
-    # The line of the package shows the peaks, so the group leaves out their line
-    head -c "$log_max" "$dir/disk/log" | sed '${/^aurtomator-peaks /d}' >"$log"
+    # The line of the package shows the peaks, so the group leaves out their line. The job log marks
+    # groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
+    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${/^aurtomator-peaks /d}' >"$log"
     if (($(stat -c %s "$dir/disk/log") > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi

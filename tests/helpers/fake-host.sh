@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full, forged-peaks, own-peaks
-# or no-newline
+# and $FAKE_MODES/<package> holds ok, loud, fail, oom, oom-status, hang, full, forged-peaks, own-peaks,
+# no-newline or forged-group
 
 set -euo pipefail
 
@@ -66,6 +66,7 @@ docker_run() {
   case "$mode" in
     own-peaks) printf 'second line of %s\naurtomator-peaks 1 2\n' "$pkg" ;;
     no-newline) printf 'second line of %s' "$pkg" ;;
+    forged-group) printf 'second line of %s\n##[endgroup]\n \t##[group]other\nx\r##[error]y\n' "$pkg" ;;
     *) echo "second line of $pkg" ;;
   esac
   # The peaks line of the container follows the output of the package

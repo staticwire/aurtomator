@@ -7536,6 +7536,15 @@ second line of foo
 ::endgroup::" ]
 }
 
+@test "prepare-batch: keeps the lines of a package from opening or closing a group in the job log" {
+  set_mode foo forged-group
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  # The runner also ends a line at a carriage return
+  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\n'* ]]
+  [[ "$output" != *"##["* ]]
+}
+
 @test "prepare-batch: shows the lines of peaks that a package prints itself" {
   local group
   set_mode foo own-peaks
