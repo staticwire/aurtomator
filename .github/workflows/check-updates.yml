@@ -1324,7 +1324,7 @@ jobs:
             -f created=">=$created" -f per_page=100 --paginate --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
           # Every newer run holds back the closes of this attempt, and runs that started publish or status in an attempt
           # hold back its issues but the notices; jobs canceled on a runner started, as notify-failure.yml reads them
-          highest=0 newest=0
+          highest=0 newest=0 ids=""
           while read -r number id; do
             [[ -n "$number$id" ]] || continue
             [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
@@ -1333,24 +1333,25 @@ jobs:
             }
             ((number > GITHUB_RUN_NUMBER)) || continue
             ((highest > 0)) || highest=$number
+            ids+=" $id"
+            ((newest == 0)) || continue
             # shellcheck disable=SC2016 # $n is a variable of jq
             ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
               --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
                 (.conclusion == "success" or .conclusion == "failure" or (.conclusion == "cancelled" and
                   .runner_name != null and .started_at != null and .completed_at != null))) | .name')
-            if [[ -n "$ran" ]]; then
-              newest=$number
-              break
-            fi
+            [[ -z "$ran" ]] || newest=$number
           done <<<"$(sort -rn <<<"$runs")"
           echo "created=$created" >>"$GITHUB_OUTPUT"
           if ((newest > GITHUB_RUN_NUMBER)); then
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
           fi
+          # Create issues tells the notices of newer pushes by the newer run that the Run line of a notice names
           if ((highest > GITHUB_RUN_NUMBER)); then
             echo "::notice::Run $highest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt closes no issue"
             echo "newer=true" >>"$GITHUB_OUTPUT"
+            echo "ids=${ids# }" >>"$GITHUB_OUTPUT"
           fi
 
       # Runs before Create issues, since an open issue of a package holds back a new one. After
@@ -1603,6 +1604,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
           RUN_CREATED: ${{ steps.newer.outputs.created }}
+          NEWER_RUNS: ${{ steps.newer.outputs.ids }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1708,22 +1710,22 @@ jobs:
             awk -v t="$2" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"${closed[$1]}"
           }
 
-          # Notices created after the start of the run belong to newer pushes in older re-runs, so they list the open ones once
+          # Notices of newer pushes name a newer run in their Run line, and older re-runs list the open and closed notices
+          # created after the start of the run with their runs once
           later="" later_listed=""
           use_later() {
             [[ -z "$later_listed" ]] || return 0
             later_listed=1
-            later=$(lib open_issues update-notice open "$RUN_CREATED")
+            later=$(lib open_issues update-notice all "$RUN_CREATED" runs)
           }
-          # Succeeds when use_later or use_closed listed a notice of package $1 for a version other than $2
+          # Succeeds when use_later listed a version notice of package $1 from a run of NEWER_RUNS
           later_notice() {
-            local number title version
-            while read -r number title; do
-              [[ -n "$number" && "$title" == "🔔 $1: "*" notice" ]] || continue
-              version=${title#"🔔 $1: "}
-              version=${version%" notice"}
-              [[ ! "$version" =~ ^[A-Za-z0-9._+]+$ || "$version" == "$2" ]] || return 0
-            done <<<"$later"$'\n'"${closed[update-notice]}"
+            local number run title
+            while read -r number run title; do
+              if [[ -n "$number" && "$title" == "🔔 $1: "*" notice" && " $NEWER_RUNS " == *" $run "* ]]; then
+                return 0
+              fi
+            done <<<"$later"
             return 1
           }
 
@@ -1898,7 +1900,7 @@ jobs:
                   fi
                   if [[ "$NOTICES_ONLY" == true ]]; then
                     use_later
-                    if later_notice "$pkg_name" "${status#*: }"; then
+                    if later_notice "$pkg_name"; then
                       echo "$pkg_name has a notice of a newer push, so the run writes no $title"
                       continue
                     fi
