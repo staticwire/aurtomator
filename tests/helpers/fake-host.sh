@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
-# and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, oom, oom-ok, oom-status,
+# and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, own-status, oom, oom-ok, oom-status,
 # hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, no-newline or forged-group
 
 set -euo pipefail
@@ -101,6 +101,11 @@ docker_run() {
     no-status) exit 0 ;;
     bare-status)
       echo up_to_date >"$work/handoff/status/$pkg"
+      exit 0
+      ;;
+    # The status that package code writes itself, from $FAKE_MODES/<package>.status
+    own-status)
+      cat "$FAKE_MODES/$pkg.status" >"$work/handoff/status/$pkg"
       exit 0
       ;;
   esac

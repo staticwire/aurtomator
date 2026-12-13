@@ -1795,6 +1795,22 @@ run_take_step() {
   [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO kept' './prepared/foo/PKGBUILD kept')" ]
 }
 
+# Verify copies no linked file, so an attempt whose PKGBUILD or package directory is a link prepared nothing
+@test "check-updates: verify takes the prepared files of an older attempt over linked ones of a newer one" {
+  local ws="$BATS_TEST_TMPDIR/ws" elsewhere="$BATS_TEST_TMPDIR/elsewhere"
+  add_attempt 1 foo old
+  add_attempt 1 bar old
+  add_attempt 2 foo new
+  ln -sf "$ws/handoffs/2/prepared/foo/base" "$ws/handoffs/2/prepared/foo/PKGBUILD"
+  mkdir -p "$elsewhere/bar"
+  echo linked | tee "$elsewhere/bar/PKGBUILD" "$elsewhere/bar/.SRCINFO" "$elsewhere/bar/base" >/dev/null
+  ln -s "$elsewhere/bar" "$ws/handoffs/2/prepared/bar"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' './prepared/bar/.SRCINFO old' './prepared/bar/PKGBUILD old' './prepared/bar/base old' \
+    './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ]
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
@@ -4840,14 +4856,18 @@ EOF
   mapfile -t pairs < <(host_failures 5 api.github.com a)
   NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
     bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" quux="rebuilt: 3.0" \
+    corge="arch_added: 4.0 aarch64" \
     _alerts=$'foo\tnotice\tCreate the package for the old major\nqux\tnotice\tCheck the old version' \
-    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64\nbaz\t2.0\tarmv7h\nquux\t3.0\tarmv7h' \
+    _others=$'foo\t29+1-1\tc1\tJane\tFix' \
+    _without=$'foo\t29+1\taarch64\nbaz\t2.0\tarmv7h\nquux\t3.0\tarmv7h\nqux\t1.0\taarch64\ncorge\t4.0\triscv64' \
     _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment)' "$GH_LOG")" = "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -
 issue create --title 🔔 qux: 1.0 notice --label update-notice --body-file -
 issue create --title ⚠️ foo: 29+1 without aarch64 --label arch-missing --body-file -
 issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body-file -
+issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
+issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
@@ -7870,6 +7890,17 @@ second line of foo
   run_prepare_batch foo
   [ "$status" -eq 0 ]
   [[ "$output" == *"✅ 'foo': status up_to_date,"* ]]
+}
+
+# Package code writes its own status, and the line of the package prints the key after workflow commands start again
+@test "prepare-batch: takes no key from a status line with other text around it" {
+  set_mode foo own-status
+  set_mode bar own-status
+  printf 'up\r::error::forged\n' >"$BATS_TEST_TMPDIR/mode/foo.status"
+  printf 'x\r##[group]forged\n' >"$BATS_TEST_TMPDIR/mode/bar.status"
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️ 'foo': status missing,"* && "$output" == *"⚠️ 'bar': status missing,"* ]]
 }
 
 @test "prepare-batch: fails when Hand over or the copy of its upload fails" {
