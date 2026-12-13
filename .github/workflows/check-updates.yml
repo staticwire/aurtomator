@@ -1720,9 +1720,14 @@ jobs:
             while read -r number run title; do
               [[ -n "$number" && "$run" =~ ^[0-9]+$ && ! -v later_newer[$run] ]] || continue
               [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
-              found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.workflow_id) \(.run_number)"')
               later_newer[$run]=""
-              if [[ "$found" =~ ^([0-9]+)\ ([0-9]+)$ && "${BASH_REMATCH[1]}" == "$later_workflow" ]] && ((BASH_REMATCH[2] > GITHUB_RUN_NUMBER)); then
+              # Notices created after the start come from newer runs or the run before this one, so runs that GitHub does
+              # not return count as newer
+              if ! found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.workflow_id) \(.run_number)"') ||
+                [[ ! "$found" =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+                echo "::warning::GitHub returns no workflow and number of run $run, which a notice names, so this attempt counts it as a newer run"
+                later_newer[$run]=1
+              elif [[ "${BASH_REMATCH[1]}" == "$later_workflow" ]] && ((BASH_REMATCH[2] > GITHUB_RUN_NUMBER)); then
                 later_newer[$run]=1
               fi
             done <<<"$later"

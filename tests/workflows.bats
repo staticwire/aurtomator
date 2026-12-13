@@ -3500,13 +3500,16 @@ if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]];
   jq -r "$filter" <<<"${GH_COMMENTS:-[]}"
   exit 0
 fi
-# Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88
+# Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88;
+# GitHub returns no other run, and runs 7000 and 7001 give no workflow and number
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
   case "${2##*/}" in
     4000) run='{"workflow_id": 77, "run_number": 6}' ;;
     4007) run='{"workflow_id": 77, "run_number": 7}' ;;
     5041) run='{"workflow_id": 77, "run_number": 9}' ;;
     6000) run='{"workflow_id": 88, "run_number": 12}' ;;
+    7000) run='{"workflow_id": 77, "run_number": "5 x"}' ;;
+    7001) run='{"workflow_id": "x 77", "run_number": 5}' ;;
     *) exit 1 ;;
   esac
   jq -r "$4" <<<"$run"
@@ -4964,6 +4967,21 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
       GH_BODIES="{\"🔔 foo: 1.9 notice\": $body}" run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
     [ "$status" -eq 0 ] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ] || {
       echo "$body: $output"
+      return 1
+    }
+  done
+}
+
+# Notices can name runs that GitHub does not return or returns without a workflow and number
+@test "check-updates: older re-runs count runs that GitHub does not return as newer runs" {
+  local runs=https://github.com/owner/fork/actions/runs run
+  for run in 9999 7000 7001; do
+    NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
+      GH_BODIES="{\"🔔 foo: 1.9 notice\": \"Run: $runs/$run\"}" run_issue_step foo="updated: 2.0" bar="updated: 3.0" \
+      _alerts=$'foo\tnotice\tCheck it\nbar\tnotice\tCheck it'
+    [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] &&
+      [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -" ] || {
+      echo "$run: $output"
       return 1
     }
   done
