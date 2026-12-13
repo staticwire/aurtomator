@@ -166,11 +166,16 @@ jobs:
               next
             }
             $0 == "## New Contributors" { first = "" }
-            match($0, / \(\[#[0-9]+\]\([^)]*\)\)/) {
-              number = substr($0, RSTART + 4, RLENGTH - 4)
+            # The pull request of a squash commit is the reference that only the commit link follows
+            match($0, / \(\[#[0-9]+\]\([^)]*\)\)( \(\[[0-9a-f]+\]\([^)]*\)\))?$/) {
+              head = substr($0, 1, RSTART - 1)
+              tail = substr($0, RSTART)
+              number = tail
+              sub(/^ \(\[#/, "", number)
               sub(/\].*/, "", number)
+              sub(/^ \(\[#[0-9]+\]\([^)]*\)\)/, "", tail)
               if (number in author) {
-                $0 = substr($0, 1, RSTART - 1) " by @" author[number] " in " link[number] substr($0, RSTART + RLENGTH)
+                $0 = head " by @" author[number] " in " link[number] tail
               }
             }
             { print }

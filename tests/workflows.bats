@@ -995,9 +995,12 @@ SAMPLE_ENVELOPE='{"payload":"e30=","payloadType":"application/vnd.in-toto+json",
 
 # Notes that GitHub generates name the author of each pull request and the first-time authors
 SAMPLE_GENERATED='## What'"'"'s Changed
+* fix: cache the index by @maintainer in https://github.com/owner/repo/pull/317
 * build(deps): bump the codeql-action group with 2 updates by @dependabot[bot] in https://github.com/owner/repo/pull/318
+* revert: fix: cache the index (#317) by @new-user in https://github.com/owner/repo/pull/319
 * fix!: skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320
 * fix: show the message of HTTP errors by @new-user in https://github.com/owner/repo/pull/322
+* fix: parse the header by @someone-else in https://example.com/pull/323 at once by @maintainer in https://github.com/owner/repo/pull/323
 
 ## New Contributors
 * @new-user made their first contribution in https://github.com/owner/repo/pull/322
@@ -1016,6 +1019,13 @@ SAMPLE_NOTES='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.
 * **scripts:** show the message of HTTP errors ([#322](https://github.com/owner/repo/issues/322)) ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
 * skip issue steps of older runs ([#320](https://github.com/owner/repo/issues/320)) ([02613b2](https://github.com/owner/repo/commit/02613b2))
 * read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
+* cache the index ([#317](https://github.com/owner/repo/issues/317)) ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
+* parse the header ([#323](https://github.com/owner/repo/issues/323)) ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6))
+
+
+### Reverts
+
+* fix: cache the index ([#317](https://github.com/owner/repo/issues/317)) ([#319](https://github.com/owner/repo/issues/319)) ([5d6e7f8](https://github.com/owner/repo/commit/5d6e7f8))
 
 
 ### Dependencies
@@ -1034,6 +1044,13 @@ SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.
 * **scripts:** show the message of HTTP errors by @new-user in https://github.com/owner/repo/pull/322 ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
 * skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320 ([02613b2](https://github.com/owner/repo/commit/02613b2))
 * read the tag of the release ([#321](https://github.com/owner/repo/issues/321)) ([ac8bd6a](https://github.com/owner/repo/commit/ac8bd6a))
+* cache the index by @maintainer in https://github.com/owner/repo/pull/317 ([1a2b3c4](https://github.com/owner/repo/commit/1a2b3c4))
+* parse the header by @maintainer in https://github.com/owner/repo/pull/323 ([9a8b7c6](https://github.com/owner/repo/commit/9a8b7c6))
+
+
+### Reverts
+
+* fix: cache the index ([#317](https://github.com/owner/repo/issues/317)) by @new-user in https://github.com/owner/repo/pull/319 ([5d6e7f8](https://github.com/owner/repo/commit/5d6e7f8))
 
 
 ### Dependencies
