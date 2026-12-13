@@ -1842,6 +1842,9 @@ jobs:
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
               [[ -n "$pkg_name" ]] || continue
+              status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
+              [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
+                "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue
               use_label arch-missing e99695 "Published without some arches"
               if awk -v p="⚠️ $pkg_name: " 'index($0, p) == 1 { found = 1 } END { exit !found }' <<<"${titles[arch-missing]}"; then
                 echo "Issue already open for the arches of $pkg_name"

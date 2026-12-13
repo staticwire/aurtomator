@@ -4799,13 +4799,15 @@ EOF
   [ "$(yq '.jobs.publish.outputs.attempt' "$CHECK_UPDATES")" = '${{ github.run_attempt }}' ]
   mapfile -t pairs < <(host_failures 5 api.github.com a)
   NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
-    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" \
+    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" quux="rebuilt: 3.0" \
     _alerts=$'foo\tnotice\tCreate the package for the old major\nqux\tnotice\tCheck the old version' \
-    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64' _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
+    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64\nbaz\t2.0\tarmv7h\nquux\t3.0\tarmv7h' \
+    _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment)' "$GH_LOG")" = "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -
 issue create --title 🔔 qux: 1.0 notice --label update-notice --body-file -
 issue create --title ⚠️ foo: 29+1 without aarch64 --label arch-missing --body-file -
+issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
