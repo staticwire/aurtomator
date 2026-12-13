@@ -7738,6 +7738,16 @@ uploaded() {
   [[ "$output" != *"second line of foo"* ]]
 }
 
+# Packages can print lines like the peaks line of the container, also right before it without a newline
+@test "prepare-batch: takes the peaks from the end of the last line of the output" {
+  set_mode foo glued-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'aurtomator-peaks 1 2'
+  printf '%s\n' "${lines[@]}" | grep -qx 'x aurtomator-peaks 5 5'
+  [[ "$output" == *"at most 3 MiB of memory and 7 processes"* ]]
+}
+
 # The cut ends in output of the package, which can look like the peaks line of the container
 @test "prepare-batch: keeps the last line of the first 16 MiB of the output of a package" {
   set_mode foo cut-peaks

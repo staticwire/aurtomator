@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
 # and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, own-status, oom, oom-ok, oom-status,
-# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, cut-peaks, no-newline or forged-group
+# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, cut-peaks, glued-peaks, no-newline or forged-group
 
 set -euo pipefail
 
@@ -84,6 +84,7 @@ docker_run() {
   case "$mode" in
     own-peaks) printf 'second line of %s\naurtomator-peaks 1 2\n' "$pkg" ;;
     no-newline) printf 'second line of %s' "$pkg" ;;
+    glued-peaks) printf 'aurtomator-peaks 1 2\nx aurtomator-peaks 5 5' ;;
     early-peaks)
       echo "aurtomator-peaks 1048576000 99"
       head -c 5000 /dev/zero | tr '\0' a
