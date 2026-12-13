@@ -623,7 +623,8 @@ validate_pkg() {
   local keys key unknown=() list strategy_keys where text=""
   mapfile -t keys < <(pkg_get "$file" 'keys | .[]')
   for key in "${keys[@]}"; do
-    FILE_KEYS["$key"]=1
+    # Bash refuses an empty subscript, and the key "" stays unknown
+    [[ -z "$key" ]] || FILE_KEYS["$key"]=1
     in_words "$key" "$PACKAGE_KEYS" || unknown+=("$key")
   done
   if ((${#unknown[@]} > 0)); then
