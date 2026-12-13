@@ -371,6 +371,8 @@ request_begin() {
 host_pace() {
   case $1 in
     repology.org | crates.io) PACE_MS=1000 ;;
+    # The proxy of the AUR takes 50 https connections in 10 s from an address, and clones run 4 at a time
+    aur.archlinux.org) PACE_MS=300 ;;
     gitlab.com) PACE_MS=120 ;;
     rubygems.org) PACE_MS=100 ;;
     pypi.org | files.pythonhosted.org | api.github.com | index.crates.io) PACE_MS=0 ;;
