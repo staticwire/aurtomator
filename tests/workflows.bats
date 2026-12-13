@@ -1811,6 +1811,23 @@ run_take_step() {
     './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ]
 }
 
+# Prepare jobs that end at timeout-minutes during the copy of a package still upload what the copy wrote
+@test "check-updates: verify takes the prepared files of an older attempt over an incomplete copy of a newer one" {
+  local ws="$BATS_TEST_TMPDIR/ws" file
+  for file in PKGBUILD .SRCINFO base; do
+    add_attempt 1 foo old
+    add_attempt 2 foo new
+    rm "$ws/handoffs/2/prepared/foo/$file"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ] || {
+      echo "$file: $output"
+      return 1
+    }
+    rm -rf "$ws/handoffs" "$ws/handoff"
+  done
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
@@ -3483,6 +3500,28 @@ if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]];
   jq -r "$filter" <<<"${GH_COMMENTS:-[]}"
   exit 0
 fi
+# Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88;
+# runs 7000 and 7001 give no workflow and number, run 8000 fails, and GitHub holds no other run
+if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
+  case "${2##*/}" in
+    4000) run='{"workflow_id": 77, "run_number": 6}' ;;
+    4007) run='{"workflow_id": 77, "run_number": 7}' ;;
+    5041) run='{"workflow_id": 77, "run_number": 9}' ;;
+    6000) run='{"workflow_id": 88, "run_number": 12}' ;;
+    7000) run='{"workflow_id": 77, "run_number": "5 x"}' ;;
+    7001) run='{"workflow_id": "x 77", "run_number": 5}' ;;
+    8000)
+      echo "gh: HTTP 502: Bad Gateway (https://api.github.com/$2)" >&2
+      exit 1
+      ;;
+    *)
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+      ;;
+  esac
+  jq -r "$4" <<<"$run"
+  exit 0
+fi
 # gh issue list --label searches, and a search stops at 1000 issues
 [[ "$1 $2" != "issue list" ]] || exit 2
 [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues?labels="* ]] || exit 0
@@ -3490,8 +3529,9 @@ fi
 label=${2#*labels=}
 label=${label%%&*}
 # Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
-listed=${GH_TITLES:-} from=41 foreign=${GH_OTHER_TITLES:-}
-[[ "$2" != *"&state=closed&"* ]] || listed=${GH_CLOSED_TITLES:-} from=61 foreign=""
+state=open
+[[ "$2" != *"&state=closed&"* ]] || state=closed
+[[ "$2" != *"&state=all&"* ]] || state=all
 # The first list of label GH_FAIL_LABEL fails, as one answer of HTTP 502 does
 if [[ "$label" == "${GH_FAIL_LABEL:-}" && ! -e "$GH_LOG.failed" ]]; then
   : >"$GH_LOG.failed"
@@ -3514,14 +3554,24 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-titles=$(grep "^$emoji" <<<"$listed") || true
-others=$(grep "^$emoji" <<<"$foreign") || true
-# Open issues of the workflow are numbered from 41, those of another account in $GH_OTHER_TITLES from 31 and
-# come first, and gh reads the pages after the first with --paginate alone
-json=$(jq -n --arg t "$titles" --arg o "$others" --argjson f "$from" '
+titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
+closed=$(grep "^$emoji" <<<"${GH_CLOSED_TITLES:-}") || true
+others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
+# Open issues of the workflow are numbered from 41, those of $GH_OTHER_TITLES from 31 and first; gh pages with --paginate alone.
+# Titles in $GH_LATER are created after the start of the run at 08:00, in $GH_NEWER by the newer run 5041, else by 4000;
+# $GH_BODIES maps titles to other bodies
+bodies=${GH_BODIES:-}
+[[ -n "$bodies" ]] || bodies="{}"
+json=$(jq -n --arg t "$titles" --arg c "$closed" --arg o "$others" --arg state "$state" --arg later "${GH_LATER:-}" \
+  --arg newer "${GH_NEWER:-}" --argjson bodies "$bodies" '
+  def among($list): IN($list | split("\n") | .[]);
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
-    map({number: (.key + $from), title: .value, user: {login: $login}});
-  issues($o; 31; "mallory") + issues($t; $f; "github-actions[bot]")')
+    map({number: (.key + $from), title: .value, user: {login: $login},
+      created_at: (if .value | among($later) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end),
+      body: (.value as $title | if $bodies | has($title) then $bodies[$title] else
+        "Package: x\nRun: https://github.com/owner/fork/actions/runs/" + (if $title | among($newer) then "5041" else "4000" end) end)});
+  (if $state == "closed" then [] else issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]") end) +
+    (if $state == "open" then [] else issues($c; 61; "github-actions[bot]") end)')
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3542,8 +3592,8 @@ EOF
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
-    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" \
-    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
+    RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
@@ -4772,8 +4822,13 @@ done
 # when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
-  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 --jq "*)
-    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" ;;
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 "*)
+    # gh reads past the first page of 100 runs with --paginate alone
+    if [[ " $* " == *" --paginate "* ]]; then
+      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}"
+    else
+      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | head -n 100
+    fi ;;
   "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
@@ -4792,7 +4847,7 @@ EOF
     GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-# Runs canceled or failed before publish and status pushed nothing and wrote no issue
+# Runs canceled or failed before publish and status pushed nothing and wrote no notice, and every newer run holds back the closes
 @test "check-updates: Find newer runs counts the newer runs that ran publish or status alone" {
   local jobs="$BATS_TEST_TMPDIR/jobs"
   mkdir -p "$jobs"
@@ -4802,23 +4857,61 @@ EOF
     {"name": "check-updates / publish", "conclusion": "cancelled"}]}' >"$jobs/5043"
   GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [[ "$output" == *"::notice::Run 43 of this workflow"* && "$output" != *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nnewer=true' ]
   # Any attempt of a newer run counts, and the newest such run names itself in the warning
   echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "failure"}]}' >"$jobs/5041"
   GH_RUNS=$'41 5041\n42 5042\n43 5043' run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  # Jobs canceled on a runner after their start count, as job publish canceled by hand after some pushes
+  echo '{"jobs": [{"name": "check-updates / check", "conclusion": "success"}, {"name": "check-updates / publish",
+    "conclusion": "cancelled", "runner_name": "GitHub Actions 7", "started_at": "2026-12-10T09:00:00Z",
+    "completed_at": "2026-12-10T09:05:00Z"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  # GitHub gives a job canceled in the queue the time it was created as its start, and no runner
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "cancelled", "runner_name": null,
+    "started_at": "2026-12-10T09:00:00Z", "completed_at": "2026-12-10T09:05:00Z"}]}' >"$jobs/5043"
+  GH_RUNS=$'42 5042\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nnewer=true' ]
+}
+
+# Newer runs count from the highest number down, and the first counted run ends the reads of jobs
+@test "check-updates: Find newer runs reads the jobs of the newest counted run alone" {
+  GH_RUNS=$'41 5041\n43 5043\n42 5042' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(grep -c '/jobs?' "$BATS_TEST_TMPDIR/gh.log")" -eq 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+}
+
+# GitHub lists the newest runs first, so runs that failed before publish can fill the first page
+@test "check-updates: Find newer runs reads every page of the newer runs" {
+  local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
+  mkdir -p "$jobs"
+  for number in {141..41}; do
+    runs+="$number 5$number"$'\n'
+    ((number == 41)) || echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"}]}' >"$jobs/5$number"
+  done
+  GH_RUNS=$runs run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
   GH_NEWEST=41 run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::"* ]]
-  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "older=true" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
   GH_NEWEST=40 run_newer_step 2
   [ "$status" -eq 0 ]
-  [ ! -s "$BATS_TEST_TMPDIR/output" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
   # The first attempt runs before any newer run of the concurrency group
   GH_NEWEST=41 run_newer_step 1
   [ "$status" -eq 0 ]
@@ -4869,16 +4962,82 @@ issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body
 issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
 issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
-  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
+  ! grep -q '^issue close' "$GH_LOG"
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# Run lines name the run that wrote a notice, and only notices of later runs of the same workflow hold back the notice
+@test "check-updates: older re-runs write the notice of their push next to notices of other runs" {
+  local runs=https://github.com/owner/fork/actions/runs body
+  for body in "\"Run: $runs/6000\"" "\"Run: $runs/4007\"" "\"Package: x Run: $runs/5041\\nRun: $runs/4000\"" null; do
+    NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
+      GH_BODIES="{\"🔔 foo: 1.9 notice\": $body}" run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
+    [ "$status" -eq 0 ] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ] || {
+      echo "$body: $output"
+      return 1
+    }
+  done
+}
+
+# Notices can name runs that GitHub does not hold, and a read of a run can fail or give no workflow and number
+@test "check-updates: older re-runs write their notices past runs that GitHub does not hold and fail on other answers" {
+  local runs=https://github.com/owner/fork/actions/runs run
+  local both=$'issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -\nissue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -'
+  for run in 9999 8000 7000 7001; do
+    NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
+      GH_BODIES="{\"🔔 foo: 1.9 notice\": \"Run: $runs/$run\"}" run_issue_step foo="updated: 2.0" bar="updated: 3.0" \
+      _alerts=$'foo\tnotice\tCheck it\nbar\tnotice\tCheck it'
+    if [[ "$run" == 9999 ]]; then
+      [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "$both" ]
+    else
+      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG"
+    fi || {
+      echo "$run: $output"
+      return 1
+    }
+  done
+}
+
+# The start of the run goes into the program of jq that lists the issues
+@test "check-updates: re-runs list no issues with a start of the run that is no time" {
+  local start
+  for start in '2026-12-10T08:00:00Z" or true or "' '2026-12-10 08:00:00Z' '2026-12-10T08:00:00Z x'; do
+    GITHUB_RUN_ATTEMPT=2 RUN_CREATED=$start run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
+    [ "$status" -ne 0 ] && ! grep -q 'state=closed' "$GH_LOG" && ! grep -q '^issue create' "$GH_LOG" || {
+      echo "$start: $output"
+      return 1
+    }
+  done
+}
+
+# Notices that newer runs wrote belong to newer pushes
+@test "check-updates: older re-runs write no notice of a package with a notice of a newer push" {
+  local newer=$'🔔 foo: 2.0 notice' state
+  for state in open closed; do
+    GH_TITLES=$'🔔 bar: 2.0 notice' GH_CLOSED_TITLES=""
+    [[ "$state" == closed ]] && GH_CLOSED_TITLES=$newer || GH_TITLES+=$'\n'$newer
+    NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_LATER=$newer GH_NEWER=$newer run_issue_step foo="updated: 1.0" bar="updated: 3.0" \
+      _alerts=$'foo\tnotice\tCheck it\nbar\tnotice\tCheck it'
+    [ "$status" -eq 0 ]
+    [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 bar: 3.0 notice --label update-notice --body-file -" ] || {
+      echo "$state: $(cat "$GH_LOG")"
+      return 1
+    }
+  done
+  # Runs wait for the run before them in the concurrency group, whose notices are created after their start
+  NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' run_issue_step foo="updated: 2.0" \
+    _alerts=$'foo\tnotice\tCheck it'
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ]
 }
 
 # Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
 @test "check-updates: re-runs write no notice of a push that a closed issue holds" {
   local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
+  local longer='⚠️ foo: 2.0 without aarch64 armv7h'
   key=$(printf '7%.0s' {1..64})
   for attempt in 2 1; do
-    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    GITHUB_RUN_ATTEMPT=$attempt GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
       bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
     [ "$status" -eq 0 ]
     grep -c '^issue create' "$GH_LOG" >"$BATS_TEST_TMPDIR/created.$attempt" || true
@@ -4886,8 +5045,17 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   [ "$(cat "$BATS_TEST_TMPDIR/created.2")" = 0 ]
   # First attempts read no closed issue
   [ "$(cat "$BATS_TEST_TMPDIR/created.1")" = 3 ]
+  # Closed issues created before the run belong to earlier pushes, such as the push before a downgrade
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: $key -->" run_issue_step foo="downgrade: 2.0" \
+    bar="updated: 3.0" _alerts=$'foo\tnotice\tCheck it' _others=$'bar\t3.0-1\tc1\tJane\tFix' _without=$'foo\t2.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create' "$GH_LOG")" = 3 ]
+  # Closed issues hold back their whole title alone
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$longer GH_LATER=$longer run_issue_step foo="updated: 2.0" _without=$'foo\t2.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ foo: 2.0 without aarch64 --label arch-missing --body-file -" ]
   # Closed notices of other commits by others hold no notice back
-  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
+  GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$closed GH_LATER=$closed GH_BODY="<!-- others: other -->" run_issue_step bar="updated: 3.0" \
     _others=$'bar\t3.0-1\tc1\tJane\tFix'
   [ "$status" -eq 0 ]
   [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 bar: commits by others in the AUR --label update-notice --body-file -" ]
@@ -4905,8 +5073,8 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     at=$(yq ".jobs.issues.steps | to_entries | .[] | select(.value.name == \"$name\") | .key" "$CHECK_UPDATES")
     ((at > newer))
     condition=$(yq ".jobs.issues.steps[$at].if" "$CHECK_UPDATES")
-    # Create issues writes the notices of pushes alone in older re-runs
-    [[ "$condition" == *"steps.newer.outputs.older != 'true'"* ||
+    # Create issues writes the notices of pushes alone in older re-runs, and the other steps skip re-runs of runs before a newer one
+    [[ "$condition" == *"steps.newer.outputs.newer != 'true'"* ||
       "$(yq ".jobs.issues.steps[$at].env.NOTICES_ONLY" "$CHECK_UPDATES")" == "\${{ steps.newer.outputs.older == 'true' }}" ]]
     [[ "$condition" != "always()"* || "$condition" == *"steps.newer.outcome == 'success'"* ]]
   done
@@ -6100,7 +6268,7 @@ EOF
   run yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .id' "$CHECK_UPDATES"
   [ "$output" = gpg ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .if' "$CHECK_UPDATES"
-  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''" ]
+  [ "$output" = "always() && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true' && needs.publish.outputs.key-expires != ''" ]
   run yq '.jobs.issues.steps[] | select(.name == "Warn of the end of the signing key") | .env.KEY_EXPIRES' "$CHECK_UPDATES"
   [ "$output" = '${{ needs.publish.outputs.key-expires }}' ]
   run yq '.jobs.publish.outputs["key-ending"]' "$CHECK_UPDATES"
@@ -7655,6 +7823,27 @@ uploaded() {
   # The 17 MiB line of the package, cut where the job log ends its output
   [ "$(printf '%s\n' "$output" | awk '{ if (length($0) > m) m = length($0) } END { print m }')" = 16777216 ]
   [[ "$output" != *"second line of foo"* ]]
+}
+
+# Packages can print lines like the peaks line of the container, also right before it without a newline
+@test "prepare-batch: takes the peaks from the end of the last line of the output" {
+  set_mode foo glued-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'aurtomator-peaks 1 2'
+  printf '%s\n' "${lines[@]}" | grep -qx 'x aurtomator-peaks 5 5'
+  [[ "$output" == *"at most 3 MiB of memory and 7 processes"* ]]
+}
+
+# The cut ends in output of the package, which can look like the peaks line of the container
+@test "prepare-batch: keeps the last line of the first 16 MiB of the output of a package" {
+  set_mode foo cut-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'aurtomator-peaks 5 5'
+  [[ "$output" != *"more of foo"* ]]
+  # The figures come from the peaks line of the container, 3145728 bytes
+  [[ "$output" == *"'foo'"*" 3 MiB"* ]]
 }
 
 @test "prepare-batch: prints the output of each package as one group with workflow commands stopped" {

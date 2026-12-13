@@ -626,8 +626,8 @@ jobs:
           merge-multiple: true
           path: /data/handoffs
 
-      # The newest attempt that prepared the files of a package wins, else the newest that handed over its status,
-      # since re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
+      # The newest attempt that handed over all three prepared files of a package wins, else the newest with its status:
+      # re-runs of prepare can end a package at the deadline or during its copy after an earlier attempt prepared it
       - name: Take the newest handoffs
         env:
           DATA: /data
@@ -647,7 +647,11 @@ jobs:
               name=${f##*/}
               [[ "$name" =~ $name_re ]] || continue
               ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
-              if [[ -f "$f/PKGBUILD" && ! -L "$f/PKGBUILD" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
+              whole=1
+              for file in PKGBUILD .SRCINFO base; do
+                [[ -f "$f/$file" && ! -L "$f/$file" ]] || whole=""
+              done
+              if [[ -n "$whole" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
                 prepared[$name]=$attempt
               fi
             done
@@ -1317,10 +1321,10 @@ jobs:
             exit 1
           }
           runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f status=completed \
-            -f created=">=$created" -f per_page=100 --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
-          # Runs canceled or failed before publish and status pushed nothing and wrote no issue, so newer runs
-          # count from the highest number down once an attempt of theirs ran one of these jobs
-          newest=0
+            -f created=">=$created" -f per_page=100 --paginate --jq '.workflow_runs[] | "\(.run_number) \(.id)"')
+          # Every newer run holds back the closes of this attempt, and runs that started publish or status in an attempt
+          # hold back its issues but the notices; jobs canceled on a runner started, as notify-failure.yml reads them
+          highest=0 newest=0
           while read -r number id; do
             [[ -n "$number$id" ]] || continue
             [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
@@ -1328,24 +1332,31 @@ jobs:
               exit 1
             }
             ((number > GITHUB_RUN_NUMBER)) || continue
+            ((highest > 0)) || highest=$number
             # shellcheck disable=SC2016 # $n is a variable of jq
             ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
               --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
-                (.conclusion == "success" or .conclusion == "failure")) | .name')
+                (.conclusion == "success" or .conclusion == "failure" or (.conclusion == "cancelled" and
+                  .runner_name != null and .started_at != null and .completed_at != null))) | .name')
             if [[ -n "$ran" ]]; then
               newest=$number
               break
             fi
           done <<<"$(sort -rn <<<"$runs")"
+          echo "created=$created" >>"$GITHUB_OUTPUT"
           if ((newest > GITHUB_RUN_NUMBER)); then
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
             echo "older=true" >>"$GITHUB_OUTPUT"
+          fi
+          if ((highest > GITHUB_RUN_NUMBER)); then
+            echo "::notice::Run $highest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt closes no issue"
+            echo "newer=true" >>"$GITHUB_OUTPUT"
           fi
 
       # Runs before Create issues, since an open issue of a package holds back a new one. After
       # a failed publish it does not run, so a status that publish did not write closes no issue.
       - name: Close resolved issues
-        if: steps.newer.outputs.older != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+        if: steps.newer.outputs.newer != 'true' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1545,7 +1556,7 @@ jobs:
       # Host issues rest on the statuses of check alone, so they close after a failed publish too,
       # and before Create issues, which opens no package issue under an open host issue
       - name: Close resolved host issues
-        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true'
+        if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1591,6 +1602,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
+          RUN_CREATED: ${{ steps.newer.outputs.created }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1682,18 +1694,58 @@ jobs:
           }
 
           # Publish of a re-run reports the pushes of the earlier attempts, and a newer run or the maintainer can close
-          # their notices in between, so re-runs list the closed issues of label $1 once and write no notice twice
+          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run
           declare -A closed=()
           use_closed() {
             [[ -z "${closed[$1]+set}" ]] || return 0
             closed[$1]=""
             [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || return 0
-            listed=$(lib open_issues "$1" closed)
+            listed=$(lib open_issues "$1" closed "$RUN_CREATED")
             closed[$1]=$listed
           }
           # Prints the numbers of the closed issues of label $1 with title $2 that use_closed listed
           closed_numbers() {
             awk -v t="$2" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"${closed[$1]}"
+          }
+
+          # Notices of newer pushes name a later run of this workflow in their Run line, and older re-runs list the open
+          # and closed notices created after the start of the run once, with the workflow and number of each run they name
+          later="" later_listed="" later_workflow=""
+          declare -A later_newer=()
+          use_later() {
+            [[ -z "$later_listed" ]] || return 0
+            later_listed=1
+            later=$(lib open_issues update-notice all "$RUN_CREATED" runs)
+            local number run title found
+            while read -r number run title; do
+              [[ -n "$number" && "$run" =~ ^[0-9]+$ && ! -v later_newer[$run] ]] || continue
+              [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+              later_newer[$run]=""
+              # Notices of runs that GitHub answers 404 for hold back nothing, and other errors fail the step for a re-run
+              if ! found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.workflow_id) \(.run_number)"' 2>"$RUNNER_TEMP/run-read"); then
+                cat "$RUNNER_TEMP/run-read" >&2
+                grep -qF "(HTTP 404)" "$RUNNER_TEMP/run-read" || exit 1
+                echo "::warning::GitHub answers 404 for run $run, which a notice names, so that notice holds back nothing"
+                continue
+              fi
+              [[ "$found" =~ ^([0-9]+)\ ([0-9]+)$ ]] || {
+                echo "::error::GitHub gives no workflow and number of run $run, which a notice names"
+                exit 1
+              }
+              if [[ "${BASH_REMATCH[1]}" == "$later_workflow" ]] && ((BASH_REMATCH[2] > GITHUB_RUN_NUMBER)); then
+                later_newer[$run]=1
+              fi
+            done <<<"$later"
+          }
+          # Succeeds when use_later listed a version notice of package $1 from a later run of this workflow
+          later_notice() {
+            local number run title
+            while read -r number run title; do
+              if [[ -n "$number" && "$title" == "🔔 $1: "*" notice" && -n "${later_newer[$run]:-}" ]]; then
+                return 0
+              fi
+            done <<<"$later"
+            return 1
           }
 
           # Opens the issue of the moved source of package $1 with status file $2, or writes the body of the open
@@ -1865,9 +1917,17 @@ jobs:
                     echo "Issue closed: $title"
                     continue
                   fi
+                  if [[ "$NOTICES_ONLY" == true ]]; then
+                    use_later
+                    if later_notice "$pkg_name"; then
+                      echo "$pkg_name has a notice of a newer push, so the run writes no $title"
+                      continue
+                    fi
+                  fi
                   open_issue update-notice 1d76db "Published update needs a hand edit" "$title" alert_issue_body "$status_file"
                   keep_notice "$title" "$body"
-                  [[ "$created" != true ]] || close_notices "$pkg_name" "${status#*: }"
+                  # The next run closes the notices of older versions that an older re-run leaves open
+                  [[ "$created" != true || "$NOTICES_ONLY" == true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac
@@ -2001,7 +2061,7 @@ jobs:
       # Setup GPG of publish hands over the end of the signing key. The issue opens 30 days before
       # that day, and closes once a run signs with a key of another end or with none.
       - name: Warn of the end of the signing key
-        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.older != 'true' && needs.publish.outputs.key-expires != ''
+        if: always() && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true' && needs.publish.outputs.key-expires != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
