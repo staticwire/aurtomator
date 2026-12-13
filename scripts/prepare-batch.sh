@@ -195,7 +195,7 @@ run_package() {
       cause_status "$cause" >"$DATA/upload/status/$pkg"
     fi
     # The key of the status alone, since the package wrote the rest
-    key=$(sed -n '1s/^\([a-z_]*\):.*/\1/p' "$DATA/upload/status/$pkg" 2>/dev/null) || key=""
+    key=$(sed -n '1s/^\([a-z_]*\)\(:.*\)\{0,1\}$/\1/p' "$DATA/upload/status/$pkg" 2>/dev/null) || key=""
     if [[ -n "$broke" ]]; then
       mark="❌" line="$broke failed"
     elif [[ -n "$cause" ]]; then

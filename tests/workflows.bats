@@ -7865,6 +7865,13 @@ second line of foo
   [[ "$output" == *"⚠️ 'bar': status missing,"* ]]
 }
 
+@test "prepare-batch: reads the key of a status without a colon" {
+  set_mode foo bare-status
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"✅ 'foo': status up_to_date,"* ]]
+}
+
 @test "prepare-batch: fails when Hand over or the copy of its upload fails" {
   FAKE_HANDOVER_RC=1 run_prepare_batch foo
   [ "$status" -eq 1 ]
