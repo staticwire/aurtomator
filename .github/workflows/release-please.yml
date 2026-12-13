@@ -146,7 +146,7 @@ jobs:
             exit 0
           fi
           file=$(mktemp)
-          awk '
+          awk -v repo="$REPO" '
             FNR == NR {
               if (match($0, / by @[A-Za-z0-9-]+(\[bot\])? in [^ ]+\/pull\/[0-9]+$/)) {
                 entry = substr($0, RSTART + 5)
@@ -166,15 +166,27 @@ jobs:
               next
             }
             $0 == "## New Contributors" { first = "" }
-            # The pull request of a squash commit is the reference that the commit link or the line end follows
-            match($0, / \(\[#[0-9]+\]\([^)]*\)\)( \(\[[0-9a-f]+\]\([^)]*\)\)|$)/) {
-              head = substr($0, 1, RSTART - 1)
-              tail = substr($0, RSTART)
+            # The pull request of a squash commit is the last reference that the commit link or the line end
+            # follows, since its title comes first and can hold text of that form
+            {
+              at = 0
+              rest = $0
+              while (match(rest, / \(\[#[0-9]+\]\([^)]*\)\)( \(\[[0-9a-f]+\]\([^)]*\)\)|$)/)) {
+                at += RSTART
+                rest = substr(rest, RSTART + 1)
+              }
+            }
+            at {
+              head = substr($0, 1, at - 1)
+              tail = substr($0, at)
               number = tail
               sub(/^ \(\[#/, "", number)
               sub(/\].*/, "", number)
+              target = tail
+              sub(/^ \(\[#[0-9]+\]\(/, "", target)
+              sub(/\).*/, "", target)
               sub(/^ \(\[#[0-9]+\]\([^)]*\)\)/, "", tail)
-              if (number in author) {
+              if (number in author && target == "https://github.com/" repo "/issues/" number) {
                 $0 = head " by @" author[number] " in " link[number] tail
               }
             }

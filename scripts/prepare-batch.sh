@@ -12,7 +12,7 @@ code=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)
 cgroup_root=${AURTOMATOR_CGROUP_ROOT:-/sys/fs/cgroup}
 meminfo=${AURTOMATOR_MEMINFO:-/proc/meminfo}
 # update-pkg.sh stops at 300 s and is killed 30 s later, and check-all.sh around it gets the rest
-limit=420
+limit=${AURTOMATOR_PREPARE_LIMIT:-420}
 # The runner, Docker and these scripts keep this memory and disk, in MiB
 mem_reserve=2048 disk_reserve=8192
 mem_least=1024 disk_least=2048
@@ -129,8 +129,9 @@ run_package() {
       >"$dir/disk/log" 2>&1 || rc=$?
     docker rm -f "$name" >/dev/null 2>>"$host" || broke="removing its container"
     docker network rm "$name" >/dev/null 2>>"$host" || true
-    # The line of the package shows the peaks, so the group leaves out their line
-    head -c "$log_max" "$dir/disk/log" | sed '${/^aurtomator-peaks /d}' >"$log"
+    # The line of the package shows the peaks, so the group leaves out their line. The job log marks
+    # groups and annotations with ##[ and also ends lines at a carriage return, so no ##[ stays.
+    head -c "$log_max" "$dir/disk/log" | sed 's/##\[/# #[/g; ${/^aurtomator-peaks /d}' >"$log"
     if (($(stat -c %s "$dir/disk/log") > log_max)); then
       echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi
@@ -237,9 +238,10 @@ disk=$(((free_disk - disk_reserve) / slots))
 ((mem >= mem_least)) || die "Each of $slots slots gets $mem MiB of memory, less than $mem_least MiB"
 ((disk >= disk_least)) || die "Each of $slots slots gets $disk MiB of disk, less than $disk_least MiB"
 
-# Writes of a package stay under memory.high, and only the rest of its memory reaches memory.max
+# Writes of a package stay under memory.high, and only the rest of its memory reaches memory.max.
+# CPUWeight turns on the cpu controller, so busy slices get equal parts of the CPUs.
 for ((slot = 1; slot <= slots; slot++)); do
-  printf '[Slice]\nMemoryAccounting=yes\nMemoryHigh=%s\nMemoryMax=%s\nMemorySwapMax=0\n' \
+  printf '[Slice]\nMemoryAccounting=yes\nMemoryHigh=%s\nMemoryMax=%s\nMemorySwapMax=0\nCPUWeight=100\n' \
     $((mem * 1048576 * 3 / 4)) $((mem * 1048576)) | sudo tee "/etc/systemd/system/aurtoslot$slot.slice" >/dev/null
 done
 sudo systemctl daemon-reload

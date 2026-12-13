@@ -1071,6 +1071,19 @@ SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.
   [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "$SAMPLE_AUTHORED" ]
 }
 
+# Titles can hold text in the form of a reference, and release-please writes the reference of the pull request last
+@test "release-please: names the author of the last reference of a line, when it links this repository" {
+  local forged='* take ([#317](https://evil.example/x)) ([abc](https://evil.example/y)) ([#322](https://github.com/owner/repo/issues/322)) ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))'
+  NOTES="$forged"$'\n* move ([#320](https://github.com/other/repo/issues/320))' LATEST=v0.20.0 GENERATED="$SAMPLE_GENERATED" \
+    VERSION=0.20.1 run_release_step "Name the authors in the notes"
+  [ "$status" -eq 0 ]
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "* take ([#317](https://evil.example/x)) ([abc](https://evil.example/y)) by @new-user in https://github.com/owner/repo/pull/322 ([b67a1bf](https://github.com/owner/repo/commit/b67a1bf))
+* move ([#320](https://github.com/other/repo/issues/320))
+
+## New Contributors
+* @new-user made their first contribution in https://github.com/owner/repo/pull/322" ]
+}
+
 @test "release-please: adds no first-time authors when GitHub names none" {
   NOTES="$SAMPLE_NOTES" LATEST=v0.20.0 GENERATED="${SAMPLE_GENERATED/$'\n\n## New Contributors\n'*$'\n\n'/$'\n\n'}" \
     VERSION=0.20.1 run_release_step "Name the authors in the notes"
@@ -2328,11 +2341,16 @@ sudo_commands() {
   [[ "$output" == *"::warning::'update-readme.sh' ran out of its 180 s in this run"* ]]
 }
 
-# The commit removes the pages that a run with a README did not write, and a script killed in the
-# middle of its pages leaves the README of the checkout beside some of them
-@test "run-as-builder: hands over no README and no page of an update-readme.sh that ran out of time" {
+# The commit removes the pages that a run with a README did not write. update-readme.sh ends with 3
+# before its pages, and a script killed in the middle of them leaves the README of the checkout.
+@test "run-as-builder: hands over no README and no page of an update-readme.sh that failed or ran out of time" {
   local rc
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  mkdir -p "$BATS_TEST_TMPDIR/ws"
+  echo checkout >"$BATS_TEST_TMPDIR/ws/README.md"
+  SUDO_OUT=ok README_RC=3 run_builder_step check "Check updates"
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/work/README.md" ]
   for rc in 124 137; do
     rm -rf "$BATS_TEST_TMPDIR/work"
     SUDO_OUT=ok README_RC=$rc README_PAGE="half a page" run_builder_step check "Check updates"
@@ -3500,7 +3518,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4771,6 +4789,26 @@ EOF
       return 1
     }
   done
+}
+
+# No later run writes the notices of a push, and the newer run wrote the rest
+@test "check-updates: the issue step of an older re-run writes the notices of its own pushes alone" {
+  local pairs
+  run yq -o=json -I=0 '.jobs.issues.steps[] | select(.name == "Create issues") | [.if, .env.NOTICES_ONLY]' "$CHECK_UPDATES"
+  [ "$output" = "[\"always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && (steps.newer.outputs.older != 'true' || needs.publish.outputs.attempt == github.run_attempt)\",\"\${{ steps.newer.outputs.older == 'true' }}\"]" ]
+  [ "$(yq '.jobs.publish.outputs.attempt' "$CHECK_UPDATES")" = '${{ github.run_attempt }}' ]
+  mapfile -t pairs < <(host_failures 5 api.github.com a)
+  NOTICES_ONLY=true GH_TITLES=$'🔔 foo: 29 notice\n❌ bar: update failed' run_issue_step "${pairs[@]}" foo="updated: 29+1" \
+    bar="update_failed: broken" baz="update_failed: boom" qux="downgrade: 1.0" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major\nqux\tnotice\tCheck the old version' \
+    _others=$'foo\t29+1-1\tc1\tJane\tFix' _without=$'foo\t29+1\taarch64' _requirements=$'bar\tpython' _upstream="newer: v9.9.9"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment)' "$GH_LOG")" = "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -
+issue create --title 🔔 qux: 1.0 notice --label update-notice --body-file -
+issue create --title ⚠️ foo: 29+1 without aarch64 --label arch-missing --body-file -
+issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = 41 ]
+  ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
 }
 
 @test "check-updates: the steps that write issues wait for Find newer runs" {
@@ -7114,8 +7152,9 @@ pin_release() {
   [[ "$output" == *"::error::owner/aurtomator has no release v1.2.0"* ]]
 }
 
-# Runs the step of the image job that checks the attestation of the release archive, with a gh that
-# logs its arguments, writes the two files it downloads and fails with $DOWNLOAD_RC and $VERIFY_RC
+# Runs the attestation step of the image job of $ATTEST_WORKFLOW, check-updates.yml by default, with a gh
+# that logs its arguments, writes the two files it downloads and fails with $DOWNLOAD_RC and $VERIFY_RC;
+# the archive holds aurtomator-$ARCHIVE_PREFIX/VERSION with $ARCHIVE_VERSION, both 1.2.0 by default
 run_attestation_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/runner"
@@ -7126,7 +7165,11 @@ printf '%s\n' "$*" >>"$GH_LOG"
 case "$1 $2" in
   "release download")
     [ "${DOWNLOAD_RC:-0}" -eq 0 ] || exit "$DOWNLOAD_RC"
-    : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz"
+    prefix=${ARCHIVE_PREFIX:-1.2.0}
+    mkdir -p "$RUNNER_TEMP/archive/aurtomator-$prefix"
+    echo "${ARCHIVE_VERSION:-1.2.0}" >"$RUNNER_TEMP/archive/aurtomator-$prefix/VERSION"
+    tar -czf "$RUNNER_TEMP/aurtomator-1.2.0.tar.gz" -C "$RUNNER_TEMP/archive" "aurtomator-$prefix"
+    rm -rf "$RUNNER_TEMP/archive"
     : >"$RUNNER_TEMP/aurtomator-1.2.0.tar.gz.sigstore.json"
     ;;
   "attestation verify")
@@ -7137,7 +7180,8 @@ case "$1 $2" in
 esac
 EOF
   chmod +x "$bin/gh"
-  yq '.jobs.image.steps[] | select(.name == "Check the attestation") | .run' "$CHECK_UPDATES" >"$BATS_TEST_TMPDIR/attest.sh"
+  yq '.jobs.image.steps[] | select(.name == "Check the attestation") | .run' "${ATTEST_WORKFLOW:-$CHECK_UPDATES}" \
+    >"$BATS_TEST_TMPDIR/attest.sh"
   : >"$BATS_TEST_TMPDIR/gh.log"
   run env PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner" \
     REPO=owner/aurtomator SHA=1111111111111111111111111111111111111111 TAG=v1.2.0 GH_TOKEN=token \
@@ -7159,6 +7203,15 @@ EOF
   [ -z "$output" ]
   [ "$(cat "$BATS_TEST_TMPDIR/gh.log")" = "release download v1.2.0 -R owner/aurtomator -p $archive -p $archive.sigstore.json -D $dir
 attestation verify $dir/$archive --bundle $dir/$archive.sigstore.json -R owner/aurtomator --signer-workflow owner/aurtomator/.github/workflows/release-please.yml --source-ref refs/heads/main --source-digest 1111111111111111111111111111111111111111 --deny-self-hosted-runners" ]
+  # The archive of an older release, and an archive of an older commit under the new tag
+  for workflow in "$CHECK_UPDATES" "$VALIDATE"; do
+    for prefix in 1.1.0 1.2.0; do
+      rm -f "$dir"/*
+      ATTEST_WORKFLOW=$workflow ARCHIVE_PREFIX=$prefix ARCHIVE_VERSION=1.1.0 run_attestation_step
+      [ "$status" -eq 1 ]
+      [ "$output" = "::error::The archive $archive of release v1.2.0 of owner/aurtomator holds no VERSION 1.2.0" ]
+    done
+  done
   rm -f "$dir"/*
   VERIFY_RC=1 run_attestation_step
   [ "$status" -eq 1 ]
@@ -7327,16 +7380,22 @@ EOF
 # Runs prepare-batch.sh for the packages $@ in $BATS_TEST_TMPDIR/ws, each with its YAML and its
 # status, with the host commands of tests/helpers/fake-host.sh; FAKE_* shape the host
 run_prepare_batch() {
-  local ws="$BATS_TEST_TMPDIR/ws" host="$BATS_TEST_TMPDIR/host" cmd pkg
+  local ws="$BATS_TEST_TMPDIR/ws" host="$BATS_TEST_TMPDIR/host" cmd pkg real_timeout
   # PATH skips a file that cannot run, and the script would reach the sudo and docker of the host
   [ -x "$BATS_TEST_DIRNAME/helpers/fake-host.sh" ]
+  real_timeout=$(command -v timeout)
   rm -rf "$ws" "$host" "$BATS_TEST_TMPDIR/status" "$BATS_TEST_TMPDIR/data" "$BATS_TEST_TMPDIR/scratch"
   mkdir -p "$ws/packages" "$host/bin" "$host/units" "$host/cgroup" "$BATS_TEST_TMPDIR/mode" "$BATS_TEST_TMPDIR/status" \
     "$BATS_TEST_TMPDIR/data"
-  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown; do
+  for cmd in sudo docker systemctl losetup mount umount mkfs.ext4 df nproc chown timeout cp flock; do
     ln -s "$BATS_TEST_DIRNAME/helpers/fake-host.sh" "$host/bin/$cmd"
   done
   [[ -n "${NO_CGROUP2:-}" ]] || : >"$host/cgroup/cgroup.controllers"
+  # STALE_SLICE is the unit of aurtoslot1.slice that systemd read in an earlier job
+  if [[ -n "${STALE_SLICE:-}" ]]; then
+    mkdir -p "$host/loaded"
+    printf '%s\n' "$STALE_SLICE" >"$host/loaded/aurtoslot1.slice"
+  fi
   printf 'MemTotal: 16777216 kB\nMemAvailable: %s kB\n' "${FAKE_MEM_KB:-10485760}" >"$host/meminfo"
   for pkg in "$@"; do
     printf 'name: %s\n' "$pkg" >"$ws/packages/$pkg.yml"
@@ -7347,7 +7406,7 @@ run_prepare_batch() {
     AURTOMATOR_CGROUP_ROOT="$host/cgroup" AURTOMATOR_MEMINFO="$host/meminfo" PACKAGES="$*" SLOTS="${SLOTS:-4}" IMAGE=prep \
     STATUSES="$BATS_TEST_TMPDIR/status" DATA="$BATS_TEST_TMPDIR/data" DEADLINE="${DEADLINE:-$((EPOCHSECONDS + 3600))}" \
     SCRATCH="$BATS_TEST_TMPDIR/scratch" GITHUB_REPOSITORY=owner/aur-packages \
-    timeout 60 "$BATS_TEST_DIRNAME/../scripts/prepare-batch.sh"
+    "$real_timeout" 60 "$BATS_TEST_DIRNAME/../scripts/prepare-batch.sh"
 }
 
 # Makes the container of package $1 run as $2 of tests/helpers/fake-host.sh
@@ -7371,6 +7430,10 @@ uploaded() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"cgroupfs"* ]]
   [ ! -e "$host/run-aurtomator-0.args" ]
+  FAKE_INFO_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"docker info"* ]]
+  [ ! -e "$host/run-aurtomator-0.args" ]
   FAKE_SUDO_RC=1 run_prepare_batch foo
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"sudo"* ]]
@@ -7390,7 +7453,7 @@ uploaded() {
   FAKE_NPROC=2 run_prepare_batch a b c
   [ "$status" -eq 0 ]
   # 10 GiB of MemAvailable less 2 GiB, and 24 GiB of free disk less 8 GiB, for 2 slots
-  [ "$(cat "$host/units/aurtoslot1.slice")" = $'[Slice]\nMemoryAccounting=yes\nMemoryHigh=3221225472\nMemoryMax=4294967296\nMemorySwapMax=0' ]
+  [ "$(cat "$host/units/aurtoslot1.slice")" = $'[Slice]\nMemoryAccounting=yes\nMemoryHigh=3221225472\nMemoryMax=4294967296\nMemorySwapMax=0\nCPUWeight=100' ]
   cmp "$host/units/aurtoslot1.slice" "$host/units/aurtoslot2.slice"
   [ ! -e "$host/units/aurtoslot3.slice" ]
   run awk '{ print $1 }' "$host/attached.log"
@@ -7424,6 +7487,7 @@ uploaded() {
       prep bash -c)
     [ "$(head -n "${#expected[@]}" "$host/run-aurtomator-$i.args")" = "$(printf '%s\n' "${expected[@]}")" ]
     grep -qxF '/opt/aurtomator/scripts/check-all.sh --prepare handoff' "$host/run-aurtomator-$i.args"
+    grep -q "^timeout --kill-after=10 420 docker run --name aurtomator-$i " "$host/calls.log"
     grep -qx "docker network create aurtomator-$i" "$host/calls.log"
     grep -qx "docker rm -f aurtomator-$i" "$host/calls.log"
     grep -qx "docker network rm aurtomator-$i" "$host/calls.log"
@@ -7445,6 +7509,8 @@ uploaded() {
   run_prepare_batch foo bar
   [ "$status" -eq 0 ]
   [ "$(grep -c '^losetup --find --show --direct-io=on .*/disk.img$' "$host/calls.log")" = 2 ]
+  # Root reserves no blocks, and work/ belongs to the user of the container
+  grep -qxF "mkfs.ext4 -q -F -m 0 -E root_owner=2000:2000 $BATS_TEST_TMPDIR/scratch/p0/disk.img" "$host/calls.log"
   [ "$(grep -c '^mount -o nosuid,nodev /dev/loop[0-9]* .*/disk$' "$host/calls.log")" = 2 ]
   [ "$(grep -c '^umount .*/disk$' "$host/calls.log")" = 2 ]
   # The two disks and the loop device of the start check
@@ -7536,6 +7602,15 @@ second line of foo
 ::endgroup::" ]
 }
 
+@test "prepare-batch: keeps the lines of a package from opening or closing a group in the job log" {
+  set_mode foo forged-group
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  # The runner also ends a line at a carriage return
+  [[ "$output" == *$'\nsecond line of foo\n# #[endgroup]\n \t# #[group]other\nx\r# #[error]y\n'* ]]
+  [[ "$output" != *"##["* ]]
+}
+
 @test "prepare-batch: shows the lines of peaks that a package prints itself" {
   local group
   set_mode foo own-peaks
@@ -7569,6 +7644,8 @@ second line of foo
   [ "$status" -eq 0 ]
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"memory"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+  # The slice of the slot counts the kill of foo, which bar did not cause
+  [[ "$(grep -F "'bar': " <<<"$output")" != *"OOM kills"* ]]
 }
 
 @test "prepare-batch: gives a package past its time limit a status and removes its container" {
@@ -7585,6 +7662,9 @@ second line of foo
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::'foo'"* ]]
   [ "$(grep -c '^umount ' "$BATS_TEST_TMPDIR/host/calls.log")" -eq 2 ]
+  # The directory of a failed package stays for a look, without its unmounted disk
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  [ ! -e "$BATS_TEST_TMPDIR/scratch/p0/disk.img" ]
   run uploaded
   [ "$output" = "./prepared/bar/.SRCINFO
 ./prepared/bar/PKGBUILD
@@ -7666,4 +7746,91 @@ second line of foo
   [[ "$output" == *"::error::'foo'"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: broken" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
+
+# The disk of each package holds the files of builder, and the log of the runner user
+@test "prepare-batch: keeps the files of each package from other users" {
+  local host="$BATS_TEST_TMPDIR/host" work="$BATS_TEST_TMPDIR/scratch/p0/disk/work"
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$BATS_TEST_TMPDIR/scratch")" = 711 ]
+  # The disk, its log, and the home and tmp of builder while the container runs
+  [ "$(cat "$host/modes-foo")" = "711 600 700 700" ]
+  grep -qxF "chown builder:builder $work/home $work/tmp" "$host/calls.log"
+}
+
+# check-all.sh ends with 0 after the failures it records, and timeout ends with 137 when it has to
+# kill docker past the limit
+@test "prepare-batch: gives a status for the end of a container alone" {
+  set_mode foo slow
+  set_mode bar oom-ok
+  SLOTS=1 AURTOMATOR_PREPARE_LIMIT=1 run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+  [[ "$output" == *"✅ 'bar': status new_version,"* ]]
+}
+
+@test "prepare-batch: warns about a package whose status is a failure or missing" {
+  set_mode foo failed-status
+  set_mode bar no-status
+  run_prepare_batch foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"⚠️ 'foo': status update_failed,"* ]]
+  [[ "$output" == *"⚠️ 'bar': status missing,"* ]]
+}
+
+@test "prepare-batch: fails when Hand over or the copy of its upload fails" {
+  FAKE_HANDOVER_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': Hand over failed"* ]]
+  FAKE_CP_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': Hand over failed"* ]]
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  [ ! -e "$BATS_TEST_TMPDIR/scratch/p0/disk.img" ]
+}
+
+# The runner reads workflow commands of the host after the token
+@test "prepare-batch: fails when the disk of a package stays mounted, and shows why after the output of the package" {
+  local group token
+  FAKE_UMOUNT_RC=1 run_prepare_batch foo
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': removing its disk failed"* ]]
+  [ -d "$BATS_TEST_TMPDIR/scratch/p0" ]
+  group=$(sed -n '/^::group::foo$/,/^::endgroup::$/p' <<<"$output")
+  token=$(sed -n 's/^::stop-commands:://p' <<<"$group")
+  [[ "$group" == *$'\nsecond line of foo\n::'"$token"$'::\numount: target is busy\n::endgroup::' ]]
+}
+
+@test "prepare-batch: fails when a slot stops on an error of its own" {
+  set_mode foo no-log
+  run_prepare_batch foo
+  [ "$status" -eq 1 ]
+}
+
+# Each slot takes packages until none is left, and prints the group of each
+@test "prepare-batch: takes the next package and prints a group under locks that the slots share" {
+  local host="$BATS_TEST_TMPDIR/host"
+  SLOTS=2 run_prepare_batch foo bar baz
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx 'flock 8' "$host/calls.log")" -eq 5 ]
+  [ "$(grep -cx 'flock 9' "$host/calls.log")" -eq 3 ]
+}
+
+# systemd reads a unit file again only after daemon-reload, and a runner can keep the slices of an
+# earlier job
+@test "prepare-batch: starts each slice with the unit it writes" {
+  STALE_SLICE=$'[Slice]\nMemoryMax=1' run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/host/cgroup/aurtoslot1.slice/memory.max")" = 8589934592 ]
+}
+
+# The peaks line of the container comes last, and a line of the package more than 4 KiB before it
+# is no figure
+@test "prepare-batch: takes the peaks from the end of the output alone" {
+  set_mode foo early-peaks
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [[ "$(grep -F "'foo': " <<<"$output")" != *processes* ]]
 }

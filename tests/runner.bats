@@ -52,7 +52,9 @@ attest() {
 }
 
 # Helper: a gh with a login, which downloads the files of the releases that attest records and
-# verifies their bundle as 'gh attestation verify' does; GH_ARGS_LOG gets the arguments of each call
+# verifies their bundle as 'gh attestation verify' does; GH_ARGS_LOG gets the arguments of each call.
+# The archive holds aurtomator-<version>/VERSION with the version of its release, or with the version that the
+# file <tag>.version beside the record names.
 mock_gh() {
   : >"$TEST_TMPDIR/gh-login"
   cat >"$MOCK_DIR/gh" <<EOF
@@ -81,7 +83,16 @@ done
 file="$MOCK_FILES_DIR/attested/\$repo/\$item"
 if [[ "\$verb" == "release download" && -f "\$file" ]]; then
   for pattern in "\${patterns[@]}"; do
-    cp "\$file" "\$dir/\$pattern"
+    if [[ "\$pattern" == *.tar.gz ]]; then
+      version=\${item#v}
+      mkdir -p "\$dir/archive/aurtomator-\$version"
+      [[ ! -f "\$file.version" ]] || version=\$(<"\$file.version")
+      echo "\$version" >"\$dir/archive/aurtomator-\${item#v}/VERSION"
+      tar -czf "\$dir/\$pattern" -C "\$dir/archive" "aurtomator-\${item#v}"
+      rm -rf "\$dir/archive"
+    else
+      cp "\$file" "\$dir/\$pattern"
+    fi
   done
   exit 0
 elif [[ "\$verb" == "attestation verify" && -n "\$deny" && "\$(<"\$bundle")" == "\$workflow \$ref \$digest" ]]; then
@@ -725,6 +736,20 @@ shape() {
   GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
   [ "$output" = "Could not download aurtomator-1.0.0.tar.gz and its Sigstore bundle from the release v1.0.0 of staticwire/aurtomator:"$'\n'"  gh release download failed" ]
+}
+
+# The attestation binds the archive to a commit alone, so the archive of an older release passes it under a new tag
+@test "runner: pin refuses an attested archive that holds the code of another release" {
+  attest staticwire/aurtomator v1.1.0
+  echo 1.0.0 >"$MOCK_FILES_DIR/attested/staticwire/aurtomator/v1.1.0.version"
+  run "$REPO/aurtomator.sh" pin v1.1.0
+  [ "$status" -eq 1 ]
+  [ "$output" = "The archive aurtomator-1.1.0.tar.gz of the release v1.1.0 of staticwire/aurtomator holds no VERSION 1.1.0" ]
+  grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED # v1.0.0" "$REPO/.github/workflows/check-updates.yml"
+  rm "$MOCK_FILES_DIR/attested/staticwire/aurtomator/v1.1.0.version"
+  run "$REPO/aurtomator.sh" pin v1.1.0
+  [ "$status" -eq 0 ]
+  grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$TIP # v1.1.0" "$REPO/.github/workflows/check-updates.yml"
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {

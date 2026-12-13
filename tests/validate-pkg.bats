@@ -1076,6 +1076,19 @@ alerts:
   done
 }
 
+@test "validate: an empty top-level key rejected" {
+  create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+\"\": x"
+  create_test_package "other" "github-release" "upstream:
+  project: owner/repo
+tpyo: x"
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --all
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/mypkg.yml: unknown key: ''"* ]]
+  [[ "$output" == *"packages/other.yml: unknown key: 'tpyo'"* ]]
+}
+
 @test "validate: a key made of two known names rejected" {
   create_test_package "mypkg" "github-release" "upstream:
   project: owner/repo
