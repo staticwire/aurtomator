@@ -7390,7 +7390,7 @@ uploaded() {
   FAKE_NPROC=2 run_prepare_batch a b c
   [ "$status" -eq 0 ]
   # 10 GiB of MemAvailable less 2 GiB, and 24 GiB of free disk less 8 GiB, for 2 slots
-  [ "$(cat "$host/units/aurtoslot1.slice")" = $'[Slice]\nMemoryAccounting=yes\nMemoryHigh=3221225472\nMemoryMax=4294967296\nMemorySwapMax=0' ]
+  [ "$(cat "$host/units/aurtoslot1.slice")" = $'[Slice]\nMemoryAccounting=yes\nMemoryHigh=3221225472\nMemoryMax=4294967296\nMemorySwapMax=0\nCPUWeight=100' ]
   cmp "$host/units/aurtoslot1.slice" "$host/units/aurtoslot2.slice"
   [ ! -e "$host/units/aurtoslot3.slice" ]
   run awk '{ print $1 }' "$host/attached.log"
