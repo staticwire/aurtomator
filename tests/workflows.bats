@@ -1762,13 +1762,17 @@ run_take_step() {
     './prepared/foo/.SRCINFO new' './prepared/foo/PKGBUILD new' './prepared/foo/base new')" ]
 }
 
-@test "check-updates: verify takes the failure of a newer attempt over older prepared files" {
+# Re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
+@test "check-updates: verify takes the prepared files of an older attempt over a status alone of a newer one" {
+  local dir="$BATS_TEST_TMPDIR/ws/handoffs/2/status"
   add_attempt 1 foo old
-  mkdir -p "$BATS_TEST_TMPDIR/ws/handoffs/2/status"
-  echo "update_failed: boom" >"$BATS_TEST_TMPDIR/ws/handoffs/2/status/foo"
+  mkdir -p "$dir"
+  echo "update_failed: boom" >"$dir/foo"
+  echo "update_failed: late" >"$dir/bar"
   run run_take_step
   [ "$status" -eq 0 ]
-  [ "$output" = "./status/foo update_failed: boom" ]
+  [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old' \
+    './status/bar update_failed: late')" ]
 }
 
 @test "check-updates: verify takes no link, no other name and no other attempt directory" {

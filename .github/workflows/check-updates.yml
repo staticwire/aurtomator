@@ -626,7 +626,8 @@ jobs:
           merge-multiple: true
           path: /data/handoffs
 
-      # The newest attempt that handed over a package wins
+      # The newest attempt that prepared the files of a package wins, else the newest that handed over its status,
+      # since re-runs of a prepare job can end a package at the deadline after an earlier attempt prepared it
       - name: Take the newest handoffs
         env:
           DATA: /data
@@ -635,7 +636,7 @@ jobs:
           mkdir "$DATA/handoff"
           cd "$DATA" || exit 1
           [[ -d handoffs && ! -L handoffs ]] || exit 0
-          declare -A newest=()
+          declare -A newest=() prepared=()
           for dir in handoffs/*/; do
             attempt=${dir#handoffs/}
             attempt=${attempt%/}
@@ -644,13 +645,15 @@ jobs:
             fi
             for f in "handoffs/$attempt"/prepared/* "handoffs/$attempt"/status/*; do
               name=${f##*/}
-              if [[ "$name" =~ $name_re ]] && ((attempt > ${newest[$name]:-0})); then
-                newest[$name]=$attempt
+              [[ "$name" =~ $name_re ]] || continue
+              ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
+              if [[ -f "$f/PKGBUILD" && ! -L "$f/PKGBUILD" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
+                prepared[$name]=$attempt
               fi
             done
           done
           for name in "${!newest[@]}"; do
-            src="handoffs/${newest[$name]}"
+            src="handoffs/${prepared[$name]:-${newest[$name]}}"
             files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
             # The key files of the package, under no linked directory, at most 32 of 256 KiB in all
             dir="$src/prepared/$name"
