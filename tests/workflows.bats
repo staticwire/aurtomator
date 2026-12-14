@@ -1595,12 +1595,14 @@ run_decide_step() {
     '[[1,20],[2,20],[3,20],[4,20],[5,20]]' ]
 }
 
-@test "check-updates: Decide removes the _without and the _deferred of builder" {
-  run run_decide_step pkg="new_version: 2.0.0" _without="" _deferred=other
+# The issue step reads the times of _synced as written by publish alone
+@test "check-updates: Decide removes the _without, the _deferred and the _synced of builder" {
+  run run_decide_step pkg="new_version: 2.0.0" _without="" _deferred=other _synced=$'pkg\tsoon'
   [ "$status" -eq 0 ]
   [ "${lines[3]}" = 'prepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_without" ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_deferred" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_synced" ]
 }
 
 # Puts package a, its journal and the card of day $1 into the workspace of

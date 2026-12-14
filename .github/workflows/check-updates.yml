@@ -240,7 +240,7 @@ jobs:
           # verify and publish take about 10 s a package of their 20 minutes, so prepare takes 100
           # outdated packages
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
-          # Only --publish writes _without and only this step writes _deferred and the _rules that
+          # Only --publish writes _without and _synced and only this step writes _deferred and the _rules that
           # publish reads, so the step takes _rules of builder as a list of names and deletes the rest
           declare -A rules_listed=()
           if [[ -f "$DATA/statuses/_rules" && ! -L "$DATA/statuses/_rules" ]]; then
@@ -248,7 +248,7 @@ jobs:
               [[ ! "$name" =~ $name_re ]] || rules_listed[$name]=1
             done <"$DATA/statuses/_rules"
           fi
-          rm -f "$DATA/statuses/_without" "$DATA/statuses/_deferred" "$DATA/statuses/_rules"
+          rm -f "$DATA/statuses/_without" "$DATA/statuses/_synced" "$DATA/statuses/_deferred" "$DATA/statuses/_rules"
           outdated=()
           to_prepare=()
           to_rules=()
