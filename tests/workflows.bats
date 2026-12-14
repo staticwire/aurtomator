@@ -4197,7 +4197,7 @@ issue comment 41 --body-file -" ]
 
 # Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
 @test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
-  local pairs comment bot
+  local pairs comment bot more
   mapfile -t pairs < <(host_failures 3 api.github.com a)
   GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
     "a4=unchecked: the check ran out of its 20 minutes in this run"
@@ -4222,6 +4222,12 @@ issue comment 41 --body-file -" ]
   GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  # Bodies that count packages without names can count the new package, so they get no comment
+  mapfile -t more < <(host_failures 1 api.github.com c)
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${more[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
 }
 
 # Packages that a run leaves unchecked stay in the body of their host issue, so such runs name the packages that join
