@@ -526,12 +526,12 @@ host_added_comment() {
 }
 
 # Print the number, with $4 runs the run of its first Run line or -, and the title of each issue of label $1 in state $2,
-# open by default, that the workflow opened at time $3 or later. gh issue list --label stops at 1000; `since` reads updates
+# open by default, that the workflow opened at time $3 or later, or with $4 changed updated then; gh issue list stops at 1000
 open_issues() {
   local since="" run=""
   if [[ -n "${3:-}" ]]; then
     [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
-    since=" and .created_at >= \"$3\""
+    [[ "${4:-}" == changed ]] || since=" and .created_at >= \"$3\""
   fi
   [[ "${4:-}" != runs ]] || run=' \([(.body // "") | match("(?:^|\n)Run: [^\n]*/actions/runs/([0-9]+)")][0].captures[0].string // "-")'
   gh api "repos/${GITHUB_REPOSITORY:?}/issues?labels=$1&state=${2:-open}${3:+&since=$3}&per_page=100" --paginate \

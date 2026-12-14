@@ -3578,6 +3578,8 @@ case "$label" in
 esac
 per_page=30
 [[ "$2" != *"per_page="* ]] || per_page=${2##*per_page=}
+since=""
+[[ "$2" != *"&since="* ]] || since=${2#*&since=}
 filter="" paginate=""
 while (($#)); do
   [[ "$1" != --jq ]] || filter=$2
@@ -3588,20 +3590,23 @@ titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
 closed=$(grep "^$emoji" <<<"${GH_CLOSED_TITLES:-}") || true
 others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
 # Open issues of the workflow are numbered from 41, those of $GH_OTHER_TITLES from 31 and first; gh pages with --paginate alone.
-# Titles in $GH_LATER are created after the start of the run at 08:00, in $GH_NEWER by the newer run 5041, else by 4000;
-# $GH_BODIES maps titles to other bodies
+# Titles in $GH_LATER are created after the start of the run at 08:00, in $GH_CHANGED updated after it, in $GH_NEWER by
+# the newer run 5041, else by 4000; $GH_BODIES maps titles to other bodies
 bodies=${GH_BODIES:-}
 [[ -n "$bodies" ]] || bodies="{}"
-json=$(jq -n --arg t "$titles" --arg c "$closed" --arg o "$others" --arg state "$state" --arg later "${GH_LATER:-}" \
+json=$(jq -n --arg t "$titles" --arg c "$closed" --arg o "$others" --arg state "$state" --arg later "${GH_LATER:-}" --arg changed "${GH_CHANGED:-}" \
   --arg newer "${GH_NEWER:-}" --argjson bodies "$bodies" '
   def among($list): IN($list | split("\n") | .[]);
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
     map({number: (.key + $from), title: .value, user: {login: $login},
       created_at: (if .value | among($later) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end),
+      updated_at: (if (.value | among($later)) or (.value | among($changed)) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end),
       body: (.value as $title | if $bodies | has($title) then $bodies[$title] else
         "Package: x\nRun: https://github.com/owner/fork/actions/runs/" + (if $title | among($newer) then "5041" else "4000" end) end)});
   (if $state == "closed" then [] else issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]") end) +
     (if $state == "open" then [] else issues($c; 61; "github-actions[bot]") end)')
+# GitHub lists the issues updated at `since` or later
+[[ -z "$since" ]] || json=$(jq --arg s "${since%%&*}" 'map(select(.updated_at >= $s))' <<<"$json")
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3622,7 +3627,7 @@ EOF
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" GH_COMMENTS_FAIL="${GH_COMMENTS_FAIL:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
-    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" GH_CHANGED="${GH_CHANGED:-}" \
     RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -3929,6 +3934,27 @@ no_issue_write() {
   [ "$status" -ne 0 ]
   grep -q '^api repos/owner/fork/issues?labels=update-notice&state=all&since=2026-12-10T06:30:00Z&' "$GH_LOG"
   no_call '^issue create'
+}
+
+# The run of a push whose YAML commit is missing can give its list of commits by others, as a notice or as a comment
+# on an older one, and the maintainer can close it
+@test "check-updates: a closed notice that a synced push changed holds back its list of commits by others" {
+  local key title='🔔 foo: commits by others in the AUR'
+  key=$(printf '7%.0s' {1..64})
+  GH_CLOSED_TITLES=$title GH_CHANGED=$title GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  no_call '^issue \(create\|comment\)'
+  # Notices changed before the commit belong to an earlier push
+  GH_CLOSED_TITLES=$title GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx "issue create --title $title --label update-notice --body-file -" "$GH_LOG"
+  # Closed notices of other commits by others hold nothing back
+  GH_CLOSED_TITLES=$title GH_BODY="<!-- others: other -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx "issue create --title $title --label update-notice --body-file -" "$GH_LOG"
 }
 
 # Each package keeps the notice of its newest version with notes, and titles with no version stay open

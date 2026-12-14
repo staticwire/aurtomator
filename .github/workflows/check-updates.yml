@@ -2058,10 +2058,16 @@ jobs:
               --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
           }
           others_notice() {
-            local title="🔔 $1: commits by others in the AUR" key number numbers old body
+            local title="🔔 $1: commits by others in the AUR" key number numbers old body synced
             key=$(lib others_key "$STATUS_DIR/$1")
             use_closed update-notice
             numbers=$(closed_numbers update-notice "$title")
+            # Pushes whose YAML commit is missing gave their list in their run, after their commit
+            synced=$(awk -F'\t' -v p="$1" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
+            if [[ -n "$synced" ]]; then
+              listed=$(lib open_issues update-notice closed "$synced" changed)
+              numbers+=" $(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$listed")"
+            fi
             for number in $numbers; do
               old=$(posted "$number")
               if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
