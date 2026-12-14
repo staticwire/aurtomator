@@ -3515,11 +3515,13 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_FAIL_HOST:-}" && "$*" == *" p
   exit 1
 fi
 if [[ "$1 $2" == "issue view" ]]; then
+  [[ -z "${GH_VIEW_FAIL:-}" ]] || exit 1
   printf '%s\n' "${GH_BODY:-}"
   exit 0
 fi
 # GH_COMMENTS is the JSON array of the comments of an issue
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]]; then
+  [[ -z "${GH_COMMENTS_FAIL:-}" ]] || exit 1
   filter=.
   while (($#)); do
     [[ "$1" != --jq ]] || filter=$2
@@ -3619,7 +3621,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" GH_COMMENTS_FAIL="${GH_COMMENTS_FAIL:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
     GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
     RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -4190,6 +4192,31 @@ issue comment 41 --body-file -" ]
   GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+}
+
+# Runs leave a host issue that GitHub gives no body or comments of as it is, open the other issues and fail at the end
+@test "check-updates: goes on after a failed read of the open issue of a host" {
+  local pairs
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_VIEW_FAIL=1 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  # Runs under the count read the issue once for all its packages
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_VIEW_FAIL=1 GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue view' "$GH_LOG")" = 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  GH_COMMENTS_FAIL=1 GH_BODY=$(named_host_body 1) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '/comments' "$GH_LOG")" = 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
 # Unchecked packages leave fewer failures of the host than HOST_ISSUE_MIN, and its issue stays open

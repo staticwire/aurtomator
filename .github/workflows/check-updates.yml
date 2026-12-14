@@ -1862,14 +1862,20 @@ jobs:
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
-          declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=()
+          declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=() host_unread=()
           # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
-          # of the open issue of host $1
+          # of the open issue of host $1; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
             local body
+            [[ -z "${host_unread[$1]:-}" ]] || return 1
             [[ -z "${host_number[$1]:-}" ]] || return 0
             host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
-            body=$(gh issue view "${host_number[$1]}" --json body --jq .body)
+            if ! body=$(gh issue view "${host_number[$1]}" --json body --jq .body); then
+              host_unread[$1]=1
+              lost=$((lost + 1))
+              echo "::error::The run read no body of the issue of $1, so it leaves the issue as it is"
+              return 1
+            fi
             host_names[$1]=$(lib host_named <<<"$body")
             host_mark[$1]=$(printf '%s' "$body" | sha256sum | cut -c 1-16)
           }
@@ -1878,8 +1884,13 @@ jobs:
           read_host_comments() {
             local comments
             [[ -z "${host_commented[$1]+set}" ]] || return 0
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
-              --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))")
+            if ! comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))"); then
+              host_unread[$1]=1
+              lost=$((lost + 1))
+              echo "::error::The run read no comments of the issue of $1, so it leaves the issue as it is"
+              return 1
+            fi
             host_commented[$1]=$(lib host_named <<<"$comments")
           }
           # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
@@ -1888,7 +1899,7 @@ jobs:
             local host="$1" pkg named counted body comment
             local -a added=()
             shift
-            read_host_issue "$host"
+            read_host_issue "$host" || return 0
             named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
             counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
             if [[ -n "$counted" ]]; then
@@ -1952,10 +1963,9 @@ jobs:
                 if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
                   echo "Issue of $host open, so $pkg_name gets none"
                   # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
-                  if [[ "$NEWER" != true ]]; then
-                    read_host_issue "$host"
-                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}"; then
-                      read_host_comments "$host"
+                  if [[ "$NEWER" != true ]] && read_host_issue "$host"; then
+                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}" &&
+                      read_host_comments "$host"; then
                       grep -qxF -e "$pkg_name" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg_name"
                     fi
                   fi
@@ -2149,7 +2159,7 @@ jobs:
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost issues, notices or comments on notices are not created, and the log of this step holds the bodies of the notices"
+            echo "::error::$lost issues, notices or comments are not written, and the log of this step names each and holds the bodies of the notices"
             exit 1
           fi
 
