@@ -1923,7 +1923,9 @@ jobs:
               return 0
             fi
             if [[ -n "$counted" ]]; then
-              # Bodies that count packages without names show changes of the count alone
+              # Bodies that count packages without names show changes of the count alone, in runs that checked
+              # every package, because the count can hold one that the run left unchecked
+              [[ -z "$unchecked" ]] || return 0
               (($(grep -c . <<<"$named") + counted != $#)) || return 0
             else
               ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0

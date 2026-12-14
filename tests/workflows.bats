@@ -4261,6 +4261,11 @@ issue comment 41 --body-file -" ]
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
   no_call '/comments'
+  # Bodies that count packages without names can count the unchecked package
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${unchecked[2]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
 }
 
 # Runs leave a host issue that GitHub gives no body or comments of as it is, open the other issues and fail at the end
