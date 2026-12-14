@@ -4204,6 +4204,11 @@ issue comment 41 --body-file -" ]
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
+  # Re-runs after a newer run leave the comment to that run
+  NEWER=true GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
   GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
