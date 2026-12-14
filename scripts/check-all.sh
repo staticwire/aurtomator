@@ -943,7 +943,12 @@ find_arches() {
     keep_arch_wait "$1" "$line" "$3"
     return 0
   fi
-  [[ "$MODE" == check ]] && missing_arch_allowed "$1" || return 0
+  [[ "$MODE" == check ]] || return 0
+  if ! missing_arch_allowed "$1"; then
+    # Updates of packages that may lack no arch put back every arch of arch_out
+    [[ -z "$(pkg_get "$1" '.arch_out // {} | keys | .[]')" ]] || printf '%s\t%s\t\t\n' "$2" "$3" >>"${STATUS_DIR}/_arches"
+    return 0
+  fi
   step_time_left "$2" || return 1
   err_file=$(mktemp)
   text=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-arch.sh" "$2" "$3" \

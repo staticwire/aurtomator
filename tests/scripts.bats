@@ -10924,8 +10924,11 @@ $line"
       }
       if [[ "$version" == 1.0.0 ]]; then
         [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+        [ ! -s "$TEST_TMPDIR/.status/_arches" ]
       else
         [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+        # The update puts back every arch of arch_out
+        [ "$(cat "$TEST_TMPDIR/.status/_arches")" = $'pkg\t2.0.0\t\t' ]
       fi
     done
   done
