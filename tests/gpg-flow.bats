@@ -521,6 +521,15 @@ EOF
   [ "$output" = "$expected" ]
 }
 
+@test "aur_commit_time: prints the commit time of a signed commit when git config sets log.showSignature" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 own_commit 1.0.0
+  git -C "$TEST_TMPDIR/others" config log.showSignature true
+  run --separate-stderr aur_commit_time "$TEST_TMPDIR/others" HEAD %Y-%m-%dT%H:%M:%SZ
+  [ "$status" -eq 0 ]
+  [ "$output" = 2026-11-12T23:30:00Z ]
+}
+
 # The key ID that gpg reports for a key outside the keyring is the one the signature claims
 @test "aur_others: marks an SSH signature and two signatures in one block as unverified" {
   local dir="$TEST_TMPDIR/others" commit

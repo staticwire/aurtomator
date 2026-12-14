@@ -186,7 +186,7 @@ if ((handed_rc == 0)); then
     [[ -z "$lags" ]] || write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" lost || exit 1
     if [[ -n "$own_head" ]]; then
       # The notice of the run of that push, created after its commit, holds back the notice of the sync
-      TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$head" >"${PREPARED}/synced"
+      aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
       exit 4
     fi
     exit 2
@@ -208,7 +208,7 @@ sync_lost_push() {
   [[ -z "$ASSET_VAR" ]] || asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
   pkg_set_current "$PKG_FILE" "$1" "$asset"
   # The cooldown counts from the day of that push, and the run read no sources of its version
-  day=$(TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd --date=format-local:%Y-%m-%d "$head")
+  day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
   if [[ "$day" > "$(date -u +%F)" ]]; then
     day=$(date -u +%F)
   fi
