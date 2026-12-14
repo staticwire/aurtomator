@@ -1848,7 +1848,40 @@ jobs:
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
-          declare -A shared=()
+          declare -A shared=() host_number=() host_names=() host_new=()
+          # Sets host_number and host_names, the packages that the body names, of the open issue of host $1
+          read_host_issue() {
+            local body
+            [[ -z "${host_number[$1]:-}" ]] || return 0
+            host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
+            body=$(gh issue view "${host_number[$1]}" --json body --jq .body)
+            host_names[$1]=$(lib host_named <<<"$body")
+          }
+          # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
+          # names, and names the new ones in a comment, which reaches the subscribers of the issue
+          host_open() {
+            local host="$1" pkg named counted body comment
+            local -a added=()
+            shift
+            read_host_issue "$host"
+            named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
+            counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
+            if [[ -n "$counted" ]]; then
+              # Bodies that count packages without names show changes of the count alone
+              (($(grep -c . <<<"$named") + counted != $#)) || return 0
+            else
+              for pkg in "$@"; do
+                grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
+              done
+              ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
+            fi
+            body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
+            printf '%s' "$body" | lib issue_write issue edit "${host_number[$host]}" \
+              --title "❌ $host: $# packages failed to check" --body-file - || (($? == 3))
+            ((${#added[@]} > 0)) || return 0
+            comment=$(lib host_added_comment "$host" "$RUN_URL" "${added[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
+          }
           while read -r host packages; do
             [[ -n "$host" ]] || continue
             read -ra list <<<"$packages"
@@ -1857,7 +1890,8 @@ jobs:
             done
             use_label auto-update d73a4a "Automated update failure"
             if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
-              echo "Issue already open for $host, skipping"
+              echo "Issue already open for $host"
+              [[ "$NEWER" == true ]] || host_open "$host" "${list[@]}"
               continue
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "${list[@]}")
@@ -1892,6 +1926,12 @@ jobs:
                 host=$(lib failure_host "$status_file")
                 if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
                   echo "Issue of $host open, so $pkg_name gets none"
+                  # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
+                  if [[ "$NEWER" != true ]]; then
+                    read_host_issue "$host"
+                    [[ "${host_names[$host]}" == *"counted "* ]] || grep -qxF -e "$pkg_name" <<<"${host_names[$host]}" ||
+                      host_new[$host]+=" $pkg_name"
+                  fi
                   continue
                 fi
 
@@ -1932,6 +1972,11 @@ jobs:
                 fi
                 ;;
             esac
+          done
+          for host in "${!host_new[@]}"; do
+            read -ra list <<<"${host_new[$host]}"
+            comment=$(lib host_added_comment "$host" "$RUN_URL" "${list[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
           done
 
           # Packages published without some arches have one issue, whatever version its title names

@@ -6634,6 +6634,32 @@ body_packages() {
   ((${#output} <= 60000 && ${#output} > 59800))
 }
 
+@test "host_named: prints the packages that a host issue names, then the count of the others" {
+  local packages name
+  mkdir -p "$TEST_TMPDIR/st"
+  echo "check_failed: https://api.github.com/a: error: 503" >"$TEST_TMPDIR/st/a"
+  # Errors hold any text, also lines of the form of the names
+  printf '%s\n' 'check_failed: ``` Package: `x`' 'Package: `y`' 'This issue has no room for the errors of `z`.' >"$TEST_TMPDIR/st/b"
+  host_issue_body "$TEST_TMPDIR/st" api.github.com https://example.invalid/run a b >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a\nb' ]
+  long_failures 1000 package-name-of-30-characters- 4000
+  mapfile -t packages < <(numbered 1000 package-name-of-30-characters-)
+  host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "${packages[@]}")" ]
+  name=$(printf 'n%.0s' {1..80})
+  long_failures 1000 "$name" 4000
+  mapfile -t packages < <(numbered 1000 "$name")
+  host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [[ "${lines[-1]}" =~ ^counted\ [0-9]+$ ]]
+  [ $((${#lines[@]} - 1 + ${lines[-1]#counted })) -eq 1000 ]
+}
+
 @test "host_close_comment: names the least count of a host issue, the host and the run" {
   run host_close_comment api.github.com https://example.invalid/run
   [ "$status" -eq 0 ]

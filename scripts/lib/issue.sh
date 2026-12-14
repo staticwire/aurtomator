@@ -479,6 +479,37 @@ host_close_comment() {
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
 }
 
+# Print the packages that the host issue body on stdin names, one per line, then "counted <n>" for those
+# it counts without names; the errors sit in code blocks, whose lines name no package
+host_named() {
+  LC_ALL=C awk '
+    fence != "" { if ($0 == fence) fence = ""; next }
+    /^```+$/ { fence = $0; next }
+    /^Package: `[^`]+`$/ { print substr($0, 11, length($0) - 11); next }
+    /^This issue has no room for the errors of / {
+      line = substr($0, 42)
+      while (match(line, /`[^`]+`/)) {
+        print substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+      }
+      if (match(line, /[0-9]+ (more )?packages?\.$/)) {
+        split(substr(line, RSTART), count, " ")
+        print "counted " count[1]
+      }
+    }'
+}
+
+# Print the comment for host $1 and run URL $2 on a host issue that the failed packages $3... join
+host_added_comment() {
+  local host="$1" url="$2" names
+  shift 2
+  # The backticks are Markdown code around the host and the package names
+  # shellcheck disable=SC2016
+  names=$(printf '`%s`, ' "$@")
+  # shellcheck disable=SC2016
+  printf 'Checks of %s fail on `%s` too in %s.\n' "${names%, }" "$host" "$url"
+}
+
 # Print the number, with $4 runs the run of its first Run line or -, and the title of each issue of label $1 in state $2,
 # open by default, that the workflow opened at time $3 or later. gh issue list --label stops at 1000; `since` reads updates
 open_issues() {

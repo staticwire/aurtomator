@@ -4079,6 +4079,60 @@ host_failures() {
   [ "$output" = "0" ]
 }
 
+# The body of the open issue names packages a1 to $1 of the host
+named_host_body() {
+  local i
+  printf 'Host: `api.github.com`\nStatus: check failed\nRun: https://example.invalid/old\n'
+  for ((i = 1; i <= $1; i++)); do
+    printf '\nPackage: `a%s`\n\n```\nerror\n```\n' "$i"
+  done
+}
+
+# Packages that start to fail on a host with an open issue go into it, and a comment names them
+@test "check-updates: rewrites the open issue of a host when its failed packages change" {
+  local pairs
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -
+issue comment 41 --body-file -" ]
+  grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5 a6' "$BODY_LOG"
+  # Re-runs after a newer run leave it to that run
+  NEWER=true GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # The same packages leave the issue as it is
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Packages that recovered leave the body without a comment
+  GH_BODY=$(named_host_body 7) GH_TITLES="❌ api.github.com: 7 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
+  # Bodies that count packages without names change with the count alone
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 1 more package.' \
+  GH_TITLES="❌ api.github.com: 4 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+}
+
+# Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
+@test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
+  local pairs
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+}
+
 # Unchecked packages leave fewer failures of the host than HOST_ISSUE_MIN, and its issue stays open
 @test "check-updates: opens no issue of a package whose host has an open issue" {
   local pairs
