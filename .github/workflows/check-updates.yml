@@ -2045,7 +2045,7 @@ jobs:
           # Packages published without some arches have one issue, whatever version its title names
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
-              # Packages named alone have a YAML that yq cannot read, and keep the arch issue they have
+              # Packages named alone have a YAML that yq cannot read or that names another package, and keep the arch issue they have
               [[ -n "$pkg_name" && -n "$arches" ]] || continue
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||

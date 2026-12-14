@@ -1685,7 +1685,14 @@ if [[ "$MODE" == "publish" ]]; then
     pkg_file=${pkg_file#x} pkg_name=${pkg_name#x} current=${current#x} arches_out=${arches_out#x}
     rows_read[$pkg_file]=1
     stem=${pkg_file##*/}
-    [[ -n "$arches_out" && "$pkg_name" == "${stem%.yml}" ]] || continue
+    # YAMLs under another name give the file name alone, which keeps the arch issue of that name
+    if [[ "$pkg_name" != "${stem%.yml}" ]]; then
+      if (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*\.yml$ ]]); then
+        printf '%s\n' "${stem%.yml}" >>"${STATUS_DIR}/_without"
+      fi
+      continue
+    fi
+    [[ -n "$arches_out" ]] || continue
     (LC_ALL=C && [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
     printf '%s\t%s\t%s\n' "$pkg_name" "$current" "$arches_out" >>"${STATUS_DIR}/_without"
   done < <(package_rows '[filename, .name // "", .current // "",

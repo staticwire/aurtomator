@@ -3951,8 +3951,8 @@ current: '1.0.0'"
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
 }
 
-# The issues of the file name stay open, and the arches out of the YAML name no package
-@test "check-all --publish: keeps the failed check of a YAML under another name and lists none of its arches out" {
+# The issues of the file name stay open, its arch issue included, and the arches out of the YAML name no package
+@test "check-all --publish: keeps the failed check of a YAML under another name and lists its file name alone" {
   local sha
   sha=$(printf 'a%.0s' {1..40})
   create_test_package "good" "github-release" "upstream:
@@ -3967,6 +3967,13 @@ arch_out:
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/renamed")" = "check_failed: packages/renamed.yml: name 'old-name' must equal the file name" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64\nrenamed' ]
+  # File names that name no package give no line
+  mv "$TEST_TMPDIR/packages/renamed.yml" "$TEST_TMPDIR/packages/Renamed.yml"
+  checked_status good up_to_date
+  checked_status Renamed "check_failed: packages/Renamed.yml: name 'old-name' must equal the file name"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64' ]
 }
 
