@@ -1863,6 +1863,12 @@ jobs:
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=() host_unread=()
+          # Packages that the run left unchecked, a line each
+          unchecked=""
+          for status_file in "$STATUS_DIR"/*; do
+            [[ -f "$status_file" && "$(<"$status_file")" == "unchecked: "* ]] || continue
+            unchecked+="${status_file##*/}"$'\n'
+          done
           # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
           # of the open issue of host $1; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
@@ -1902,13 +1908,24 @@ jobs:
             read_host_issue "$host" || return 0
             named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
             counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
+            if [[ -z "$counted" ]]; then
+              for pkg in "$@"; do
+                grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
+              done
+            fi
+            # Packages that the run left unchecked stay in the body, so such runs name the packages that join it in a
+            # comment alone, as runs under the count do
+            if grep -qxF -f <(printf '%s' "$unchecked") <<<"$named"; then
+              ((${#added[@]} > 0)) && read_host_comments "$host" || return 0
+              for pkg in "${added[@]}"; do
+                grep -qxF -e "$pkg" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg"
+              done
+              return 0
+            fi
             if [[ -n "$counted" ]]; then
               # Bodies that count packages without names show changes of the count alone
               (($(grep -c . <<<"$named") + counted != $#)) || return 0
             else
-              for pkg in "$@"; do
-                grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
-              done
               ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")

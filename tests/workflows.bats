@@ -4220,6 +4220,34 @@ issue comment 41 --body-file -" ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
 }
 
+# Packages that a run leaves unchecked stay in the body of their host issue, so such runs name the packages that join
+# it in a comment alone
+@test "check-updates: keeps the packages of a host issue that the run left unchecked" {
+  local pairs more comment bot
+  local -a unchecked=("a4=unchecked: the check ran out of its 20 minutes in this run" "a5=unchecked: the check ran out of its 20 minutes in this run"
+    "a6=unchecked: the check ran out of its 20 minutes in this run")
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  mapfile -t more < <(host_failures 3 api.github.com c)
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
+  # The comment names the packages that joined, and the next such run leaves the issue as it is
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Runs that add no package read no comments
+  mapfile -t pairs < <(host_failures 5 api.github.com a)
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${unchecked[2]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  no_call '/comments'
+}
+
 # Runs leave a host issue that GitHub gives no body or comments of as it is, open the other issues and fail at the end
 @test "check-updates: goes on after a failed read of the open issue of a host" {
   local pairs
