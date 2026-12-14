@@ -5735,6 +5735,29 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/pwned" ]
 }
 
+# A publish that runs out of its time would leave out the same packages in every run
+@test "check-all --publish: starts the loop at another package in each run" {
+  local name
+  for name in a b c; do
+    create_test_package "$name" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+    mkdir -p "$TEST_TMPDIR/out/prepared/$name"
+    checked_status "$name" "new_version: 2.0.0"
+  done
+  stub_script publish-pkg.sh 0
+  GITHUB_RUN_NUMBER=7 run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cut -d ' ' -f 1 "$TEST_TMPDIR/publish-pkg.sh.args" | tr '\n' ' ')" = "b c a " ]
+  rm "$TEST_TMPDIR/publish-pkg.sh.args"
+  for name in a b c; do
+    checked_status "$name" "new_version: 2.0.0"
+  done
+  GITHUB_RUN_NUMBER=8 run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cut -d ' ' -f 1 "$TEST_TMPDIR/publish-pkg.sh.args" | tr '\n' ' ')" = "c a b " ]
+}
+
 # Runs by hand have no run number
 @test "check-all --verify: starts the loop at another package each hour" {
   local name

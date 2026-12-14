@@ -1571,9 +1571,10 @@ for pkg_file in "${check_files[@]}"; do
   fi
 done
 # Slow hosts early in the list would take the budget of the same packages in
-# every run, so each run of the workflow starts the loop at another package
+# every run, so each run of the workflow starts the check and publish loops at another package
 check_start=0
-if [[ "$MODE" == check && ${#plain_files[@]} -gt 0 ]] && (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
+if [[ "$MODE" == check || "$MODE" == publish ]] && ((${#plain_files[@]} > 0)) &&
+  (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
   check_start=$(loop_start "${#plain_files[@]}" "$GITHUB_RUN_NUMBER")
 fi
 
