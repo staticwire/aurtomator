@@ -953,6 +953,17 @@ current: '1.0.0'"
   [ -z "$output" ]
 }
 
+# Signed commits put gpg lines in front of the format of a log when git config sets log.showSignature
+@test "scripts: every git log goes through pgp_git" {
+  local root="$BATS_TEST_DIRNAME/.." re='(^|[^A-Za-z_-])git( +-[Cc] +[^ ]+)* +log( |$)'
+  run grep -E "$re" <<<'  day=$(TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd "$head")'
+  [ "$status" -eq 0 ]
+  run grep -rnE "$re" "$root/scripts" "$root/strategies" "$root/aurtomator.sh"
+  [ "$status" -eq 1 ]
+  run grep -rnE 'pgp_git( +-[Cc] +[^ ]+)* +log( |$)' "$root/scripts"
+  [ "${#lines[@]}" -ge 4 ]
+}
+
 # === validate_source_urls ===
 
 @test "lib.sh: validate_source_urls checks every source_<arch> array" {
