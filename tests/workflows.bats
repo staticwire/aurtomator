@@ -5103,7 +5103,7 @@ issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body
 issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
 issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
-  ! grep -q '^issue close' "$GH_LOG"
+  no_call '^issue close'
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
 }
 
