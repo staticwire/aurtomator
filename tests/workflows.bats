@@ -5191,6 +5191,16 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ]
 }
 
+# Issues of the run can be created in the second it starts, and GitHub reads only the issues updated since then
+@test "check-updates: re-runs write no notice of a push that a closed issue created at the run start holds" {
+  local closed='🔔 foo: 2.0 notice'
+  GITHUB_RUN_ATTEMPT=2 RUN_CREATED=2026-12-10T09:00:00Z GH_CLOSED_TITLES=$closed GH_LATER=$closed run_issue_step foo="updated: 2.0" \
+    _alerts=$'foo\tnotice\tCheck it'
+  [ "$status" -eq 0 ]
+  no_call '^issue create'
+  grep -q '^api repos/owner/fork/issues?labels=update-notice&state=closed&since=2026-12-10T09:00:00Z&' "$GH_LOG"
+}
+
 # Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
 @test "check-updates: re-runs write no notice of a push that a closed issue holds" {
   local key closed=$'🔔 foo: 2.0 notice\n⚠️ foo: 2.0 without aarch64\n🔔 bar: commits by others in the AUR' attempt
