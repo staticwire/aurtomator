@@ -3497,13 +3497,15 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_LIMIT:-}" && "$*" != *" faile
   printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
   exit 1
 fi
-# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502
+# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502,
+# and with GH_GROUPED_KEPT creates the issue that it answers with HTTP 502
 if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
   printf 'x\n' >>"$GH_LOG.grouped"
   if (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_LIMIT:-0})); then
     printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
     exit 1
   elif (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_FAIL:-0})); then
+    [[ -z "${GH_GROUPED_KEPT:-}" ]] || printf '%s\n' "$4" >>"$GH_LOG.kept"
     printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
     exit 1
   fi
@@ -3588,7 +3590,7 @@ while (($#)); do
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
+titles=$(grep "^$emoji" <<<"${GH_TITLES:-}"$'\n'"$(cat "$GH_LOG.kept" 2>/dev/null)") || true
 closed=$(grep "^$emoji" <<<"${GH_CLOSED_TITLES:-}") || true
 others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
 # Open issues of the workflow are numbered from 41, those of $GH_OTHER_TITLES from 31 and first; gh pages with --paginate alone.
@@ -3620,13 +3622,13 @@ EOF
   : >"$GH_LOG"
   : >"$BODY_LOG"
   : >"$GH_BODY_LOG"
-  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped"
+  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped" "$GH_LOG.kept"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
     GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
-    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
+    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" GH_GROUPED_KEPT="${GH_GROUPED_KEPT:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" GH_COMMENTS_FAIL="${GH_COMMENTS_FAIL:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
     GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" GH_CHANGED="${GH_CHANGED:-}" \
@@ -4384,6 +4386,10 @@ issue comment 41 --body-file -" ]
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 1 ]
   [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  # GitHub can create the issue that it answers with an error, and the try finds it open
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 GH_GROUPED_KEPT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 1 ]
 }
 
 # Re-runs of a run can fail on other packages than its first attempt
