@@ -7033,9 +7033,11 @@ EOF
   project: owner/repo"
 
   source "$TEST_TMPDIR/scripts/lib.sh"
-  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current '"2.0.0"'
+  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current 2.0.0
   result=$(pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .current)
   [ "$result" = "2.0.0" ]
+  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current_asset 'a" | .x = "b'
+  [ "$(pkg_get "$TEST_TMPDIR/packages/mypkg.yml" '[.current_asset, has("x")] | join(" ")')" = 'a" | .x = "b false' ]
 }
 
 @test "lib.sh: require_cmd succeeds for existing command" {

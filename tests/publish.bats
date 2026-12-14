@@ -3107,6 +3107,41 @@ setup_lost_push() {
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
 
+# Helper: setup_publish with asset_var _build, a push of 1.1.0 under the author of the runs whose PKGBUILD
+# sets _build to $1 and whose YAML commit was lost, and prepared files of 1.2.0 with _build=2 on it
+setup_lost_asset() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  yq -i '.upstream.asset_var = "_build" | .current_asset = "1"' "$TEST_TMPDIR/packages/demo.yml"
+  write_pkgbuild "$work/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' '$H4')"
+  printf '_build=%s\n' "$1" >>"$work/PKGBUILD"
+  write_srcinfo "$work/.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  git -C "$work" add PKGBUILD .SRCINFO
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qm "1.1.0 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+}
+
+@test "publish-pkg: takes the asset value of a lost push" {
+  setup_lost_asset 7
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
+}
+
+# Pushers of the AUR repo write its PKGBUILD
+@test "publish-pkg: drops an asset value of a lost push that is no asset value, and runs no part of it" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_lost_asset "'x\" | .upstream.project = \"other/repo\" | .leak = strenv(HOME) | .z = \"'"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.upstream.project, .current, has("current_asset"), has("leak")] | join(" ")')" = "owner/repo 1.1.0 false false" ]
+}
+
 @test "publish-pkg --dry-run: writes no state of a lost push" {
   setup_lost_push
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --dry-run

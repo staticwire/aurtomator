@@ -166,7 +166,7 @@ if ((handed_rc == 0)); then
   lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
     lags=1
-    pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+    pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
@@ -195,7 +195,7 @@ if ((handed_rc == 0)); then
   # YAML takes what the push writes
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
   yq -i 'del(.accept_moved)' "$PKG_FILE"
-  [[ -z "$REBUILD" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+  [[ -z "$REBUILD" ]] || pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
   write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
   exit 4
 fi
@@ -205,14 +205,19 @@ fi
 sync_lost_push() {
   local asset="" day words wait_version keep=""
   local -a lost_out=()
-  [[ -z "$ASSET_VAR" ]] || asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
+  # Pushers of the AUR repo write the asset line, so a value that no run writes leaves current_asset unset
+  if [[ -n "$ASSET_VAR" ]]; then
+    asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
+    validate_asset_value "$asset" 2>/dev/null || asset=""
+  fi
   pkg_set_current "$PKG_FILE" "$1" "$asset"
+  [[ -n "$asset" ]] || yq -i 'del(.current_asset)' "$PKG_FILE"
   # The cooldown counts from the day of that push, and the run read no sources of its version
   day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
   if [[ "$day" > "$(date -u +%F)" ]]; then
     day=$(date -u +%F)
   fi
-  pkg_set "$PKG_FILE" .last_updated "\"$day\""
+  pkg_set "$PKG_FILE" .last_updated "$day"
   yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
   words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
   wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')
@@ -291,6 +296,6 @@ else
   yq -i 'del(.current_source)' "$PKG_FILE"
 fi
 yq -i 'del(.accept_moved)' "$PKG_FILE"
-[[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+[[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
 arch_state_after "$PKG_FILE" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
 log_ok "Updated $PKG_FILE with current: $VERSION"
