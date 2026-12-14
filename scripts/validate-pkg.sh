@@ -942,10 +942,12 @@ validate_pkg() {
       ((errors++))
     fi
   fi
-  local source_key
+  local source_key aur_field
   for source_key in current_source accept_moved; do
+    aur_field=""
+    [[ "$source_key" != accept_moved ]] || aur_field=", with 'aur' (40 lowercase hex digits) beside them"
     if [[ $(pkg_get "$file" ".$source_key | tag") != "!!null" ]] && ! source_map_ok "$file" "$source_key"; then
-      log_err "$shown: '$source_key' must be a map of 'commit' (40 lowercase hex digits), 'assets' (64 lowercase hex digits) or both"
+      log_err "$shown: '$source_key' must be a map of 'commit' (40 lowercase hex digits), 'assets' (64 lowercase hex digits) or both$aur_field"
       ((errors++))
     fi
   done

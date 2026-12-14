@@ -43,6 +43,7 @@ upstream:                 # strategy fields
 #   relax: true              # the PKGBUILD turns ~> into >=
 # accept_moved:              # sources that moved under current, as their issue gives them
 #   commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8
+#   aur: 7c1e5d2a9b4f80361d2e9a5c7b3f1e8d6a4c2b09
 
 # Runs write current, last_updated, current_asset, current_source, arch_wait and arch_out,
 # and remove accept_moved with the push of its sources.

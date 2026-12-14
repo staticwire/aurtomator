@@ -6102,7 +6102,7 @@ moved_statuses() {
   [[ "${lines[4]}" == *'`nomm-0.16.0.tar.gz`'*'`0.16.0`'*' NOMM-Team/nomm-app '*' https://github.com/NOMM-Team/nomm-app/commit/03009a88dd1a8dc55604bc82506e16f8032d01a8,'* ]]
   [ "$(printf '%s\n' "${lines[@]:6:4}")" = $'```\nAUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e\nUpstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f\n```' ]
   [[ "${lines[11]}" == *'`0.16.0-2`'*'(https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):' ]]
-  [ "$(printf '%s\n' "${lines[@]:13:4}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n```' ]
+  [ "$(printf '%s\n' "${lines[@]:13:5}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n  aur: 0123456789abcdef0123456789abcdef01234567\n```' ]
   # The head of the AUR that verify compared, which the check of later runs reads
   [[ "$output" == *$'\n<!-- aur: 0123456789abcdef0123456789abcdef01234567 -->'* ]]
 }
@@ -6133,7 +6133,7 @@ moved_statuses() {
   [ "${lines[1]}" = 'Published version: `0.16.0-2`' ]
   [[ "${lines[4]}" == *'`app-x86_64.tar.gz`'*'`app-x86_64.tar.gz`'*'`v1.0.0`'*' owner/repo.' ]]
   [[ "${lines[11]}" == *'`0.16.0-3`'*'(https://github.com/owner/aur-packages/edit/trunk/packages/pkg.yml):' ]]
-  [ "$(printf '%s\n' "${lines[@]:13:5}")" = "$(printf '%s\n' '```yaml' 'accept_moved:' '  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8' "  assets: $a" '```')" ]
+  [ "$(printf '%s\n' "${lines[@]:13:6}")" = "$(printf '%s\n' '```yaml' 'accept_moved:' '  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8' "  assets: $a" '  aur: 0123456789abcdef0123456789abcdef01234567' '```')" ]
 }
 
 @test "moved_compare_counts: counts the files and lines of the compare of the recorded commit and the commit of the tag" {
@@ -9582,6 +9582,51 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+# Helper: the package of the test above, with an accept_moved of the AUR head of the move, and a pushed rebuild
+# of that move whose YAML commit was lost; with an author, that author pushes the rebuild
+setup_skip_rebuild() {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  MOVED="$AUR_BASE" yq -i '.accept_moved = {"commit": "'"$(printf 'c%.0s' {1..40})"'", "aur": strenv(MOVED)}' \
+    "$TEST_TMPDIR/packages/demo.yml"
+  local work="$TEST_TMPDIR/aur-work-demo"
+  sed -i 's/^pkgrel=2$/pkgrel=3/' "$work/PKGBUILD"
+  sed -i 's/^\tpkgrel = 2$/\tpkgrel = 3/' "$work/.SRCINFO"
+  git -C "$work" -c user.name="${1:-aurtomator}" -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qam "1.0.0-3 release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+# SKIP sources keep their checksums in a rebuild, so the files cannot tell a pushed rebuild
+@test "update-pkg --rebuild: hands over the own rebuild on top of the AUR head of the accepted move" {
+  setup_skip_rebuild
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/PKGBUILD")" = "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)" ]
+}
+
+@test "update-pkg --rebuild: rebuilds again for a move seen at the own rebuild" {
+  setup_skip_rebuild
+  MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+@test "update-pkg --rebuild: rebuilds on top of a rebuild of another author" {
+  setup_skip_rebuild "Jane Doe"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {

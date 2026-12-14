@@ -124,7 +124,7 @@ _line_field() {
 # Body of the issue of the moved source of status file $1, moved: <version>, from the lines of its package in
 # _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
 moved_issue_body() {
-  local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other
+  local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
   local cause from next block close
   version=$(<"$1")
   version=${version#moved: }
@@ -176,6 +176,9 @@ moved_issue_body() {
   if [[ -n "$assets" && ("$kind" == assets || -n "$(_line_field "$dir/_sources" "$pkg" 8)") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
+  # update-pkg.sh takes an own rebuild on top of the AUR head of the move for the push of this block
+  head=$(_line_field "$dir/_moved" "$pkg" 7)
+  [[ ! "$head" =~ ^[0-9a-f]{40}$ ]] || block+=$'\n'"  aur: $head"
   # shellcheck disable=SC2016
   close=$(printf 'To publish `%s` from %s, add the lines to [`packages/%s.yml`](https://github.com/%s/edit/%s/packages/%s.yml):\n\n```yaml\n%s\n```' \
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
@@ -183,7 +186,7 @@ moved_issue_body() {
   # shellcheck disable=SC2016
   printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
     "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close" \
-    "$(_line_field "$dir/_moved" "$pkg" 7)"
+    "$head"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
