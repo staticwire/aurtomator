@@ -1514,7 +1514,7 @@ jobs:
             done <<<"$open"
           fi
 
-          # Arch issues close when _without no longer lists their package. Only publish writes
+          # Arch issues close when _without lists their package no more. Only publish writes
           # _without, so runs without publish close none.
           if [[ -f "$STATUS_DIR/_without" ]]; then
             arched=$(lib open_issues arch-missing)
@@ -1989,7 +1989,8 @@ jobs:
           # Packages published without some arches have one issue, whatever version its title names
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
-              [[ -n "$pkg_name" ]] || continue
+              # Packages named alone have a YAML that yq cannot read, and keep the arch issue they have
+              [[ -n "$pkg_name" && -n "$arches" ]] || continue
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
                 "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue

@@ -4029,6 +4029,13 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
+# Such lines come from YAMLs that yq cannot read
+@test "check-updates: opens no arch issue for a package that _without names alone" {
+  run_issue_step _without=$'foo\nbar\t1.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ bar: 1.0 without aarch64 --label arch-missing --body-file -" ]
+}
+
 @test "check-updates: an open arch issue of another package holds back no issue" {
   GH_TITLES='⚠️ foo-bar: 1.0 without aarch64' run_issue_step _without=$'foo\t28+23\taarch64'
   [ "$status" -eq 0 ]
@@ -5650,6 +5657,12 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "1" ]
   [ "$(cat "$BODY_LOG")" = "arch_close_comment foo https://example.invalid/run" ]
+}
+
+@test "check-updates: keeps the arch issue of a package that _without names alone" {
+  GH_OPEN=$'12 ⚠️ foo: 28+23 without aarch64' run_close_step foo="check_failed: yq cannot read packages/foo.yml" _without=foo
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100

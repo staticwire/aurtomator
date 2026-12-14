@@ -3938,7 +3938,7 @@ arch_out:
   checked_status odd up_to_date
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64\nbad' ]
   [ "$(cat "$TEST_TMPDIR/.status/bad")" = "check_failed: packages/bad.yml: name '' must equal the file name" ]
   [ "$(cat "$TEST_TMPDIR/.status/odd")" = "up_to_date" ]
 }
@@ -6961,6 +6961,13 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ -f "$TEST_TMPDIR/st/_without" ]
   [ ! -s "$TEST_TMPDIR/st/_without" ]
+}
+
+@test "clean_statuses: keeps the lines of _without that name a package alone" {
+  make_statuses _without=$'bad\nfoo\t28+23\taarch64\nBad\n_x\nbad\t\nfoo-2'
+  run clean_statuses "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/st/_without")" = $'bad\nfoo\t28+23\taarch64\nfoo-2' ]
 }
 
 @test "clean_statuses: keeps the lines of _hosts that name a package and a host" {

@@ -1658,7 +1658,7 @@ hosts=$(
 [[ -z "$hosts" ]] || printf '%s\n' "$hosts" >"${STATUS_DIR}/_hosts"
 
 # The arches each package lacks after the run, for the issues of arches out. Files the check
-# fails name no package, and an arch_out that is no map counts as none, as in the check.
+# fails name no package when yq reads them, and an arch_out that is no map counts as none, as in the check.
 if [[ "$MODE" == "publish" ]]; then
   : >"${STATUS_DIR}/_without"
   scan=()
@@ -1666,14 +1666,23 @@ if [[ "$MODE" == "publish" ]]; then
     [[ ! -f "$pkg_file" || -L "$pkg_file" ]] || scan+=("$pkg_file")
   done
   # One yq call reads every package, and each field starts with x, since read joins the tabs around an empty one
+  declare -A rows_read=()
   while IFS=$'\t' read -r pkg_file pkg_name current arches_out; do
     pkg_file=${pkg_file#x} pkg_name=${pkg_name#x} current=${current#x} arches_out=${arches_out#x}
+    rows_read[$pkg_file]=1
     stem=${pkg_file##*/}
     [[ -n "$arches_out" && "$pkg_name" == "${stem%.yml}" ]] || continue
     (LC_ALL=C && [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
     printf '%s\t%s\t%s\n' "$pkg_name" "$current" "$arches_out" >>"${STATUS_DIR}/_without"
   done < <(package_rows '[filename, .name // "", .current // "",
     (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] | map("x" + tostring) | join("\t")' "${scan[@]}")
+  # YAMLs that yq cannot read give their name alone, which keeps the arch issue of that name
+  for pkg_file in "${scan[@]}"; do
+    stem=${pkg_file##*/}
+    [[ -z "${rows_read[$pkg_file]:-}" ]] || continue
+    (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*\.yml$ ]]) || continue
+    printf '%s\n' "${stem%.yml}" >>"${STATUS_DIR}/_without"
+  done
 fi
 
 errors=0
