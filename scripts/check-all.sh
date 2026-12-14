@@ -993,7 +993,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines
+  local stem yaml_name host rules_lines="" held_lines synced
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1397,9 +1397,17 @@ run_package() {
       record_synced "$pkg_name"
       ;;
     publish:5)
-      # Exit code 5: the YAML took an own push of another version, and the next run checks this one again
-      echo "$available" >"${STATUS_DIR}/${pkg_name}"
+      # Exit code 5: the YAML took an own push of another version, whose notice and event come from the status of
+      # that push, and the next run checks this one again
+      synced=$(pkg_get "$pkg_file" '.current // ""')
+      if [[ -n "$current" ]] && (($(vercmp "$synced" "$current") < 0)); then
+        echo "downgrade: $synced" >"${STATUS_DIR}/${pkg_name}"
+      else
+        echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
+      fi
+      ((updated++)) || true
       record_others "$pkg_name"
+      record_synced "$pkg_name"
       ;;
     # Exit code 3 of publish, an AUR repo that moved after the prepare, takes the update out
     # as in verify, and the next run prepares again

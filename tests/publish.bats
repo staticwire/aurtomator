@@ -3073,6 +3073,7 @@ EOF
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 5 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$pushed" ]
+  [ "$(cat "$TEST_TMPDIR/out/jdk-temurin-ea-bin/synced")" = 2026-11-12T23:30:00Z ]
   [ "$(pkg_get "$yml" '[.current, .last_updated] | join(" ")')" = "28+23 2026-11-12" ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" '[has("arch_wait"), has("current_source"), has("accept_moved")] | join(" ")')" = "false false false" ]
@@ -3851,20 +3852,32 @@ current: '1.0.0'"
   [ ! -s "$TEST_TMPDIR/.status/_synced" ]
 }
 
-# Exit code 5 syncs an own push of another version, and the next run finds the version again
-@test "check-all --publish: keeps the found version after the sync of a lost push, with its commits of others" {
-  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+# Exit code 5 syncs an own push of another version, whose notice and event come from this run, and the next run
+# finds the version again
+@test "check-all --publish: reports the synced push of a lost YAML commit, with its commits of others" {
+  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file' yml="$TEST_TMPDIR/packages/pkg.yml"
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
   checked_status pkg "new_version: 2.0.0"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  echo 2026-12-10T03:30:00Z >"$TEST_TMPDIR/out/prepared/pkg/synced"
   stub_script publish-pkg.sh 5
+  sed -i "\$i yq -i '.current = \"1.5.0\"' '$yml'" "$TEST_TMPDIR/scripts/publish-pkg.sh"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 1.5.0" ]
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_synced")" = "pkg"$'\t'"2026-12-10T03:30:00Z" ]
+  # Own pushes of an older version are downgrades
+  yq -i '.current = "1.0.0"' "$yml"
+  sed -i 's/"1\.5\.0"/"0.9.0"/' "$TEST_TMPDIR/scripts/publish-pkg.sh"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "downgrade: 0.9.0" ]
 }
 
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {

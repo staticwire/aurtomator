@@ -8,7 +8,7 @@
 # 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
 # 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
-# and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit code 4
+# and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit codes 4 and 5
 
 set -euo pipefail
 SCRIPT_DIR=${BASH_SOURCE[0]%/*}
@@ -245,6 +245,7 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pk
     fi
     sync_lost_push "$aur_version"
     log_warn "The AUR has the push of $PKG_NAME $aur_version without its YAML commit, so the YAML takes it, and the next run checks $VERSION against it"
+    aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
     exit 5
   fi
 fi
