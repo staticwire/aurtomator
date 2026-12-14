@@ -2053,11 +2053,21 @@ jobs:
           elif ((${#grouped[@]} > 0)); then
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
-            create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
+            grouped_title="❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER"
+            create_issue auto-update "$grouped_title" "$body"
+            # GitHub asks for a minute after a refusal for its limits
+            if [[ "$created" != true ]]; then
+              sleep "${ISSUE_RETRY_S:-60}"
+              create_issue auto-update "$grouped_title" "$body"
+            fi
+            if [[ "$created" != true ]]; then
+              echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds each whole error"
+              lost=$((lost + 1))
+            fi
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost notices or comments on notices are not created, and the log of this step holds their bodies"
+            echo "::error::$lost issues, notices or comments on notices are not created, and the log of this step holds the bodies of the notices"
             exit 1
           fi
 

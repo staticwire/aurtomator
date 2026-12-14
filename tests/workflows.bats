@@ -3478,6 +3478,17 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_LIMIT:-}" && "$*" != *" faile
   printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
   exit 1
 fi
+# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502
+if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
+  printf 'x\n' >>"$GH_LOG.grouped"
+  if (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_LIMIT:-0})); then
+    printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
+    exit 1
+  elif (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_FAIL:-0})); then
+    printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
+    exit 1
+  fi
+fi
 if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
   printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
   exit 1
@@ -3583,13 +3594,13 @@ EOF
   : >"$GH_LOG"
   : >"$BODY_LOG"
   : >"$GH_BODY_LOG"
-  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed"
+  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
     GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
-    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
+    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
     GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
     GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
@@ -4159,6 +4170,24 @@ host_failures() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"::warning::"* ]]
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
+# GitHub asks for a minute after a refusal for its limits, and failures without an issue fail the step
+@test "check-updates: a refused issue of the failed packages gets one more try, then fails the step" {
+  GH_CREATE_LIMIT=1 GH_GROUPED_LIMIT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  GH_CREATE_LIMIT=1 GH_GROUPED_LIMIT=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  [[ "$output" == *"::error::"*"❌ 2 failed packages of run 7"* ]]
+  # Other refusals get the same try
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
 }
 
 # Re-runs of a run can fail on other packages than its first attempt
