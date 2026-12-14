@@ -512,15 +512,17 @@ host_named() {
     }'
 }
 
-# Print the comment for host $1 and run URL $2 on a host issue that the failed packages $3... join
+# Print the comment for host $1 and run URL $2 on a host issue that the failed packages $4... join, and
+# mark $3, the hash of the body the run read, when it is set
 host_added_comment() {
-  local host="$1" url="$2" names
-  shift 2
+  local host="$1" url="$2" mark="$3" names
+  shift 3
   # The backticks are Markdown code around the host and the package names
   # shellcheck disable=SC2016
   names=$(printf '`%s`, ' "$@")
   # shellcheck disable=SC2016
   printf 'Checks of %s fail on `%s` too in %s.\n' "${names%, }" "$host" "$url"
+  [[ -z "$mark" ]] || printf '\n<!-- body: %s -->\n' "$mark"
 }
 
 # Print the number, with $4 runs the run of its first Run line or -, and the title of each issue of label $1 in state $2,

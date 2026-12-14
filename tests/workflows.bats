@@ -3468,9 +3468,9 @@ EOF
   cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
-# The size of a body that comes on stdin, in bytes
+# The size of a body that comes on stdin, in bytes, and the last such body in $GH_BODY_LOG.last
 if [[ " $* " == *" --body-file - "* ]]; then
-  wc -c >>"$GH_BODY_LOG"
+  tee "$GH_BODY_LOG.last" | wc -c >>"$GH_BODY_LOG"
 fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   [[ -z "${GH_API_FAIL:-}" ]] || exit 1
@@ -4171,18 +4171,22 @@ issue comment 41 --body-file -" ]
     "a4=unchecked: the check ran out of its 20 minutes in this run"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
   GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
-  # Such runs leave the body as it is, and the comments of the workflow name the packages that joined
-  comment=$(bash -c 'source "$1" && source "$2" && host_added_comment api.github.com https://example.invalid/old a5 a3' _ \
-    "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh)
+  # Such runs leave the body as it is, and the comments of the workflow on that body name the packages that joined
   bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
   GH_COMMENTS=$bot GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
     run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
   GH_COMMENTS=${bot/github-actions\[bot\]/mal} GH_BODY=$(named_host_body 2) \
+  GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  # Full runs write the body anew without the packages that recovered, and a package that fails again gets a comment again
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 2 | sed 's|/old$|/full|') \
   GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]

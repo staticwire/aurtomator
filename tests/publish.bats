@@ -6825,6 +6825,11 @@ body_packages() {
   run host_named <"$TEST_TMPDIR/body"
   [ "$status" -eq 0 ]
   [ "$output" = $'a\nb' ]
+  # Comments of the workflow name the packages that joined the issue
+  host_added_comment api.github.com https://example.invalid/run 0123456789abcdef c d >"$TEST_TMPDIR/comment"
+  run host_named <"$TEST_TMPDIR/comment"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'c\nd' ]
   long_failures 1000 package-name-of-30-characters- 4000
   mapfile -t packages < <(numbered 1000 package-name-of-30-characters-)
   host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
