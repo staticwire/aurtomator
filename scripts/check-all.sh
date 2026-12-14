@@ -530,6 +530,22 @@ record_alerts() {
   [[ -z "$2" ]] || awk -v p="$1" '{ print p "\t" $0 }' <<<"$2" >>"${STATUS_DIR}/_alerts"
 }
 
+# Replaces the lines of package $1 in _alerts with the alerts of its file $2 from version $3 to the version $4
+# of a synced push, which --publish reads offline
+sync_alerts() {
+  local alerts kept file="${STATUS_DIR}/_alerts"
+  if ! alerts=$(bounded_alerts "$2" "$3" "$4" offline); then
+    log_warn "$1: the alerts up to $4 could not be read, so the notice of its synced push names none"
+    alerts=""
+  fi
+  if [[ -f "$file" ]]; then
+    kept=$(awk -F'\t' -v p="$1" '$1 "" != p ""' "$file")
+    [[ -z "$kept" ]] || kept+=$'\n'
+    printf '%s' "$kept" >"$file"
+  fi
+  record_alerts "$1" "$alerts"
+}
+
 # The package files of strategy pypi under the PEP 503 name of their upstream.registry, one
 # path a line, which read_projects fills once from the files without pin_from
 declare -A PROJECT_FILES=()
@@ -1405,6 +1421,8 @@ run_package() {
       else
         echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
       fi
+      # The alerts past the synced version fire again in the next run
+      sync_alerts "$pkg_name" "$pkg_file" "$current" "$synced"
       ((updated++)) || true
       record_others "$pkg_name"
       record_synced "$pkg_name"

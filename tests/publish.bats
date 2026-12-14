@@ -3946,6 +3946,36 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "downgrade: 0.9.0" ]
 }
 
+# The next run fires the alerts between the synced version and the update
+@test "check-all --publish: names the alerts up to the synced version of a lost YAML commit" {
+  local yml="$TEST_TMPDIR/packages/pkg.yml"
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'
+alerts:
+  - from: '1.2.0'
+    note: Version 1.2 moves the data
+  - from: '2.0.0'
+    note: Version 2 drops the old config"
+  create_test_package "held" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'
+alerts:
+  - from: '2.0.0'
+    hold: true
+    note: Version 2 needs a hand edit"
+  checked_status pkg "new_version: 2.0.0"
+  checked_status held "held: 2.0.0"
+  printf '%s\n' $'held\thold\tVersion 2 needs a hand edit' >"$TEST_TMPDIR/.status/_alerts"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 5
+  sed -i "\$i yq -i '.current = \"1.5.0\"' '$yml'" "$TEST_TMPDIR/scripts/publish-pkg.sh"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 1.5.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_alerts")" = $'held\thold\tVersion 2 needs a hand edit\npkg\tnotice\tVersion 1.2 moves the data' ]
+}
+
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {
   local line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
