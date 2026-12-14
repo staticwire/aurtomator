@@ -1595,13 +1595,14 @@ jobs:
           done <<<"$open"
 
       # The re-run of a run older than a completed one writes the notices of the pushes of its run
-      # alone, since no later run writes them
+      # alone, since no later run writes them, and after any newer run it closes and edits no issue
       - name: Create issues
         if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
+          NEWER: ${{ steps.newer.outputs.newer == 'true' }}
           RUN_CREATED: ${{ steps.newer.outputs.created }}
         run: |
           STATUS_DIR=".status"
@@ -1927,7 +1928,7 @@ jobs:
                   open_issue update-notice 1d76db "Published update needs a hand edit" "$title" alert_issue_body "$status_file"
                   keep_notice "$title" "$body"
                   # The next run closes the notices of older versions that an older re-run leaves open
-                  [[ "$created" != true || "$NOTICES_ONLY" == true ]] || close_notices "$pkg_name" "${status#*: }"
+                  [[ "$created" != true || "$NEWER" == true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac
@@ -2025,7 +2026,9 @@ jobs:
             # before a second issue with the title opens
             keyed=$(lib open_issues missing-key)
             numbers=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$keyed")
-            if [[ -z "$body" ]]; then
+            if [[ "$NEWER" == true && -n "$numbers" ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the issue as it is"
+            elif [[ -z "$body" ]]; then
               for number in $numbers; do
                 lib issue_write issue close "$number" --comment "No package misses the source of its requirements in $RUN_URL." ||
                   (($? == 3))

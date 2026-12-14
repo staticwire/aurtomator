@@ -3406,8 +3406,8 @@ run_stats_step() {
   [ ! -e "$results/stats" ]
 }
 
-# Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from
-# $GH_TITLES and $GH_OTHER_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
+# Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from $GH_TITLES
+# and $GH_OTHER_TITLES and logs to $GH_LOG, the issue functions log to $BODY_LOG, and NOTICES_ONLY sets NEWER too
 run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3591,7 +3591,7 @@ EOF
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
     GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
     GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
     RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -4964,6 +4964,23 @@ issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --bo
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
   ! grep -q '^issue close' "$GH_LOG"
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# Newer runs whose publish and status never started write no notice, so the re-run writes its own and changes no other issue
+@test "check-updates: the issue step of a re-run after a newer run closes and edits no issue" {
+  local title="⚠️ Packages need a python or ruby key"
+  run yq '.jobs.issues.steps[] | select(.name == "Create issues") | .env.NEWER' "$CHECK_UPDATES"
+  [ "$output" = "\${{ steps.newer.outputs.newer == 'true' }}" ]
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 29 notice\n'"$title" GH_BODY=other run_issue_step foo="updated: 29+1" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major' _requirements=$'bar\tpython'
+  [ "$status" -eq 0 ]
+  grep -qxF "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -" "$GH_LOG"
+  no_call '^issue close'
+  no_call '^issue edit'
+  # An empty list leaves the issue open
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES="$title" run_issue_step foo=up_to_date _requirements=
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 # Run lines name the run that wrote a notice, and only notices of later runs of the same workflow hold back the notice
