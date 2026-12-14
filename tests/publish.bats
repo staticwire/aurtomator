@@ -3142,6 +3142,26 @@ setup_lost_asset() {
   [ "$(pkg_get "$yml" '[.upstream.project, .current, has("current_asset"), has("leak")] | join(" ")')" = "owner/repo 1.1.0 false false" ]
 }
 
+# Runs push the versions that upstream gives, so an own head above the update is a push of no run
+@test "publish-pkg: fails on an own head of a version above the update, and writes and pushes nothing" {
+  local work="$TEST_TMPDIR/aur-work-demo" head
+  setup_publish
+  write_pkgbuild "$work/PKGBUILD" 999 1 "sha256sums=('$H3' '$H4')"
+  write_srcinfo "$work/.SRCINFO" 999 1 "$H3" "$H4"
+  git -C "$work" add PKGBUILD .SRCINFO
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qm "999 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  echo "$head" >"$PREPARED/base"
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"999"*"1.1.0"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
 @test "publish-pkg --dry-run: writes no state of a lost push" {
   setup_lost_push
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --dry-run

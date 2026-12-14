@@ -238,6 +238,11 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pk
   validate_pkgver "$aur_version" 2>/dev/null; then
   write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
+    # Runs push the versions that upstream gives, so an own head above the update is a push of no run
+    if (($(vercmp "$aur_version" "$VERSION") > 0)); then
+      log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
+      exit 1
+    fi
     sync_lost_push "$aur_version"
     log_warn "The AUR has the push of $PKG_NAME $aur_version without its YAML commit, so the YAML takes it, and the next run checks $VERSION against it"
     exit 5
