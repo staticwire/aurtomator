@@ -7899,6 +7899,18 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "check_prepared_srcinfo: rejects an empty arch" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i 's/^\tarch = x86_64$/\tarch = /' "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO"
+  grep -qx $'\tarch = ' "$TEST_TMPDIR/new.SRCINFO"
+  # The refusal returns to the caller
+  refuse() { check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0 || echo "returned $?"; }
+  run refuse
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "returned 1" ]
+}
+
 @test "check_prepared_srcinfo: rejects a pkgver line other than the version" {
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
   write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
