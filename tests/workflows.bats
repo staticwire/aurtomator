@@ -1828,6 +1828,23 @@ run_take_step() {
   done
 }
 
+@test "check-updates: verify takes the prepared files of an older attempt over a directory in place of one of a newer one" {
+  local ws="$BATS_TEST_TMPDIR/ws" file
+  for file in PKGBUILD .SRCINFO base; do
+    add_attempt 1 foo old
+    add_attempt 2 foo new
+    rm "$ws/handoffs/2/prepared/foo/$file"
+    mkdir "$ws/handoffs/2/prepared/foo/$file"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ] || {
+      echo "$file: $output"
+      return 1
+    }
+    rm -rf "$ws/handoffs" "$ws/handoff"
+  done
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
