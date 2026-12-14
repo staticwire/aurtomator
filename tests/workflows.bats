@@ -8012,6 +8012,15 @@ uploaded() {
   [[ "$output" == *"'foo'"*" 3 MiB"* ]]
 }
 
+@test "prepare-batch: takes the peaks from the end of an output of exactly 16 MiB" {
+  set_mode foo edge-log
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ -z "$(printf '%s\n' "${lines[@]}" | grep -x 'aurtomator-peaks 3145728 7')" ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'second line of foo'
+  [[ "$output" == *"at most 3 MiB of memory and 7 processes"* ]]
+}
+
 @test "prepare-batch: prints the output of each package as one group with workflow commands stopped" {
   local line pkg="" open=0 stopped=0 token="" seen=()
   run_prepare_batch foo bar baz
