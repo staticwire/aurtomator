@@ -3127,6 +3127,45 @@ setup_lost_push() {
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
 
+# The notice of the commits by others under a lost push names the version of that push
+@test "publish-pkg: lists the commits of others under a lost push with the version of that push" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  rm "$PREPARED/others"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+# Own heads whose .SRCINFO names no pkgver give no version to take
+@test "publish-pkg: takes no lost push whose .SRCINFO lacks pkgver" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_lost_push
+  git -C "$work" pull -q "$AUR_REMOTE" master
+  sed -i '/^\tpkgver = /d' "$work/.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qam "1.1.0 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$PREPARED/base")" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
 # Helper: setup_publish with asset_var _build, a push of 1.1.0 under the author of the runs whose PKGBUILD
 # sets _build to $1 and whose YAML commit was lost, and prepared files of 1.2.0 with _build=2 on it
 setup_lost_asset() {
