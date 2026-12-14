@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
 # and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, own-status, oom, oom-ok, oom-status,
-# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, cut-peaks, glued-peaks, no-newline or forged-group
+# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, cut-peaks, edge-log, glued-peaks, no-newline or forged-group
 
 set -euo pipefail
 
@@ -18,7 +18,7 @@ bump_oom() {
 
 # Runs a container as the prepare of the package whose YAML its /work holds
 docker_run() {
-  local work="" slice="" pkg mode dir
+  local work="" slice="" pkg mode dir tail
   while (($# > 0)); do
     case "$1" in
       -v)
@@ -73,6 +73,12 @@ docker_run() {
   if [[ "$mode" == cut-peaks ]]; then
     head -c 16777195 /dev/zero | tr '\0' a
     printf '\naurtomator-peaks 5 5\nmore of %s\n' "$pkg"
+  fi
+  # The output fills 16 MiB to the byte with the lines below and the peaks line of the container
+  if [[ "$mode" == edge-log ]]; then
+    tail=$(printf '::error::line of %s\nsecond line of %s\naurtomator-peaks 3145728 7' "$pkg" "$pkg")
+    head -c $((16777216 - 2 - ${#tail})) /dev/zero | tr '\0' a
+    echo
   fi
   dir="$work/handoff/prepared/$pkg"
   mkdir -p "$dir" "$work/handoff/status"

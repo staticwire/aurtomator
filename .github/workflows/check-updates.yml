@@ -1332,12 +1332,18 @@ jobs:
               exit 1
             }
             ((number > GITHUB_RUN_NUMBER)) || continue
-            ((highest > 0)) || highest=$number
+            # Runs that GitHub answers 404 for hold back nothing, and other errors fail the step
             # shellcheck disable=SC2016 # $n is a variable of jq
-            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
+            if ! ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
               --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
                 (.conclusion == "success" or .conclusion == "failure" or (.conclusion == "cancelled" and
-                  .runner_name != null and .started_at != null and .completed_at != null))) | .name')
+                  .runner_name != null and .started_at != null and .completed_at != null))) | .name' 2>"$RUNNER_TEMP/jobs-read"); then
+              cat "$RUNNER_TEMP/jobs-read" >&2
+              grep -qF "(HTTP 404)" "$RUNNER_TEMP/jobs-read" || exit 1
+              echo "::warning::GitHub answers 404 for the jobs of run $number, so that run holds back nothing"
+              continue
+            fi
+            ((highest > 0)) || highest=$number
             if [[ -n "$ran" ]]; then
               newest=$number
               break
@@ -1514,7 +1520,7 @@ jobs:
             done <<<"$open"
           fi
 
-          # Arch issues close when _without no longer lists their package. Only publish writes
+          # Arch issues close when _without lists their package no more. Only publish writes
           # _without, so runs without publish close none.
           if [[ -f "$STATUS_DIR/_without" ]]; then
             arched=$(lib open_issues arch-missing)
@@ -1595,13 +1601,14 @@ jobs:
           done <<<"$open"
 
       # The re-run of a run older than a completed one writes the notices of the pushes of its run
-      # alone, since no later run writes them
+      # alone, since no later run writes them, and after any newer run it closes and edits no issue
       - name: Create issues
         if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTICES_ONLY: ${{ steps.newer.outputs.older == 'true' }}
+          NEWER: ${{ steps.newer.outputs.newer == 'true' }}
           RUN_CREATED: ${{ steps.newer.outputs.created }}
         run: |
           STATUS_DIR=".status"
@@ -1774,6 +1781,10 @@ jobs:
               echo "Issue already open: $title"
               return 0
             fi
+            if [[ "$NEWER" == true ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
+              return 0
+            fi
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
@@ -1809,6 +1820,10 @@ jobs:
                 ((rc != 3)) || return 0
                 ((rc == 0)) || return "$rc"
               fi
+            fi
+            if [[ "$NEWER" == true ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
+              return 0
             fi
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
@@ -1847,7 +1862,51 @@ jobs:
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
-          declare -A shared=()
+          declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=()
+          # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
+          # of the open issue of host $1
+          read_host_issue() {
+            local body
+            [[ -z "${host_number[$1]:-}" ]] || return 0
+            host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
+            body=$(gh issue view "${host_number[$1]}" --json body --jq .body)
+            host_names[$1]=$(lib host_named <<<"$body")
+            host_mark[$1]=$(printf '%s' "$body" | sha256sum | cut -c 1-16)
+          }
+          # Sets host_commented, the packages that comments of the workflow on the body the run read of the open
+          # issue of host $1 name, so a package that a rewrite of the body drops gets a comment again
+          read_host_comments() {
+            local comments
+            [[ -z "${host_commented[$1]+set}" ]] || return 0
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))")
+            host_commented[$1]=$(lib host_named <<<"$comments")
+          }
+          # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
+          # names, and names the new ones in a comment, which reaches the subscribers of the issue
+          host_open() {
+            local host="$1" pkg named counted body comment
+            local -a added=()
+            shift
+            read_host_issue "$host"
+            named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
+            counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
+            if [[ -n "$counted" ]]; then
+              # Bodies that count packages without names show changes of the count alone
+              (($(grep -c . <<<"$named") + counted != $#)) || return 0
+            else
+              for pkg in "$@"; do
+                grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
+              done
+              ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
+            fi
+            body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
+            printf '%s' "$body" | lib issue_write issue edit "${host_number[$host]}" \
+              --title "❌ $host: $# packages failed to check" --body-file - || (($? == 3))
+            ((${#added[@]} > 0)) || return 0
+            comment=$(lib host_added_comment "$host" "$RUN_URL" "" "${added[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
+          }
           while read -r host packages; do
             [[ -n "$host" ]] || continue
             read -ra list <<<"$packages"
@@ -1856,7 +1915,8 @@ jobs:
             done
             use_label auto-update d73a4a "Automated update failure"
             if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
-              echo "Issue already open for $host, skipping"
+              echo "Issue already open for $host"
+              [[ "$NEWER" == true ]] || host_open "$host" "${list[@]}"
               continue
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "${list[@]}")
@@ -1891,6 +1951,14 @@ jobs:
                 host=$(lib failure_host "$status_file")
                 if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
                   echo "Issue of $host open, so $pkg_name gets none"
+                  # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
+                  if [[ "$NEWER" != true ]]; then
+                    read_host_issue "$host"
+                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}"; then
+                      read_host_comments "$host"
+                      grep -qxF -e "$pkg_name" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg_name"
+                    fi
+                  fi
                   continue
                 fi
 
@@ -1917,6 +1985,15 @@ jobs:
                     echo "Issue closed: $title"
                     continue
                   fi
+                  # Pushes whose YAML commit is missing have the notice of their run, created after their commit
+                  synced=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
+                  if [[ -n "$synced" ]]; then
+                    listed=$(lib open_issues update-notice all "$synced")
+                    if awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
+                      echo "The push of $pkg_name has its notice: $title"
+                      continue
+                    fi
+                  fi
                   if [[ "$NOTICES_ONLY" == true ]]; then
                     use_later
                     if later_notice "$pkg_name"; then
@@ -1927,16 +2004,22 @@ jobs:
                   open_issue update-notice 1d76db "Published update needs a hand edit" "$title" alert_issue_body "$status_file"
                   keep_notice "$title" "$body"
                   # The next run closes the notices of older versions that an older re-run leaves open
-                  [[ "$created" != true || "$NOTICES_ONLY" == true ]] || close_notices "$pkg_name" "${status#*: }"
+                  [[ "$created" != true || "$NEWER" == true ]] || close_notices "$pkg_name" "${status#*: }"
                 fi
                 ;;
             esac
+          done
+          for host in "${!host_new[@]}"; do
+            read -ra list <<<"${host_new[$host]}"
+            comment=$(lib host_added_comment "$host" "$RUN_URL" "${host_mark[$host]}" "${list[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
           done
 
           # Packages published without some arches have one issue, whatever version its title names
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
-              [[ -n "$pkg_name" ]] || continue
+              # Packages named alone have a YAML that yq cannot read, and keep the arch issue they have
+              [[ -n "$pkg_name" && -n "$arches" ]] || continue
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
                 "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue
@@ -2025,7 +2108,9 @@ jobs:
             # before a second issue with the title opens
             keyed=$(lib open_issues missing-key)
             numbers=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$keyed")
-            if [[ -z "$body" ]]; then
+            if [[ "$NEWER" == true && -n "$numbers" ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the issue as it is"
+            elif [[ -z "$body" ]]; then
               for number in $numbers; do
                 lib issue_write issue close "$number" --comment "No package misses the source of its requirements in $RUN_URL." ||
                   (($? == 3))
@@ -2050,11 +2135,21 @@ jobs:
           elif ((${#grouped[@]} > 0)); then
             body=$(lib grouped_issue_body "$STATUS_DIR" "$RUN_URL" "${grouped[@]}")
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
-            create_issue auto-update "❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER" "$body"
+            grouped_title="❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER"
+            create_issue auto-update "$grouped_title" "$body"
+            # GitHub asks for a minute after a refusal for its limits
+            if [[ "$created" != true ]]; then
+              sleep "${ISSUE_RETRY_S:-60}"
+              create_issue auto-update "$grouped_title" "$body"
+            fi
+            if [[ "$created" != true ]]; then
+              echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds each whole error"
+              lost=$((lost + 1))
+            fi
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost notices or comments on notices are not created, and the log of this step holds their bodies"
+            echo "::error::$lost issues, notices or comments on notices are not created, and the log of this step holds the bodies of the notices"
             exit 1
           fi
 

@@ -953,6 +953,17 @@ current: '1.0.0'"
   [ -z "$output" ]
 }
 
+# Signed commits put gpg lines in front of the format of a log when git config sets log.showSignature
+@test "scripts: every git log goes through pgp_git" {
+  local root="$BATS_TEST_DIRNAME/.." re='(^|[^A-Za-z_-])git( +-[Cc] +[^ ]+)* +log( |$)'
+  run grep -E "$re" <<<'  day=$(TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd "$head")'
+  [ "$status" -eq 0 ]
+  run grep -rnE "$re" "$root/scripts" "$root/strategies" "$root/aurtomator.sh"
+  [ "$status" -eq 1 ]
+  run grep -rnE 'pgp_git( +-[Cc] +[^ ]+)* +log( |$)' "$root/scripts"
+  [ "${#lines[@]}" -ge 4 ]
+}
+
 # === validate_source_urls ===
 
 @test "lib.sh: validate_source_urls checks every source_<arch> array" {
@@ -10165,6 +10176,16 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 1.0.0" ]
 }
 
+@test "check-all: gives a rebuild of current for an accept_moved with the AUR head of the move" {
+  moved_package "accept_moved:
+  commit: $(repeat_char c 40)
+  aur: $(repeat_char e 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+}
+
 @test "check-all: checks the sources and names both when accept_moved names others than upstream gives" {
   moved_package "current_source:
   commit: $(repeat_char d 40)
@@ -10179,10 +10200,11 @@ accept_moved:
 
 # Helper: issues.json of owner/ci with one open issue titled $1 whose accept_moved block names commit $2
 # and assets $3, as moved_issue_body writes it, opened by account $4 or the workflow, and whose hidden line
-# names head $5 of the AUR repo, by default the head of the AUR repo of pkg, which the helper creates
+# names head $5 of the AUR repo, by default the head of the AUR repo of pkg, which the helper creates; BLOCK_AUR adds its aur line
 moved_issues() {
   local block="accept_moved:\\n  commit: $2" head="${5-}" mark=""
   [[ -z "${3:-}" ]] || block+="\\n  assets: $3"
+  [[ -z "${BLOCK_AUR:-}" ]] || block+="\\n  aur: $BLOCK_AUR"
   if [[ -z "${5+set}" ]]; then
     if [[ ! -d "$TEST_TMPDIR/aur-remote/pkg.git" ]]; then
       printf 'pkgbase = pkg\n' >"$TEST_TMPDIR/pkg.srcinfo"
@@ -10294,6 +10316,16 @@ current_source:
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
+@test "check-all: reads the sources of an open issue whose block names the AUR head of the move" {
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  BLOCK_AUR=$(repeat_char e 40) moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
 @test "check-all: reads no issue of a moved source that another account opened" {
@@ -10903,8 +10935,11 @@ $line"
       }
       if [[ "$version" == 1.0.0 ]]; then
         [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+        [ ! -s "$TEST_TMPDIR/.status/_arches" ]
       else
         [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+        # The update puts back every arch of arch_out
+        [ "$(cat "$TEST_TMPDIR/.status/_arches")" = $'pkg\t2.0.0\t\t' ]
       fi
     done
   done

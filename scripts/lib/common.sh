@@ -177,17 +177,17 @@ pkg_asset_var() {
   printf '%s\n' "$var"
 }
 
-# Succeed when key $2 of package file $1 is a map of commit (40 lowercase hex),
-# assets (64 lowercase hex) or both, and nothing else
+# Succeed when key $2 of package file $1 is a map of commit (40 lowercase hex), assets (64 lowercase hex)
+# or both, and for accept_moved aur (40 lowercase hex), the AUR head of the move, beside them
 source_map_ok() {
   local file="$1" key="$2" fields field value re LC_ALL=C
   [[ $(pkg_get "$file" ".$key | tag") == "!!map" ]] || return 1
   fields=$(pkg_get "$file" ".$key | keys | .[]") || return 1
-  [[ -n "$fields" ]] || return 1
+  grep -qx -e commit -e assets <<<"$fields" || return 1
   while IFS= read -r field; do
-    case "$field" in
-      commit) re='^[0-9a-f]{40}$' ;;
-      assets) re='^[0-9a-f]{64}$' ;;
+    case "$key:$field" in
+      *:commit | accept_moved:aur) re='^[0-9a-f]{40}$' ;;
+      *:assets) re='^[0-9a-f]{64}$' ;;
       *) return 1 ;;
     esac
     value=$(pkg_get "$file" ".$key.$field") || return 1

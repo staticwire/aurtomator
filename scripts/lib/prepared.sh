@@ -915,7 +915,13 @@ check_prepared_srcinfo() {
         ;;
       *)
         [[ "$key" != pkgname ]] || in_pkgbase=false
-        [[ "$key" != arch || "$in_pkgbase" == false ]] || arches["$new_val"]=1
+        if [[ "$key" == arch && "$in_pkgbase" != false ]]; then
+          if [[ -z "$new_val" ]]; then
+            log_err "Prepared '.SRCINFO' line $((i + 1)) names no arch: $(_shown_line "$new")"
+            return 1
+          fi
+          arches["$new_val"]=1
+        fi
         if [[ "$text" == *"$old_val"* ]]; then
           if [[ "$new" != "$old" ]]; then
             log_err "Prepared '.SRCINFO' line $((i + 1)) changes a value the 'PKGBUILD' holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"

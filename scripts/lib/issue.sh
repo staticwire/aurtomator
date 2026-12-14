@@ -124,7 +124,7 @@ _line_field() {
 # Body of the issue of the moved source of status file $1, moved: <version>, from the lines of its package in
 # _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
 moved_issue_body() {
-  local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other
+  local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
   local cause from next block close
   version=$(<"$1")
   version=${version#moved: }
@@ -176,6 +176,9 @@ moved_issue_body() {
   if [[ -n "$assets" && ("$kind" == assets || -n "$(_line_field "$dir/_sources" "$pkg" 8)") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
+  # update-pkg.sh takes an own rebuild on top of the AUR head of the move for the push of this block
+  head=$(_line_field "$dir/_moved" "$pkg" 7)
+  [[ ! "$head" =~ ^[0-9a-f]{40}$ ]] || block+=$'\n'"  aur: $head"
   # shellcheck disable=SC2016
   close=$(printf 'To publish `%s` from %s, add the lines to [`packages/%s.yml`](https://github.com/%s/edit/%s/packages/%s.yml):\n\n```yaml\n%s\n```' \
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
@@ -183,7 +186,7 @@ moved_issue_body() {
   # shellcheck disable=SC2016
   printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
     "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close" \
-    "$(_line_field "$dir/_moved" "$pkg" 7)"
+    "$head"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
@@ -477,6 +480,49 @@ host_close_comment() {
   # The backticks are Markdown code around the host
   # shellcheck disable=SC2016
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
+}
+
+# Print the packages that the body or the comments of a host issue on stdin name, one per line, then "counted <n>"
+# for those it counts without names; the errors sit in code blocks, whose lines name no package
+host_named() {
+  LC_ALL=C awk '
+    # Prints the names in backticks of line $1 and returns the rest after them
+    function names(line) {
+      while (match(line, /`[^`]+`/)) {
+        print substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+      }
+      return line
+    }
+    fence != "" { if ($0 == fence) fence = ""; next }
+    /^```+$/ { fence = $0; next }
+    /^Package: `[^`]+`$/ { print substr($0, 11, length($0) - 11); next }
+    /^Checks of `[^`]+`(, `[^`]+`)* fail on `[^`]+` too in / {
+      line = substr($0, 11)
+      sub(/ fail on `[^`]+` too in .*$/, "", line)
+      names(line)
+      next
+    }
+    /^This issue has no room for the errors of / {
+      line = names(substr($0, 42))
+      if (match(line, /[0-9]+ (more )?packages?\.$/)) {
+        split(substr(line, RSTART), count, " ")
+        print "counted " count[1]
+      }
+    }'
+}
+
+# Print the comment for host $1 and run URL $2 on a host issue that the failed packages $4... join, and
+# mark $3, the hash of the body the run read, when it is set
+host_added_comment() {
+  local host="$1" url="$2" mark="$3" names
+  shift 3
+  # The backticks are Markdown code around the host and the package names
+  # shellcheck disable=SC2016
+  names=$(printf '`%s`, ' "$@")
+  # shellcheck disable=SC2016
+  printf 'Checks of %s fail on `%s` too in %s.\n' "${names%, }" "$host" "$url"
+  [[ -z "$mark" ]] || printf '\n<!-- body: %s -->\n' "$mark"
 }
 
 # Print the number, with $4 runs the run of its first Run line or -, and the title of each issue of label $1 in state $2,

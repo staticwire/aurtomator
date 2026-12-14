@@ -417,11 +417,12 @@ fi
 
 rm -rf "$STATUS_DIR"
 mkdir -p "$STATUS_DIR"
-# The issues job reads the sources of the packages, the sources that moved from them and the commits
-# of others under a push
+# The issues job reads the sources of the packages, the sources that moved from them, the commits
+# of others under a push and the commit times of synced pushes
 : >"${STATUS_DIR}/_sources"
 : >"${STATUS_DIR}/_moved"
 : >"${STATUS_DIR}/_others"
+: >"${STATUS_DIR}/_synced"
 if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
   printf '%s' "${CHECKED[_sources]:+${CHECKED[_sources]}$'\n'}" >"${STATUS_DIR}/_sources"
   _clean_sources "${STATUS_DIR}/_sources"
@@ -812,7 +813,7 @@ declare -A MOVED_OPEN=()
 # Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
   local LC_ALL=C json title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
-  local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?\n```'
+  local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?(\n  aur: [0-9a-f]{40})?\n```'
   local head_re=$'\n<!-- aur: ([0-9a-f]{40}) -->(\n|$)'
   MOVED_READ=1
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
@@ -890,6 +891,16 @@ record_others() {
   awk -v p="$1" '{ print p "\t" $0 }' "$list" >>"${STATUS_DIR}/_others"
 }
 
+# Appends to _synced the commit time of the push of package $1 whose YAML commit is missing, which
+# publish-pkg.sh hands over, for the issue step
+record_synced() {
+  local file="${WORK_DIR}/prepared/$1/synced" time
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  time=$(head -c 64 "$file")
+  [[ "$time" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 0
+  printf '%s\t%s\n' "$1" "$time" >>"${STATUS_DIR}/_synced"
+}
+
 # Print the line of package $1 in _arches of the check run. awk compares two fields that look
 # like numbers as numbers, so the comparisons of names add an empty string.
 arch_record_line() {
@@ -932,7 +943,12 @@ find_arches() {
     keep_arch_wait "$1" "$line" "$3"
     return 0
   fi
-  [[ "$MODE" == check ]] && missing_arch_allowed "$1" || return 0
+  [[ "$MODE" == check ]] || return 0
+  if ! missing_arch_allowed "$1"; then
+    # Updates of packages that may lack no arch put back every arch of arch_out
+    [[ -z "$(pkg_get "$1" '.arch_out // {} | keys | .[]')" ]] || printf '%s\t%s\t\t\n' "$2" "$3" >>"${STATUS_DIR}/_arches"
+    return 0
+  fi
   step_time_left "$2" || return 1
   err_file=$(mktemp)
   text=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-arch.sh" "$2" "$3" \
@@ -1378,6 +1394,12 @@ run_package() {
       echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
       ((updated++)) || true
       record_others "$pkg_name"
+      record_synced "$pkg_name"
+      ;;
+    publish:5)
+      # Exit code 5: the YAML took an own push of another version, and the next run checks this one again
+      echo "$available" >"${STATUS_DIR}/${pkg_name}"
+      record_others "$pkg_name"
       ;;
     # Exit code 3 of publish, an AUR repo that moved after the prepare, takes the update out
     # as in verify, and the next run prepares again
@@ -1549,9 +1571,10 @@ for pkg_file in "${check_files[@]}"; do
   fi
 done
 # Slow hosts early in the list would take the budget of the same packages in
-# every run, so each run of the workflow starts the loop at another package
+# every run, so each run of the workflow starts the check and publish loops at another package
 check_start=0
-if [[ "$MODE" == check && ${#plain_files[@]} -gt 0 ]] && (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
+if [[ "$MODE" == check || "$MODE" == publish ]] && ((${#plain_files[@]} > 0)) &&
+  (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
   check_start=$(loop_start "${#plain_files[@]}" "$GITHUB_RUN_NUMBER")
 fi
 
@@ -1641,7 +1664,7 @@ hosts=$(
 [[ -z "$hosts" ]] || printf '%s\n' "$hosts" >"${STATUS_DIR}/_hosts"
 
 # The arches each package lacks after the run, for the issues of arches out. Files the check
-# fails name no package, and an arch_out that is no map counts as none, as in the check.
+# fails name no package when yq reads them, and an arch_out that is no map counts as none, as in the check.
 if [[ "$MODE" == "publish" ]]; then
   : >"${STATUS_DIR}/_without"
   scan=()
@@ -1649,14 +1672,23 @@ if [[ "$MODE" == "publish" ]]; then
     [[ ! -f "$pkg_file" || -L "$pkg_file" ]] || scan+=("$pkg_file")
   done
   # One yq call reads every package, and each field starts with x, since read joins the tabs around an empty one
+  declare -A rows_read=()
   while IFS=$'\t' read -r pkg_file pkg_name current arches_out; do
     pkg_file=${pkg_file#x} pkg_name=${pkg_name#x} current=${current#x} arches_out=${arches_out#x}
+    rows_read[$pkg_file]=1
     stem=${pkg_file##*/}
     [[ -n "$arches_out" && "$pkg_name" == "${stem%.yml}" ]] || continue
     (LC_ALL=C && [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
     printf '%s\t%s\t%s\n' "$pkg_name" "$current" "$arches_out" >>"${STATUS_DIR}/_without"
   done < <(package_rows '[filename, .name // "", .current // "",
     (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] | map("x" + tostring) | join("\t")' "${scan[@]}")
+  # YAMLs that yq cannot read give their name alone, which keeps the arch issue of that name
+  for pkg_file in "${scan[@]}"; do
+    stem=${pkg_file##*/}
+    [[ -z "${rows_read[$pkg_file]:-}" ]] || continue
+    (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*\.yml$ ]]) || continue
+    printf '%s\n' "${stem%.yml}" >>"${STATUS_DIR}/_without"
+  done
 fi
 
 errors=0

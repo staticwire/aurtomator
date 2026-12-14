@@ -1590,6 +1590,23 @@ current: '1.0.0'"
   [ ! -e "$PREPARED/others" ]
 }
 
+# The notice of that run holds back the notice of the sync
+@test "publish-pkg: hands over the commit time of its own head when the YAML lags the AUR" {
+  setup_publish
+  GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ ! -e "$PREPARED/synced" ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(cat "$PREPARED/synced")" = "2026-12-10T03:30:00Z" ]
+  # The YAML at the version hands over nothing
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/synced" ]
+}
+
 @test "publish-pkg: lists nothing under its own head when the YAML lags the AUR and no commit is of others" {
   local work="$TEST_TMPDIR/aur-work-demo"
   setup_publish
@@ -3037,6 +3054,96 @@ EOF
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
 }
 
+# The cooldown, the alerts and the check of the arches of a newer version compare with the push of the lost commit
+@test "publish-pkg: takes the state of an own push whose YAML commit was lost and pushes nothing" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" pushed
+  setup_arch_prepare
+  COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"} |
+    .last_updated = "2026-01-05" | .current_source = {"commit": "c"} | .accept_moved = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  archive_missing aarch64 28+23
+  prepare_arch 28+23 aarch64
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  [ "$status" -eq 0 ]
+  pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 5 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$pushed" ]
+  [ "$(pkg_get "$yml" '[.current, .last_updated] | join(" ")')" = "28+23 2026-11-12" ]
+  [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
+  [ "$(pkg_get "$yml" '[has("arch_wait"), has("current_source"), has("accept_moved")] | join(" ")')" = "false false false" ]
+  # The next run publishes the newer version from that state
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" .current)" = "28+24" ]
+}
+
+# Helper: setup_publish, an own push of 1.1.0 whose YAML commit was lost, and prepared files of 1.2.0 on it
+setup_lost_push() {
+  setup_publish
+  "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" >/dev/null 2>&1
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+}
+
+@test "publish-pkg: takes the state of a lost push for a YAML without current" {
+  setup_lost_push
+  yq -i 'del(.current)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
+}
+
+@test "publish-pkg: takes today for a lost push with a commit time ahead of the clock" {
+  GIT_COMMITTER_DATE=2099-01-01T00:00:00+00:00 setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
+}
+
+@test "publish-pkg --dry-run: writes no state of a lost push" {
+  setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+# Pushes of other people are no pushes of this YAML, and the update goes over them
+@test "publish-pkg: pushes over a version that a person pushed" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  yq -i '.current = "28+21"' "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" .current)" = "28+23" ]
+}
+
+# Runs after the lost commit can start the wait of a later version
+@test "publish-pkg: keeps the arch_wait of a later version on the sync of a lost push" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+23 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  yq -i '.arch_wait = {"version": "28+24", "since": "2026-11-10T09:00:00Z"}' "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, .arch_wait.version] | join(" ")')" = "28+23 28+24" ]
+}
+
 # Without a wait of this version, an arch the AUR dropped was dropped by its maintainer
 @test "publish-pkg: writes no arch_out on a sync without the arch_wait of the version" {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
@@ -3164,6 +3271,21 @@ EOF
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
   [ "$(pkg_get "$yml" .current)" = "28+24" ]
   [ "$(pkg_get "$yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
+}
+
+@test "publish-pkg: drops the arch that an own push put back on the sync of its lost YAML commit" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+24 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  prepare_arch 28+25 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+25 "$PREPARED" --arch-out ""
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, has("arch_out")] | join(" ")')" = "28+24 false" ]
 }
 
 @test "publish-pkg: adds an arch to the version the AUR has with its own message and keeps last_updated" {
@@ -3654,6 +3776,42 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 2.0.0" ]
 }
 
+@test "check-all --publish: hands the commit time of a synced push to _synced" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  echo 2026-12-10T03:30:00Z >"$TEST_TMPDIR/out/prepared/pkg/synced"
+  stub_script publish-pkg.sh 4
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/_synced")" = "pkg"$'\t'"2026-12-10T03:30:00Z" ]
+  # Other text names no time
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  echo "2026-12-10 03:30" >"$TEST_TMPDIR/out/prepared/pkg/synced"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -s "$TEST_TMPDIR/.status/_synced" ]
+}
+
+# Exit code 5 syncs an own push of another version, and the next run finds the version again
+@test "check-all --publish: keeps the found version after the sync of a lost push, with its commits of others" {
+  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 5
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
+}
+
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {
   local line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
@@ -3780,7 +3938,7 @@ arch_out:
   checked_status odd up_to_date
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_without")" = $'good\t2.0\taarch64\nbad' ]
   [ "$(cat "$TEST_TMPDIR/.status/bad")" = "check_failed: packages/bad.yml: name '' must equal the file name" ]
   [ "$(cat "$TEST_TMPDIR/.status/odd")" = "up_to_date" ]
 }
@@ -5577,6 +5735,29 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/pwned" ]
 }
 
+# A publish that runs out of its time would leave out the same packages in every run
+@test "check-all --publish: starts the loop at another package in each run" {
+  local name
+  for name in a b c; do
+    create_test_package "$name" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+    mkdir -p "$TEST_TMPDIR/out/prepared/$name"
+    checked_status "$name" "new_version: 2.0.0"
+  done
+  stub_script publish-pkg.sh 0
+  GITHUB_RUN_NUMBER=7 run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cut -d ' ' -f 1 "$TEST_TMPDIR/publish-pkg.sh.args" | tr '\n' ' ')" = "b c a " ]
+  rm "$TEST_TMPDIR/publish-pkg.sh.args"
+  for name in a b c; do
+    checked_status "$name" "new_version: 2.0.0"
+  done
+  GITHUB_RUN_NUMBER=8 run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cut -d ' ' -f 1 "$TEST_TMPDIR/publish-pkg.sh.args" | tr '\n' ' ')" = "c a b " ]
+}
+
 # Runs by hand have no run number
 @test "check-all --verify: starts the loop at another package each hour" {
   local name
@@ -5981,7 +6162,7 @@ moved_statuses() {
   [[ "${lines[4]}" == *'`nomm-0.16.0.tar.gz`'*'`0.16.0`'*' NOMM-Team/nomm-app '*' https://github.com/NOMM-Team/nomm-app/commit/03009a88dd1a8dc55604bc82506e16f8032d01a8,'* ]]
   [ "$(printf '%s\n' "${lines[@]:6:4}")" = $'```\nAUR:      9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e\nUpstream: 5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f\n```' ]
   [[ "${lines[11]}" == *'`0.16.0-2`'*'(https://github.com/owner/aur-packages/edit/main/packages/pkg.yml):' ]]
-  [ "$(printf '%s\n' "${lines[@]:13:4}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n```' ]
+  [ "$(printf '%s\n' "${lines[@]:13:5}")" = $'```yaml\naccept_moved:\n  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8\n  aur: 0123456789abcdef0123456789abcdef01234567\n```' ]
   # The head of the AUR that verify compared, which the check of later runs reads
   [[ "$output" == *$'\n<!-- aur: 0123456789abcdef0123456789abcdef01234567 -->'* ]]
 }
@@ -6012,7 +6193,7 @@ moved_statuses() {
   [ "${lines[1]}" = 'Published version: `0.16.0-2`' ]
   [[ "${lines[4]}" == *'`app-x86_64.tar.gz`'*'`app-x86_64.tar.gz`'*'`v1.0.0`'*' owner/repo.' ]]
   [[ "${lines[11]}" == *'`0.16.0-3`'*'(https://github.com/owner/aur-packages/edit/trunk/packages/pkg.yml):' ]]
-  [ "$(printf '%s\n' "${lines[@]:13:5}")" = "$(printf '%s\n' '```yaml' 'accept_moved:' '  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8' "  assets: $a" '```')" ]
+  [ "$(printf '%s\n' "${lines[@]:13:6}")" = "$(printf '%s\n' '```yaml' 'accept_moved:' '  commit: 03009a88dd1a8dc55604bc82506e16f8032d01a8' "  assets: $a" '  aur: 0123456789abcdef0123456789abcdef01234567' '```')" ]
 }
 
 @test "moved_compare_counts: counts the files and lines of the compare of the recorded commit and the commit of the tag" {
@@ -6634,6 +6815,37 @@ body_packages() {
   ((${#output} <= 60000 && ${#output} > 59800))
 }
 
+@test "host_named: prints the packages that a host issue names, then the count of the others" {
+  local packages name
+  mkdir -p "$TEST_TMPDIR/st"
+  echo "check_failed: https://api.github.com/a: error: 503" >"$TEST_TMPDIR/st/a"
+  # Errors hold any text, also lines of the form of the names
+  printf '%s\n' 'check_failed: ``` Package: `x`' 'Package: `y`' 'This issue has no room for the errors of `z`.' >"$TEST_TMPDIR/st/b"
+  host_issue_body "$TEST_TMPDIR/st" api.github.com https://example.invalid/run a b >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a\nb' ]
+  # Comments of the workflow name the packages that joined the issue
+  host_added_comment api.github.com https://example.invalid/run 0123456789abcdef c d >"$TEST_TMPDIR/comment"
+  run host_named <"$TEST_TMPDIR/comment"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'c\nd' ]
+  long_failures 1000 package-name-of-30-characters- 4000
+  mapfile -t packages < <(numbered 1000 package-name-of-30-characters-)
+  host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' "${packages[@]}")" ]
+  name=$(printf 'n%.0s' {1..80})
+  long_failures 1000 "$name" 4000
+  mapfile -t packages < <(numbered 1000 "$name")
+  host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
+  run host_named <"$TEST_TMPDIR/body"
+  [ "$status" -eq 0 ]
+  [[ "${lines[-1]}" =~ ^counted\ [0-9]+$ ]]
+  [ $((${#lines[@]} - 1 + ${lines[-1]#counted })) -eq 1000 ]
+}
+
 @test "host_close_comment: names the least count of a host issue, the host and the run" {
   run host_close_comment api.github.com https://example.invalid/run
   [ "$status" -eq 0 ]
@@ -6777,6 +6989,13 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ -f "$TEST_TMPDIR/st/_without" ]
   [ ! -s "$TEST_TMPDIR/st/_without" ]
+}
+
+@test "clean_statuses: keeps the lines of _without that name a package alone" {
+  make_statuses _without=$'bad\nfoo\t28+23\taarch64\nBad\n_x\nbad\t\nfoo-2'
+  run clean_statuses "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/st/_without")" = $'bad\nfoo\t28+23\taarch64\nfoo-2' ]
 }
 
 @test "clean_statuses: keeps the lines of _hosts that name a package and a host" {
@@ -7706,6 +7925,18 @@ EOF
   sed -i '$d' "$TEST_TMPDIR/new.SRCINFO"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0
   [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: rejects an empty arch" {
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" "$H2"
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 "$H3" "$H4"
+  sed -i 's/^\tarch = x86_64$/\tarch = /' "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO"
+  grep -qx $'\tarch = ' "$TEST_TMPDIR/new.SRCINFO"
+  # The refusal returns to the caller
+  refuse() { check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1.0 || echo "returned $?"; }
+  run refuse
+  [ "$status" -eq 0 ]
+  [ "${lines[-1]}" = "returned 1" ]
 }
 
 @test "check_prepared_srcinfo: rejects a pkgver line other than the version" {
@@ -9435,6 +9666,51 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+# Helper: the package of the test above, with an accept_moved of the AUR head of the move, and a pushed rebuild
+# of that move whose YAML commit was lost; with an author, that author pushes the rebuild
+setup_skip_rebuild() {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  MOVED="$AUR_BASE" yq -i '.accept_moved = {"commit": "'"$(printf 'c%.0s' {1..40})"'", "aur": strenv(MOVED)}' \
+    "$TEST_TMPDIR/packages/demo.yml"
+  local work="$TEST_TMPDIR/aur-work-demo"
+  sed -i 's/^pkgrel=2$/pkgrel=3/' "$work/PKGBUILD"
+  sed -i 's/^\tpkgrel = 2$/\tpkgrel = 3/' "$work/.SRCINFO"
+  git -C "$work" -c user.name="${1:-aurtomator}" -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qam "1.0.0-3 release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+# SKIP sources keep their checksums in a rebuild, so the files cannot tell a pushed rebuild
+@test "update-pkg --rebuild: hands over the own rebuild on top of the AUR head of the accepted move" {
+  setup_skip_rebuild
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/PKGBUILD")" = "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)" ]
+}
+
+@test "update-pkg --rebuild: rebuilds again for a move seen at the own rebuild" {
+  setup_skip_rebuild
+  MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+@test "update-pkg --rebuild: rebuilds on top of a rebuild of another author" {
+  setup_skip_rebuild "Jane Doe"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {

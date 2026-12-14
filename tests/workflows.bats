@@ -1828,6 +1828,23 @@ run_take_step() {
   done
 }
 
+@test "check-updates: verify takes the prepared files of an older attempt over a directory in place of one of a newer one" {
+  local ws="$BATS_TEST_TMPDIR/ws" file
+  for file in PKGBUILD .SRCINFO base; do
+    add_attempt 1 foo old
+    add_attempt 2 foo new
+    rm "$ws/handoffs/2/prepared/foo/$file"
+    mkdir "$ws/handoffs/2/prepared/foo/$file"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' './prepared/foo/.SRCINFO old' './prepared/foo/PKGBUILD old' './prepared/foo/base old')" ] || {
+      echo "$file: $output"
+      return 1
+    }
+    rm -rf "$ws/handoffs" "$ws/handoff"
+  done
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
@@ -3406,8 +3423,8 @@ run_stats_step() {
   [ ! -e "$results/stats" ]
 }
 
-# Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from
-# $GH_TITLES and $GH_OTHER_TITLES and logs to $GH_LOG, and the issue functions log to $BODY_LOG
+# Runs the issue step of the issues job with the name=status pairs as statuses; gh answers from $GH_TITLES
+# and $GH_OTHER_TITLES and logs to $GH_LOG, the issue functions log to $BODY_LOG, and NOTICES_ONLY sets NEWER too
 run_issue_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" pair
   rm -rf "$ws/.status"
@@ -3451,9 +3468,9 @@ EOF
   cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
-# The size of a body that comes on stdin, in bytes
+# The size of a body that comes on stdin, in bytes, and the last such body in $GH_BODY_LOG.last
 if [[ " $* " == *" --body-file - "* ]]; then
-  wc -c >>"$GH_BODY_LOG"
+  tee "$GH_BODY_LOG.last" | wc -c >>"$GH_BODY_LOG"
 fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   [[ -z "${GH_API_FAIL:-}" ]] || exit 1
@@ -3477,6 +3494,17 @@ fi
 if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_LIMIT:-}" && "$*" != *" failed packages of run "* ]]; then
   printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
   exit 1
+fi
+# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502
+if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
+  printf 'x\n' >>"$GH_LOG.grouped"
+  if (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_LIMIT:-0})); then
+    printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
+    exit 1
+  elif (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_FAIL:-0})); then
+    printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
+    exit 1
+  fi
 fi
 if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
   printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
@@ -3583,15 +3611,15 @@ EOF
   : >"$GH_LOG"
   : >"$BODY_LOG"
   : >"$GH_BODY_LOG"
-  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed"
+  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
     GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
-    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" \
+    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
     GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
     RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -3882,6 +3910,25 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
+# The run of a push whose YAML commit is missing can give its notice, and the maintainer can close it
+@test "check-updates: a notice created after the commit of a synced push holds back another one" {
+  GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it' \
+    _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -eq 0 ]
+  no_call '^issue create'
+  # Notices created before the commit belong to an earlier push
+  GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it' \
+    _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  # A failed list of those notices fails the step, as a failed list of any issues does
+  GH_FAIL_LABEL=update-notice GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" \
+    _alerts=$'foo\tnotice\tCheck it' _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -ne 0 ]
+  grep -q '^api repos/owner/fork/issues?labels=update-notice&state=all&since=2026-12-10T06:30:00Z&' "$GH_LOG"
+  no_call '^issue create'
+}
+
 # Each package keeps the notice of its newest version with notes, and titles with no version stay open
 @test "check-updates: a new notice closes the notices of other versions of the package" {
   local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice\n🔔 foo: read this notice'
@@ -4005,6 +4052,13 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
+# Such lines come from YAMLs that yq cannot read
+@test "check-updates: opens no arch issue for a package that _without names alone" {
+  run_issue_step _without=$'foo\nbar\t1.0\taarch64'
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ bar: 1.0 without aarch64 --label arch-missing --body-file -" ]
+}
+
 @test "check-updates: an open arch issue of another package holds back no issue" {
   GH_TITLES='⚠️ foo-bar: 1.0 without aarch64' run_issue_step _without=$'foo\t28+23\taarch64'
   [ "$status" -eq 0 ]
@@ -4066,6 +4120,76 @@ host_failures() {
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# The body of the open issue names packages a1 to $1 of the host
+named_host_body() {
+  local i
+  printf 'Host: `api.github.com`\nStatus: check failed\nRun: https://example.invalid/old\n'
+  for ((i = 1; i <= $1; i++)); do
+    printf '\nPackage: `a%s`\n\n```\nerror\n```\n' "$i"
+  done
+}
+
+# Packages that start to fail on a host with an open issue go into it, and a comment names them
+@test "check-updates: rewrites the open issue of a host when its failed packages change" {
+  local pairs
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -
+issue comment 41 --body-file -" ]
+  grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5 a6' "$BODY_LOG"
+  # Re-runs after a newer run leave it to that run
+  NEWER=true GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # The same packages leave the issue as it is
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Packages that recovered leave the body without a comment
+  GH_BODY=$(named_host_body 7) GH_TITLES="❌ api.github.com: 7 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
+  # Bodies that count packages without names change with the count alone
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 1 more package.' \
+  GH_TITLES="❌ api.github.com: 4 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+}
+
+# Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
+@test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
+  local pairs comment bot
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
+  GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Such runs leave the body as it is, and the comments of the workflow on that body name the packages that joined
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  GH_COMMENTS=${bot/github-actions\[bot\]/mal} GH_BODY=$(named_host_body 2) \
+  GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  # Full runs write the body anew without the packages that recovered, and a package that fails again gets a comment again
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 2 | sed 's|/old$|/full|') \
+  GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
 }
 
 # Unchecked packages leave fewer failures of the host than HOST_ISSUE_MIN, and its issue stays open
@@ -4159,6 +4283,24 @@ host_failures() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"::warning::"* ]]
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
+# GitHub asks for a minute after a refusal for its limits, and failures without an issue fail the step
+@test "check-updates: a refused issue of the failed packages gets one more try, then fails the step" {
+  GH_CREATE_LIMIT=1 GH_GROUPED_LIMIT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  GH_CREATE_LIMIT=1 GH_GROUPED_LIMIT=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  [[ "$output" == *"::error::"*"❌ 2 failed packages of run 7"* ]]
+  # Other refusals get the same try
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
 }
 
 # Re-runs of a run can fail on other packages than its first attempt
@@ -4833,6 +4975,10 @@ case "$*" in
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
     jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    # $GH_JOBS/<id>.<code> makes the read fail with that HTTP code
+    for code in 404 502; do
+      [[ ! -f "$GH_JOBS/$id.$code" ]] || { echo "gh: answer (HTTP $code)" >&2; exit 1; }
+    done
     [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
     jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
@@ -4844,7 +4990,24 @@ EOF
   : >"$BATS_TEST_TMPDIR/output"
   run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
     GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" GH_RUNS="${GH_RUNS:-}" \
-    GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    GH_JOBS="$BATS_TEST_TMPDIR/jobs" RUNNER_TEMP="$BATS_TEST_TMPDIR" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Runs deleted between the list and the read of their jobs hold back nothing, as notices of such runs do
+@test "check-updates: Find newer runs leaves out a run that GitHub answers 404 for and fails on other answers" {
+  local jobs="$BATS_TEST_TMPDIR/jobs"
+  mkdir -p "$jobs"
+  : >"$jobs/5043.404"
+  GH_RUNS=$'41 5041\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
+  mv "$jobs/5043.404" "$jobs/5043.502"
+  GH_RUNS=$'41 5041\n43 5043' run_newer_step 2
+  [ "$status" -ne 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
 }
 
 # Runs canceled or failed before publish and status pushed nothing and wrote no notice, and every newer run holds back the closes
@@ -4962,14 +5125,38 @@ issue create --title ⚠️ quux: 3.0 without armv7h --label arch-missing --body
 issue create --title ⚠️ qux: 1.0 without aarch64 --label arch-missing --body-file -
 issue create --title ⚠️ corge: 4.0 without riscv64 --label arch-missing --body-file -
 issue create --title 🔔 foo: commits by others in the AUR --label update-notice --body-file -" ]
-  ! grep -q '^issue close' "$GH_LOG"
+  no_call '^issue close'
   ! grep -q -e '^issue_body' -e '^failure_issue_body' -e '^host_issue_body' -e '^upstream_issue_body' "$BODY_LOG"
+}
+
+# Newer runs whose publish and status never started write no notice, so the re-run writes its own and changes no other issue
+@test "check-updates: the issue step of a re-run after a newer run closes and edits no issue" {
+  local title="⚠️ Packages need a python or ruby key"
+  run yq '.jobs.issues.steps[] | select(.name == "Create issues") | .env.NEWER' "$CHECK_UPDATES"
+  [ "$output" = "\${{ steps.newer.outputs.newer == 'true' }}" ]
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 29 notice\n'"$title" GH_BODY=other run_issue_step foo="updated: 29+1" \
+    _alerts=$'foo\tnotice\tCreate the package for the old major' _requirements=$'bar\tpython'
+  [ "$status" -eq 0 ]
+  grep -qxF "issue create --title 🔔 foo: 29+1 notice --label update-notice --body-file -" "$GH_LOG"
+  no_call '^issue close'
+  no_call '^issue edit'
+  # An empty list leaves the issue open
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES="$title" run_issue_step foo=up_to_date _requirements=
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
+  # The bodies of held and moved issues come from the commit of the run, and the next run writes them
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'✋ foo: update held\n✋ pkg: source moved' GH_BODY=other \
+    run_issue_step foo="held: 29+2" pkg="moved: 1.0.0" _alerts=$'foo\thold\tRaise makedepends' _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  no_call '^issue edit'
 }
 
 # Run lines name the run that wrote a notice, and only notices of later runs of the same workflow hold back the notice
 @test "check-updates: older re-runs write the notice of their push next to notices of other runs" {
   local runs=https://github.com/owner/fork/actions/runs body
-  for body in "\"Run: $runs/6000\"" "\"Run: $runs/4007\"" "\"Package: x Run: $runs/5041\\nRun: $runs/4000\"" null; do
+  # The first Run line counts, and a later one can come from the notes of the notice
+  for body in "\"Run: $runs/6000\"" "\"Run: $runs/4007\"" "\"Package: x Run: $runs/5041\\nRun: $runs/4000\"" \
+    "\"Run: $runs/4000\\nNote\\nRun: $runs/5041\"" null; do
     NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
       GH_BODIES="{\"🔔 foo: 1.9 notice\": $body}" run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
     [ "$status" -eq 0 ] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ] || {
@@ -5029,6 +5216,16 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     _alerts=$'foo\tnotice\tCheck it'
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ]
+}
+
+# Issues of the run can be created in the second it starts, and GitHub reads only the issues updated since then
+@test "check-updates: re-runs write no notice of a push that a closed issue created at the run start holds" {
+  local closed='🔔 foo: 2.0 notice'
+  GITHUB_RUN_ATTEMPT=2 RUN_CREATED=2026-12-10T09:00:00Z GH_CLOSED_TITLES=$closed GH_LATER=$closed run_issue_step foo="updated: 2.0" \
+    _alerts=$'foo\tnotice\tCheck it'
+  [ "$status" -eq 0 ]
+  no_call '^issue create'
+  grep -q '^api repos/owner/fork/issues?labels=update-notice&state=closed&since=2026-12-10T09:00:00Z&' "$GH_LOG"
 }
 
 # Publish of a re-run reports the pushes of the earlier attempts, whose notices a newer run or the maintainer can close
@@ -5537,6 +5734,12 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "1" ]
   [ "$(cat "$BODY_LOG")" = "arch_close_comment foo https://example.invalid/run" ]
+}
+
+@test "check-updates: keeps the arch issue of a package that _without names alone" {
+  GH_OPEN=$'12 ⚠️ foo: 28+23 without aarch64' run_close_step foo="check_failed: yq cannot read packages/foo.yml" _without=foo
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 # awk compares two fields that look like numbers as numbers, and 1e2 and 100 are both 100
@@ -7844,6 +8047,15 @@ uploaded() {
   [[ "$output" != *"more of foo"* ]]
   # The figures come from the peaks line of the container, 3145728 bytes
   [[ "$output" == *"'foo'"*" 3 MiB"* ]]
+}
+
+@test "prepare-batch: takes the peaks from the end of an output of exactly 16 MiB" {
+  set_mode foo edge-log
+  run_prepare_batch foo
+  [ "$status" -eq 0 ]
+  [ -z "$(printf '%s\n' "${lines[@]}" | grep -x 'aurtomator-peaks 3145728 7')" ]
+  printf '%s\n' "${lines[@]}" | grep -qx 'second line of foo'
+  [[ "$output" == *"at most 3 MiB of memory and 7 processes"* ]]
 }
 
 @test "prepare-batch: prints the output of each package as one group with workflow commands stopped" {

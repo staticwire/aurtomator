@@ -90,11 +90,16 @@ clean_statuses() {
   done
 }
 
-# Keep the lines of _without file $1 that name a package, a version and arches,
+# Keep the lines of _without file $1 that name a package, a version and arches, or a package alone,
 # split by tabs, as check-all.sh --publish writes them
 _clean_without() {
   local line kept="" version arches re=$'^[a-z0-9][a-z0-9.+_-]*\t([^\t]+)\t([^\t]+)$'
+  local name_re='^[a-z0-9][a-z0-9.+_-]*$'
   while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $name_re ]]; then
+      kept+="$line"$'\n'
+      continue
+    fi
     [[ "$line" =~ $re ]] || continue
     version=${BASH_REMATCH[1]}
     arches=${BASH_REMATCH[2]}

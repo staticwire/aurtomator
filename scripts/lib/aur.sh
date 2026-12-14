@@ -169,6 +169,11 @@ aur_own_commit() {
   [[ -z "$own" ]] || printf '%s\n' "$own"
 }
 
+# Print the commit time of commit $2 of AUR clone $1 in UTC, in the date format $3 of git
+aur_commit_time() {
+  TZ=UTC0 pgp_git -C "$1" log -1 --format=%cd --date="format-local:$3" "$2"
+}
+
 # Print the commits of others from $2 of AUR clone $1 that the newest own commit lacks: commit, author,
 # signature mark, subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted.
 aur_others() {

@@ -13,7 +13,7 @@ Each package lives in `packages/<name>.yml`. `name` equals the file name and AUR
 | `last_updated` | no | date of the last push, `YYYY-MM-DD`, written after every push, see [Cooldown](/features/cooldown/) |
 | `current_asset` | no | value from release asset names that the AUR has, written after every push, see [Values from release asset names](/features/asset-values/) |
 | `current_source` | no | sources that the AUR has: `commit`, the commit of the tag, and `assets`, a sha256 over the names and digests of the release assets, for PKGBUILDs that download them. Written by runs, see [Moved sources](/features/moved-sources/) |
-| `accept_moved` | no | sources that moved under `current` and that the maintainer accepts, in the form of `current_source`, as the issue of the move gives them. The run that publishes them removes the key, see [Moved sources](/features/moved-sources/) |
+| `accept_moved` | no | sources that moved under `current` and that the maintainer accepts, in the form of `current_source` with `aur`, the commit of the AUR repository at the move, as the issue of the move gives them. The run that publishes them removes the key, see [Moved sources](/features/moved-sources/) |
 | `allow_downgrade` | no | `true` publishes versions below `current`. Default `false`, see [Downgrades and version jumps](/features/downgrades/) |
 | `allow_version_jump` | no | `true` publishes versions whose first number has at least two digits more than that of `current`. Default `false`, see [Downgrades and version jumps](/features/downgrades/) |
 | `allow_missing_arch` | no | `false` fails versions whose release lacks archives of some arches. Default `true`, see [Versions without some arches](/features/missing-arches/) |

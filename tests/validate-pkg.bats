@@ -3356,6 +3356,32 @@ $map"
   done
 }
 
+@test "validate: accept_moved takes the aur commit of the move beside commit or assets, current_source none" {
+  local commit=03009a88dd1a8dc55604bc82506e16f8032d01a8 map
+  for map in "  commit: $commit
+  aur: $commit" "  assets: $commit${commit:0:24}
+  aur: $commit"; do
+    create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+accept_moved:
+$map"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+    [ "$status" -eq 0 ]
+  done
+  for map in "accept_moved:
+  aur: $commit" "accept_moved:
+  commit: $commit
+  aur: ${commit:1}" "current_source:
+  commit: $commit
+  aur: $commit"; do
+    create_test_package "mypkg" "github-release" "upstream:
+  project: owner/repo
+$map"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+    [ "$status" -ne 0 ]
+  done
+}
+
 @test "validate: current_source and accept_moved of another form rejected" {
   local key value commit=03009a88dd1a8dc55604bc82506e16f8032d01a8
   local values=(
