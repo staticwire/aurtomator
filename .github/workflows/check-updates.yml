@@ -1332,12 +1332,18 @@ jobs:
               exit 1
             }
             ((number > GITHUB_RUN_NUMBER)) || continue
-            ((highest > 0)) || highest=$number
+            # Runs that GitHub answers 404 for hold back nothing, and other errors fail the step
             # shellcheck disable=SC2016 # $n is a variable of jq
-            ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
+            if ! ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
               --jq '.jobs[] | select((.name | sub("^.* / "; "")) as $n | ($n == "publish" or $n == "status") and
                 (.conclusion == "success" or .conclusion == "failure" or (.conclusion == "cancelled" and
-                  .runner_name != null and .started_at != null and .completed_at != null))) | .name')
+                  .runner_name != null and .started_at != null and .completed_at != null))) | .name' 2>"$RUNNER_TEMP/jobs-read"); then
+              cat "$RUNNER_TEMP/jobs-read" >&2
+              grep -qF "(HTTP 404)" "$RUNNER_TEMP/jobs-read" || exit 1
+              echo "::warning::GitHub answers 404 for the jobs of run $number, so that run holds back nothing"
+              continue
+            fi
+            ((highest > 0)) || highest=$number
             if [[ -n "$ran" ]]; then
               newest=$number
               break

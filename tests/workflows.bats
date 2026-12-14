@@ -4936,6 +4936,10 @@ case "$*" in
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
     jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    # $GH_JOBS/<id>.<code> makes the read fail with that HTTP code
+    for code in 404 502; do
+      [[ ! -f "$GH_JOBS/$id.$code" ]] || { echo "gh: answer (HTTP $code)" >&2; exit 1; }
+    done
     [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
     jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
@@ -4947,7 +4951,24 @@ EOF
   : >"$BATS_TEST_TMPDIR/output"
   run env -C "$BATS_TEST_TMPDIR" PATH="$bin:$PATH" GH_LOG="$BATS_TEST_TMPDIR/gh.log" GITHUB_REPOSITORY=owner/fork GITHUB_RUN_ID=9001 \
     GITHUB_RUN_NUMBER=40 GITHUB_RUN_ATTEMPT="$1" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" GH_RUNS="${GH_RUNS:-}" \
-    GH_JOBS="$BATS_TEST_TMPDIR/jobs" sh -e "$BATS_TEST_TMPDIR/step.sh"
+    GH_JOBS="$BATS_TEST_TMPDIR/jobs" RUNNER_TEMP="$BATS_TEST_TMPDIR" sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Runs deleted between the list and the read of their jobs hold back nothing, as notices of such runs do
+@test "check-updates: Find newer runs leaves out a run that GitHub answers 404 for and fails on other answers" {
+  local jobs="$BATS_TEST_TMPDIR/jobs"
+  mkdir -p "$jobs"
+  : >"$jobs/5043.404"
+  GH_RUNS=$'41 5041\n43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = "created=2026-12-10T08:00:00Z" ]
+  mv "$jobs/5043.404" "$jobs/5043.502"
+  GH_RUNS=$'41 5041\n43 5043' run_newer_step 2
+  [ "$status" -ne 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
 }
 
 # Runs canceled or failed before publish and status pushed nothing and wrote no notice, and every newer run holds back the closes
