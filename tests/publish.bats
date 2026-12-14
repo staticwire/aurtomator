@@ -9723,9 +9723,8 @@ current: '1.0.0'"
   grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
-# Helper: the package of the test above, with an accept_moved of the AUR head of the move, and a pushed rebuild
-# of that move whose YAML commit was lost; with an author, that author pushes the rebuild
-setup_skip_rebuild() {
+# Helper: the package of the test above, with an accept_moved of the AUR head of the move
+setup_skip_move() {
   create_test_package "demo" "github-tag" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -9737,35 +9736,132 @@ current: '1.0.0'"
   mock_source_tools
   MOVED="$AUR_BASE" yq -i '.accept_moved = {"commit": "'"$(printf 'c%.0s' {1..40})"'", "aur": strenv(MOVED)}' \
     "$TEST_TMPDIR/packages/demo.yml"
+}
+
+# Helper: commits the AUR work copy of demo as author $1 with message $2, and pushes it
+push_aur_work() {
   local work="$TEST_TMPDIR/aur-work-demo"
-  sed -i 's/^pkgrel=2$/pkgrel=3/' "$work/PKGBUILD"
-  sed -i 's/^\tpkgrel = 2$/\tpkgrel = 3/' "$work/.SRCINFO"
-  git -C "$work" -c user.name="${1:-aurtomator}" -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
-    commit -qam "1.0.0-3 release from github-tag"
+  git -C "$work" -c user.name="$1" -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -qam "$2"
   git -C "$work" push -q "$AUR_REMOTE" master
 }
 
-# SKIP sources keep their checksums in a rebuild, so the files cannot tell a pushed rebuild
-@test "update-pkg --rebuild: hands over the own rebuild on top of the AUR head of the accepted move" {
-  setup_skip_rebuild
-  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
-  [ "$status" -eq 2 ]
-  [ "$(cat "$TEST_TMPDIR/out/demo/PKGBUILD")" = "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)" ]
+# Helper: sets pkgver $1 and pkgrel $2 in the AUR work copy of demo
+set_aur_work() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  sed -i "s/^pkgver=.*/pkgver=$1/; s/^pkgrel=.*/pkgrel=$2/" "$work/PKGBUILD"
+  sed -i "s/^\tpkgver = .*/\tpkgver = $1/; s/^\tpkgrel = .*/\tpkgrel = $2/" "$work/.SRCINFO"
 }
 
-@test "update-pkg --rebuild: rebuilds again for a move seen at the own rebuild" {
+# Helper: setup_skip_move and a pushed rebuild of that move whose YAML commit was lost; with an author, that
+# author pushes the rebuild
+setup_skip_rebuild() {
+  setup_skip_move
+  set_aur_work 1.0.0 3
+  push_aur_work "${1:-aurtomator}" "1.0.0-3 release from github-tag"
+}
+
+# Helper: prepares the rebuild of 1.0.0 on the AUR head, with the .SRCINFO of the head at the next pkgrel, and
+# publishes it with the options $@
+publish_skip_rebuild() {
+  local rel
+  rel=$(($(git -C "$AUR_REMOTE" show HEAD:PKGBUILD | sed -n 's/^pkgrel=//p') + 1))
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | sed "s/^\tpkgrel = .*/\tpkgrel = $rel/" >"$TEST_TMPDIR/rebuild.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
+  grep -qx "pkgrel=$rel" "$TEST_TMPDIR/out/demo/PKGBUILD"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$TEST_TMPDIR/head.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" "$@"
+}
+
+# SKIP sources keep their checksums in a rebuild, so the files cannot tell a pushed rebuild
+@test "publish-pkg --rebuild: pushes nothing on the own rebuild on top of the AUR head of the accepted move" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_skip_rebuild
+  publish_skip_rebuild --rebuild --source "$c" ""
+  [ "$status" -eq 2 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
+  [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+# The job of the push sets the author of the runs from AUR_GIT_NAME
+@test "publish-pkg --rebuild: takes the rebuild of the author that GIT_AUTHOR_NAME names" {
+  setup_skip_rebuild "Jane Doe"
+  GIT_AUTHOR_NAME="Jane Doe" publish_skip_rebuild --rebuild
+  [ "$status" -eq 2 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
+}
+
+@test "publish-pkg --rebuild: pushes the rebuild again for a move seen at the own rebuild" {
   setup_skip_rebuild
   MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
 }
 
-@test "update-pkg --rebuild: rebuilds on top of a rebuild of another author" {
+@test "publish-pkg --rebuild: pushes the rebuild on top of a rebuild of another author" {
   setup_skip_rebuild "Jane Doe"
-  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  grep -qx 'pkgrel=4' "$TEST_TMPDIR/out/demo/PKGBUILD"
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+}
+
+@test "publish-pkg --rebuild: pushes the rebuild on top of an own commit that keeps pkgrel" {
+  setup_skip_move
+  sed -i 's/^pkgdesc=.*/pkgdesc="demo tool"/' "$TEST_TMPDIR/aur-work-demo/PKGBUILD"
+  push_aur_work aurtomator "Describe the tool"
+  publish_skip_rebuild --rebuild
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=3'
+}
+
+@test "publish-pkg --rebuild: pushes the rebuild on top of an own push of the version" {
+  setup_skip_move
+  set_aur_work 0.9.0 2
+  push_aur_work "Jane Doe" "0.9.0-2"
+  MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  set_aur_work 1.0.0 3
+  push_aur_work aurtomator "1.0.0-3 release from github-tag"
+  publish_skip_rebuild --rebuild
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+}
+
+@test "publish-pkg --rebuild: takes no own rebuild without the arches of the update" {
+  setup_skip_rebuild
+  publish_skip_rebuild --rebuild --dry-run
+  [ "$status" -eq 2 ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = true ]
+  sed -i "s/^arch=.*/arch=('x86_64' 'aarch64')/" "$TEST_TMPDIR/out/demo/PKGBUILD"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
+  [ "$status" -ne 2 ]
+}
+
+# Updates of the asset value raise pkgrel at the same version, as rebuilds do
+@test "publish-pkg: pushes an update of the asset value on top of an own commit that raised pkgrel" {
+  setup_asset_package 2.4.6 "$V246_2" 2 2.4.6 "$V246_3" 3
+  set_aur_work 2.4.6 1
+  push_aur_work "Jane Doe" "2.4.6-1"
+  MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  set_aur_work 2.4.6 2
+  push_aur_work aurtomator "2.4.6-2 release from github-tag"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
+}
+
+@test "publish-pkg --rebuild: takes no own rebuild whose .SRCINFO lacks pkgver" {
+  setup_skip_move
+  set_aur_work 1.0.0 3
+  sed -i '/^\tpkgver = /d' "$TEST_TMPDIR/aur-work-demo/.SRCINFO"
+  push_aur_work aurtomator "1.0.0-3 release from github-tag"
+  publish_skip_rebuild --rebuild --dry-run
+  [ "$status" -ne 2 ]
 }
 
 @test "update-pkg: pushes a rebuild with the next pkgrel" {
