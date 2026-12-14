@@ -3037,6 +3037,96 @@ EOF
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
 }
 
+# The cooldown, the alerts and the check of the arches of a newer version compare with the push of the lost commit
+@test "publish-pkg: takes the state of an own push whose YAML commit was lost and pushes nothing" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" pushed
+  setup_arch_prepare
+  COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"} |
+    .last_updated = "2026-01-05" | .current_source = {"commit": "c"} | .accept_moved = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  archive_missing aarch64 28+23
+  prepare_arch 28+23 aarch64
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  [ "$status" -eq 0 ]
+  pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 5 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$pushed" ]
+  [ "$(pkg_get "$yml" '[.current, .last_updated] | join(" ")')" = "28+23 2026-11-12" ]
+  [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
+  [ "$(pkg_get "$yml" '[has("arch_wait"), has("current_source"), has("accept_moved")] | join(" ")')" = "false false false" ]
+  # The next run publishes the newer version from that state
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" .current)" = "28+24" ]
+}
+
+# Helper: setup_publish, an own push of 1.1.0 whose YAML commit was lost, and prepared files of 1.2.0 on it
+setup_lost_push() {
+  setup_publish
+  "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" >/dev/null 2>&1
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+}
+
+@test "publish-pkg: takes the state of a lost push for a YAML without current" {
+  setup_lost_push
+  yq -i 'del(.current)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
+}
+
+@test "publish-pkg: takes today for a lost push with a commit time ahead of the clock" {
+  GIT_COMMITTER_DATE=2099-01-01T00:00:00+00:00 setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
+}
+
+@test "publish-pkg --dry-run: writes no state of a lost push" {
+  setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+# Pushes of other people are no pushes of this YAML, and the update goes over them
+@test "publish-pkg: pushes over a version that a person pushed" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  yq -i '.current = "28+21"' "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" .current)" = "28+23" ]
+}
+
+# Runs after the lost commit can start the wait of a later version
+@test "publish-pkg: keeps the arch_wait of a later version on the sync of a lost push" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+23 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  yq -i '.arch_wait = {"version": "28+24", "since": "2026-11-10T09:00:00Z"}' "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, .arch_wait.version] | join(" ")')" = "28+23 28+24" ]
+}
+
 # Without a wait of this version, an arch the AUR dropped was dropped by its maintainer
 @test "publish-pkg: writes no arch_out on a sync without the arch_wait of the version" {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
@@ -3164,6 +3254,21 @@ EOF
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
   [ "$(pkg_get "$yml" .current)" = "28+24" ]
   [ "$(pkg_get "$yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
+}
+
+@test "publish-pkg: drops the arch that an own push put back on the sync of its lost YAML commit" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+24 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
+  prepare_arch 28+25 ""
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+25 "$PREPARED" --arch-out ""
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, has("arch_out")] | join(" ")')" = "28+24 false" ]
 }
 
 @test "publish-pkg: adds an arch to the version the AUR has with its own message and keeps last_updated" {
@@ -3652,6 +3757,22 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 2.0.0" ]
+}
+
+# Exit code 5 syncs an own push of another version, and the next run finds the version again
+@test "check-all --publish: keeps the found version after the sync of a lost push, with its commits of others" {
+  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  printf '%s\n' "$line" >"$TEST_TMPDIR/out/prepared/pkg/others"
+  stub_script publish-pkg.sh 5
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "pkg"$'\t'"$line" ]
 }
 
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {

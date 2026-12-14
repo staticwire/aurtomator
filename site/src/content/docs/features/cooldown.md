@@ -15,7 +15,7 @@ upstream:
 cooldown_days: 14
 ```
 
-Days count from `last_updated`, the UTC date that each push writes to the package YAML. Runs that find the new version already on the AUR, as after pushes whose YAML commit was lost, write their own date. After a push on 2026-11-05 with 7 days, the next push goes out with the first run on 2026-11-12. Packages without `last_updated` do not wait, so new packages go out at once. Delete the `last_updated` line, and the next run pushes the waiting update. Runs started by hand wait as scheduled runs do.
+Days count from `last_updated`, the UTC date that each push writes to the package YAML. Runs that find the new version already on the AUR, as after pushes whose YAML commit was lost, write their own date. Runs that find an own push of another version whose YAML commit was lost write the UTC date of that commit, and the newer version waits from there. After a push on 2026-11-05 with 7 days, the next push goes out with the first run on 2026-11-12. Packages without `last_updated` do not wait, so new packages go out at once. Delete the `last_updated` line, and the next run pushes the waiting update. Runs started by hand wait as scheduled runs do.
 
 Every push waits: new versions, allowed downgrades, rebuilds for new asset values and rebuilds from accepted [moved sources](/features/moved-sources/). Arches put back at the version the AUR has do not wait, see [Versions without some arches](/features/missing-arches/), and neither do comparisons of the sources of `current`, which push nothing. The strategy runs in every run during the cooldown too, so broken upstreams show at once. Skipped downgrades, skipped version jumps and held updates keep their own status.
 

@@ -5,7 +5,8 @@
 #
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
-# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files.
+# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
+# 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
 
 set -euo pipefail
@@ -88,11 +89,11 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 base=$(prepared_base "$PREPARED") || exit 1
 
-# Write to <prepared-dir>/others the commits of others under a push on the AUR head, at pkgrel $1,
-# which check-all.sh hands to the issue of the run; with $2, under an own head alone, setting own_head
+# Write to <prepared-dir>/others the commits of others under the push on the AUR head, at pkgrel $1 of version $3
+# or of the update, for the issue of the run; with $2, under an own head alone, setting own_head
 own_head=""
 write_others() {
-  local others line own parent from=$head
+  local others line own parent from=$head version=${3:-$VERSION}
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   rm -f -- "${PREPARED}/others"
   # Own heads right on base are the push of an earlier attempt, and with $2 the push of a run that
@@ -109,7 +110,7 @@ write_others() {
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
   while IFS= read -r line; do
-    printf '%s-%s\t%s\n' "$VERSION" "$1" "$line"
+    printf '%s-%s\t%s\n' "$version" "$1" "$line"
   done <<<"$others" >"${PREPARED}/others"
 }
 
@@ -193,6 +194,44 @@ if ((handed_rc == 0)); then
   exit 4
 fi
 ((handed_rc == 2)) || exit 1
+
+# Write the state of the own push of version $1 at the head, whose YAML commit is missing
+sync_lost_push() {
+  local asset="" day words wait_version keep=""
+  local -a lost_out=()
+  [[ -z "$ASSET_VAR" ]] || asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
+  pkg_set_current "$PKG_FILE" "$1" "$asset"
+  # The cooldown counts from the day of that push, and the run read no sources of its version
+  day=$(TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd --date=format-local:%Y-%m-%d "$head")
+  if [[ "$day" > "$(date -u +%F)" ]]; then
+    day=$(date -u +%F)
+  fi
+  pkg_set "$PKG_FILE" .last_updated "\"$day\""
+  yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
+  words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
+  wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')
+  if [[ -n "$words" && "$wait_version" == "$1" ]]; then
+    mapfile -t lost_out < <(wait_out "$PKG_FILE" "$aur_dir" "$words" "$aur_files/PKGBUILD")
+  fi
+  # Later runs can start the wait of a later version
+  if [[ -n "$wait_version" ]] && validate_pkgver "$wait_version" 2>/dev/null && (($(vercmp "$wait_version" "$1") > 0)); then
+    keep=1
+  fi
+  arch_state_after "$PKG_FILE" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
+}
+
+# Own heads at a version other than current hold a push whose YAML commit is missing. The YAML takes the
+# state of that push, and the next run checks the update against it.
+aur_version=$(srcinfo_pkgver "$aur_files/.SRCINFO" 2>/dev/null) || aur_version=""
+if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pkg_get "$PKG_FILE" '.current // ""')" ]] &&
+  validate_pkgver "$aur_version" 2>/dev/null; then
+  write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
+  if [[ -n "$own_head" ]]; then
+    sync_lost_push "$aur_version"
+    log_warn "The AUR has the push of $PKG_NAME $aur_version without its YAML commit, so the YAML takes it, and the next run checks $VERSION against it"
+    exit 5
+  fi
+fi
 
 prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1)
 if [[ "$prepared_ver" != "$VERSION" ]]; then

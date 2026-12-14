@@ -84,7 +84,7 @@ pkgbuild_assigns_source() {
 }
 
 # Write the arch state of package file $1 after an update to the arch words $2 that leaves out
-# the arches $3 of AUR commit $4, with PKGBUILD $5; a published version needs no wait
+# the arches $3 of AUR commit $4, with PKGBUILD $5; a published version needs no wait, unless $6 keeps it
 arch_state_after() {
   local arch
   local -a keys out_arches
@@ -103,7 +103,7 @@ arch_state_after() {
   if [[ "$(pkg_get "$1" 'has("arch_out") and (.arch_out | length) == 0')" == true ]]; then
     yq -i 'del(.arch_out)' "$1"
   fi
-  if [[ "$(pkg_get "$1" 'has("arch_wait")')" == true ]]; then
+  if [[ -z "${6:-}" && "$(pkg_get "$1" 'has("arch_wait")')" == true ]]; then
     yq -i 'del(.arch_wait)' "$1"
   fi
 }

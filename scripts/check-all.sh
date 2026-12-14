@@ -1379,6 +1379,11 @@ run_package() {
       ((updated++)) || true
       record_others "$pkg_name"
       ;;
+    publish:5)
+      # Exit code 5: the YAML took an own push of another version, and the next run checks this one again
+      echo "$available" >"${STATUS_DIR}/${pkg_name}"
+      record_others "$pkg_name"
+      ;;
     # Exit code 3 of publish, an AUR repo that moved after the prepare, takes the update out
     # as in verify, and the next run prepares again
     *)
