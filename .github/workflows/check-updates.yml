@@ -1781,6 +1781,10 @@ jobs:
               echo "Issue already open: $title"
               return 0
             fi
+            if [[ "$NEWER" == true ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
+              return 0
+            fi
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }
 
@@ -1816,6 +1820,10 @@ jobs:
                 ((rc != 3)) || return 0
                 ((rc == 0)) || return "$rc"
               fi
+            fi
+            if [[ "$NEWER" == true ]]; then
+              echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
+              return 0
             fi
             printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
           }

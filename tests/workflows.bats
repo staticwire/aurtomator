@@ -5140,6 +5140,11 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
   NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES="$title" run_issue_step foo=up_to_date _requirements=
   [ "$status" -eq 0 ]
   no_call '^issue close'
+  # The bodies of held and moved issues come from the commit of the run, and the next run writes them
+  NEWER=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'✋ foo: update held\n✋ pkg: source moved' GH_BODY=other \
+    run_issue_step foo="held: 29+2" pkg="moved: 1.0.0" _alerts=$'foo\thold\tRaise makedepends' _moved="$MOVED_LINE"
+  [ "$status" -eq 0 ]
+  no_call '^issue edit'
 }
 
 # Run lines name the run that wrote a notice, and only notices of later runs of the same workflow hold back the notice
