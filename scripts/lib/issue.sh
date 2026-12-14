@@ -482,19 +482,29 @@ host_close_comment() {
   printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
 }
 
-# Print the packages that the host issue body on stdin names, one per line, then "counted <n>" for those
-# it counts without names; the errors sit in code blocks, whose lines name no package
+# Print the packages that the body or the comments of a host issue on stdin name, one per line, then "counted <n>"
+# for those it counts without names; the errors sit in code blocks, whose lines name no package
 host_named() {
   LC_ALL=C awk '
-    fence != "" { if ($0 == fence) fence = ""; next }
-    /^```+$/ { fence = $0; next }
-    /^Package: `[^`]+`$/ { print substr($0, 11, length($0) - 11); next }
-    /^This issue has no room for the errors of / {
-      line = substr($0, 42)
+    # Prints the names in backticks of line $1 and returns the rest after them
+    function names(line) {
       while (match(line, /`[^`]+`/)) {
         print substr(line, RSTART + 1, RLENGTH - 2)
         line = substr(line, RSTART + RLENGTH)
       }
+      return line
+    }
+    fence != "" { if ($0 == fence) fence = ""; next }
+    /^```+$/ { fence = $0; next }
+    /^Package: `[^`]+`$/ { print substr($0, 11, length($0) - 11); next }
+    /^Checks of `[^`]+`(, `[^`]+`)* fail on `[^`]+` too in / {
+      line = substr($0, 11)
+      sub(/ fail on `[^`]+` too in .*$/, "", line)
+      names(line)
+      next
+    }
+    /^This issue has no room for the errors of / {
+      line = names(substr($0, 42))
       if (match(line, /[0-9]+ (more )?packages?\.$/)) {
         split(substr(line, RSTART), count, " ")
         print "counted " count[1]

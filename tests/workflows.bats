@@ -4159,7 +4159,7 @@ issue comment 41 --body-file -" ]
 
 # Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
 @test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
-  local pairs
+  local pairs comment bot
   mapfile -t pairs < <(host_failures 3 api.github.com a)
   GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
     "a4=unchecked: the check ran out of its 20 minutes in this run"
@@ -4168,6 +4168,18 @@ issue comment 41 --body-file -" ]
   GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
+  # Such runs leave the body as it is, and the comments of the workflow name the packages that joined
+  comment=$(bash -c 'source "$1" && source "$2" && host_added_comment api.github.com https://example.invalid/old a5 a3' _ \
+    "$BATS_TEST_DIRNAME"/../scripts/lib/{version,issue}.sh)
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  GH_COMMENTS=${bot/github-actions\[bot\]/mal} GH_BODY=$(named_host_body 2) \
+  GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
 }
 
 # Unchecked packages leave fewer failures of the host than HOST_ISSUE_MIN, and its issue stays open

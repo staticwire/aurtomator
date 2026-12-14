@@ -1854,7 +1854,7 @@ jobs:
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
-          declare -A shared=() host_number=() host_names=() host_new=()
+          declare -A shared=() host_number=() host_names=() host_commented=() host_new=()
           # Sets host_number and host_names, the packages that the body names, of the open issue of host $1
           read_host_issue() {
             local body
@@ -1862,6 +1862,14 @@ jobs:
             host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
             body=$(gh issue view "${host_number[$1]}" --json body --jq .body)
             host_names[$1]=$(lib host_named <<<"$body")
+          }
+          # Sets host_commented, the packages that comments of the workflow on the open issue of host $1 name
+          read_host_comments() {
+            local comments
+            [[ -z "${host_commented[$1]+set}" ]] || return 0
+            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            host_commented[$1]=$(lib host_named <<<"$comments")
           }
           # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
           # names, and names the new ones in a comment, which reaches the subscribers of the issue
@@ -1935,8 +1943,10 @@ jobs:
                   # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
                   if [[ "$NEWER" != true ]]; then
                     read_host_issue "$host"
-                    [[ "${host_names[$host]}" == *"counted "* ]] || grep -qxF -e "$pkg_name" <<<"${host_names[$host]}" ||
-                      host_new[$host]+=" $pkg_name"
+                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}"; then
+                      read_host_comments "$host"
+                      grep -qxF -e "$pkg_name" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg_name"
+                    fi
                   fi
                   continue
                 fi
