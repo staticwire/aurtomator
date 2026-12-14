@@ -3908,6 +3908,14 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ ! -s "$TEST_TMPDIR/.status/_synced" ]
+  # The prepare container writes the prepared files, so links there name no time
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  echo 2026-12-10T03:30:00Z >"$TEST_TMPDIR/time"
+  ln -sf "$TEST_TMPDIR/time" "$TEST_TMPDIR/out/prepared/pkg/synced"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -s "$TEST_TMPDIR/.status/_synced" ]
 }
 
 # Exit code 5 syncs an own push of another version, whose notice and event come from this run, and the next run
