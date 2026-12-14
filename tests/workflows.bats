@@ -3921,6 +3921,12 @@ no_issue_write() {
     _synced=$'foo\t2026-12-10T08:00:00Z'
   [ "$status" -eq 0 ]
   grep -qx 'issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  # A failed list of those notices fails the step, as a failed list of any issues does
+  GH_FAIL_LABEL=update-notice GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" \
+    _alerts=$'foo\tnotice\tCheck it' _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -ne 0 ]
+  grep -q '^api repos/owner/fork/issues?labels=update-notice&state=all&since=2026-12-10T06:30:00Z&' "$GH_LOG"
+  no_call '^issue create'
 }
 
 # Each package keeps the notice of its newest version with notes, and titles with no version stay open
