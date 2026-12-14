@@ -7033,9 +7033,11 @@ EOF
   project: owner/repo"
 
   source "$TEST_TMPDIR/scripts/lib.sh"
-  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current '"2.0.0"'
+  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current 2.0.0
   result=$(pkg_get "$TEST_TMPDIR/packages/mypkg.yml" .current)
   [ "$result" = "2.0.0" ]
+  pkg_set "$TEST_TMPDIR/packages/mypkg.yml" .current_asset 'a" | .x = "b'
+  [ "$(pkg_get "$TEST_TMPDIR/packages/mypkg.yml" '[.current_asset, has("x")] | join(" ")')" = 'a" | .x = "b false' ]
 }
 
 @test "lib.sh: require_cmd succeeds for existing command" {
@@ -10942,6 +10944,14 @@ $line"
         [ "$(cat "$TEST_TMPDIR/.status/_arches")" = $'pkg\t2.0.0\t\t' ]
       fi
     done
+    # Packages without arch_out have no arch to put back
+    stand_in_strategy step 2.0.0
+    create_test_package "pkg" "step" "current: '1.0.0'
+$line"
+    run "$TEST_TMPDIR/scripts/check-all.sh"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+    [ ! -s "$TEST_TMPDIR/.status/_arches" ]
   done
 }
 

@@ -128,10 +128,11 @@ While `packages/` holds no package, the script writes nothing, so repositories f
 | `.status/_assets` | package, asset value | one line for each value found |
 | `.status/_arches` | package, version, arches out or those a wait waits for, start of the wait, and for waits the AUR commit that builds them | see [Versions without some arches](/features/missing-arches/) |
 | `.status/_hosts` | package, host | one line for each check that failed on a request, with the host of that request |
-| `.status/_without` | package, `current`, arches out | written by `--publish` for each package with `arch_out`, and with the package name alone for each YAML that yq cannot read |
+| `.status/_without` | package, `current`, arches out | written by `--publish` for each package with `arch_out`, and with the file name alone for each YAML that yq cannot read or whose `name` differs from its file name |
 | `.status/_sources` | package, commit, assets, `accept` or nothing, tag, project, commit and assets of `current_source` | the sources that the check run read for the version to publish or for `current`; `--prepare` and `--publish` copy the lines of the check run |
 | `.status/_moved` | package, `pkgrel` of the AUR, checksum key, source, checksum of the AUR, checksum of the download, commit of the AUR that `verify` compared | written by `--verify` for each `moved` package; `--publish` takes the status `moved` only with such a line and at the version of the check run |
 | `.status/_others` | package, version and `pkgrel` of the push, commit, author name, signature mark, subject | written by `--publish` for each commit of others under a push, see [Commits of others in the AUR](/features/issues/#commits-of-others-in-the-aur) |
+| `.status/_synced` | package, UTC commit time of the AUR head | written by `--publish` for each push of a run whose YAML commit is missing, and the notices of that push from after this time hold back new ones, see [Issues](/features/issues/); the step `Decide` deletes the file of the check run |
 | `.status/_rules` | package | packages with a new version whose AUR `.SRCINFO` has Python or Ruby in `depends`, which `--rules-later` lists and the step `Decide` keeps for the jobs of `rules` |
 | `.status/_deferred` | package | packages with a new version past the 100 that `prepare` takes, which the step `Decide` leaves for a later run |
 | `.status/_packages` | package | one line for each package YAML of the run; the issues step closes the issues of names this list lacks |

@@ -121,18 +121,18 @@ bool_from() {
   esac
 }
 
-# Set a field in a YAML file
-# Usage: pkg_set packages/my-package.yml .current '"24.12.3"'
+# Set a field in a YAML file to a string, which yq reads from the environment and never as code
+# Usage: pkg_set packages/my-package.yml .current 24.12.3
 pkg_set() {
-  local file="$1" query="$2" value="$3"
-  yq -i "${query} = ${value}" "$file"
+  local file="$1" query="$2"
+  PKG_SET_VALUE="$3" yq -i "${query} = strenv(PKG_SET_VALUE)" "$file"
 }
 
 # Write current and, when an asset value is given, current_asset
 # Usage: pkg_set_current packages/my-package.yml 2.5.0 [asset value]
 pkg_set_current() {
-  pkg_set "$1" .current "\"$2\""
-  [[ -z "${3:-}" ]] || pkg_set "$1" .current_asset "\"$3\""
+  pkg_set "$1" .current "$2"
+  [[ -z "${3:-}" ]] || pkg_set "$1" .current_asset "$3"
 }
 
 # Print the pkgver_dash of a package: _, ., drop for '', or nothing when unset

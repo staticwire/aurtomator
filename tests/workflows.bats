@@ -1595,12 +1595,14 @@ run_decide_step() {
     '[[1,20],[2,20],[3,20],[4,20],[5,20]]' ]
 }
 
-@test "check-updates: Decide removes the _without and the _deferred of builder" {
-  run run_decide_step pkg="new_version: 2.0.0" _without="" _deferred=other
+# The issue step reads the times of _synced as written by publish alone
+@test "check-updates: Decide removes the _without, the _deferred and the _synced of builder" {
+  run run_decide_step pkg="new_version: 2.0.0" _without="" _deferred=other _synced=$'pkg\tsoon'
   [ "$status" -eq 0 ]
   [ "${lines[3]}" = 'prepare-matrix={"include":[{"batch":1,"packages":"pkg"}]}' ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_without" ]
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_deferred" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_synced" ]
 }
 
 # Puts package a, its journal and the card of day $1 into the workspace of
@@ -3495,13 +3497,15 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_LIMIT:-}" && "$*" != *" faile
   printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
   exit 1
 fi
-# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502
+# GitHub refuses the first GH_GROUPED_LIMIT issues of the failed packages for its limits, and the first GH_GROUPED_FAIL with HTTP 502,
+# and with GH_GROUPED_KEPT creates the issue that it answers with HTTP 502
 if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
   printf 'x\n' >>"$GH_LOG.grouped"
   if (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_LIMIT:-0})); then
     printf 'GraphQL: was submitted too quickly (createIssue)\n' >&2
     exit 1
   elif (($(wc -l <"$GH_LOG.grouped") <= ${GH_GROUPED_FAIL:-0})); then
+    [[ -z "${GH_GROUPED_KEPT:-}" ]] || printf '%s\n' "$4" >>"$GH_LOG.kept"
     printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
     exit 1
   fi
@@ -3515,11 +3519,13 @@ if [[ "$1 $2" == "issue create" && -n "${GH_CREATE_FAIL_HOST:-}" && "$*" == *" p
   exit 1
 fi
 if [[ "$1 $2" == "issue view" ]]; then
+  [[ -z "${GH_VIEW_FAIL:-}" ]] || exit 1
   printf '%s\n' "${GH_BODY:-}"
   exit 0
 fi
 # GH_COMMENTS is the JSON array of the comments of an issue
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues/"*"/comments"* ]]; then
+  [[ -z "${GH_COMMENTS_FAIL:-}" ]] || exit 1
   filter=.
   while (($#)); do
     [[ "$1" != --jq ]] || filter=$2
@@ -3576,30 +3582,35 @@ case "$label" in
 esac
 per_page=30
 [[ "$2" != *"per_page="* ]] || per_page=${2##*per_page=}
+since=""
+[[ "$2" != *"&since="* ]] || since=${2#*&since=}
 filter="" paginate=""
 while (($#)); do
   [[ "$1" != --jq ]] || filter=$2
   [[ "$1" != --paginate ]] || paginate=1
   shift
 done
-titles=$(grep "^$emoji" <<<"${GH_TITLES:-}") || true
+titles=$(grep "^$emoji" <<<"${GH_TITLES:-}"$'\n'"$(cat "$GH_LOG.kept" 2>/dev/null)") || true
 closed=$(grep "^$emoji" <<<"${GH_CLOSED_TITLES:-}") || true
 others=$(grep "^$emoji" <<<"${GH_OTHER_TITLES:-}") || true
 # Open issues of the workflow are numbered from 41, those of $GH_OTHER_TITLES from 31 and first; gh pages with --paginate alone.
-# Titles in $GH_LATER are created after the start of the run at 08:00, in $GH_NEWER by the newer run 5041, else by 4000;
-# $GH_BODIES maps titles to other bodies
+# Titles in $GH_LATER are created after the start of the run at 08:00, in $GH_CHANGED updated after it, in $GH_NEWER by
+# the newer run 5041, else by 4000; $GH_BODIES maps titles to other bodies
 bodies=${GH_BODIES:-}
 [[ -n "$bodies" ]] || bodies="{}"
-json=$(jq -n --arg t "$titles" --arg c "$closed" --arg o "$others" --arg state "$state" --arg later "${GH_LATER:-}" \
+json=$(jq -n --arg t "$titles" --arg c "$closed" --arg o "$others" --arg state "$state" --arg later "${GH_LATER:-}" --arg changed "${GH_CHANGED:-}" \
   --arg newer "${GH_NEWER:-}" --argjson bodies "$bodies" '
   def among($list): IN($list | split("\n") | .[]);
   def issues($text; $from; $login): $text | split("\n") | map(select(length > 0)) | to_entries |
     map({number: (.key + $from), title: .value, user: {login: $login},
       created_at: (if .value | among($later) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end),
+      updated_at: (if (.value | among($later)) or (.value | among($changed)) then "2026-12-10T09:00:00Z" else "2026-12-10T07:00:00Z" end),
       body: (.value as $title | if $bodies | has($title) then $bodies[$title] else
         "Package: x\nRun: https://github.com/owner/fork/actions/runs/" + (if $title | among($newer) then "5041" else "4000" end) end)});
   (if $state == "closed" then [] else issues($o; 31; "mallory") + issues($t; 41; "github-actions[bot]") end) +
     (if $state == "open" then [] else issues($c; 61; "github-actions[bot]") end)')
+# GitHub lists the issues updated at `since` or later
+[[ -z "$since" ]] || json=$(jq --arg s "${since%%&*}" 'map(select(.updated_at >= $s))' <<<"$json")
 [[ -n "$paginate" ]] || json=$(jq --argjson n "$per_page" '.[:$n]' <<<"$json")
 jq -r "$filter" <<<"$json"
 EOF
@@ -3611,16 +3622,16 @@ EOF
   : >"$GH_LOG"
   : >"$BODY_LOG"
   : >"$GH_BODY_LOG"
-  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped"
+  rm -rf "$BATS_TEST_TMPDIR/runner-temp" "$BATS_TEST_TMPDIR/summary" "$GH_LOG.failed" "$GH_LOG.grouped" "$GH_LOG.kept"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   step_run issues "Create issues" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_TITLES="${GH_TITLES:-}" \
     GH_OTHER_TITLES="${GH_OTHER_TITLES:-}" GH_FAIL="${GH_FAIL:-}" GH_FAIL_LABEL="${GH_FAIL_LABEL:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_CREATE_FAIL="${GH_CREATE_FAIL:-}" GH_CREATE_FAIL_HOST="${GH_CREATE_FAIL_HOST:-}" GITHUB_REPOSITORY=owner/fork \
-    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" ISSUE_RETRY_S=0 \
+    GH_POINTS="${GH_POINTS:-}" GH_CREATE_LIMIT="${GH_CREATE_LIMIT:-}" GH_COMMENT_LIMIT="${GH_COMMENT_LIMIT:-}" GH_GROUPED_LIMIT="${GH_GROUPED_LIMIT:-}" GH_GROUPED_FAIL="${GH_GROUPED_FAIL:-}" GH_GROUPED_KEPT="${GH_GROUPED_KEPT:-}" ISSUE_RETRY_S=0 \
     GH_BODY_LOG="$GH_BODY_LOG" BIG_BODY="${BIG_BODY:-}" GH_BODY="${GH_BODY:-}" MOVED_BLOCK="${MOVED_BLOCK:-}" MOVED_AUR="${MOVED_AUR:-}" RUN_URL=https://example.invalid/run \
-    GH_COMMENTS="${GH_COMMENTS:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
-    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" \
+    GH_COMMENTS="${GH_COMMENTS:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" GH_COMMENTS_FAIL="${GH_COMMENTS_FAIL:-}" OTHERS_KEY="${OTHERS_KEY:-}" NOTICES_ONLY="${NOTICES_ONLY:-false}" NEWER="${NEWER:-${NOTICES_ONLY:-false}}" \
+    GH_CLOSED_TITLES="${GH_CLOSED_TITLES:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" GH_LATER="${GH_LATER:-}" GH_CHANGED="${GH_CHANGED:-}" \
     RUN_CREATED="${RUN_CREATED:-2026-12-10T08:00:00Z}" GITHUB_RUN_ID=4007 GH_NEWER="${GH_NEWER:-}" GH_BODIES="${GH_BODIES:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
     GITHUB_RUN_NUMBER=7 GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -3929,6 +3940,27 @@ no_issue_write() {
   no_call '^issue create'
 }
 
+# The run of a push whose YAML commit is missing can give its list of commits by others, as a notice or as a comment
+# on an older one, and the maintainer can close it
+@test "check-updates: a closed notice that a synced push changed holds back its list of commits by others" {
+  local key title='🔔 foo: commits by others in the AUR'
+  key=$(printf '7%.0s' {1..64})
+  GH_CLOSED_TITLES=$title GH_CHANGED=$title GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  no_call '^issue \(create\|comment\)'
+  # Notices changed before the commit belong to an earlier push
+  GH_CLOSED_TITLES=$title GH_BODY="<!-- others: $key -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx "issue create --title $title --label update-notice --body-file -" "$GH_LOG"
+  # Closed notices of other commits by others hold nothing back
+  GH_CLOSED_TITLES=$title GH_BODY="<!-- others: other -->" run_issue_step foo="updated: 2.0" \
+    _others=$'foo\t2.0-1\tc1\tJane\tFix' _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx "issue create --title $title --label update-notice --body-file -" "$GH_LOG"
+}
+
 # Each package keeps the notice of its newest version with notes, and titles with no version stay open
 @test "check-updates: a new notice closes the notices of other versions of the package" {
   local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice\n🔔 foo: read this notice'
@@ -4165,13 +4197,18 @@ issue comment 41 --body-file -" ]
 
 # Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
 @test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
-  local pairs comment bot
+  local pairs comment bot more
   mapfile -t pairs < <(host_failures 3 api.github.com a)
   GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
     "a4=unchecked: the check ran out of its 20 minutes in this run"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
+  # Re-runs after a newer run leave the comment to that run
+  NEWER=true GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
   GH_BODY=$(named_host_body 3) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
@@ -4190,6 +4227,70 @@ issue comment 41 --body-file -" ]
   GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  # Bodies that count packages without names can count the new package, so they get no comment
+  mapfile -t more < <(host_failures 1 api.github.com c)
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${more[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+}
+
+# Packages that a run leaves unchecked stay in the body of their host issue, so such runs name the packages that join
+# it in a comment alone
+@test "check-updates: keeps the packages of a host issue that the run left unchecked" {
+  local pairs more comment bot
+  local -a unchecked=("a4=unchecked: the check ran out of its 20 minutes in this run" "a5=unchecked: the check ran out of its 20 minutes in this run"
+    "a6=unchecked: the check ran out of its 20 minutes in this run")
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  mapfile -t more < <(host_failures 3 api.github.com c)
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
+  # The comment names the packages that joined, and the next such run leaves the issue as it is
+  bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$bot GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Runs that add no package read no comments
+  mapfile -t pairs < <(host_failures 5 api.github.com a)
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "${unchecked[2]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  no_call '/comments'
+  # Bodies that count packages without names can count the unchecked package
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${unchecked[2]}"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+}
+
+# Runs leave a host issue that GitHub gives no body or comments of as it is, open the other issues and fail at the end
+@test "check-updates: goes on after a failed read of the open issue of a host" {
+  local pairs
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_VIEW_FAIL=1 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  # Runs under the count read the issue once for all its packages
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_VIEW_FAIL=1 GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue view' "$GH_LOG")" = 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  GH_COMMENTS_FAIL=1 GH_BODY=$(named_host_body 1) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "foo=update_failed: boom" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '/comments' "$GH_LOG")" = 1 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG" | cut -d ' ' -f 1-4)" = "issue create --title ❌" ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
 # Unchecked packages leave fewer failures of the host than HOST_ISSUE_MIN, and its issue stays open
@@ -4301,6 +4402,10 @@ issue comment 41 --body-file -" ]
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 1 ]
   [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  # GitHub can create the issue that it answers with an error, and the try finds it open
+  GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 GH_GROUPED_KEPT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 1 ]
 }
 
 # Re-runs of a run can fail on other packages than its first attempt

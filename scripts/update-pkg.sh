@@ -138,7 +138,7 @@ already_on_aur() {
     # The AUR holds this version without a commit of this YAML, so the cooldown of the
     # next version starts today
     if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$NEW_VERSION" ]]; then
-      pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+      pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
     fi
     pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
   fi
@@ -227,26 +227,6 @@ if [[ -n "$ARCH_EDIT" ]]; then
   back=$(arch_refs "$aur_dir" "${arch_words[*]}" "$PKG_FILE" "$ARCH_OUT" "${tmp_dir}/ref") || exit 1
   [[ -z "$back" ]] || log_info "Putting $back back in arch=()"
   read -ra new_words <<<"$(arch_update_words "${arch_words[*]}" "$ARCH_OUT" "" "$back" "${tmp_dir}/ref")"
-fi
-
-# Succeeds when the AUR head, other than accept_moved.aur of the move, is an own commit at the pkgver of its parent
-# with another pkgrel: the rebuild of a run whose YAML commit is missing
-rebuild_pushed() {
-  local seen head parent own
-  seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""')
-  head=$(git -C "$aur_dir" rev-parse HEAD) || return 1
-  [[ "$seen" =~ ^[0-9a-f]{40}$ && "$head" != "$seen" ]] || return 1
-  parent=$(git -C "$aur_dir" rev-parse -q --verify HEAD^) || return 1
-  git -C "$aur_dir" cat-file blob "$parent:PKGBUILD" >"${tmp_dir}/PKGBUILD.parent" 2>/dev/null || return 1
-  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgver)" == "$NEW_VERSION" ]] || return 1
-  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel)" != "$(_plain_value "${aur_dir}/PKGBUILD" pkgrel)" ]] || return 1
-  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" HEAD "$own")" == "$head" ]]
-}
-if [[ -n "$REBUILD" ]] && [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgver)" == "$NEW_VERSION" ]] &&
-  [[ "${new_words[*]}" == "${arch_words[*]}" ]] && rebuild_pushed; then
-  log_info "The AUR head is the rebuild of the move that accept_moved names"
-  already_on_aur
 fi
 
 # The AUR already has the update when pkgver and pkgrel, as bash reads them,
@@ -463,5 +443,5 @@ pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
 # The record of the sources and the accept of a moved source belong to the version before; the next check
 # writes the record of the pushed sources
 yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
-pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
 log_ok "Updated $PKG_FILE with current: $NEW_VERSION"

@@ -530,6 +530,22 @@ record_alerts() {
   [[ -z "$2" ]] || awk -v p="$1" '{ print p "\t" $0 }' <<<"$2" >>"${STATUS_DIR}/_alerts"
 }
 
+# Replaces the lines of package $1 in _alerts with the alerts of its file $2 from version $3 to the version $4
+# of a synced push, which --publish reads offline
+sync_alerts() {
+  local alerts kept file="${STATUS_DIR}/_alerts"
+  if ! alerts=$(bounded_alerts "$2" "$3" "$4" offline); then
+    log_warn "$1: the alerts up to $4 could not be read, so the notice of its synced push names none"
+    alerts=""
+  fi
+  if [[ -f "$file" ]]; then
+    kept=$(awk -F'\t' -v p="$1" '$1 "" != p ""' "$file")
+    [[ -z "$kept" ]] || kept+=$'\n'
+    printf '%s' "$kept" >"$file"
+  fi
+  record_alerts "$1" "$alerts"
+}
+
 # The package files of strategy pypi under the PEP 503 name of their upstream.registry, one
 # path a line, which read_projects fills once from the files without pin_from
 declare -A PROJECT_FILES=()
@@ -993,7 +1009,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines
+  local stem yaml_name host rules_lines="" held_lines synced
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1397,9 +1413,19 @@ run_package() {
       record_synced "$pkg_name"
       ;;
     publish:5)
-      # Exit code 5: the YAML took an own push of another version, and the next run checks this one again
-      echo "$available" >"${STATUS_DIR}/${pkg_name}"
+      # Exit code 5: the YAML took an own push of another version, whose notice and event come from the status of
+      # that push, and the next run checks this one again
+      synced=$(pkg_get "$pkg_file" '.current // ""')
+      if [[ -n "$current" ]] && (($(vercmp "$synced" "$current") < 0)); then
+        echo "downgrade: $synced" >"${STATUS_DIR}/${pkg_name}"
+      else
+        echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
+      fi
+      # The alerts past the synced version fire again in the next run
+      sync_alerts "$pkg_name" "$pkg_file" "$current" "$synced"
+      ((updated++)) || true
       record_others "$pkg_name"
+      record_synced "$pkg_name"
       ;;
     # Exit code 3 of publish, an AUR repo that moved after the prepare, takes the update out
     # as in verify, and the next run prepares again
@@ -1677,7 +1703,14 @@ if [[ "$MODE" == "publish" ]]; then
     pkg_file=${pkg_file#x} pkg_name=${pkg_name#x} current=${current#x} arches_out=${arches_out#x}
     rows_read[$pkg_file]=1
     stem=${pkg_file##*/}
-    [[ -n "$arches_out" && "$pkg_name" == "${stem%.yml}" ]] || continue
+    # YAMLs under another name give the file name alone, which keeps the arch issue of that name
+    if [[ "$pkg_name" != "${stem%.yml}" ]]; then
+      if (LC_ALL=C && [[ "$stem" =~ ^[a-z0-9][a-z0-9.+_-]*\.yml$ ]]); then
+        printf '%s\n' "${stem%.yml}" >>"${STATUS_DIR}/_without"
+      fi
+      continue
+    fi
+    [[ -n "$arches_out" ]] || continue
     (LC_ALL=C && [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
     printf '%s\t%s\t%s\n' "$pkg_name" "$current" "$arches_out" >>"${STATUS_DIR}/_without"
   done < <(package_rows '[filename, .name // "", .current // "",

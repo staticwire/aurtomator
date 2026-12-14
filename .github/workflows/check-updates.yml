@@ -240,7 +240,7 @@ jobs:
           # verify and publish take about 10 s a package of their 20 minutes, so prepare takes 100
           # outdated packages
           name_re='^[a-z0-9][a-z0-9.+_-]*$'
-          # Only --publish writes _without and only this step writes _deferred and the _rules that
+          # Only --publish writes _without and _synced and only this step writes _deferred and the _rules that
           # publish reads, so the step takes _rules of builder as a list of names and deletes the rest
           declare -A rules_listed=()
           if [[ -f "$DATA/statuses/_rules" && ! -L "$DATA/statuses/_rules" ]]; then
@@ -248,7 +248,7 @@ jobs:
               [[ ! "$name" =~ $name_re ]] || rules_listed[$name]=1
             done <"$DATA/statuses/_rules"
           fi
-          rm -f "$DATA/statuses/_without" "$DATA/statuses/_deferred" "$DATA/statuses/_rules"
+          rm -f "$DATA/statuses/_without" "$DATA/statuses/_synced" "$DATA/statuses/_deferred" "$DATA/statuses/_rules"
           outdated=()
           to_prepare=()
           to_rules=()
@@ -1862,14 +1862,26 @@ jobs:
           # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
-          declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=()
+          declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=() host_unread=()
+          # Packages that the run left unchecked, a line each
+          unchecked=""
+          for status_file in "$STATUS_DIR"/*; do
+            [[ -f "$status_file" && "$(<"$status_file")" == "unchecked: "* ]] || continue
+            unchecked+="${status_file##*/}"$'\n'
+          done
           # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
-          # of the open issue of host $1
+          # of the open issue of host $1; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
             local body
+            [[ -z "${host_unread[$1]:-}" ]] || return 1
             [[ -z "${host_number[$1]:-}" ]] || return 0
             host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
-            body=$(gh issue view "${host_number[$1]}" --json body --jq .body)
+            if ! body=$(gh issue view "${host_number[$1]}" --json body --jq .body); then
+              host_unread[$1]=1
+              lost=$((lost + 1))
+              echo "::error::The run read no body of the issue of $1, so it leaves the issue as it is"
+              return 1
+            fi
             host_names[$1]=$(lib host_named <<<"$body")
             host_mark[$1]=$(printf '%s' "$body" | sha256sum | cut -c 1-16)
           }
@@ -1878,8 +1890,13 @@ jobs:
           read_host_comments() {
             local comments
             [[ -z "${host_commented[$1]+set}" ]] || return 0
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
-              --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))")
+            if ! comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
+              --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))"); then
+              host_unread[$1]=1
+              lost=$((lost + 1))
+              echo "::error::The run read no comments of the issue of $1, so it leaves the issue as it is"
+              return 1
+            fi
             host_commented[$1]=$(lib host_named <<<"$comments")
           }
           # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
@@ -1888,16 +1905,29 @@ jobs:
             local host="$1" pkg named counted body comment
             local -a added=()
             shift
-            read_host_issue "$host"
+            read_host_issue "$host" || return 0
             named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
             counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
-            if [[ -n "$counted" ]]; then
-              # Bodies that count packages without names show changes of the count alone
-              (($(grep -c . <<<"$named") + counted != $#)) || return 0
-            else
+            if [[ -z "$counted" ]]; then
               for pkg in "$@"; do
                 grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
               done
+            fi
+            # Packages that the run left unchecked stay in the body, so such runs name the packages that join it in a
+            # comment alone, as runs under the count do
+            if grep -qxF -f <(printf '%s' "$unchecked") <<<"$named"; then
+              ((${#added[@]} > 0)) && read_host_comments "$host" || return 0
+              for pkg in "${added[@]}"; do
+                grep -qxF -e "$pkg" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg"
+              done
+              return 0
+            fi
+            if [[ -n "$counted" ]]; then
+              # Bodies that count packages without names show changes of the count alone, in runs that checked
+              # every package, because the count can hold one that the run left unchecked
+              [[ -z "$unchecked" ]] || return 0
+              (($(grep -c . <<<"$named") + counted != $#)) || return 0
+            else
               ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
@@ -1952,10 +1982,9 @@ jobs:
                 if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
                   echo "Issue of $host open, so $pkg_name gets none"
                   # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
-                  if [[ "$NEWER" != true ]]; then
-                    read_host_issue "$host"
-                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}"; then
-                      read_host_comments "$host"
+                  if [[ "$NEWER" != true ]] && read_host_issue "$host"; then
+                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}" &&
+                      read_host_comments "$host"; then
                       grep -qxF -e "$pkg_name" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg_name"
                     fi
                   fi
@@ -2018,7 +2047,7 @@ jobs:
           # Packages published without some arches have one issue, whatever version its title names
           if [[ -f "$STATUS_DIR/_without" ]]; then
             while IFS=$'\t' read -r pkg_name version arches; do
-              # Packages named alone have a YAML that yq cannot read, and keep the arch issue they have
+              # Packages named alone have a YAML that yq cannot read or that names another package, and keep the arch issue they have
               [[ -n "$pkg_name" && -n "$arches" ]] || continue
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
@@ -2048,10 +2077,16 @@ jobs:
               --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
           }
           others_notice() {
-            local title="🔔 $1: commits by others in the AUR" key number numbers old body
+            local title="🔔 $1: commits by others in the AUR" key number numbers old body synced
             key=$(lib others_key "$STATUS_DIR/$1")
             use_closed update-notice
             numbers=$(closed_numbers update-notice "$title")
+            # Pushes whose YAML commit is missing gave their list in their run, after their commit
+            synced=$(awk -F'\t' -v p="$1" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
+            if [[ -n "$synced" ]]; then
+              listed=$(lib open_issues update-notice closed "$synced" changed)
+              numbers+=" $(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$listed")"
+            fi
             for number in $numbers; do
               old=$(posted "$number")
               if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
@@ -2137,10 +2172,15 @@ jobs:
             export ISSUE_WRITE_MAX=$((${ISSUE_WRITE_MAX:-450} + 10)) ISSUE_POINTS_KEEP=0
             grouped_title="❌ ${#grouped[@]} failed packages of run $GITHUB_RUN_NUMBER"
             create_issue auto-update "$grouped_title" "$body"
-            # GitHub asks for a minute after a refusal for its limits
+            # GitHub asks for a minute after a refusal for its limits, and can create an issue that it answers with an error
             if [[ "$created" != true ]]; then
               sleep "${ISSUE_RETRY_S:-60}"
-              create_issue auto-update "$grouped_title" "$body"
+              listed=$(lib open_issues auto-update)
+              if awk -v t="$grouped_title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
+                created=true
+              else
+                create_issue auto-update "$grouped_title" "$body"
+              fi
             fi
             if [[ "$created" != true ]]; then
               echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds each whole error"
@@ -2149,7 +2189,7 @@ jobs:
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost issues, notices or comments on notices are not created, and the log of this step holds the bodies of the notices"
+            echo "::error::$lost issues, notices or comments are not written, and the log of this step names each and holds the bodies of the notices"
             exit 1
           fi
 

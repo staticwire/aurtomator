@@ -8,7 +8,7 @@
 # 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
 # 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
-# and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit code 4
+# and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit codes 4 and 5
 
 set -euo pipefail
 SCRIPT_DIR=${BASH_SOURCE[0]%/*}
@@ -158,15 +158,22 @@ rebuild_at_base=$REBUILD
 check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$rebuild_at_base" || handed_rc=$?
 # The arches of the update, when arch=() is a line of plain names
 final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final_words=""
+# Write to last_updated the UTC day of the commit at the head, today at the latest, as the cooldown of the next
+# version counts from the day its version reached the AUR
+date_by_head() {
+  local day
+  day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
+  [[ "$day" < "$(date -u +%F)" ]] || day=$(date -u +%F)
+  pkg_set "$PKG_FILE" .last_updated "$day"
+}
 if ((handed_rc == 0)); then
   log_ok "$PKG_NAME already at $VERSION on AUR, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
-  # The AUR holds this version without a commit of this YAML, so the cooldown of the
-  # next version starts today
+  # The AUR holds this version without a commit of this YAML
   lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
     lags=1
-    pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+    date_by_head
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
@@ -195,7 +202,7 @@ if ((handed_rc == 0)); then
   # YAML takes what the push writes
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
   yq -i 'del(.accept_moved)' "$PKG_FILE"
-  [[ -z "$REBUILD" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+  [[ -z "$REBUILD" ]] || date_by_head
   write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
   exit 4
 fi
@@ -203,16 +210,17 @@ fi
 
 # Write the state of the own push of version $1 at the head, whose YAML commit is missing
 sync_lost_push() {
-  local asset="" day words wait_version keep=""
+  local asset="" words wait_version keep=""
   local -a lost_out=()
-  [[ -z "$ASSET_VAR" ]] || asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
-  pkg_set_current "$PKG_FILE" "$1" "$asset"
-  # The cooldown counts from the day of that push, and the run read no sources of its version
-  day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
-  if [[ "$day" > "$(date -u +%F)" ]]; then
-    day=$(date -u +%F)
+  # Pushers of the AUR repo write the asset line, so a value that no run writes leaves current_asset unset
+  if [[ -n "$ASSET_VAR" ]]; then
+    asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
+    validate_asset_value "$asset" 2>/dev/null || asset=""
   fi
-  pkg_set "$PKG_FILE" .last_updated "\"$day\""
+  pkg_set_current "$PKG_FILE" "$1" "$asset"
+  [[ -n "$asset" ]] || yq -i 'del(.current_asset)' "$PKG_FILE"
+  # The run read no sources of the version of that push
+  date_by_head
   yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
   words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
   wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')
@@ -233,10 +241,39 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pk
   validate_pkgver "$aur_version" 2>/dev/null; then
   write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
+    # Runs push the versions that upstream gives, so an own head above the update is a push of no run
+    if (($(vercmp "$aur_version" "$VERSION") > 0)); then
+      log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
+      exit 1
+    fi
     sync_lost_push "$aur_version"
     log_warn "The AUR has the push of $PKG_NAME $aur_version without its YAML commit, so the YAML takes it, and the next run checks $VERSION against it"
+    aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
     exit 5
   fi
+fi
+
+# Succeeds when the head, other than accept_moved.aur of the move, is an own commit at the pkgver of its parent with
+# another pkgrel and the arches of the update: the rebuild of a run whose YAML commit is missing, as SKIP sums stay
+rebuild_pushed() {
+  local seen parent own
+  seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""')
+  [[ "$seen" =~ ^[0-9a-f]{40}$ && "$head" != "$seen" && "$aur_version" == "$VERSION" ]] || return 1
+  [[ "$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')" == "$final_words" ]] || return 1
+  parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || return 1
+  git -C "$aur_dir" cat-file blob "$parent:PKGBUILD" >"${tmp_dir}/PKGBUILD.parent" 2>/dev/null || return 1
+  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgver)" == "$VERSION" ]] || return 1
+  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel)" != "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" ]] || return 1
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]
+}
+if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
+  log_ok "The AUR head of $PKG_NAME is the rebuild of the move that accept_moved names, nothing to do"
+  [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
+  [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+  yq -i 'del(.accept_moved)' "$PKG_FILE"
+  exit 2
 fi
 
 prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1)
@@ -291,6 +328,6 @@ else
   yq -i 'del(.current_source)' "$PKG_FILE"
 fi
 yq -i 'del(.accept_moved)' "$PKG_FILE"
-[[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "\"$(date -u +%Y-%m-%d)\""
+[[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
 arch_state_after "$PKG_FILE" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
 log_ok "Updated $PKG_FILE with current: $VERSION"
