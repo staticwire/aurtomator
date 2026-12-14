@@ -417,11 +417,12 @@ fi
 
 rm -rf "$STATUS_DIR"
 mkdir -p "$STATUS_DIR"
-# The issues job reads the sources of the packages, the sources that moved from them and the commits
-# of others under a push
+# The issues job reads the sources of the packages, the sources that moved from them, the commits
+# of others under a push and the commit times of synced pushes
 : >"${STATUS_DIR}/_sources"
 : >"${STATUS_DIR}/_moved"
 : >"${STATUS_DIR}/_others"
+: >"${STATUS_DIR}/_synced"
 if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
   printf '%s' "${CHECKED[_sources]:+${CHECKED[_sources]}$'\n'}" >"${STATUS_DIR}/_sources"
   _clean_sources "${STATUS_DIR}/_sources"
@@ -888,6 +889,16 @@ record_others() {
   local list="${WORK_DIR}/prepared/$1/others"
   [[ -f "$list" && ! -L "$list" ]] || return 0
   awk -v p="$1" '{ print p "\t" $0 }' "$list" >>"${STATUS_DIR}/_others"
+}
+
+# Appends to _synced the commit time of the push of package $1 whose YAML commit is missing, which
+# publish-pkg.sh hands over, for the issue step
+record_synced() {
+  local file="${WORK_DIR}/prepared/$1/synced" time
+  [[ -f "$file" && ! -L "$file" ]] || return 0
+  time=$(head -c 64 "$file")
+  [[ "$time" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 0
+  printf '%s\t%s\n' "$1" "$time" >>"${STATUS_DIR}/_synced"
 }
 
 # Print the line of package $1 in _arches of the check run. awk compares two fields that look
@@ -1378,6 +1389,7 @@ run_package() {
       echo "$pushed" >"${STATUS_DIR}/${pkg_name}"
       ((updated++)) || true
       record_others "$pkg_name"
+      record_synced "$pkg_name"
       ;;
     publish:5)
       # Exit code 5: the YAML took an own push of another version, and the next run checks this one again

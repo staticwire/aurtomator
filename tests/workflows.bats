@@ -3893,6 +3893,19 @@ no_issue_write() {
   [ "$output" = "0" ]
 }
 
+# The run of a push whose YAML commit is missing can give its notice, and the maintainer can close it
+@test "check-updates: a notice created after the commit of a synced push holds back another one" {
+  GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it' \
+    _synced=$'foo\t2026-12-10T06:30:00Z'
+  [ "$status" -eq 0 ]
+  no_call '^issue create'
+  # Notices created before the commit belong to an earlier push
+  GH_CLOSED_TITLES='🔔 foo: 2.0 notice' run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it' \
+    _synced=$'foo\t2026-12-10T08:00:00Z'
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+}
+
 # Each package keeps the notice of its newest version with notes, and titles with no version stay open
 @test "check-updates: a new notice closes the notices of other versions of the package" {
   local titles=$'🔔 foo: 29 notice\n🔔 foo: commits by others in the AUR\n🔔 foo-bar: 29 notice\n🔔 foo: 29+0 notice\n🔔 foo: read this notice'

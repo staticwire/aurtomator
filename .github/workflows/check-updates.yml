@@ -1958,6 +1958,13 @@ jobs:
                     echo "Issue closed: $title"
                     continue
                   fi
+                  # Pushes whose YAML commit is missing have the notice of their run, created after their commit
+                  synced=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
+                  if [[ -n "$synced" ]] && listed=$(lib open_issues update-notice all "$synced") &&
+                    awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
+                    echo "The push of $pkg_name has its notice: $title"
+                    continue
+                  fi
                   if [[ "$NOTICES_ONLY" == true ]]; then
                     use_later
                     if later_notice "$pkg_name"; then

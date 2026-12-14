@@ -1590,6 +1590,23 @@ current: '1.0.0'"
   [ ! -e "$PREPARED/others" ]
 }
 
+# The notice of that run holds back the notice of the sync
+@test "publish-pkg: hands over the commit time of its own head when the YAML lags the AUR" {
+  setup_publish
+  GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ ! -e "$PREPARED/synced" ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(cat "$PREPARED/synced")" = "2026-12-10T03:30:00Z" ]
+  # The YAML at the version hands over nothing
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ ! -e "$PREPARED/synced" ]
+}
+
 @test "publish-pkg: lists nothing under its own head when the YAML lags the AUR and no commit is of others" {
   local work="$TEST_TMPDIR/aur-work-demo"
   setup_publish
@@ -3757,6 +3774,26 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "updated: 2.0.0" ]
+}
+
+@test "check-all --publish: hands the commit time of a synced push to _synced" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  echo 2026-12-10T03:30:00Z >"$TEST_TMPDIR/out/prepared/pkg/synced"
+  stub_script publish-pkg.sh 4
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/_synced")" = "pkg"$'\t'"2026-12-10T03:30:00Z" ]
+  # Other text names no time
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  echo "2026-12-10 03:30" >"$TEST_TMPDIR/out/prepared/pkg/synced"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -s "$TEST_TMPDIR/.status/_synced" ]
 }
 
 # Exit code 5 syncs an own push of another version, and the next run finds the version again

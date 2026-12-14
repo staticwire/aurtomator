@@ -8,6 +8,7 @@
 # 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
 # 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
+# and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit code 4
 
 set -euo pipefail
 SCRIPT_DIR=${BASH_SOURCE[0]%/*}
@@ -88,6 +89,7 @@ load_config
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 base=$(prepared_base "$PREPARED") || exit 1
+rm -f -- "${PREPARED}/synced"
 
 # Write to <prepared-dir>/others the commits of others under the push on the AUR head, at pkgrel $1 of version $3
 # or of the update, for the issue of the run; with $2, under an own head alone, setting own_head
@@ -182,7 +184,11 @@ if ((handed_rc == 0)); then
     # The run of an own push on the head can end before its YAML commit and its notice, so
     # the sync reports that push, as exit code 4 reports the push of an earlier attempt
     [[ -z "$lags" ]] || write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" lost || exit 1
-    [[ -z "$own_head" ]] || exit 4
+    if [[ -n "$own_head" ]]; then
+      # The notice of the run of that push, created after its commit, holds back the notice of the sync
+      TZ=UTC0 git -C "$aur_dir" log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$head" >"${PREPARED}/synced"
+      exit 4
+    fi
     exit 2
   fi
   # Heads past base hold the push of an earlier attempt, whose status job may not have run, so the
