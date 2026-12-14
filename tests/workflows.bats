@@ -5110,7 +5110,9 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
 # Run lines name the run that wrote a notice, and only notices of later runs of the same workflow hold back the notice
 @test "check-updates: older re-runs write the notice of their push next to notices of other runs" {
   local runs=https://github.com/owner/fork/actions/runs body
-  for body in "\"Run: $runs/6000\"" "\"Run: $runs/4007\"" "\"Package: x Run: $runs/5041\\nRun: $runs/4000\"" null; do
+  # The first Run line counts, and a later one can come from the notes of the notice
+  for body in "\"Run: $runs/6000\"" "\"Run: $runs/4007\"" "\"Package: x Run: $runs/5041\\nRun: $runs/4000\"" \
+    "\"Run: $runs/4000\\nNote\\nRun: $runs/5041\"" null; do
     NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
       GH_BODIES="{\"🔔 foo: 1.9 notice\": $body}" run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
     [ "$status" -eq 0 ] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "issue create --title 🔔 foo: 2.0 notice --label update-notice --body-file -" ] || {
