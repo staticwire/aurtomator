@@ -1172,6 +1172,10 @@ MOCKCURL
   [ "$status" -eq 1 ]
   CURL_GET_RC=28 CURL_GET_W="000 " run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
+  # curl stops at a redirect whose body is past --max-filesize
+  CURL_GET_RC=63 CURL_GET_W="302 application/octet-stream" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Source URL unreachable"* ]]
 }
 
 # === arch.sh ===
@@ -1410,7 +1414,7 @@ MOCKCURL
 }
 
 # Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
-# --max-filesize with 63 after the status of the answer
+# --max-filesize with 63 after the status of the answer, which is a redirect when its body is past it
 @test "arch.sh: probe_url reads the first byte with GET after HEAD gives 403 or 405" {
   local entry rc expected
   local -a cases=(
@@ -1419,6 +1423,8 @@ MOCKCURL
     "403 application/xml|0|404 text/html|1"
     "403 application/xml|0|200 text/html|1"
     "403 application/xml|63|403 application/xml|3"
+    "403 application/xml|63|302 text/html|2"
+    "403 application/xml|63|307 application/octet-stream|2"
     "405 text/html|28|000 |2"
     "403 application/xml|7||2"
   )
@@ -1439,7 +1445,7 @@ MOCKCURL
     rc=$?
   [ "$rc" -eq 3 ]
   [ "$PROBE_CODE" = 429 ]
-  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "--globoff -sL -r 0-0 --max-filesize 1 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "--globoff -sL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
   # Other statuses of HEAD send no GET
   rm "$TEST_TMPDIR/curl.args"
   CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
