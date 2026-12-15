@@ -118,6 +118,8 @@ upstream:
 
 `validate-pkg.sh` refuses `tag_version_replace` without `tag_version_regex`, with characters other than `A-Za-z0-9._+` outside `\1` to `\9` and `\p`, with `\p` outside [github-nightly](#github-nightly), or with groups the regex does not have. Both fields work with `github-tag`, `github-nightly`, `gitlab-tag`, `gitea-tag`, `gitea-release` and `git-tag` too, and with no other strategy.
 
+Tags that `tag_version_regex` does not match give no version. When upstream changes its tag scheme, the package stays at the newest matching version and counts as up to date as long as the tags that the strategy reads hold a match. Once they hold none, as for `gitlab-tag` and `gitea-tag` after 100 and 50 newer tags, the check fails.
+
 ### github-tag
 
 **Upstream:** the tags of the repository, from `git ls-remote --tags --refs https://github.com/{owner}/{repo}.git`.
