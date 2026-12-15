@@ -751,7 +751,8 @@ github_prefetch() {
     # The alias rN gives the place of the repository in the batch, and a missing one has null. yq 4.54.1
     # lets every value through a select after "as", so the expression binds no variable.
     lines=$(yq -r -p json '.data // {} | to_entries | .[] | select(.value != null) |
-      ((select(.value.latestRelease != null) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
+      ((select(.value.latestRelease != null and .value.latestRelease.isPrerelease != true and
+        .value.latestRelease.isDraft != true) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
         "name": .name, "draft": .isDraft, "prerelease": .isPrerelease, "published_at": .publishedAt,
         "created_at": .createdAt, "body": .description, "tag_commit": (.tagCommit.oid // null),
         "assets": (if (.releaseAssets.totalCount // 101) <= 100 then

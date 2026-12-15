@@ -5121,6 +5121,35 @@ current: '1.0.0'"
   grep -qF 'tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } }' "$MOCK_FILES_DIR/graphql.log"
 }
 
+# GitHub documents latestRelease of GraphQL without the rule of REST /releases/latest, which takes
+# no pre-release and no draft
+@test "github_prefetch: keeps no pre-release or draft as the latest release" {
+  local node
+  graphql_packages
+  node='"tagName":"v3.0.0","name":"x","publishedAt":"2026-01-02T00:00:00Z","createdAt":"2026-01-01T00:00:00Z","description":"notes","tagCommit":null,"releaseAssets":{"totalCount":0,"nodes":[]}'
+  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":{\"isDraft\":false,\"isPrerelease\":true,$node},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":{\"isDraft\":true,\"isPrerelease\":false,$node},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
+    >"$MOCK_FILES_DIR/graphql.json"
+  prefetch_latest() {
+    run --separate-stderr bash -c 'source "$0/scripts/lib.sh"
+      export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
+      AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
+      github_prefetch "$0"/packages/*.yml
+      for repo in a b; do
+        if [[ -e "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")" ]]; then
+          echo "$repo kept"
+        else
+          echo "$repo left"
+        fi
+      done' "$TEST_TMPDIR"
+  }
+  prefetch_latest
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a left\nb left' ]
+  yq -i -o json '.data.r1.latestRelease.isDraft = false' "$MOCK_FILES_DIR/graphql.json"
+  prefetch_latest
+  [ "$output" = $'a left\nb kept' ]
+}
+
 # The workflow runs it as root, which parses no answer, so builder parses them without the tokens.
 # Each host of the table gets the token of its own variable, and other hosts get none.
 @test "gitlab_prefetch: asks each GitLab host of the table with its own token" {
