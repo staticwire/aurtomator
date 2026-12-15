@@ -10664,6 +10664,11 @@ current_source:
 # GitHub lists 100 issues a page
 @test "check-all: reads the open issues of moved sources on 10 pages" {
   local page
+  export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  # The pages of the list that the run asked for
+  issue_pages() {
+    grep -o 'labels=update-held&state=open&per_page=100&page=[0-9]*' "$CURL_ARGS_LOG" | cut -d= -f5 | paste -sd ' ' -
+  }
   moved_package "current_source:
   commit: $(repeat_char d 40)"
   stand_in_source
@@ -10677,14 +10682,18 @@ current_source:
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  # Pages of fewer than 100 issues end the list
+  [ "$(issue_pages)" = "1 2" ]
   # Full pages up to the tenth leave the eleventh unread
   mv "$MOCK_FILES_DIR/issues-2.json" "$MOCK_FILES_DIR/issues-11.json"
   for page in {2..10}; do
     cp "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues-$page.json"
   done
+  rm "$CURL_ARGS_LOG"
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(issue_pages)" = "1 2 3 4 5 6 7 8 9 10" ]
   mv "$MOCK_FILES_DIR/issues-11.json" "$MOCK_FILES_DIR/issues-10.json"
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
