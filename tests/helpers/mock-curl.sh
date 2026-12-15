@@ -603,7 +603,7 @@ case "$url" in
     ;;
 
   # Releases of savonet/liquidsoap: v2.4.6 with builds for two OCaml versions, v2.5.0-rc1 for one.
-  # MOCK_RELEASE_AGE (hours), MOCK_RELEASE_DATE, MOCK_ASSETS and MOCK_RELEASE_STATUS set v2.5.0-rc1.
+  # MOCK_RELEASE_AGE (hours), MOCK_RELEASE_DATE, MOCK_ASSETS, MOCK_RELEASE_STATUS and MOCK_PRERELEASE set v2.5.0-rc1.
   *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.4.6)
     printf '{"tag_name": "v2.4.6", "published_at": "2026-10-09T13:47:40Z", "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
       '{"name": "liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb"}, {"name": "liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"}'
@@ -616,8 +616,8 @@ case "$url" in
       assets+="$sep{\"name\": \"$name\"}"
       sep=", "
     done
-    printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
-      "${MOCK_RELEASE_DATE:-$(date -u -d "-${MOCK_RELEASE_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}" "$assets"
+    printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "prerelease": %s, "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
+      "${MOCK_RELEASE_DATE:-$(date -u -d "-${MOCK_RELEASE_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}" "${MOCK_PRERELEASE:-false}" "$assets"
     ;;
   # GitHub answers 404 for a tag without a release, as for a draft
   *api.github.com/repos/asset-owner/asset-repo/releases/tags/*)

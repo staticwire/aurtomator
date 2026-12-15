@@ -4,12 +4,11 @@
 #
 # Sourced by lib.sh, after common.sh.
 
-# Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, turned
-# as check-update.sh turns the version of the strategy, or fail with the reason
-version_tag() {
-  local file="$1" pkgver="$2" project regex replace dash format tag pkgvers i
-  local -a all_tags taken=() all_pkgvers found=()
-  project=$(pkg_get "$file" '.upstream.project // ""')
+# Print a line of the tag and its pkgver, split by a tab, for each tag name on stdin that the
+# tag_version_regex of package file $1 takes, turned as check-update.sh turns the version of the strategy
+tag_pkgvers() {
+  local file="$1" regex replace dash format tag pkgvers i
+  local -a all_tags taken=() all_pkgvers
   regex=$(pkg_get "$file" '.upstream.tag_version_regex // ""')
   replace=$(pkg_get "$file" '.upstream.tag_version_replace // ""')
   dash=$(pkgver_dash "$file")
@@ -23,8 +22,20 @@ version_tag() {
     while IFS= read -r version; do to_pkgver "$version" "$dash" "$format"; done) || return 1
   mapfile -t all_pkgvers <<<"$pkgvers"
   for i in "${!taken[@]}"; do
-    [[ "${all_pkgvers[i]:-}" != "$pkgver" ]] || found+=("${taken[i]}")
+    printf '%s\t%s\n' "${taken[i]}" "${all_pkgvers[i]:-}"
   done
+}
+
+# Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, or
+# fail with the reason
+version_tag() {
+  local file="$1" pkgver="$2" project pairs tag version
+  local -a found=()
+  project=$(pkg_get "$file" '.upstream.project // ""')
+  pairs=$(tag_pkgvers "$file") || return 1
+  while IFS=$'\t' read -r tag version; do
+    [[ "$version" != "$pkgver" ]] || found+=("$tag")
+  done <<<"$pairs"
   if ((${#found[@]} == 0)); then
     log_err "No tag of ${project} gives version ${pkgver}"
     return 1

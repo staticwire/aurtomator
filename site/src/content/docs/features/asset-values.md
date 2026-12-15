@@ -29,6 +29,8 @@ The check takes the one tag that gives the version, as `github-tag` reads tags, 
 
 Upstream can push a tag before it publishes the release: liquidsoap uploads the assets to a draft, which the API shows only to users who can push until liquidsoap publishes the release. Releases without matching assets wait 24 hours from their `published_at`, and tags without releases 24 hours from the tagger date of an annotated tag or the commit date of a lightweight one, with status `pending`. After that the check fails and names the release assets. Lightweight tags carry no date of their own, so a lightweight tag on a commit older than 24 hours fails the check in every run until the release is out. Tag and commit dates more than 24 hours after the run fail the check at once.
 
+Packages with `current` wait from the date of the oldest version after `current` when that date is earlier, so versions that upstream publishes less than 24 hours apart share one wait. That version is one the strategy takes: `github-release` skips pre-releases and tags without a release, and `github-tag` without `tag_version_regex` takes tags of the form `v1.2.3` or `1.2.3` alone.
+
 For packages at `current`, values other than `current_asset` are rebuilds of that version. YAML files without `current_asset` get it in their first run, with no push when the AUR already has the value.
 
 | Status | README | Meaning |

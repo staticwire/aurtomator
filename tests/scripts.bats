@@ -9259,6 +9259,36 @@ pkgver_dash: ''"
   [[ "$output" == *"liq 2.5.0rc2: tag v2.5.0-rc2 has no release"* ]]
 }
 
+# Upstream can publish versions less than a day apart, each without the asset
+@test "check-asset: counts the wait from the oldest version after current" {
+  liquidsoap_package
+  yq -i '.current = "2.5.0rc1"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  MOCK_RELEASE_AGE=1 MOCK_TAG_AGE=30 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  MOCK_RELEASE_AGE=2 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+}
+
+# github-release takes no pre-release and github-tag without tag_version_regex no tag of another form
+@test "check-asset: counts no wait from a version that the strategy leaves out" {
+  liquidsoap_package
+  yq -i '.strategy = "github-release" | .current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_PRERELEASE=true MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+
+  yq -i '.strategy = "github-tag" | del(.upstream.tag_version_regex)' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+}
+
 # git takes any committer date, and a date far ahead would keep the wait
 # going in every run
 @test "check-asset: fails for a tag whose commit is dated more than a day ahead" {
