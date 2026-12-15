@@ -742,12 +742,12 @@ find_asset() {
   printf '%s\t%s\n' "$2" "$ASSET_VALUE" >>"${STATUS_DIR}/_assets"
 }
 
-# Succeeds for package file $1 of a strategy whose versions are GitHub tags
+# Succeeds for package file $1 of a strategy whose versions are GitHub tags, or the assets of a fixed one
 source_strategy() {
   case "$(pkg_get "$1" '.strategy // ""')" in
     github-release | github-tag) return 0 ;;
   esac
-  return 1
+  fixed_tag "$1" >/dev/null
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_TAG to what check-source.sh reads for version $2 of package $1.
@@ -811,6 +811,8 @@ source_current() {
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
     SOURCE_FLAG=check SOURCE_FIRST=true
   fi
+  # Upstream uploads the assets of fixed tags anew, and prepare hands over the files of the AUR when their checksums stay
+  [[ "$SOURCE_FLAG" != check ]] || ! fixed_tag "$file" >/dev/null || SOURCE_FLAG=accept
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
@@ -1192,7 +1194,10 @@ run_package() {
       [[ -z "$(source_map_diff "$pkg_file" current_source)" ]]; then
       record_source "$pkg_name" "$pkg_file"
     fi
-    [[ "$SOURCE_FLAG" != accept ]] || latest="$current"
+    if [[ "$SOURCE_FLAG" == accept ]]; then
+      latest="$current"
+      [[ -z "$SOURCE_FIRST" ]] || SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
+    fi
   fi
 
   if [[ -z "$latest" ]]; then
@@ -1503,9 +1508,9 @@ fi
 # The REST requests of the hour that a check run with GITHUB_TOKEN leaves to publish and the issues job,
 # and the package files whose check asks REST: GitHub releases outside the answers of GraphQL, and assets
 readonly REST_RESERVE=400
-# The most REST requests of one check: 11 of github-release with tag_version_regex, 4 of check-asset.sh,
-# 1 of check-source.sh
-readonly REST_PER_CHECK=16
+# The most REST requests of one check: 11 of github-release with tag_version_regex, 8 of check-asset.sh with
+# the release list and one tag date of the versions after current, 1 of check-source.sh
+readonly REST_PER_CHECK=20
 REST_LEFT="" REST_SINCE=10
 declare -A REST_FILES=()
 # Checks of a run for the packages of a strategy whose host caps the requests of a day: repology.org

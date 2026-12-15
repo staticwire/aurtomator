@@ -9824,6 +9824,45 @@ pkgver_dash: ''"
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
 }
 
+# Fixed tags rebuild for their assets, which the real checksums cover
+@test "update-pkg --rebuild: hands a fixed tag over to the AUR files beside a SKIP source when the other checksums stay" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  cmp "$OLD" "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
+@test "update-pkg --rebuild: hands a fixed tag with SKIP checksums alone over to the AUR files" {
+  create_test_package "demo" "github-asset" "upstream:
+  project: owner/repo
+  tag: models
+  assets: [demo.tar.gz]
+current: '20261001'"
+  write_pkgbuild "$OLD" 20261001 2 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 20261001 2 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 20261001 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  cmp "$OLD" "$TEST_TMPDIR/out/demo/PKGBUILD"
+
+  # Other strategies push the rebuild
+  yq -i '.strategy = "github-release" | del(.upstream.tag) | del(.upstream.assets)' "$TEST_TMPDIR/packages/demo.yml"
+  rm -rf "$TEST_TMPDIR/out"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 20261001 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  grep -qx 'pkgrel=3' "$TEST_TMPDIR/out/demo/PKGBUILD"
+}
+
 # The branch of a git source behind SKIP moves under the checksums of the other sources
 @test "update-pkg --rebuild: raises pkgrel beside a SKIP source when the other checksums stay" {
   create_test_package "demo" "github-tag" "upstream:
@@ -9970,6 +10009,19 @@ publish_skip_rebuild() {
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
+}
+
+@test "publish-pkg --rebuild: takes no own rebuild whose checksums differ from the prepared ones" {
+  local moved
+  moved=$(printf 'f%.0s' {1..64})
+  setup_skip_rebuild
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | sed $'s/^\tpkgrel = .*/\tpkgrel = 4/' >"$TEST_TMPDIR/rebuild.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
+  sed -i "s/$H1/$moved/" "$TEST_TMPDIR/out/demo/PKGBUILD" "$TEST_TMPDIR/out/demo/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = true ]
 }
 
 @test "publish-pkg --rebuild: takes no own rebuild whose .SRCINFO lacks pkgver" {

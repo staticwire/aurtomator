@@ -145,6 +145,15 @@ already_on_aur() {
   exit 2
 }
 
+# Hand a rebuild over to the files of the AUR when its PKGBUILD equals theirs apart from pkgrel
+same_rebuild() {
+  git -C "$aur_dir" cat-file blob HEAD:PKGBUILD >"${tmp_dir}/PKGBUILD.aur" || exit 1
+  if cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "${tmp_dir}/PKGBUILD.aur") <(sed 's/^pkgrel=.*/pkgrel=/' "${aur_dir}/PKGBUILD"); then
+    cat "${tmp_dir}/PKGBUILD.aur" >"${aur_dir}/PKGBUILD"
+    already_on_aur
+  fi
+}
+
 # Write the .SRCINFO of the updated PKGBUILD to signers.SRCINFO, and read its validpgpkeys and
 # arches into pgp_keys and pgp_arches
 pgp_keys=()
@@ -304,6 +313,8 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
     arch_sum_lines "${aur_dir}/PKGBUILD" "$gone" drop "$back_sums" >"${tmp_dir}/PKGBUILD.sums"
     cat "${tmp_dir}/PKGBUILD.sums" >"${aur_dir}/PKGBUILD"
   fi
+  # Fixed tags rebuild for new assets, and a SKIP takes each asset as it is
+  [[ -z "$REBUILD" ]] || ! fixed_tag "$PKG_FILE" >/dev/null || same_rebuild
   # makepkg checks no source here, so the signed git tags of validpgpkeys are checked alone
   read_signers
   mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
@@ -328,13 +339,10 @@ else
     log_err "'updpkgsums' failed, refusing to push stale checksums"
     exit 1
   }
-  # Rebuilds whose sources all keep the real checksums of the AUR change pkgrel alone
-  if [[ -n "$REBUILD" ]] && ! has_skip_checksums "${aur_dir}/PKGBUILD"; then
-    git -C "$aur_dir" cat-file blob HEAD:PKGBUILD >"${tmp_dir}/PKGBUILD.aur" || exit 1
-    if cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "${tmp_dir}/PKGBUILD.aur") <(sed 's/^pkgrel=.*/pkgrel=/' "${aur_dir}/PKGBUILD"); then
-      cat "${tmp_dir}/PKGBUILD.aur" >"${aur_dir}/PKGBUILD"
-      already_on_aur
-    fi
+  # Rebuilds whose sources all keep the real checksums of the AUR change pkgrel alone; fixed tags
+  # rebuild for new assets, whose checksums are real beside a SKIP
+  if [[ -n "$REBUILD" ]] && { ! has_skip_checksums "${aur_dir}/PKGBUILD" || fixed_tag "$PKG_FILE" >/dev/null; }; then
+    same_rebuild
   fi
   read_signers
   if ((${#pgp_keys[@]} == 0)); then

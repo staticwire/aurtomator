@@ -4,12 +4,11 @@
 #
 # Sourced by lib.sh, after common.sh.
 
-# Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, turned
-# as check-update.sh turns the version of the strategy, or fail with the reason
-version_tag() {
-  local file="$1" pkgver="$2" project regex replace dash format tag pkgvers i
-  local -a all_tags taken=() all_pkgvers found=()
-  project=$(pkg_get "$file" '.upstream.project // ""')
+# Print a line of the tag and its pkgver, split by a tab, for each tag name on stdin that the
+# tag_version_regex of package file $1 takes, turned as check-update.sh turns the version of the strategy
+tag_pkgvers() {
+  local file="$1" regex replace dash format tag pkgvers i
+  local -a all_tags taken=() all_pkgvers
   regex=$(pkg_get "$file" '.upstream.tag_version_regex // ""')
   replace=$(pkg_get "$file" '.upstream.tag_version_replace // ""')
   dash=$(pkgver_dash "$file")
@@ -23,8 +22,20 @@ version_tag() {
     while IFS= read -r version; do to_pkgver "$version" "$dash" "$format"; done) || return 1
   mapfile -t all_pkgvers <<<"$pkgvers"
   for i in "${!taken[@]}"; do
-    [[ "${all_pkgvers[i]:-}" != "$pkgver" ]] || found+=("${taken[i]}")
+    printf '%s\t%s\n' "${taken[i]}" "${all_pkgvers[i]:-}"
   done
+}
+
+# Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, or
+# fail with the reason
+version_tag() {
+  local file="$1" pkgver="$2" project pairs tag version
+  local -a found=()
+  project=$(pkg_get "$file" '.upstream.project // ""')
+  pairs=$(tag_pkgvers "$file") || return 1
+  while IFS=$'\t' read -r tag version; do
+    [[ "$version" != "$pkgver" ]] || found+=("$tag")
+  done <<<"$pairs"
   if ((${#found[@]} == 0)); then
     log_err "No tag of ${project} gives version ${pkgver}"
     return 1
@@ -46,12 +57,34 @@ release_assets_used() {
   return 1
 }
 
+# Print the tag that holds every version of package file $1, of github-asset and of github-nightly
+# on a fixed tag, or fail for other packages
+fixed_tag() {
+  local tag
+  case "$(pkg_get "$1" '.strategy // ""')" in
+    github-asset) tag=$(pkg_get "$1" '.upstream.tag // ""') ;;
+    github-nightly)
+      [[ -z "$(pkg_get "$1" '.upstream.nightly_tag_regex // ""')" && -z "$(pkg_get "$1" '.upstream.channel // ""')" ]] ||
+        return 1
+      tag=$(pkg_get "$1" '.upstream.nightly_tag // "nightly"')
+      [[ "$tag" != latest && "$tag" != *-* ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  [[ -n "$tag" ]] || return 1
+  printf '%s\n' "$tag"
+}
+
 # Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
-# assets of the releases of GitHub project $5
+# assets of the releases of GitHub project $5; fixed tags move with each upload
 source_record_write() {
-  local assets=""
-  ! release_assets_used "$4" "$5" || assets=$3
-  C=$2 A=$assets yq -i '.current_source = ({"commit": strenv(C), "assets": strenv(A)} |
+  local commit=$2 assets=""
+  if [[ -n "$3" ]] && fixed_tag "$1" >/dev/null; then
+    commit="" assets=$3
+  elif release_assets_used "$4" "$5"; then
+    assets=$3
+  fi
+  C=$commit A=$assets yq -i '.current_source = ({"commit": strenv(C), "assets": strenv(A)} |
     with_entries(select(.value != "")))' "$1"
 }
 

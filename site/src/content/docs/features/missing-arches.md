@@ -27,7 +27,7 @@ Each check sends `HEAD` requests to the `https` URLs of `source_<arch>` at the n
 | arch left out is back, at a new version | `new_version` | update puts the arch back |
 | arch left out is back, at `current` | `arch_back` | update puts the arch back at `current` |
 
-The wait starts in the first run that finds the archive missing, and newer versions start a new wait. `pending` packages open no issue. The log names the missing archive:
+The wait starts in the first run that finds the archive missing. Newer versions that lack only arches of that wait keep its start, and the arch leaves 24 hours after the first version without it. Newer versions that lack another arch start a new wait. `pending` packages open no issue. The log names the missing archive:
 
 ```text
 ⚠️  jdk-temurin-ea-bin 28+23: no archive for aarch64 at https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28+23-ea-beta/OpenJDK-jdk_aarch64_linux_hotspot_28_23-ea.tar.gz

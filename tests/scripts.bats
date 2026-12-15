@@ -5220,10 +5220,10 @@ current: '1.0.0'"
   [[ "$(cat "$TEST_TMPDIR/.status/s")" != unchecked:* ]]
   [[ "$output" == *"a: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check"* ]]
   run ! grep -q repos/owner/a/releases "$CURL_ARGS_LOG"
-  # A check asks at most 16 requests, and the reserve stays after them
-  MOCK_REST_LEFT=415 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  # A check asks at most 20 requests, and the reserve stays after them
+  MOCK_REST_LEFT=419 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "$reason" ]
-  MOCK_REST_LEFT=416 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=420 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "new_version: 2.0.0" ]
   # The limit of local runs without a token is theirs to watch, and an unread limit stops nothing
   rm "$CURL_ARGS_LOG"
@@ -5288,15 +5288,15 @@ current: '1.0.0'"
   [ "$(grep -c api.github.com/rate_limit "$CURL_ARGS_LOG")" = 3 ]
 }
 
-# Between two reads each check counts as the 16 requests it can ask at most
+# Between two reads each check counts as the 20 requests it can ask at most
 @test "check-all: keeps the REST reserve between two reads of the limit" {
   local i
   for i in $(seq 10 30); do
     create_test_package "p$i" github-release "upstream:
   project: owner/p$i"
   done
-  # 432 left: two checks after each read, at 416 and at 400
-  MOCK_REST_LEFT=432 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  # 440 left: two checks after each read, at 420 and at 400
+  MOCK_REST_LEFT=440 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   run grep -lx 'unchecked: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check' \
     "$TEST_TMPDIR"/.status/p*
@@ -9259,6 +9259,74 @@ pkgver_dash: ''"
   [[ "$output" == *"liq 2.5.0rc2: tag v2.5.0-rc2 has no release"* ]]
 }
 
+# Upstream can publish versions less than a day apart, each without the asset
+@test "check-asset: counts the wait from the oldest version after current" {
+  liquidsoap_package
+  yq -i '.current = "2.5.0rc1"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  MOCK_ASSETS="" MOCK_RELEASE_AGE=2 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  MOCK_RELEASE_AGE=1 MOCK_TAG_AGE=30 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+}
+
+# A version held by a cooldown can have its asset, and the wait of the next version starts with that one
+@test "check-asset: counts no wait from a version that has its asset" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+
+  # A version without the asset more than a day back ends the wait, and older versions stay unread
+  liquidsoap_package '^liquidsoap_(2\.5[0-9.]+-debian-forky-ocaml5\.[0-9.]+-[0-9]+)_amd64\.deb$'
+  yq -i '.current = "2.4.0"' "$TEST_TMPDIR/packages/liq.yml"
+  record_curl
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  [ "$(grep -cF 'releases?per_page=100' "$TEST_TMPDIR/curl.args")" -eq 1 ]
+  run ! grep -qF 'releases/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
+  ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
+}
+
+# REST_PER_CHECK of check-all.sh counts one tag date beside the release list
+@test "check-asset: reads one date of a tag without a release after current" {
+  liquidsoap_package
+  yq -i '.current = "2.4.0"' "$TEST_TMPDIR/packages/liq.yml"
+  record_curl
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  grep -qF 'git/ref/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
+  run ! grep -qF 'git/ref/tags/v2.4.6' "$TEST_TMPDIR/curl.args"
+  ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
+}
+
+@test "check-asset: fails when the release list cannot be read" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_LIST_STATUS=500 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to read the releases of asset-owner/asset-repo"* ]]
+}
+
+# github-release takes no pre-release and github-tag without tag_version_regex no tag of another form
+@test "check-asset: counts no wait from a version that the strategy leaves out" {
+  liquidsoap_package
+  yq -i '.strategy = "github-release" | .current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_ASSETS="" MOCK_PRERELEASE=true MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+
+  yq -i '.strategy = "github-tag" | del(.upstream.tag_version_regex)' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+}
+
 # git takes any committer date, and a date far ahead would keep the wait
 # going in every run
 @test "check-asset: fails for a tag whose commit is dated more than a day ahead" {
@@ -9510,6 +9578,82 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
+# github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time
+@test "check-source: prints the sha256 of the listed assets of the tag of github-asset" {
+  local sum a
+  a=$(printf 'a%.0s' {1..64})
+  mock_tags
+  create_test_package "src" "github-asset" "upstream:
+  project: source-owner/source-repo
+  tag: v1.1.0
+  assets:
+    - a.tar.gz
+current: '20261001'"
+  sum=$(printf 'a.tar.gz\tsha256:%s\n' "$a" | sha256sum)
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+
+  sum=$(printf 'a.tar.gz\t2026-10-01T10:00:00Z\n' | sha256sum)
+  MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": null, "updated_at": "2026-10-01T10:00:00Z"}, {"name": "b.tar.gz"}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+
+  MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "digest": "sha256:'"$a"'"}]' run "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Asset 'a.tar.gz' not found in release 'v1.1.0' of source-owner/source-repo"* ]]
+}
+
+@test "check-source: prints the sha256 of the assets of the fixed tag of github-nightly" {
+  local sum a
+  a=$(printf 'a%.0s' {1..64})
+  mock_tags
+  create_test_package "src" "github-nightly" "upstream:
+  project: source-owner/source-repo
+  nightly_tag: v1.1.0
+  version_source: published_date
+current: '2026.10.01'"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+
+  sum=$(printf 'a.tar.gz\tsha256:%s\nb.tar.gz\t2026-10-01T10:00:00Z\n' "$a" | sha256sum)
+  MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "updated_at": "2026-10-01T10:00:00Z"}, {"name": "a.tar.gz", "digest": "sha256:'"$a"'"}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+}
+
+@test "fixed_tag: prints the tag of github-asset and of github-nightly on a fixed tag alone" {
+  local lines
+  fixed() {
+    run bash -c 'source "$0/scripts/lib.sh" && fixed_tag "$0/packages/pkg.yml"' "$TEST_TMPDIR"
+  }
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: models"
+  fixed
+  [ "$status" -eq 0 ]
+  [ "$output" = models ]
+  create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo"
+  fixed
+  [ "$status" -eq 0 ]
+  [ "$output" = nightly ]
+  for lines in "nightly_tag: nightly-" "nightly_tag: latest" "channel: beta" "nightly_tag_regex: '^nightly-'"; do
+    create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo
+  $lines"
+    fixed
+    [ "$status" -eq 1 ]
+  done
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo"
+  fixed
+  [ "$status" -eq 1 ]
+}
+
 @test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
   local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
   c=$(printf 'c%.0s' {1..40})
@@ -9535,6 +9679,13 @@ current: '1.0.0'"
   printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/other/repo/releases/download/v1.0.0/x.tar.gz' \
     $'\tsource = git+https://github.com/owner/repo.git#tag=v1.0.0' $'\tsource = https://example.com/owner/repo/archive/x' >"$srcinfo"
   record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+
+  # github-asset follows a tag that moves with each upload
+  yq -i '.strategy = "github-asset" | .upstream.tag = "models"' "$TEST_TMPDIR/packages/pkg.yml"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"assets\":\"$a\"}" ]
+  record ""
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
 }
 
@@ -9771,7 +9922,7 @@ arch_wait:
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
 }
 
-@test "check-arch: arch_wait of another version starts a new wait" {
+@test "check-arch: arch_wait of another version for other arches starts a new wait" {
   temurin_package "current: 28+22
 arch_wait:
   version: 28+21
@@ -9780,6 +9931,26 @@ arch_wait:
   check_arch 28+23
   [ "$ARCH_RC" -eq 3 ]
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
+
+  yq -i '.arch_wait.arches = "riscv64"' "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 3 ]
+  about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
+}
+
+# Upstream can publish versions less than 24 hours apart, each without the same arch
+@test "check-arch: arch_wait of another version for the same arches keeps its start" {
+  local since
+  since=$(date -u -d '-25 hours' +%Y-%m-%dT%H:%M:%SZ)
+  temurin_package "current: 28+22
+arch_wait:
+  version: 28+23
+  since: '$since'
+  arches: aarch64"
+  archive_missing aarch64 28+24
+  check_arch 28+24
+  [ "$ARCH_RC" -eq 0 ]
+  [ "$ARCH_OUT" = "aarch64|"$'\n'"$since|" ]
 }
 
 @test "check-arch: takes no arch out when x86_64 or every arch is missing" {
@@ -10219,7 +10390,7 @@ moved_issues() {
     "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
 }
 
-# The reads of a moved source belong to no package, and 432 REST requests leave zzz one check and no second pass
+# The reads of a moved source belong to no package, and 440 REST requests leave zzz one check and no second pass
 @test "check-all: failed reads of an open issue of a moved source name no host of a later failed check" {
   local issues
   moved_package "current_source:
@@ -10232,7 +10403,7 @@ moved_issues() {
   project: owner/zzz
 current: '1.0.0'"
   touch "$TEST_TMPDIR/aur-ls-remote.fail"
-  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=440 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
   [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
@@ -10240,7 +10411,7 @@ current: '1.0.0'"
   rm "$TEST_TMPDIR/aur-ls-remote.fail"
   issues="$MOCK_FILES_DIR/issues.json"
   mv "$issues" "$issues.off"
-  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=440 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The open issues of moved sources could not be read"* ]]
   [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
@@ -10510,7 +10681,79 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
 }
 
-@test "check-all: reads no sources of strategies other than github-release and github-tag" {
+# Helper: pkg of strategy github-asset at current 20261001, which its strategy gives, with the YAML lines $1
+asset_source_package() {
+  stand_in_strategy github-asset 20261001
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: nightly
+  assets:
+    - app.tar.gz
+current: '20261001'
+${1:-}"
+}
+
+# Upstream replaces the assets of the tag of github-asset, and prepare compares the downloads with the AUR
+@test "check-all: rebuilds a github-asset package whose listed assets upstream gives anew" {
+  asset_source_package "current_source:
+  assets: $(repeat_char a 64)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 20261001" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept "" "$(repeat_char a 64)")" ]
+
+  yq -i 'del(.current_source)' "$TEST_TMPDIR/packages/pkg.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 20261001" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept)" ]
+}
+
+@test "check-all: counts the rebuilds of github-asset packages without current_source among the 20" {
+  local i
+  stand_in_strategy github-asset 20261001
+  stand_in_source
+  for i in $(seq -w 1 21); do
+    create_test_package "pkg$i" "github-asset" "upstream:
+  project: owner/repo
+  tag: nightly
+  assets:
+    - app.tar.gz
+current: '20261001'"
+  done
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -lx 'new_build: 20261001' "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 20 ]
+  [ "$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 1 ]
+}
+
+@test "check-all: rebuilds a github-nightly package on its fixed tag when upstream gives other assets" {
+  stand_in_strategy github-nightly 2026.10.01
+  create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo
+current: '2026.10.01'
+current_source:
+  assets: $(repeat_char a 64)"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 2026.10.01" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept "" "$(repeat_char a 64)")" ]
+
+  # Dated tags give each nightly a release of its own
+  yq -i '.upstream.nightly_tag = "nightly-"' "$TEST_TMPDIR/packages/pkg.yml"
+  rm -f "$TEST_TMPDIR/check-source.args"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -e "$TEST_TMPDIR/check-source.args" ]
+}
+
+@test "check-all: reads no sources of other strategies" {
   stand_in_strategy step 1.0.0
   create_test_package "pkg" "step" "current: '1.0.0'"
   stand_in_source
