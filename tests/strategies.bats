@@ -2030,8 +2030,8 @@ nightly_pages() {
   [ "$output" = "20261022" ]
 }
 
-# Published at 2026-10-22T00:25:00Z, which is still 2026-10-21 at UTC-10
-@test "github-nightly: published_date is the date in UTC" {
+# Published at 2026-10-22T00:25:00Z, which is 2026-10-21 14:25 at UTC-10
+@test "github-nightly: published_date is the time in UTC" {
   create_test_package "test-nightly-utc" "github-nightly" "upstream:
   project: dated-owner/dated-repo
   nightly_tag: latest
@@ -2039,7 +2039,32 @@ nightly_pages() {
 
   run env TZ=XXX10 "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nightly-utc"
   [ "$status" -eq 0 ]
-  [ "$output" = "2026.10.22" ]
+  [ "$output" = "2026.10.22.0025" ]
+}
+
+# Patterns B, C and D read a release per nightly, and two in one UTC day differ in their time alone
+@test "github-nightly: published_date of a release per nightly holds the time by default" {
+  local entry project fields expected
+  local -a cases=(
+    "project: owner/dated-repo|nightly_tag: 'nightly-'|2026.03.26.0000"
+    "project: dated-nightly/repo|nightly_tag_regex: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'|2026.10.22.0025"
+    "project: dated-owner/dated-repo|nightly_tag: latest|2026.10.22.0025"
+    "project: owner/multi-channel|channel: Nightly|2026.03.26.0000"
+    "project: owner/nightly-repo|nightly_tag: nightly|2026.03.27"
+  )
+  for entry in "${cases[@]}"; do
+    IFS='|' read -r project fields expected <<<"$entry"
+    create_test_package "test-nightly-time" "github-nightly" "upstream:
+  $project
+  $fields
+  version_source: published_date"
+    run "$TEST_TMPDIR/strategies/github-nightly.sh" "test-nightly-time"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$expected" ] || {
+      echo "$entry gave $output"
+      return 1
+    }
+  done
 }
 
 @test "github-nightly: fails when the release holds no published_at" {
