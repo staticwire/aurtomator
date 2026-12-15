@@ -100,11 +100,11 @@ tag_date() {
   printf '%s\n' "$date"
 }
 
-# Set START to date $1 of PKGVER, or to the earlier date of the oldest version after current that
-# the strategy takes, as upstream can publish versions less than ASSET_WAIT apart
+# Set START to date $1 of PKGVER, or to the earlier date of the oldest version after the newest one with
+# its asset that the strategy takes, as upstream can publish versions less than ASSET_WAIT apart
 wait_start() {
-  local current strategy taken pairs tag pkgver line first release rc date=""
-  local -a after=()
+  local current strategy taken pairs tag pkgver line newest releases release name date now dated=""
+  local -a after=() names=()
   START=$1
   current=$(pkg_get "$PKG_FILE" '.current // ""')
   [[ -n "$current" ]] || return 0
@@ -120,30 +120,43 @@ wait_start() {
     (($(vercmp "$pkgver" "$PKGVER") < 0)) || continue
     after+=("$tag"$'\t'"$pkgver")
   done <<<"$pairs"
-  # github-release takes no pre-release, and no tag without a release
-  while ((${#after[@]} > 0)); do
-    first=${after[0]}
-    for line in "${after[@]}"; do
-      (($(vercmp "${line#*$'\t'}" "${first#*$'\t'}") >= 0)) || first=$line
-    done
-    rc=0
-    release=$(release_of "${first%%$'\t'*}") || rc=$?
-    ((rc != 1)) || return 1
-    if ((rc == 0)) && [[ "$strategy" != github-release || "$(yq -p json -r '.prerelease' <<<"$release")" != true ]]; then
-      date=$(yq -p json -r '.published_at // ""' <<<"$release")
-      break
-    elif ((rc == 2)) && [[ "$strategy" != github-release ]]; then
-      date=$(tag_date "${first%%$'\t'*}") || return 1
-      break
-    fi
-    mapfile -t after < <(printf '%s\n' "${after[@]}" | grep -vxF -e "$first")
-  done
-  [[ -n "$date" ]] || return 0
-  if [[ ! "$date" =~ $API_DATE ]]; then
-    log_err "Unexpected date from the GitHub API: ${date@Q}"
+  ((${#after[@]} > 0)) || return 0
+  # One list of the newest 100 releases and one tag date at most keep the REST_PER_CHECK of check-all.sh
+  releases=$(github_api "${api}/releases?per_page=100") || {
+    log_err "Failed to read the releases of ${project}"
     return 1
-  fi
-  [[ "$date" > "$START" ]] || START=$date
+  }
+  now=$(date -u +%s)
+  # Newest first; github-release takes no pre-release, and no tag without a release
+  while ((${#after[@]} > 0)); do
+    newest=${after[0]}
+    for line in "${after[@]}"; do
+      (($(vercmp "${line#*$'\t'}" "${newest#*$'\t'}") <= 0)) || newest=$line
+    done
+    mapfile -t after < <(printf '%s\n' "${after[@]}" | grep -vxF -e "$newest")
+    tag=${newest%%$'\t'*}
+    date=""
+    release=$(TAG=$tag yq -p json -o json -I0 'map(select(.tag_name == strenv(TAG) and .draft != true)) | .[0]' \
+      <<<"$releases") || return 1
+    if [[ "$release" != null ]] && [[ "$strategy" != github-release || "$(yq -p json -r '.prerelease' <<<"$release")" != true ]]; then
+      mapfile -t names < <(yq -p json -r '.assets[].name' <<<"$release")
+      for name in "${names[@]}"; do
+        [[ ! "$name" =~ $asset_regex ]] || return 0
+      done
+      date=$(yq -p json -r '.published_at // ""' <<<"$release")
+    elif [[ "$release" == null && "$strategy" != github-release && -z "$dated" ]]; then
+      dated=1
+      date=$(tag_date "$tag") || return 1
+    fi
+    [[ -n "$date" ]] || continue
+    if [[ ! "$date" =~ $API_DATE ]]; then
+      log_err "Unexpected date from the GitHub API: ${date@Q}"
+      return 1
+    fi
+    [[ "$date" > "$START" ]] || START=$date
+    # Older versions cannot shorten a wait that has run out
+    ((now - $(date -u -d "$date" +%s) < ASSET_WAIT)) || return 0
+  done
 }
 
 rc=0

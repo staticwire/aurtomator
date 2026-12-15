@@ -5220,10 +5220,10 @@ current: '1.0.0'"
   [[ "$(cat "$TEST_TMPDIR/.status/s")" != unchecked:* ]]
   [[ "$output" == *"a: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check"* ]]
   run ! grep -q repos/owner/a/releases "$CURL_ARGS_LOG"
-  # A check asks at most 16 requests, and the reserve stays after them
-  MOCK_REST_LEFT=415 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  # A check asks at most 20 requests, and the reserve stays after them
+  MOCK_REST_LEFT=419 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "$reason" ]
-  MOCK_REST_LEFT=416 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=420 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/a")" = "new_version: 2.0.0" ]
   # The limit of local runs without a token is theirs to watch, and an unread limit stops nothing
   rm "$CURL_ARGS_LOG"
@@ -5288,15 +5288,15 @@ current: '1.0.0'"
   [ "$(grep -c api.github.com/rate_limit "$CURL_ARGS_LOG")" = 3 ]
 }
 
-# Between two reads each check counts as the 16 requests it can ask at most
+# Between two reads each check counts as the 20 requests it can ask at most
 @test "check-all: keeps the REST reserve between two reads of the limit" {
   local i
   for i in $(seq 10 30); do
     create_test_package "p$i" github-release "upstream:
   project: owner/p$i"
   done
-  # 432 left: two checks after each read, at 416 and at 400
-  MOCK_REST_LEFT=432 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  # 440 left: two checks after each read, at 420 and at 400
+  MOCK_REST_LEFT=440 GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   run grep -lx 'unchecked: the run keeps its last 400 GitHub API requests of the hour for the jobs after the check' \
     "$TEST_TMPDIR"/.status/p*
@@ -9267,25 +9267,63 @@ pkgver_dash: ''"
   [ "$status" -eq 3 ]
 
   yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
-  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 1 ]
+  MOCK_ASSETS="" MOCK_RELEASE_AGE=2 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
   MOCK_RELEASE_AGE=1 MOCK_TAG_AGE=30 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 1 ]
-  MOCK_RELEASE_AGE=2 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+}
+
+# A version held by a cooldown can have its asset, and the wait of the next version starts with that one
+@test "check-asset: counts no wait from a version that has its asset" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 3 ]
+
+  # A version without the asset more than a day back ends the wait, and older versions stay unread
+  liquidsoap_package '^liquidsoap_(2\.5[0-9.]+-debian-forky-ocaml5\.[0-9.]+-[0-9]+)_amd64\.deb$'
+  yq -i '.current = "2.4.0"' "$TEST_TMPDIR/packages/liq.yml"
+  record_curl
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  [ "$(grep -cF 'releases?per_page=100' "$TEST_TMPDIR/curl.args")" -eq 1 ]
+  ! grep -qF 'releases/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
+  ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
+}
+
+# REST_PER_CHECK of check-all.sh counts one tag date beside the release list
+@test "check-asset: reads one date of a tag without a release after current" {
+  liquidsoap_package
+  yq -i '.current = "2.4.0"' "$TEST_TMPDIR/packages/liq.yml"
+  record_curl
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  grep -qF 'git/ref/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
+  ! grep -qF 'git/ref/tags/v2.4.6' "$TEST_TMPDIR/curl.args"
+  ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
+}
+
+@test "check-asset: fails when the release list cannot be read" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_LIST_STATUS=500 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to read the releases of asset-owner/asset-repo"* ]]
 }
 
 # github-release takes no pre-release and github-tag without tag_version_regex no tag of another form
 @test "check-asset: counts no wait from a version that the strategy leaves out" {
   liquidsoap_package
   yq -i '.strategy = "github-release" | .current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
-  MOCK_PRERELEASE=true MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  MOCK_ASSETS="" MOCK_PRERELEASE=true MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 3 ]
-  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 1 ]
 
   yq -i '.strategy = "github-tag" | del(.upstream.tag_version_regex)' "$TEST_TMPDIR/packages/liq.yml"
-  MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 3 ]
 }
 
@@ -10352,7 +10390,7 @@ moved_issues() {
     "$1" "${4:-github-actions[bot]}" "$block" "$mark" >"$MOCK_FILES_DIR/issues.json"
 }
 
-# The reads of a moved source belong to no package, and 432 REST requests leave zzz one check and no second pass
+# The reads of a moved source belong to no package, and 440 REST requests leave zzz one check and no second pass
 @test "check-all: failed reads of an open issue of a moved source name no host of a later failed check" {
   local issues
   moved_package "current_source:
@@ -10365,7 +10403,7 @@ moved_issues() {
   project: owner/zzz
 current: '1.0.0'"
   touch "$TEST_TMPDIR/aur-ls-remote.fail"
-  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=440 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]
   [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
@@ -10373,7 +10411,7 @@ current: '1.0.0'"
   rm "$TEST_TMPDIR/aur-ls-remote.fail"
   issues="$MOCK_FILES_DIR/issues.json"
   mv "$issues" "$issues.off"
-  MOCK_REST_LEFT=432 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
+  MOCK_REST_LEFT=440 GITHUB_REPOSITORY=owner/ci GITHUB_TOKEN=test-token run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The open issues of moved sources could not be read"* ]]
   [[ "$(cat "$TEST_TMPDIR/.status/zzz")" == check_failed:* ]]

@@ -603,21 +603,35 @@ case "$url" in
     ;;
 
   # Releases of savonet/liquidsoap: v2.4.6 with builds for two OCaml versions, v2.5.0-rc1 for one.
-  # MOCK_RELEASE_AGE (hours), MOCK_RELEASE_DATE, MOCK_ASSETS, MOCK_RELEASE_STATUS and MOCK_PRERELEASE set v2.5.0-rc1.
-  *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.4.6)
-    printf '{"tag_name": "v2.4.6", "published_at": "2026-10-09T13:47:40Z", "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
-      '{"name": "liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb"}, {"name": "liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"}'
-    ;;
-  *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.5.0-rc1)
-    [[ "${MOCK_RELEASE_STATUS:-200}" == 200 ]] || http_error "$MOCK_RELEASE_STATUS"
+  # MOCK_RELEASE_AGE (hours), MOCK_RELEASE_DATE, MOCK_ASSETS, MOCK_RELEASE_STATUS and MOCK_PRERELEASE set v2.5.0-rc1;
+  # the list holds both, without v2.5.0-rc1 for a MOCK_RELEASE_STATUS, none with MOCK_LIST_EMPTY, and MOCK_LIST_STATUS fails it
+  *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.4.6 | *api.github.com/repos/asset-owner/asset-repo/releases/tags/v2.5.0-rc1 | \
+    *"api.github.com/repos/asset-owner/asset-repo/releases?per_page=100")
+    [[ "$url" != *per_page* || "${MOCK_LIST_STATUS:-200}" == 200 ]] || http_error "$MOCK_LIST_STATUS"
+    [[ "$url" != *rc1 || "${MOCK_RELEASE_STATUS:-200}" == 200 ]] || http_error "$MOCK_RELEASE_STATUS"
+    old=$(printf '{"tag_name": "v2.4.6", "published_at": "2026-10-09T13:47:40Z", "html_url": "https:\/\/example.com\/", "assets": [%s]}' \
+      '{"name": "liquidsoap_2.4.6-debian-forky-ocaml4.14.2-3_amd64.deb"}, {"name": "liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb"}')
     sep=""
     assets=""
     for name in ${MOCK_ASSETS-liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_amd64.deb liquidsoap_2.5.0-debian-forky-ocaml5.5.1-1_arm64.deb liquidsoap-minimal_2.5.0-debian-forky-ocaml5.5.1-1_amd64.deb liquidsoap_2.5.0-debian-trixie-ocaml5.5.1-1_amd64.deb}; do
       assets+="$sep{\"name\": \"$name\"}"
       sep=", "
     done
-    printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "prerelease": %s, "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
-      "${MOCK_RELEASE_DATE:-$(date -u -d "-${MOCK_RELEASE_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}" "${MOCK_PRERELEASE:-false}" "$assets"
+    rc=$(printf '{"tag_name": "v2.5.0-rc1", "published_at": "%s", "prerelease": %s, "draft": false, "html_url": "https:\/\/example.com\/", "assets": [%s]}' \
+      "${MOCK_RELEASE_DATE:-$(date -u -d "-${MOCK_RELEASE_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}" "${MOCK_PRERELEASE:-false}" "$assets")
+    case "$url" in
+      *v2.4.6) printf '%s\n' "$old" ;;
+      *rc1) printf '%s\n' "$rc" ;;
+      *)
+        if [[ -n "${MOCK_LIST_EMPTY:-}" ]]; then
+          printf '[]\n'
+        elif [[ "${MOCK_RELEASE_STATUS:-200}" == 200 ]]; then
+          printf '[%s, %s]\n' "$rc" "$old"
+        else
+          printf '[%s]\n' "$old"
+        fi
+        ;;
+    esac
     ;;
   # GitHub answers 404 for a tag without a release, as for a draft
   *api.github.com/repos/asset-owner/asset-repo/releases/tags/*)

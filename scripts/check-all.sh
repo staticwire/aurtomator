@@ -1508,9 +1508,9 @@ fi
 # The REST requests of the hour that a check run with GITHUB_TOKEN leaves to publish and the issues job,
 # and the package files whose check asks REST: GitHub releases outside the answers of GraphQL, and assets
 readonly REST_RESERVE=400
-# The most REST requests of one check: 11 of github-release with tag_version_regex, 4 of check-asset.sh,
-# 1 of check-source.sh
-readonly REST_PER_CHECK=16
+# The most REST requests of one check: 11 of github-release with tag_version_regex, 8 of check-asset.sh with
+# the release list and one tag date of the versions after current, 1 of check-source.sh
+readonly REST_PER_CHECK=20
 REST_LEFT="" REST_SINCE=10
 declare -A REST_FILES=()
 # Checks of a run for the packages of a strategy whose host caps the requests of a day: repology.org
