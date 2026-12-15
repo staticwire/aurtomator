@@ -1129,7 +1129,8 @@ MOCKCURL
 }
 
 # Helper: a PKGBUILD with one source, and a curl that prints $CURL_W and exits $CURL_RC, as real
-# curl -s prints the -w text and nothing on stderr when it fails
+# curl -s prints the -w text and nothing on stderr when it fails; a ranged GET prints $CURL_GET_W
+# and exits $CURL_GET_RC
 mock_source_head() {
   cat >"$TEST_TMPDIR/PKGBUILD" <<'EOF'
 pkgname=test-status
@@ -1141,6 +1142,10 @@ sha256sums=('abc123')
 EOF
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
+if [[ " $* " == *" -r 0-0 "* ]]; then
+  printf '%s' "$CURL_GET_W"
+  exit "$CURL_GET_RC"
+fi
 printf '%s' "$CURL_W"
 exit "$CURL_RC"
 MOCKCURL
@@ -1152,6 +1157,21 @@ MOCKCURL
   CURL_RC=7 CURL_W='000 ' run bash -c 'source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Source URL unreachable: https://example.com/test-1.0.0.tar.gz"* ]]
+}
+
+# Presigned URLs answer HEAD with 403 or 405 when signed for GET alone
+@test "lib.sh: validate_source_urls reads the first byte with GET after HEAD gives 403 or 405" {
+  local lib='source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?'
+  mock_source_head
+  export CURL_RC=0 CURL_W="403 application/xml"
+  CURL_GET_RC=0 CURL_GET_W="206 application/gzip" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+  CURL_W="405 text/html" CURL_GET_RC=63 CURL_GET_W="200 application/gzip" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+  CURL_GET_RC=63 CURL_GET_W="403 application/xml" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  CURL_GET_RC=28 CURL_GET_W="000 " run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
 }
 
 # === arch.sh ===
@@ -1336,11 +1356,16 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
-# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC
+# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC, and for a ranged GET
+# prints $CURL_GET_W and exits $CURL_GET_RC, which default to the other two
 mock_probe_curl() {
   cat >"$MOCK_DIR/curl" <<MOCKCURL
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$TEST_TMPDIR/curl.args"
+if [[ " \$* " == *" -r 0-0 "* ]]; then
+  printf '%s' "\${CURL_GET_W-\$CURL_W}"
+  exit "\${CURL_GET_RC:-\${CURL_RC:-0}}"
+fi
 printf '%s' "\$CURL_W"
 exit "\${CURL_RC:-0}"
 MOCKCURL
@@ -1382,6 +1407,44 @@ MOCKCURL
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
   [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "--globoff -sIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+}
+
+# Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
+# --max-filesize with 63 after the status of the answer
+@test "arch.sh: probe_url reads the first byte with GET after HEAD gives 403 or 405" {
+  local entry rc expected
+  local -a cases=(
+    "403 application/xml|0|206 application/gzip|0"
+    "405 text/html|63|200 application/gzip|0"
+    "403 application/xml|0|404 text/html|1"
+    "403 application/xml|0|200 text/html|1"
+    "403 application/xml|63|403 application/xml|3"
+    "405 text/html|28|000 |2"
+    "403 application/xml|7||2"
+  )
+  mock_probe_curl
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for entry in "${cases[@]}"; do
+    rc=0
+    IFS='|' read -r CURL_W CURL_GET_RC CURL_GET_W expected <<<"$entry"
+    export CURL_W CURL_GET_RC CURL_GET_W
+    probe_url https://example.com/demo-aarch64.tar.gz || rc=$?
+    [ "$rc" -eq "$expected" ] || {
+      echo "$entry gave $rc"
+      return 1
+    }
+  done
+  [ "$PROBE_CODE" = "" ]
+  CURL_W="403 application/xml" CURL_GET_RC=63 CURL_GET_W="429 text/html" probe_url https://example.com/demo-aarch64.tar.gz ||
+    rc=$?
+  [ "$rc" -eq 3 ]
+  [ "$PROBE_CODE" = 429 ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "--globoff -sL -r 0-0 --max-filesize 1 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  # Other statuses of HEAD send no GET
+  rm "$TEST_TMPDIR/curl.args"
+  CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
+  CURL_W="500 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 2 ]
 }
 
 @test "arch.sh: probe_url names its request while curl runs" {

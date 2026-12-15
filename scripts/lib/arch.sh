@@ -407,15 +407,14 @@ _replace_asset() {
   printf '%s\n' "$out"
 }
 
-# Returns 0 when URL $1 answers a HEAD request with a file, 1 for 404, 410 or an HTML page, 2 when
-# it gives no status, and 3 for another status of 400 or more, which PROBE_CODE then holds
+# Returns 0 when URL $1 answers HEAD, or GET of byte 0 after HEAD 403 or 405, with a file, 1 for 404,
+# 410 or HTML, 2 without a status, 3 for another status of 400 or more, which PROBE_CODE then holds
 # shellcheck disable=SC2034
 probe_url() {
   local response code type
   PROBE_CODE=""
   request_begin "$1" || return 2
-  response=$(curl --globoff -sIL -o /dev/null -w '%{http_code} %{content_type}' \
-    --max-time 10 --max-redirs 5 --proto '=https' --proto-redir '=https' "$1" 2>/dev/null) || {
+  response=$(url_answer "$1" https) || {
     request_end 2
     return 2
   }

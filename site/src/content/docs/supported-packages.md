@@ -234,7 +234,7 @@ arch=('x86_64' 'aarch64')
 
 Upstream moves or renames a release, and the old URL redirects to an HTML error or download page.
 
-**Detection:** `HEAD` requests to every `http` and `https` URL of `source` and `source_<arch>`, whatever its checksum, with up to 5 redirects. Statuses of 400 or more, no status, and `Content-Type: text/html` block the update. The check reads the PKGBUILD with `CARCH` set, so URLs built from `$CARCH` are the ones makepkg downloads. It skips VCS sources and local files. Without it, `updpkgsums` would hash the HTML page, and the package would fail to install with matching checksums.
+**Detection:** `HEAD` requests to every `http` and `https` URL of `source` and `source_<arch>`, whatever its checksum, with up to 5 redirects, and a `GET` of the first byte after a `HEAD` answer of 403 or 405. Statuses of 400 or more, no status, and `Content-Type: text/html` block the update. The check reads the PKGBUILD with `CARCH` set, so URLs built from `$CARCH` are the ones makepkg downloads. It skips VCS sources and local files. Without it, `updpkgsums` would hash the HTML page, and the package would fail to install with matching checksums.
 
 ### Checksums verify cannot compute (BLOCKED)
 

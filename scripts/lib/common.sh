@@ -425,6 +425,22 @@ request_failed() {
   fi
 }
 
+# Print the status and Content-Type of the answer of URL $1 to HEAD over protocols $2, or to GET of byte 0
+# after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
+url_answer() {
+  local response code rc=0
+  response=$(curl --globoff -sIL -o /dev/null -w '%{http_code} %{content_type}' \
+    --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || return 1
+  read -r code _ <<<"$response"
+  if [[ "$code" == 403 || "$code" == 405 ]]; then
+    # curl ends an answer longer than that byte with 63, after its status
+    response=$(curl --globoff -sL -r 0-0 --max-filesize 1 -o /dev/null -w '%{http_code} %{content_type}' \
+      --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
+    ((rc == 0 || rc == 63)) || return 1
+  fi
+  printf '%s\n' "$response"
+}
+
 # Remember the host of URL $1 as one that did not answer in this run
 remember_host() {
   local host
