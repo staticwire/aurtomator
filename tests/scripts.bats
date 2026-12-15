@@ -9567,6 +9567,55 @@ current: '20261001'"
   [[ "$output" == *"Asset 'a.tar.gz' not found in release 'v1.1.0' of source-owner/source-repo"* ]]
 }
 
+@test "check-source: prints the sha256 of the assets of the fixed tag of github-nightly" {
+  local sum a
+  a=$(printf 'a%.0s' {1..64})
+  mock_tags
+  create_test_package "src" "github-nightly" "upstream:
+  project: source-owner/source-repo
+  nightly_tag: v1.1.0
+  version_source: published_date
+current: '2026.10.01'"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+
+  sum=$(printf 'a.tar.gz\tsha256:%s\nb.tar.gz\t2026-10-01T10:00:00Z\n' "$a" | sha256sum)
+  MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "updated_at": "2026-10-01T10:00:00Z"}, {"name": "a.tar.gz", "digest": "sha256:'"$a"'"}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+}
+
+@test "fixed_tag: prints the tag of github-asset and of github-nightly on a fixed tag alone" {
+  local lines
+  fixed() {
+    run bash -c 'source "$0/scripts/lib.sh" && fixed_tag "$0/packages/pkg.yml"' "$TEST_TMPDIR"
+  }
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: models"
+  fixed
+  [ "$status" -eq 0 ]
+  [ "$output" = models ]
+  create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo"
+  fixed
+  [ "$status" -eq 0 ]
+  [ "$output" = nightly ]
+  for lines in "nightly_tag: nightly-" "nightly_tag: latest" "channel: beta" "nightly_tag_regex: '^nightly-'"; do
+    create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo
+  $lines"
+    fixed
+    [ "$status" -eq 1 ]
+  done
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo"
+  fixed
+  [ "$status" -eq 1 ]
+}
+
 @test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
   local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
   c=$(printf 'c%.0s' {1..40})
@@ -9595,7 +9644,7 @@ current: '1.0.0'"
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
 
   # github-asset follows a tag that moves with each upload
-  yq -i '.strategy = "github-asset"' "$TEST_TMPDIR/packages/pkg.yml"
+  yq -i '.strategy = "github-asset" | .upstream.tag = "models"' "$TEST_TMPDIR/packages/pkg.yml"
   record "$a"
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"assets\":\"$a\"}" ]
   record ""
@@ -10643,6 +10692,27 @@ current: '20261001'"
   [ "$status" -eq 0 ]
   [ "$(grep -lx 'new_build: 20261001' "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 20 ]
   [ "$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 1 ]
+}
+
+@test "check-all: rebuilds a github-nightly package on its fixed tag when upstream gives other assets" {
+  stand_in_strategy github-nightly 2026.10.01
+  create_test_package "pkg" "github-nightly" "upstream:
+  project: owner/repo
+current: '2026.10.01'
+current_source:
+  assets: $(repeat_char a 64)"
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 2026.10.01" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept "" "$(repeat_char a 64)")" ]
+
+  # Dated tags give each nightly a release of its own
+  yq -i '.upstream.nightly_tag = "nightly-"' "$TEST_TMPDIR/packages/pkg.yml"
+  rm -f "$TEST_TMPDIR/check-source.args"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -e "$TEST_TMPDIR/check-source.args" ]
 }
 
 @test "check-all: reads no sources of other strategies" {

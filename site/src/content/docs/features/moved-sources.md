@@ -2,7 +2,7 @@
 title: Moved sources
 ---
 
-Upstreams can point a tag at another commit, or upload another release asset under the same name, once the AUR has the package of that version. The checksums of the AUR then differ from the sources, and makepkg refuses to build the package. aurtomator watches the sources of `current` for the `github-release` and `github-tag` packages, confirms a move with a download, and opens an issue. The maintainer accepts the new sources with one key in the package YAML, and the next run publishes them with the next `pkgrel`. `github-asset` packages follow assets that upstream replaces, and a replaced asset rebuilds them without an issue, see [Assets of github-asset](#assets-of-github-asset).
+Upstreams can point a tag at another commit, or upload another release asset under the same name, once the AUR has the package of that version. The checksums of the AUR then differ from the sources, and makepkg refuses to build the package. aurtomator watches the sources of `current` for the `github-release` and `github-tag` packages, confirms a move with a download, and opens an issue. The maintainer accepts the new sources with one key in the package YAML, and the next run publishes them with the next `pkgrel`. `github-asset` packages and `github-nightly` packages on a fixed tag follow assets that upstream replaces, and a replaced asset rebuilds them without an issue, see [Assets of fixed tags](#assets-of-fixed-tags).
 
 ## What a run compares
 
@@ -48,9 +48,9 @@ accept_moved:
 
 When upstream moves the sources once more, the run publishes nothing and logs `<package>: 'accept_moved' names commit <value>, and upstream gives <value> for <version>`. It compares the sources again, and the issue gets the new lines.
 
-## Assets of github-asset
+## Assets of fixed tags
 
-`current_source` of a `github-asset` package holds `assets` alone: a sha256 over the names of the listed assets and their digests, or the `updated_at` of an asset that GitHub gives without a digest. The commit of the tag stays out. Checks of the package at `current` that find other assets rebuild `current` at once: `prepare` downloads the assets and writes their checksums with the `pkgrel` of the AUR plus one, and `publish` pushes `<version>-<pkgrel> release from github-asset`. When the checksums equal those of the AUR, the run writes `current_source` and pushes nothing. Packages without `current_source` take this path once and count toward the 20 of a run. [Cooldown](/features/cooldown/) holds these pushes as any rebuild.
+`github-asset` packages and `github-nightly` packages of pattern A follow one tag, whose assets upstream uploads anew. Their `current_source` holds `assets` alone: a sha256 over the names of the assets and their digests, or the `updated_at` of an asset that GitHub gives without a digest. `github-asset` takes the listed assets, and `github-nightly` every asset of the release. The commit of the tag stays out. Checks of the package at `current` that find other assets rebuild `current` at once: `prepare` downloads the assets and writes their checksums with the `pkgrel` of the AUR plus one, and `publish` pushes `<version>-<pkgrel> release from <strategy>`. When the checksums equal those of the AUR, the run writes `current_source` and pushes nothing. Packages without `current_source` take this path once and count toward the 20 of a run. [Cooldown](/features/cooldown/) holds these pushes as any rebuild.
 
 ## Statuses and README
 
@@ -60,7 +60,7 @@ When upstream moves the sources once more, the run publishes nothing and logs `<
 | checksums other than those of the AUR | `moved: 0.16.0` | `✋ 0.16.0 source moved` |
 | sources that the open issue names | `moved: 0.16.0` | `✋ 0.16.0 source moved` |
 | push of the accepted sources | `rebuilt: 0.16.0` | `🔨 0.16.0 rebuilt` |
-| other assets of `github-asset` | `new_build: 20251202` | `🔨 20251202 rebuild available` |
+| other assets of a fixed tag | `new_build: 20251202` | `🔨 20251202 rebuild available` |
 
 ## Sources the comparison leaves out
 

@@ -57,11 +57,29 @@ release_assets_used() {
   return 1
 }
 
+# Print the tag that holds every version of package file $1, of github-asset and of github-nightly
+# on a fixed tag, or fail for other packages
+fixed_tag() {
+  local tag
+  case "$(pkg_get "$1" '.strategy // ""')" in
+    github-asset) tag=$(pkg_get "$1" '.upstream.tag // ""') ;;
+    github-nightly)
+      [[ -z "$(pkg_get "$1" '.upstream.nightly_tag_regex // ""')" && -z "$(pkg_get "$1" '.upstream.channel // ""')" ]] ||
+        return 1
+      tag=$(pkg_get "$1" '.upstream.nightly_tag // "nightly"')
+      [[ "$tag" != latest && "$tag" != *-* ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  [[ -n "$tag" ]] || return 1
+  printf '%s\n' "$tag"
+}
+
 # Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
-# assets of the releases of GitHub project $5; github-asset follows a tag that moves with each upload
+# assets of the releases of GitHub project $5; fixed tags move with each upload
 source_record_write() {
   local commit=$2 assets=""
-  if [[ -n "$3" && "$(pkg_get "$1" '.strategy // ""')" == github-asset ]]; then
+  if [[ -n "$3" ]] && fixed_tag "$1" >/dev/null; then
     commit="" assets=$3
   elif release_assets_used "$4" "$5"; then
     assets=$3
