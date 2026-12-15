@@ -15,15 +15,27 @@ source "${SCRIPT_DIR}/../scripts/lib/pep440.sh"
 # shellcheck source=../scripts/lib/requires.sh
 source "${SCRIPT_DIR}/../scripts/lib/requires.sh"
 
+# Print the version that PyPI gives for project $1, which names a yanked release when every release is yanked
+pypi_version() {
+  local fields version yanked
+  fields=$(http_get_json "https://pypi.org/pypi/$1/json" | yq -p json -r '[.info.yanked // false, .info.version // ""] | @tsv') || {
+    echo "Failed to fetch PyPI info for $1" >&2
+    return 1
+  }
+  IFS=$'\t' read -r yanked version <<<"$fields"
+  if [[ "$yanked" == true ]]; then
+    echo "Every release of $1 on PyPI is yanked" >&2
+    return 1
+  fi
+  printf '%s\n' "$version"
+}
+
 pkg_file=$(pkg_file "$NAME")
 registry=$(pkg_get "$pkg_file" .upstream.registry)
 pin_from=$(pkg_get "$pkg_file" '.upstream.pin_from // ""')
 
 if [[ -n "$pin_from" ]]; then
-  newest=$(http_get_json "https://pypi.org/pypi/${pin_from}/json" | yq -p json -r '.info.version') || {
-    echo "Failed to fetch PyPI info for ${pin_from}" >&2
-    exit 1
-  }
+  newest=$(pypi_version "$pin_from") || exit 1
   if [[ ! "$newest" =~ ^[A-Za-z0-9._+!-]+$ ]]; then
     echo "No version found on PyPI for ${pin_from}" >&2
     exit 1
@@ -34,10 +46,7 @@ if [[ -n "$pin_from" ]]; then
   exit 0
 fi
 
-version=$(http_get_json "https://pypi.org/pypi/${registry}/json" | yq -p json -r '.info.version') || {
-  echo "Failed to fetch PyPI info for ${registry}" >&2
-  exit 1
-}
+version=$(pypi_version "$registry") || exit 1
 
 if [[ -z "$version" || "$version" == "null" ]]; then
   echo "No version found on PyPI for ${registry}" >&2

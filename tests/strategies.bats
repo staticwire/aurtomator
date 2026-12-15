@@ -2485,6 +2485,20 @@ Failed to fetch tags from codeberg.org/gated-owner/gated-repo" ]
   done
 }
 
+# PyPI gives the newest yanked release as the version of a project whose releases are all yanked
+@test "pypi: fails when every release of the project is yanked" {
+  export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  create_test_package "test-yanked" "pypi" "upstream:
+  registry: yanked-all"
+  run "$TEST_TMPDIR/strategies/pypi.sh" "test-yanked"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *0.14.1* ]]
+  # pin_from reads no release of such a project
+  run_pin zensical-ui yanked-all
+  [ "$status" -eq 1 ]
+  run ! grep -q -F pypi.org/simple/ "$CURL_ARGS_LOG"
+}
+
 @test "pypi: fails on null version" {
   create_test_package "test-null" "pypi" "upstream:
   registry: null-package"

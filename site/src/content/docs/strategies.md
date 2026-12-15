@@ -424,7 +424,7 @@ current: '1.30.0.r9.g03f21898'
 
 ### pypi
 
-**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release, or the latest pre-release of projects without a stable release.
+**Upstream:** the PyPI JSON API, `https://pypi.org/pypi/{package}/json`. **Version:** `.info.version`, the latest stable release that is not yanked, or the latest pre-release of projects without one. Projects whose releases are all yanked fail the check with `Every release of <package> on PyPI is yanked`, and so do such projects in `upstream.pin_from` and in `python.pypi` with `release: newest`.
 
 | Field | Required | Description |
 |---|---|---|

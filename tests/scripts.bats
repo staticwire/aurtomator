@@ -4753,6 +4753,10 @@ $1"
   run_source $'python:\n  pypi: KubeDiagrams\n  release: newest'
   [ "$output" = "pypi KubeDiagrams 3.2.1" ]
   grep -q 'pypi.org/pypi/KubeDiagrams/json$' "$CURL_ARGS_LOG"
+  # PyPI gives the newest yanked release as the version of a project whose releases are all yanked
+  run_source $'python:\n  pypi: yanked-all\n  release: newest'
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
   run_source 'python: none'
   [ "$output" = "none  " ]
   run_source ''

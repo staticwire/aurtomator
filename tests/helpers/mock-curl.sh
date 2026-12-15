@@ -87,6 +87,10 @@ case "$url" in
   *pypi.org/pypi/pin-gone/json)
     http_error 404
     ;;
+  # PyPI: a project whose releases are all yanked
+  *pypi.org/pypi/yanked-all/json)
+    echo '{"info": {"version": "0.14.1", "yanked": true}}'
+    ;;
   # PyPI: zensical with 0.1.3 as its newest release
   *pypi.org/pypi/zensical/json)
     echo '{"info": {"version": "0.1.3"}}'
