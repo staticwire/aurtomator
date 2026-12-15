@@ -9771,7 +9771,7 @@ arch_wait:
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
 }
 
-@test "check-arch: arch_wait of another version starts a new wait" {
+@test "check-arch: arch_wait of another version for other arches starts a new wait" {
   temurin_package "current: 28+22
 arch_wait:
   version: 28+21
@@ -9780,6 +9780,26 @@ arch_wait:
   check_arch 28+23
   [ "$ARCH_RC" -eq 3 ]
   about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
+
+  yq -i '.arch_wait.arches = "riscv64"' "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  check_arch 28+23
+  [ "$ARCH_RC" -eq 3 ]
+  about_now "$(sed -n 1p "$TEST_TMPDIR/arch.out")"
+}
+
+# Upstream can publish versions less than 24 hours apart, each without the same arch
+@test "check-arch: arch_wait of another version for the same arches keeps its start" {
+  local since
+  since=$(date -u -d '-25 hours' +%Y-%m-%dT%H:%M:%SZ)
+  temurin_package "current: 28+22
+arch_wait:
+  version: 28+23
+  since: '$since'
+  arches: aarch64"
+  archive_missing aarch64 28+24
+  check_arch 28+24
+  [ "$ARCH_RC" -eq 0 ]
+  [ "$ARCH_OUT" = "aarch64|"$'\n'"$since|" ]
 }
 
 @test "check-arch: takes no arch out when x86_64 or every arch is missing" {

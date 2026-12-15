@@ -176,10 +176,12 @@ if [[ " ${leaving[*]} " == *" x86_64 "* ]] || ((${#leaving[@]} == ${#arches[@]})
   finish "${dropped[*]}"
 fi
 
-# The wait counts from the first run that saw the version without an arch
+# The wait counts from the first run that saw the version without an arch, or another version
+# without the arches the version lacks
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 start=$now
-if [[ "$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')" == "$VERSION" ]]; then
+waited=$(pkg_get "$PKG_FILE" '.arch_wait.arches // ""')
+if [[ "$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')" == "$VERSION" || -z "$(arch_minus "${leaving[*]}" "$waited")" ]]; then
   since=$(pkg_get "$PKG_FILE" '.arch_wait.since // ""')
   ! valid_time "$since" || [[ "$since" > "$now" ]] || start=$since
 fi
