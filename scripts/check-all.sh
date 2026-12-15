@@ -830,32 +830,37 @@ declare -A MOVED_OPEN=()
 
 # Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
-  local LC_ALL=C json title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
+  local LC_ALL=C json page=1 title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
   local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?(\n  aur: [0-9a-f]{40})?\n```'
   local head_re=$'\n<!-- aur: ([0-9a-f]{40}) -->(\n|$)'
   MOVED_READ=1
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 0
-  if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100"); then
-    log_warn "The open issues of moved sources could not be read, so verify downloads their sources"
-    # Failed reads belong to no package
-    if host_memory; then
-      : >"$AURTOMATOR_HOSTS_DIR/failed"
+  # GitHub lists 100 issues a page, and 10 pages bound the requests of the read
+  while ((page <= 10)); do
+    if ! json=$(github_api "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues?labels=update-held&state=open&per_page=100&page=${page}"); then
+      log_warn "The open issues of moved sources could not be read, so verify downloads their sources"
+      # Failed reads belong to no package
+      if host_memory; then
+        : >"$AURTOMATOR_HOSTS_DIR/failed"
+      fi
+      return 0
     fi
-    return 0
-  fi
-  while IFS=$'\t' read -r title encoded; do
-    [[ "$title" =~ $title_re ]] || continue
-    name=${BASH_REMATCH[1]}
-    body=$(base64 -d <<<"$encoded" 2>/dev/null) || continue
-    body=${body//$'\r'/}
-    commit="" assets="" head=""
-    [[ ! "$body" =~ $head_re ]] || head=${BASH_REMATCH[1]}
-    if [[ "$body" =~ $block_re ]]; then
-      commit=${BASH_REMATCH[1]} assets=${BASH_REMATCH[3]}
-    fi
-    MOVED_OPEN[$name]="$commit,$assets,$head"
-  done < <(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
-    [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
+    while IFS=$'\t' read -r title encoded; do
+      [[ "$title" =~ $title_re ]] || continue
+      name=${BASH_REMATCH[1]}
+      body=$(base64 -d <<<"$encoded" 2>/dev/null) || continue
+      body=${body//$'\r'/}
+      commit="" assets="" head=""
+      [[ ! "$body" =~ $head_re ]] || head=${BASH_REMATCH[1]}
+      if [[ "$body" =~ $block_re ]]; then
+        commit=${BASH_REMATCH[1]} assets=${BASH_REMATCH[3]}
+      fi
+      MOVED_OPEN[$name]="$commit,$assets,$head"
+    done < <(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
+      [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
+    [[ "$(yq -p json 'length' <<<"$json" 2>/dev/null)" == 100 ]] || return 0
+    page=$((page + 1))
+  done
 }
 
 # Succeeds when the workflow has an open issue of the moved source of package $1

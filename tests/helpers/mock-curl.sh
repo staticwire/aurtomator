@@ -101,10 +101,16 @@ case "$url" in
       http_code=404
     fi
     ;;
-  # Open issues of label update-held of repository owner/ci, as a test writes them to issues.json
-  *"api.github.com/repos/owner/ci/issues?labels=update-held&state=open&per_page=100")
-    if [[ -f "$MOCK_FILES_DIR/issues.json" ]]; then
-      cat "$MOCK_FILES_DIR/issues.json"
+  # Open issues of label update-held of repository owner/ci, as a test writes them to issues.json, and
+  # page N of them to issues-N.json; pages after the first without a file list none
+  *"api.github.com/repos/owner/ci/issues?labels=update-held&state=open&per_page=100&page="*)
+    page=${url##*page=}
+    file="$MOCK_FILES_DIR/issues-$page.json"
+    [[ "$page" != 1 ]] || file="$MOCK_FILES_DIR/issues.json"
+    if [[ -f "$file" ]]; then
+      cat "$file"
+    elif [[ "$page" != 1 ]]; then
+      echo '[]'
     else
       http_error 500
     fi

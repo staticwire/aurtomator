@@ -10550,6 +10550,35 @@ current_source:
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
+# GitHub lists 100 issues a page
+@test "check-all: reads the open issues of moved sources on 10 pages" {
+  local page
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  mv "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues-2.json"
+  {
+    printf '[{"number": 100, "title": "other", "user": {"login": "github-actions[bot]"}, "body": ""}'
+    printf ', {"number": 100, "title": "other", "user": {"login": "github-actions[bot]"}, "body": ""}%.0s' {1..99}
+    printf ']\n'
+  } >"$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  # Full pages up to the tenth leave the eleventh unread
+  mv "$MOCK_FILES_DIR/issues-2.json" "$MOCK_FILES_DIR/issues-11.json"
+  for page in {2..10}; do
+    cp "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues-$page.json"
+  done
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  mv "$MOCK_FILES_DIR/issues-11.json" "$MOCK_FILES_DIR/issues-10.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+}
+
 @test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {
   moved_package "current_source:
   commit: $(repeat_char d 40)"
