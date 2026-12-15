@@ -5101,24 +5101,33 @@ current: '1.0.0'"
 
 # Releases of more than 100 assets keep no list of them
 @test "github_prefetch: keeps the commit of the tag and the asset digests of the latest release" {
-  local commit node
+  local commit node digest
   graphql_packages
   commit=$(printf 'c%.0s' {1..40})
+  digest=sha256:$(printf '1%.0s' {1..64})
   node='{"tagName":"v3.0.0","name":"x","isDraft":false,"isPrerelease":false,"publishedAt":"2026-01-02T00:00:00Z","createdAt":"2026-01-01T00:00:00Z","description":"notes"'
-  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":$node,\"tagCommit\":{\"oid\":\"$commit\"},\"releaseAssets\":{\"totalCount\":2,\"nodes\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":$node,\"tagCommit\":null,\"releaseAssets\":{\"totalCount\":101,\"nodes\":[]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
+  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":$node,\"tagCommit\":{\"oid\":\"$commit\"},\"releaseAssets\":{\"totalCount\":2,\"nodes\":[{\"name\":\"a.tar.gz\",\"digest\":\"$digest\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":$node,\"tagCommit\":null,\"releaseAssets\":{\"totalCount\":101,\"nodes\":[]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
     >"$MOCK_FILES_DIR/graphql.json"
-  run bash -c 'source "$0/scripts/lib.sh"
-    export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
-    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
-    github_prefetch "$0"/packages/*.yml
-    for repo in a b; do
-      yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
-        "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")"
-    done' "$TEST_TMPDIR"
+  prefetch_assets() {
+    run bash -c 'source "$0/scripts/lib.sh"
+      export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
+      AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
+      github_prefetch "$0"/packages/*.yml
+      for repo in a b; do
+        yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
+          "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")"
+      done' "$TEST_TMPDIR"
+  }
+  prefetch_assets
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}" ]
+  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":[{\"name\":\"a.tar.gz\",\"digest\":\"$digest\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}" ]
   [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
   grep -qF 'tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } }' "$MOCK_FILES_DIR/graphql.log"
+  # REST gives digests as sha256:<64 hex>, so a digest of another form sends the assets to REST
+  yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = "1"' "$MOCK_FILES_DIR/graphql.json"
+  prefetch_assets
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":null}" ]
 }
 
 # GitHub documents latestRelease of GraphQL without the rule of REST /releases/latest, which takes

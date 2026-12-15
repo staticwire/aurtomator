@@ -755,7 +755,8 @@ github_prefetch() {
         .value.latestRelease.isDraft != true) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
         "name": .name, "draft": .isDraft, "prerelease": .isPrerelease, "published_at": .publishedAt,
         "created_at": .createdAt, "body": .description, "tag_commit": (.tagCommit.oid // null),
-        "assets": (if (.releaseAssets.totalCount // 101) <= 100 then
+        "assets": (if (.releaseAssets.totalCount // 101) <= 100 and ([.releaseAssets.nodes[] | select(.digest != null and
+          ((.digest | type) != "!!str" or (.digest | test("^sha256:[0-9a-f]{64}$") | not)))] | length) == 0 then
           [.releaseAssets.nodes[] | {"name": .name, "digest": .digest}] else null end)} | to_json(0))),
       (select(.value.releases.totalCount != null and .value.releases.totalCount <= 100) | .key + "\tlist\t" +
         ([.value.releases.nodes[] | {"tag_name": .tagName, "name": .name, "draft": .isDraft, "prerelease": .isPrerelease,
