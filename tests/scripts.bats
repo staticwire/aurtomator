@@ -5197,10 +5197,21 @@ current: '1.0.0'"
   [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
   grep -qF 'tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } }' "$MOCK_FILES_DIR/graphql.log"
   # REST gives digests as sha256:<64 hex>, so a digest of another form sends the assets to REST
-  yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = "1"' "$MOCK_FILES_DIR/graphql.json"
+  for bad in 1 "x$digest" "${digest}0"; do
+    BAD=$bad yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = strenv(BAD)' "$MOCK_FILES_DIR/graphql.json"
+    prefetch_assets
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":null}" ] || {
+      echo "digest $bad gave ${lines[0]}"
+      return 1
+    }
+  done
+  # Numbers end the regex test of yq with an error, which would leave every repository of the batch uncached
+  yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = 5' "$MOCK_FILES_DIR/graphql.json"
   prefetch_assets
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":null}" ]
+  [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
 }
 
 # GitHub documents latestRelease of GraphQL without the rule of REST /releases/latest, which takes
