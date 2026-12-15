@@ -9289,7 +9289,7 @@ pkgver_dash: ''"
   MOCK_ASSETS="" MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 1 ]
   [ "$(grep -cF 'releases?per_page=100' "$TEST_TMPDIR/curl.args")" -eq 1 ]
-  ! grep -qF 'releases/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
+  run ! grep -qF 'releases/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
   ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
 }
 
@@ -9301,7 +9301,7 @@ pkgver_dash: ''"
   MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 3 ]
   grep -qF 'git/ref/tags/v2.5.0-rc1' "$TEST_TMPDIR/curl.args"
-  ! grep -qF 'git/ref/tags/v2.4.6' "$TEST_TMPDIR/curl.args"
+  run ! grep -qF 'git/ref/tags/v2.4.6' "$TEST_TMPDIR/curl.args"
   ! grep -qF 'git/ref/tags/v2.4.5' "$TEST_TMPDIR/curl.args"
 }
 
