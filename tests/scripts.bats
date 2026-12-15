@@ -1176,6 +1176,9 @@ MOCKCURL
   CURL_GET_RC=63 CURL_GET_W="302 application/octet-stream" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Source URL unreachable"* ]]
+  # Redirects without Location end curl with 0 and their own status
+  CURL_GET_RC=0 CURL_GET_W="302 application/octet-stream" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
 }
 
 # === arch.sh ===
@@ -1425,6 +1428,7 @@ MOCKCURL
     "403 application/xml|63|403 application/xml|3"
     "403 application/xml|63|302 text/html|2"
     "403 application/xml|63|307 application/octet-stream|2"
+    "403 application/xml|0|302 application/octet-stream|0"
     "405 text/html|28|000 |2"
     "403 application/xml|7||2"
   )
