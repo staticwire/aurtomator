@@ -425,6 +425,25 @@ request_failed() {
   fi
 }
 
+# Print the status and Content-Type of the answer of URL $1 to HEAD over protocols $2, or to GET of byte 0
+# after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
+url_answer() {
+  local response code rc=0
+  response=$(curl --globoff -sIL -o /dev/null -w '%{http_code} %{content_type}' \
+    --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || return 1
+  read -r code _ <<<"$response"
+  if [[ "$code" == 403 || "$code" == 405 ]]; then
+    # Redirect bodies stay under the limit, and curl ends a file that ignores the range with 63 after its status
+    response=$(curl --globoff -sL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %{content_type}' \
+      --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
+    ((rc == 0 || rc == 63)) || return 1
+    # Redirects past the limit end curl at the redirect, so the status is not that of the file
+    read -r code _ <<<"$response"
+    [[ "$rc" == 0 || "$code" != 3[0-9][0-9] ]] || return 1
+  fi
+  printf '%s\n' "$response"
+}
+
 # Remember the host of URL $1 as one that did not answer in this run
 remember_host() {
   local host
@@ -751,10 +770,12 @@ github_prefetch() {
     # The alias rN gives the place of the repository in the batch, and a missing one has null. yq 4.54.1
     # lets every value through a select after "as", so the expression binds no variable.
     lines=$(yq -r -p json '.data // {} | to_entries | .[] | select(.value != null) |
-      ((select(.value.latestRelease != null) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
+      ((select(.value.latestRelease != null and .value.latestRelease.isPrerelease != true and
+        .value.latestRelease.isDraft != true) | .key + "\tlatest\t" + (.value.latestRelease | {"tag_name": .tagName,
         "name": .name, "draft": .isDraft, "prerelease": .isPrerelease, "published_at": .publishedAt,
         "created_at": .createdAt, "body": .description, "tag_commit": (.tagCommit.oid // null),
-        "assets": (if (.releaseAssets.totalCount // 101) <= 100 then
+        "assets": (if (.releaseAssets.totalCount // 101) <= 100 and ([.releaseAssets.nodes[] | select(.digest != null and
+          ((.digest | type) != "!!str" or (.digest | test("^sha256:[0-9a-f]{64}$") | not)))] | length) == 0 then
           [.releaseAssets.nodes[] | {"name": .name, "digest": .digest}] else null end)} | to_json(0))),
       (select(.value.releases.totalCount != null and .value.releases.totalCount <= 100) | .key + "\tlist\t" +
         ([.value.releases.nodes[] | {"tag_name": .tagName, "name": .name, "draft": .isDraft, "prerelease": .isPrerelease,

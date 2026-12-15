@@ -696,6 +696,11 @@ python_source() {
       PY_NEWEST=1
       json=$(http_get_json "https://pypi.org/pypi/$value/json") || return 1
       PY_VERSION=$(yq -p json -r '.info.version // ""' <<<"$json")
+      # PyPI names a yanked release there when every release is yanked
+      if [[ "$(yq -p json -r '.info.yanked // false' <<<"$json")" == true ]]; then
+        log_err "Every release of $value on PyPI is yanked"
+        return 1
+      fi
       if [[ ! "$PY_VERSION" =~ ^[A-Za-z0-9._+!-]+$ ]]; then
         log_err "https://pypi.org/pypi/$value/json names no version"
         return 1

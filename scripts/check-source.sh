@@ -46,7 +46,7 @@ if [[ -z "$commit" ]]; then
     exit 1
   }
   tag=$fixed_name
-  [[ -n "$tag" ]] || tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER") || exit 1
+  [[ -n "$tag" ]] || tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER" "$refs") || exit 1
   while IFS=$'\t' read -r sha name; do
     [[ "$name" != "$tag" ]] || commit=$sha
   done <<<"$refs"

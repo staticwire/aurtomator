@@ -60,6 +60,12 @@ case "${*: -1}" in
   https://github.com/asset-owner/twin-repo.git)
     tags=(v1.0.0 1.0.0)
     ;;
+  # Two tags of one version on two commits
+  https://github.com/asset-owner/twin-apart-repo.git)
+    printf '%s\trefs/tags/v1.0.0\n' "$(printf 'a%.0s' {1..40})"
+    printf '%s\trefs/tags/1.0.0\n' "$(printf 'b%.0s' {1..40})"
+    exit 0
+    ;;
   # Lightweight tag v1.0.0 of commit aaaa..., and annotated tag v1.1.0, object bbbb... of commit
   # MOCK_TAG_COMMIT (cccc...), whose peeled line git prints without --refs alone
   https://github.com/source-owner/source-repo.git)

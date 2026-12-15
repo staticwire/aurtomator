@@ -29,8 +29,9 @@ tag_pkgvers() {
 # Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, or
 # fail with the reason
 version_tag() {
-  local file="$1" pkgver="$2" project pairs tag version
+  local file="$1" pkgver="$2" project pairs tag version sha
   local -a found=()
+  local -A wanted=() shas=()
   project=$(pkg_get "$file" '.upstream.project // ""')
   pairs=$(tag_pkgvers "$file") || return 1
   while IFS=$'\t' read -r tag version; do
@@ -39,6 +40,16 @@ version_tag() {
   if ((${#found[@]} == 0)); then
     log_err "No tag of ${project} gives version ${pkgver}"
     return 1
+  fi
+  # Tags of one commit in the lines commit<TAB>name of $3 give one source
+  if ((${#found[@]} > 1)) && [[ -n "${3:-}" ]]; then
+    for tag in "${found[@]}"; do
+      wanted[$tag]=1
+    done
+    while IFS=$'\t' read -r sha tag; do
+      [[ -z "${wanted[$tag]:-}" ]] || shas[$sha]=1
+    done <<<"$3"
+    ((${#shas[@]} != 1)) || found=("${found[0]}")
   fi
   if ((${#found[@]} > 1)); then
     log_err "Tags ${found[*]} of ${project} all give version ${pkgver}; set 'upstream.tag_version_regex' to match one of them"

@@ -1129,7 +1129,8 @@ MOCKCURL
 }
 
 # Helper: a PKGBUILD with one source, and a curl that prints $CURL_W and exits $CURL_RC, as real
-# curl -s prints the -w text and nothing on stderr when it fails
+# curl -s prints the -w text and nothing on stderr when it fails; a ranged GET prints $CURL_GET_W
+# and exits $CURL_GET_RC
 mock_source_head() {
   cat >"$TEST_TMPDIR/PKGBUILD" <<'EOF'
 pkgname=test-status
@@ -1141,6 +1142,10 @@ sha256sums=('abc123')
 EOF
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
+if [[ " $* " == *" -r 0-0 "* ]]; then
+  printf '%s' "$CURL_GET_W"
+  exit "$CURL_GET_RC"
+fi
 printf '%s' "$CURL_W"
 exit "$CURL_RC"
 MOCKCURL
@@ -1152,6 +1157,28 @@ MOCKCURL
   CURL_RC=7 CURL_W='000 ' run bash -c 'source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Source URL unreachable: https://example.com/test-1.0.0.tar.gz"* ]]
+}
+
+# Presigned URLs answer HEAD with 403 or 405 when signed for GET alone
+@test "lib.sh: validate_source_urls reads the first byte with GET after HEAD gives 403 or 405" {
+  local lib='source "$0/scripts/lib.sh"; validate_source_urls "$1" || exit $?'
+  mock_source_head
+  export CURL_RC=0 CURL_W="403 application/xml"
+  CURL_GET_RC=0 CURL_GET_W="206 application/gzip" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+  CURL_W="405 text/html" CURL_GET_RC=63 CURL_GET_W="200 application/gzip" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+  CURL_GET_RC=63 CURL_GET_W="403 application/xml" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  CURL_GET_RC=28 CURL_GET_W="000 " run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  # curl stops at a redirect whose body is past --max-filesize
+  CURL_GET_RC=63 CURL_GET_W="302 application/octet-stream" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Source URL unreachable"* ]]
+  # Redirects without Location end curl with 0 and their own status
+  CURL_GET_RC=0 CURL_GET_W="302 application/octet-stream" run bash -c "$lib" "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
 }
 
 # === arch.sh ===
@@ -1336,11 +1363,16 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
-# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC
+# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC, and for a ranged GET
+# prints $CURL_GET_W and exits $CURL_GET_RC, which default to the other two
 mock_probe_curl() {
   cat >"$MOCK_DIR/curl" <<MOCKCURL
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$TEST_TMPDIR/curl.args"
+if [[ " \$* " == *" -r 0-0 "* ]]; then
+  printf '%s' "\${CURL_GET_W-\$CURL_W}"
+  exit "\${CURL_GET_RC:-\${CURL_RC:-0}}"
+fi
 printf '%s' "\$CURL_W"
 exit "\${CURL_RC:-0}"
 MOCKCURL
@@ -1382,6 +1414,47 @@ MOCKCURL
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
   [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "--globoff -sIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+}
+
+# Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
+# --max-filesize with 63 after the status of the answer, which is a redirect when its body is past it
+@test "arch.sh: probe_url reads the first byte with GET after HEAD gives 403 or 405" {
+  local entry rc expected
+  local -a cases=(
+    "403 application/xml|0|206 application/gzip|0"
+    "405 text/html|63|200 application/gzip|0"
+    "403 application/xml|0|404 text/html|1"
+    "403 application/xml|0|200 text/html|1"
+    "403 application/xml|63|403 application/xml|3"
+    "403 application/xml|63|302 text/html|2"
+    "403 application/xml|63|307 application/octet-stream|2"
+    "403 application/xml|0|302 application/octet-stream|0"
+    "405 text/html|28|000 |2"
+    "403 application/xml|7||2"
+  )
+  mock_probe_curl
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for entry in "${cases[@]}"; do
+    rc=0
+    IFS='|' read -r CURL_W CURL_GET_RC CURL_GET_W expected <<<"$entry"
+    export CURL_W CURL_GET_RC CURL_GET_W
+    probe_url https://example.com/demo-aarch64.tar.gz || rc=$?
+    [ "$rc" -eq "$expected" ] || {
+      echo "$entry gave $rc"
+      return 1
+    }
+  done
+  [ "$PROBE_CODE" = "" ]
+  CURL_W="403 application/xml" CURL_GET_RC=63 CURL_GET_W="429 text/html" probe_url https://example.com/demo-aarch64.tar.gz ||
+    rc=$?
+  [ "$rc" -eq 3 ]
+  [ "$PROBE_CODE" = 429 ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "--globoff -sL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  # Other statuses of HEAD send no GET
+  rm "$TEST_TMPDIR/curl.args"
+  CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
+  CURL_W="500 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 2 ]
 }
 
 @test "arch.sh: probe_url names its request while curl runs" {
@@ -4753,6 +4826,10 @@ $1"
   run_source $'python:\n  pypi: KubeDiagrams\n  release: newest'
   [ "$output" = "pypi KubeDiagrams 3.2.1" ]
   grep -q 'pypi.org/pypi/KubeDiagrams/json$' "$CURL_ARGS_LOG"
+  # PyPI gives the newest yanked release as the version of a project whose releases are all yanked
+  run_source $'python:\n  pypi: yanked-all\n  release: newest'
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
   run_source 'python: none'
   [ "$output" = "none  " ]
   run_source ''
@@ -5101,24 +5178,73 @@ current: '1.0.0'"
 
 # Releases of more than 100 assets keep no list of them
 @test "github_prefetch: keeps the commit of the tag and the asset digests of the latest release" {
-  local commit node
+  local commit node digest
   graphql_packages
   commit=$(printf 'c%.0s' {1..40})
+  digest=sha256:$(printf '1%.0s' {1..64})
   node='{"tagName":"v3.0.0","name":"x","isDraft":false,"isPrerelease":false,"publishedAt":"2026-01-02T00:00:00Z","createdAt":"2026-01-01T00:00:00Z","description":"notes"'
-  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":$node,\"tagCommit\":{\"oid\":\"$commit\"},\"releaseAssets\":{\"totalCount\":2,\"nodes\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":$node,\"tagCommit\":null,\"releaseAssets\":{\"totalCount\":101,\"nodes\":[]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
+  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":$node,\"tagCommit\":{\"oid\":\"$commit\"},\"releaseAssets\":{\"totalCount\":2,\"nodes\":[{\"name\":\"a.tar.gz\",\"digest\":\"$digest\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":$node,\"tagCommit\":null,\"releaseAssets\":{\"totalCount\":101,\"nodes\":[]}},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
     >"$MOCK_FILES_DIR/graphql.json"
-  run bash -c 'source "$0/scripts/lib.sh"
-    export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
-    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
-    github_prefetch "$0"/packages/*.yml
-    for repo in a b; do
-      yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
-        "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")"
-    done' "$TEST_TMPDIR"
+  prefetch_assets() {
+    run bash -c 'source "$0/scripts/lib.sh"
+      export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
+      AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
+      github_prefetch "$0"/packages/*.yml
+      for repo in a b; do
+        yq -o json -I0 "{\"tag_commit\": .tag_commit, \"assets\": .assets}" \
+          "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")"
+      done' "$TEST_TMPDIR"
+  }
+  prefetch_assets
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":[{\"name\":\"a.tar.gz\",\"digest\":\"sha256:1\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}" ]
+  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":[{\"name\":\"a.tar.gz\",\"digest\":\"$digest\"},{\"name\":\"b.tar.gz\",\"digest\":null}]}" ]
   [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
   grep -qF 'tagCommit { oid } releaseAssets(first: 100) { totalCount nodes { name digest } }' "$MOCK_FILES_DIR/graphql.log"
+  # REST gives digests as sha256:<64 hex>, so a digest of another form sends the assets to REST
+  for bad in 1 "x$digest" "${digest}0"; do
+    BAD=$bad yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = strenv(BAD)' "$MOCK_FILES_DIR/graphql.json"
+    prefetch_assets
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":null}" ] || {
+      echo "digest $bad gave ${lines[0]}"
+      return 1
+    }
+  done
+  # Numbers end the regex test of yq with an error, which would leave every repository of the batch uncached
+  yq -i -o json '.data.r0.latestRelease.releaseAssets.nodes[0].digest = 5' "$MOCK_FILES_DIR/graphql.json"
+  prefetch_assets
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "{\"tag_commit\":\"$commit\",\"assets\":null}" ]
+  [ "${lines[1]}" = '{"tag_commit":null,"assets":null}' ]
+}
+
+# GitHub documents latestRelease of GraphQL without the rule of REST /releases/latest, which takes
+# no pre-release and no draft
+@test "github_prefetch: keeps no pre-release or draft as the latest release" {
+  local node
+  graphql_packages
+  node='"tagName":"v3.0.0","name":"x","publishedAt":"2026-01-02T00:00:00Z","createdAt":"2026-01-01T00:00:00Z","description":"notes","tagCommit":null,"releaseAssets":{"totalCount":0,"nodes":[]}'
+  printf '%s\n' "{\"data\":{\"r0\":{\"latestRelease\":{\"isDraft\":false,\"isPrerelease\":true,$node},\"releases\":{\"totalCount\":0,\"nodes\":[]}},\"r1\":{\"latestRelease\":{\"isDraft\":true,\"isPrerelease\":false,$node},\"releases\":{\"totalCount\":0,\"nodes\":[]}}}}" \
+    >"$MOCK_FILES_DIR/graphql.json"
+  prefetch_latest() {
+    run --separate-stderr bash -c 'source "$0/scripts/lib.sh"
+      export AURTOMATOR_RUN_CACHE GITHUB_TOKEN=test-token
+      AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
+      github_prefetch "$0"/packages/*.yml
+      for repo in a b; do
+        if [[ -e "$(_github_cached "https://api.github.com/repos/owner/$repo/releases/latest")" ]]; then
+          echo "$repo kept"
+        else
+          echo "$repo left"
+        fi
+      done' "$TEST_TMPDIR"
+  }
+  prefetch_latest
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a left\nb left' ]
+  yq -i -o json '.data.r1.latestRelease.isDraft = false' "$MOCK_FILES_DIR/graphql.json"
+  prefetch_latest
+  [ "$output" = $'a left\nb kept' ]
 }
 
 # The workflow runs it as root, which parses no answer, so builder parses them without the tokens.
@@ -9578,6 +9704,20 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
+@test "check-source: takes the first of two tags of the version on one commit" {
+  mock_tags
+  create_test_package "twin" "github-tag" "upstream:
+  project: asset-owner/twin-repo
+current: '1.0.0'"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$(cut -f1,3 <<<"$output")" = "$(printf '0%.0s' {1..40})"$'\tv1.0.0' ]
+  yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
+  run "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0"* ]]
+}
+
 # github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time
 @test "check-source: prints the sha256 of the listed assets of the tag of github-asset" {
   local sum a
@@ -10534,6 +10674,44 @@ current_source:
   GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
+# GitHub lists 100 issues a page
+@test "check-all: reads the open issues of moved sources on 10 pages" {
+  local page
+  export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  # The pages of the list that the run asked for
+  issue_pages() {
+    grep -o 'labels=update-held&state=open&per_page=100&page=[0-9]*' "$CURL_ARGS_LOG" | cut -d= -f5 | paste -sd ' ' -
+  }
+  moved_package "current_source:
+  commit: $(repeat_char d 40)"
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  mv "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues-2.json"
+  {
+    printf '[{"number": 100, "title": "other", "user": {"login": "github-actions[bot]"}, "body": ""}'
+    printf ', {"number": 100, "title": "other", "user": {"login": "github-actions[bot]"}, "body": ""}%.0s' {1..99}
+    printf ']\n'
+  } >"$MOCK_FILES_DIR/issues.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  # Pages of fewer than 100 issues end the list
+  [ "$(issue_pages)" = "1 2" ]
+  # Full pages up to the tenth leave the eleventh unread
+  mv "$MOCK_FILES_DIR/issues-2.json" "$MOCK_FILES_DIR/issues-11.json"
+  for page in {2..10}; do
+    cp "$MOCK_FILES_DIR/issues.json" "$MOCK_FILES_DIR/issues-$page.json"
+  done
+  rm "$CURL_ARGS_LOG"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [ "$(issue_pages)" = "1 2 3 4 5 6 7 8 9 10" ]
+  mv "$MOCK_FILES_DIR/issues-11.json" "$MOCK_FILES_DIR/issues-10.json"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
 @test "check-all: gives moved without a check of the sources while the open issue names those upstream gives" {
