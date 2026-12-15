@@ -9540,6 +9540,33 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
+# github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time
+@test "check-source: prints the sha256 of the listed assets of the tag of github-asset" {
+  local sum a
+  a=$(printf 'a%.0s' {1..64})
+  mock_tags
+  create_test_package "src" "github-asset" "upstream:
+  project: source-owner/source-repo
+  tag: v1.1.0
+  assets:
+    - a.tar.gz
+current: '20261001'"
+  sum=$(printf 'a.tar.gz\tsha256:%s\n' "$a" | sha256sum)
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+
+  sum=$(printf 'a.tar.gz\t2026-10-01T10:00:00Z\n' | sha256sum)
+  MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": null, "updated_at": "2026-10-01T10:00:00Z"}, {"name": "b.tar.gz"}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+
+  MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "digest": "sha256:'"$a"'"}]' run "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Asset 'a.tar.gz' not found in release 'v1.1.0' of source-owner/source-repo"* ]]
+}
+
 @test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
   local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
   c=$(printf 'c%.0s' {1..40})
@@ -9565,6 +9592,13 @@ current: '1.0.0'"
   printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/other/repo/releases/download/v1.0.0/x.tar.gz' \
     $'\tsource = git+https://github.com/owner/repo.git#tag=v1.0.0' $'\tsource = https://example.com/owner/repo/archive/x' >"$srcinfo"
   record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
+
+  # github-asset follows a tag that moves with each upload
+  yq -i '.strategy = "github-asset"' "$TEST_TMPDIR/packages/pkg.yml"
+  record "$a"
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"assets\":\"$a\"}" ]
+  record ""
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
 }
 
@@ -10560,7 +10594,58 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
 }
 
-@test "check-all: reads no sources of strategies other than github-release and github-tag" {
+# Helper: pkg of strategy github-asset at current 20261001, which its strategy gives, with the YAML lines $1
+asset_source_package() {
+  stand_in_strategy github-asset 20261001
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: nightly
+  assets:
+    - app.tar.gz
+current: '20261001'
+${1:-}"
+}
+
+# Upstream replaces the assets of the tag of github-asset, and prepare compares the downloads with the AUR
+@test "check-all: rebuilds a github-asset package whose listed assets upstream gives anew" {
+  asset_source_package "current_source:
+  assets: $(repeat_char a 64)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
+  [ ! -s "$TEST_TMPDIR/.status/_sources" ]
+
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 20261001" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept "" "$(repeat_char a 64)")" ]
+
+  yq -i 'del(.current_source)' "$TEST_TMPDIR/packages/pkg.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 20261001" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char b 64)" accept)" ]
+}
+
+@test "check-all: counts the rebuilds of github-asset packages without current_source among the 20" {
+  local i
+  stand_in_strategy github-asset 20261001
+  stand_in_source
+  for i in $(seq -w 1 21); do
+    create_test_package "pkg$i" "github-asset" "upstream:
+  project: owner/repo
+  tag: nightly
+  assets:
+    - app.tar.gz
+current: '20261001'"
+  done
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -lx 'new_build: 20261001' "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 20 ]
+  [ "$(grep -lx up_to_date "$TEST_TMPDIR"/.status/pkg* | wc -l)" = 1 ]
+}
+
+@test "check-all: reads no sources of other strategies" {
   stand_in_strategy step 1.0.0
   create_test_package "pkg" "step" "current: '1.0.0'"
   stand_in_source

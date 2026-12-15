@@ -58,11 +58,15 @@ release_assets_used() {
 }
 
 # Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
-# assets of the releases of GitHub project $5
+# assets of the releases of GitHub project $5; github-asset follows a tag that moves with each upload
 source_record_write() {
-  local assets=""
-  ! release_assets_used "$4" "$5" || assets=$3
-  C=$2 A=$assets yq -i '.current_source = ({"commit": strenv(C), "assets": strenv(A)} |
+  local commit=$2 assets=""
+  if [[ -n "$3" && "$(pkg_get "$1" '.strategy // ""')" == github-asset ]]; then
+    commit="" assets=$3
+  elif release_assets_used "$4" "$5"; then
+    assets=$3
+  fi
+  C=$commit A=$assets yq -i '.current_source = ({"commit": strenv(C), "assets": strenv(A)} |
     with_entries(select(.value != "")))' "$1"
 }
 

@@ -742,10 +742,10 @@ find_asset() {
   printf '%s\t%s\n' "$2" "$ASSET_VALUE" >>"${STATUS_DIR}/_assets"
 }
 
-# Succeeds for package file $1 of a strategy whose versions are GitHub tags
+# Succeeds for package file $1 of a strategy whose versions are GitHub tags, or the assets of one
 source_strategy() {
   case "$(pkg_get "$1" '.strategy // ""')" in
-    github-release | github-tag) return 0 ;;
+    github-release | github-tag | github-asset) return 0 ;;
   esac
   return 1
 }
@@ -811,6 +811,8 @@ source_current() {
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
     SOURCE_FLAG=check SOURCE_FIRST=true
   fi
+  # Upstream uploads the assets of github-asset anew, and prepare hands over the files of the AUR when their checksums stay
+  [[ "$SOURCE_FLAG" != check || "$(pkg_get "$file" '.strategy // ""')" != github-asset ]] || SOURCE_FLAG=accept
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
@@ -1192,7 +1194,10 @@ run_package() {
       [[ -z "$(source_map_diff "$pkg_file" current_source)" ]]; then
       record_source "$pkg_name" "$pkg_file"
     fi
-    [[ "$SOURCE_FLAG" != accept ]] || latest="$current"
+    if [[ "$SOURCE_FLAG" == accept ]]; then
+      latest="$current"
+      [[ -z "$SOURCE_FIRST" ]] || SOURCE_FIRSTS=$((SOURCE_FIRSTS + 1))
+    fi
   fi
 
   if [[ -z "$latest" ]]; then

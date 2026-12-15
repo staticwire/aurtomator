@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# check-source.sh - Print the commit of the tag of a version and the fingerprint of its release
-# assets, see https://aurtomator.dev/features/moved-sources/
+# check-source.sh - Print the commit of the tag of a version, or of the tag of github-asset, and the fingerprint
+# of its release assets, see https://aurtomator.dev/features/moved-sources/
 #
 # Usage: ./scripts/check-source.sh <package-name> <pkgver>
 # Exit codes: 0 commit<TAB>assets<TAB>tag on stdout, assets empty for no fingerprint, 1 failed
@@ -18,17 +18,18 @@ readonly PKGVER="${2:?Usage: check-source.sh <package-name> <pkgver>}"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 
-project="" regex="" replace="" dash_tag="" dash="" format="" max_mb=""
+project="" regex="" replace="" dash_tag="" dash="" format="" max_mb="" strategy="" fixed_tag=""
 pkg_read "$PKG_FILE" project '.upstream.project // ""' regex '.upstream.tag_version_regex // ""' \
   replace '.upstream.tag_version_replace // ""' dash_tag '.pkgver_dash | tag' dash .pkgver_dash \
-  format '.pkgver_format // ""' max_mb '.upstream.max_answer_mb // ""' || exit 1
+  format '.pkgver_format // ""' max_mb '.upstream.max_answer_mb // ""' strategy '.strategy // ""' \
+  fixed_tag '.upstream.tag // ""' || exit 1
 dash=$(dash_from "$dash_tag" "$dash")
 MAX_ANSWER_MB=$(answer_mb_from "$max_mb") || exit 1
 api="https://api.github.com/repos/${project}"
 tag="" commit="" release=""
 
 # github_prefetch keeps the latest release of github-release packages with the commit of its tag
-if [[ -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
+if [[ "$strategy" != github-asset && -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
   cached=$(<"$(_github_cached "${api}/releases/latest")")
   tag=$(yq -p json -r '.tag_name // ""' <<<"$cached")
   if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") &&
@@ -43,7 +44,12 @@ if [[ -z "$commit" ]]; then
     log_err "Failed to fetch tags for ${project}"
     exit 1
   }
-  tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER") || exit 1
+  # The tag of github-asset gives no version
+  if [[ "$strategy" == github-asset ]]; then
+    tag=$fixed_tag
+  else
+    tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER") || exit 1
+  fi
   while IFS=$'\t' read -r sha name; do
     [[ "$name" != "$tag" ]] || commit=$sha
   done <<<"$refs"
@@ -69,7 +75,28 @@ if [[ -z "$release" ]]; then
   fi
 fi
 
-fingerprint=$(yq -p json -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release" | source_fingerprint) || {
+# Print the lines name<TAB>digest of the assets of the release; github-asset follows the listed assets alone,
+# and assets uploaded without a digest give their upload time
+asset_lines() {
+  local name line
+  local -a listed
+  if [[ "$strategy" != github-asset ]]; then
+    yq -p json -r '.assets[] | [.name, .digest // ""] | @tsv' <<<"$release"
+    return
+  fi
+  mapfile -t listed < <(pkg_get "$PKG_FILE" '.upstream.assets // [] | .[]')
+  for name in "${listed[@]}"; do
+    line=$(NAME=$name yq -p json -r '.assets[] | select(.name == strenv(NAME)) | [.name, .digest // .updated_at // ""] | @tsv' \
+      <<<"$release") || return 1
+    if [[ -z "$line" ]]; then
+      log_err "Asset '${name}' not found in release '${tag}' of ${project}"
+      return 1
+    fi
+    printf '%s\n' "$line"
+  done
+}
+
+fingerprint=$(asset_lines | source_fingerprint) || {
   log_err "Failed to read the assets of release ${tag} of ${project}"
   exit 1
 }

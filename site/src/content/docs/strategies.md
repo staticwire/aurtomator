@@ -273,7 +273,7 @@ Use it for releases whose tag never moves while their assets are replaced, such 
 | `upstream.tag` | yes | release tag that carries the assets |
 | `upstream.assets` | yes | exact asset file names, at least one |
 
-**Version:** the newest `updated_at` among the listed assets, as `YYYYMMDD`, such as `20251202`, so new uploads of any of them move the version forward. Listed assets missing from the release fail the check and are named.
+**Version:** the newest `updated_at` among the listed assets, as `YYYYMMDD`, such as `20251202`, so new uploads of any of them on a later day move the version forward. Uploads on the day of `current` keep the version and rebuild it with the next `pkgrel`, see [Moved sources](/features/moved-sources/#assets-of-github-asset). Listed assets missing from the release fail the check and are named.
 
 **Authentication:** as `github-release`.
 
