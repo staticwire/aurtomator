@@ -254,7 +254,7 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pk
 fi
 
 # Succeeds when the head, other than accept_moved.aur of the move, is an own commit at the pkgver of its parent with
-# another pkgrel and the prepared files apart from pkgrel: the rebuild of a run whose YAML commit is missing
+# another pkgrel and the prepared PKGBUILD apart from pkgrel: the rebuild of a run whose YAML commit is missing
 rebuild_pushed() {
   local seen parent own
   seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""')
@@ -266,8 +266,7 @@ rebuild_pushed() {
   [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel)" != "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" ]] || return 1
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]] || return 1
-  cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "$aur_files/PKGBUILD") <(sed 's/^pkgrel=.*/pkgrel=/' "${PREPARED}/PKGBUILD") &&
-    cmp -s <(sed 's/^\tpkgrel = .*/\tpkgrel = /' "$aur_files/.SRCINFO") <(sed 's/^\tpkgrel = .*/\tpkgrel = /' "${PREPARED}/.SRCINFO")
+  cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "$aur_files/PKGBUILD") <(sed 's/^pkgrel=.*/pkgrel=/' "${PREPARED}/PKGBUILD")
 }
 if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   log_ok "The AUR head of $PKG_NAME is the rebuild of the move that accept_moved names, nothing to do"
