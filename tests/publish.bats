@@ -9972,6 +9972,19 @@ publish_skip_rebuild() {
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
 }
 
+@test "publish-pkg --rebuild: takes no own rebuild whose checksums differ from the prepared ones" {
+  local moved
+  moved=$(printf 'f%.0s' {1..64})
+  setup_skip_rebuild
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | sed $'s/^\tpkgrel = .*/\tpkgrel = 4/' >"$TEST_TMPDIR/rebuild.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
+  sed -i "s/$H1/$moved/" "$TEST_TMPDIR/out/demo/PKGBUILD" "$TEST_TMPDIR/out/demo/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = true ]
+}
+
 @test "publish-pkg --rebuild: takes no own rebuild whose .SRCINFO lacks pkgver" {
   setup_skip_move
   set_aur_work 1.0.0 3
