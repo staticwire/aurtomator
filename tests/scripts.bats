@@ -9578,6 +9578,20 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
+@test "check-source: takes the first of two tags of the version on one commit" {
+  mock_tags
+  create_test_package "twin" "github-tag" "upstream:
+  project: asset-owner/twin-repo
+current: '1.0.0'"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$(cut -f1,3 <<<"$output")" = "$(printf '0%.0s' {1..40})"$'\tv1.0.0' ]
+  yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
+  run "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0"* ]]
+}
+
 # github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time
 @test "check-source: prints the sha256 of the listed assets of the tag of github-asset" {
   local sum a

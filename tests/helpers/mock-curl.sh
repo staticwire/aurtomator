@@ -653,6 +653,10 @@ case "$url" in
     printf '{"committer": {"date": "%s"}, "url": "https:\/\/example.com\/"}\n' \
       "${MOCK_TAG_DATE:-$(date -u -d "-${MOCK_TAG_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}"
     ;;
+  # Two tags of one version without a release
+  *api.github.com/repos/asset-owner/twin-repo/releases/tags/*)
+    http_error 404
+    ;;
   # The release of a tag with a plus sign, only under the encoded name
   *api.github.com/repos/asset-owner/plus-repo/releases/tags/v1.0%2B1)
     echo '{"tag_name": "v1.0+1", "published_at": "2026-10-01T00:00:00Z", "assets": [{"name": "plus_1.0-build7.tar.gz"}]}'

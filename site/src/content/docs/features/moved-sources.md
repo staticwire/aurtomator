@@ -26,7 +26,7 @@ Upstreams add assets to a release, and tags of packages with files on other host
 
 Packages without `current_source` get the same comparison once, at most 20 downloads of them a run, and the others in later runs. Those whose open issue already names the sources that upstream gives download nothing and count toward none of the 20. Pushes of a new version write the `current_source` of that version. When the run could not read the sources of the new version, the push removes `current_source`, and the version gets its first comparison in a later run. Pushes of `./aurtomator.sh update-pkg` read no sources, so they remove `current_source` and `accept_moved` alike.
 
-Runs that cannot read the tag or the release log `<package>: the sources of <version> stay unchecked in this run: <reason>` and leave the status as it is. Tags that upstream deletes give this warning in each run.
+Runs that cannot read the tag or the release log `<package>: the sources of <version> stay unchecked in this run: <reason>` and leave the status as it is. Tags that upstream deletes give this warning in each run. Two tags of the version on one commit, such as `v1.2.3` and `1.2.3`, give the first of them, and on two commits they give this warning in each run until `upstream.tag_version_regex` matches one of them.
 
 ## The issue
 
