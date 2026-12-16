@@ -3259,6 +3259,41 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$(stat -c %a "$results")" = "700" ]
 }
 
+# Publish writes current, current_asset, current_source, last_updated, arch_wait and arch_out, and
+# deletes accept_moved; YAMLs of builder that change any other key stay out of the commit
+@test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
+  mkdir -p "$ws/packages" "$work/packages"
+  for name in foo bar baz; do
+    cat >"$ws/packages/$name.yml" <<'EOF'
+name: demo # the name
+strategy: github-release
+upstream:
+  project: demo/demo
+current: 1.0.0
+accept_moved:
+  aur: 0123456789abcdef0123456789abcdef01234567
+alerts:
+  - kind: notice
+    text: hi
+EOF
+    cp "$ws/packages/$name.yml" "$work/packages/$name.yml"
+  done
+  yq -i '.current = "2.0.0" | .current_asset = "x" | .last_updated = "2026-12-16" | del(.accept_moved) |
+    .current_source = {"commit": "0123456789abcdef0123456789abcdef01234567"} |
+    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567" |
+    .name line_comment = ""' "$work/packages/foo.yml"
+  yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
+  yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
+  run_hand_over_step
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
+  [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
+  run env LC_ALL=C ls -A "$results/packages"
+  [ "$output" = "foo.yml" ]
+  cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
+}
+
 # update-readme.sh writes a page of the package table for each first letter past the limit of the README
 @test "check-updates: Hand over copies the pages of the package table alone" {
   local work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
