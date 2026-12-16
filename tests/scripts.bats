@@ -9501,15 +9501,20 @@ pkgver_dash: ''"
   done
 }
 
-@test "check-asset: fails when two tags give the version" {
+# check-source.sh takes the same tag, so both read one release
+@test "check-asset: takes the first of two tags of the version on one commit, and fails for two commits" {
   mock_tags
   create_test_package "twin" "github-tag" "upstream:
   project: asset-owner/twin-repo
   asset_regex: '^twin-(.+)\\.tar\\.gz\$'
   asset_var: _twin"
   run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
+  [[ "$output" != *"all give version"* ]]
+  [[ "$output" == *"tag v1.0.0 of asset-owner/twin-repo"* ]]
+  yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
+  run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-repo all give version 1.0.0; set 'upstream.tag_version_regex' to match one of them"* ]]
+  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0; set 'upstream.tag_version_regex' to match one of them"* ]]
 }
 
 @test "check-asset: fails when the release cannot be read" {

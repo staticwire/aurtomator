@@ -54,11 +54,13 @@ wait_or_fail() {
   exit 1
 }
 
-tags=$(github_tags "$project") || {
+refs=$(github_tags "$project" commits) || {
   log_err "Failed to fetch tags for ${project}"
   exit 1
 }
-tag=$(version_tag "$PKG_FILE" "$PKGVER" <<<"$tags") || exit 1
+tags=$(cut -f2 <<<"$refs")
+# Tags of one commit give the tag that check-source.sh takes
+tag=$(version_tag "$PKG_FILE" "$PKGVER" "$refs" <<<"$tags") || exit 1
 
 api="https://api.github.com/repos/${project}"
 err_file=$(mktemp)
