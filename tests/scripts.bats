@@ -9813,6 +9813,8 @@ current: '2026.10.01'"
     https://GitHub.com/owner/repo/releases/latest/download/app.tar.gz \
     https://github.com/old-owner/old-name/releases/download/v1.0.0/app.tar.gz \
     https://github.com/owner/repo/releases/download/release/1.0.0/app.tar.gz \
+    'https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz?raw=true' \
+    'https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz#sha256=1' \
     x.tar.gz::https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz; do
     printf '%s\n' 'pkgbase = pkg' $'\tsource = https://example.com/x.tar.gz' $'\tsource_x86_64 = '"$url" >"$srcinfo"
     run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" notes.txt/app.tar.gz' "$TEST_TMPDIR" "$srcinfo"
@@ -9833,6 +9835,10 @@ current: '2026.10.01'"
   # Releases without assets have no names
   printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz' >"$srcinfo"
   run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" ""' "$TEST_TMPDIR" "$srcinfo"
+  [ "$status" -eq 1 ]
+  # The issue of a moved source passes the names as _sources holds them
+  run bash -c 'source "$0/scripts/lib.sh" && release_asset_source "$1" ""' "$TEST_TMPDIR" \
+    https://github.com/owner/repo/releases/download/v1.0.0/
   [ "$status" -eq 1 ]
 }
 
