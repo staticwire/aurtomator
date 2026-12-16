@@ -2468,6 +2468,22 @@ commit_aur_state() {
   [[ "$output" == *"Source local.patch is a symlink or not a regular file in the AUR repo"* ]]
 }
 
+# makepkg takes a file of the AUR repo with the name of a remote source and downloads nothing
+@test "_source_file: takes an AUR file of a remote source only when it equals the download" {
+  local url=https://example.com/demo-1.1.0.tar.gz
+  mock_downloads
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  echo "source of $url" >"$TEST_TMPDIR/aur/demo-1.1.0.tar.gz"
+  run _source_file "$url" "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_TMPDIR/aur/demo-1.1.0.tar.gz" ]
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 1 ]
+  echo "planted" >"$TEST_TMPDIR/aur/demo-1.1.0.tar.gz"
+  run _source_file "$url" "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo-1.1.0.tar.gz"* ]]
+}
+
 @test "verify-pkg: refuses a checksum of a source it does not download" {
   setup_verify "file:///etc"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -2519,7 +2535,8 @@ commit_aur_state() {
   [[ "$output" == *"Cannot check the checksum of lp:demo"* ]]
 }
 
-@test "verify-pkg: takes a file next to the PKGBUILD over a download of the same name" {
+# makepkg builds from the file next to the PKGBUILD, and its checksum is the one prepare wrote
+@test "verify-pkg: refuses a file next to the PKGBUILD that differs from the download of the same name" {
   setup_verify
   echo "committed archive" >"$TEST_TMPDIR/aur-work-demo/demo-1.1.0.tar.gz"
   commit_aur_state "archive in the repo"
@@ -2528,8 +2545,8 @@ commit_aur_state() {
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 1 "sha256sums=('$sum' '$SUM_LOCAL')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 1 "$sum" "$SUM_LOCAL"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 0 ]
-  [ ! -e "$TEST_TMPDIR/curl.args" ]
+  [ "$status" -eq 1 ]
+  [ -s "$TEST_TMPDIR/curl.args" ]
 }
 
 # Helper: commit everything in a repo at a fixed date and tag the commit

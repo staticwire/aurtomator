@@ -28,7 +28,7 @@ _download_left() {
 # download_file of makepkg find it, and refuse a source makepkg would handle another way
 # Args: $1=source entry of a .SRCINFO, $2=AUR repo, $3=download directory
 _source_file() {
-  local entry="$1" url="${1#*::}" name file left rc
+  local entry="$1" url="${1#*::}" name file download
   if [[ "$entry" == *::* ]]; then
     name="${entry%%::*}"
   else
@@ -51,30 +51,43 @@ _source_file() {
       log_err "Source $entry is a symlink or not a regular file in the AUR repo"
       return 1
     fi
+    if [[ "$entry" == *://* ]]; then
+      download=$(_download_source "$url" "$3") || return 1
+      if ! cmp -s -- "$file" "$download"; then
+        log_err "The AUR repo holds a file $name that differs from the download of $url"
+        return 1
+      fi
+    fi
   elif [[ "$entry" != *://* ]]; then
     log_err "Local source $entry is missing from the AUR repo"
     return 1
   else
-    file="${3}/$(printf '%s' "$url" | sha256sum | cut -d' ' -f1)"
-    if [[ ! -f "$file" ]]; then
-      left=$(_download_left "$3") || return 1
-      # Retried and with the cookie engine on, as makepkg does. The AUR copy
-      # picks the URL, so redirects stay on https and size and stalls are bounded.
-      rc=0
-      curl -qgfsSL -b '' --retry 3 --retry-delay 3 --proto '=https' \
-        --proto-redir '=https' --max-filesize "$left" --speed-limit 102400 \
-        --speed-time 60 -o "$file" "$url" || rc=$?
-      if ((rc != 0)); then
-        rm -f "$file"
-        if ((rc == 63 && left < SOURCE_FILE_MAX)); then
-          log_err "The downloads of the package pass the budget of 4 GiB at $url"
-        elif ((rc == 63)); then
-          log_err "The download of $url passes the limit of 2 GiB of one source"
-        else
-          log_err "Could not download $url"
-        fi
-        return 1
+    file=$(_download_source "$url" "$3") || return 1
+  fi
+  printf '%s\n' "$file"
+}
+
+# Print the path of the download of URL $1 in directory $2, which holds each URL once
+_download_source() {
+  local file left rc=0
+  file="${2}/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
+  if [[ ! -f "$file" ]]; then
+    left=$(_download_left "$2") || return 1
+    # Retried and with the cookie engine on, as makepkg does. The AUR copy
+    # picks the URL, so redirects stay on https and size and stalls are bounded.
+    curl -qgfsSL -b '' --retry 3 --retry-delay 3 --proto '=https' \
+      --proto-redir '=https' --max-filesize "$left" --speed-limit 102400 \
+      --speed-time 60 -o "$file" "$1" || rc=$?
+    if ((rc != 0)); then
+      rm -f "$file"
+      if ((rc == 63 && left < SOURCE_FILE_MAX)); then
+        log_err "The downloads of the package pass the budget of 4 GiB at $1"
+      elif ((rc == 63)); then
+        log_err "The download of $1 passes the limit of 2 GiB of one source"
+      else
+        log_err "Could not download $1"
       fi
+      return 1
     fi
   fi
   printf '%s\n' "$file"
