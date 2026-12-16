@@ -750,17 +750,18 @@ source_strategy() {
   fixed_tag "$1" >/dev/null
 }
 
-# Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_TAG to what check-source.sh reads for version $2 of package $1.
-# Failures leave them empty with a warning, and the status stays as it is.
+# Sets SOURCE_COMMIT, SOURCE_ASSETS, SOURCE_TAG and SOURCE_NAMES to what check-source.sh reads for version $2 of
+# package $1. Failures leave them empty with a warning, and the status stays as it is.
 observe_source() {
-  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?\t([^\t]+)$'
-  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_SEEN=1
+  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?\t([^\t]+)\t([^\t]*)$'
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_NAMES="" SOURCE_SEEN=1
   err_file=$(mktemp)
   line=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-source.sh" "$1" "$2" 2>"$err_file") || rc=$?
   err=$(script_error "$rc" "$err_file" "$CHECK_TIMEOUT" "$(request_done "$rc")")
   rm -f "$err_file"
   if ((rc == 0)) && [[ "$line" =~ $re ]] && ! has_control "$line"; then
     SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_TAG=${BASH_REMATCH[3]}
+    SOURCE_NAMES=${BASH_REMATCH[4]}
     return 0
   fi
   ((rc != 0)) || err="check-source.sh printed ${line@Q}"
@@ -893,8 +894,8 @@ moved_confirmed() {
   fi
 }
 
-# Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG, and
-# the project and current_source of package file $2, which the issue of a moved source names
+# Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG,
+# the project and current_source of package file $2, which the issue of a moved source names, and SOURCE_NAMES
 record_source() {
   local flag="" commit="" assets=""
   [[ -n "$SOURCE_COMMIT" ]] || return 0
@@ -903,8 +904,8 @@ record_source() {
     commit=$(pkg_get "$2" '.current_source.commit // ""')
     assets=$(pkg_get "$2" '.current_source.assets // ""')
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" "$SOURCE_TAG" \
-    "$(pkg_get "$2" '.upstream.project // ""')" "$commit" "$assets" >>"${STATUS_DIR}/_sources"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" "$SOURCE_TAG" \
+    "$(pkg_get "$2" '.upstream.project // ""')" "$commit" "$assets" "$SOURCE_NAMES" >>"${STATUS_DIR}/_sources"
 }
 
 # Appends to _others the commits of others under the push of package $1, which publish-pkg.sh lists
@@ -1179,7 +1180,7 @@ run_package() {
   fi
 
   # Up-to-date packages of the GitHub strategies compare the sources of current with current_source
-  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_FLAG="" SOURCE_SEEN=""
+  SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_NAMES="" SOURCE_FLAG="" SOURCE_SEEN=""
   if [[ -z "$latest" && "$MODE" == check ]] && source_strategy "$pkg_file" && check_time_left; then
     source_current "$pkg_file" "$pkg_name" "$current"
     if [[ "$SOURCE_FLAG" == check ]]; then

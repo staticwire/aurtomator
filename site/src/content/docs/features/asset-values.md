@@ -25,7 +25,7 @@ upstream:
 pkgver_dash: ''
 ```
 
-The check takes the one tag that gives the version, as `github-tag` reads tags, and the release of that tag. Exactly one asset name must match `asset_regex`, and its capture group is the value. The regex above names the OCaml 5 build, because v2.4.6 also has an `ocaml4.14.2` asset and `ocaml[0-9.]+` would match both. Versions with no tag or two tags, two matching assets, and values with characters outside those below fail the check.
+The check takes the one tag that gives the version, as `github-tag` reads tags, and the release of that tag. Two tags of the version on one commit, such as `v1.2.3` and `1.2.3`, give the first of them by name with a release, or the first of them when none has one. Exactly one asset name must match `asset_regex`, and its capture group is the value. The regex above names the OCaml 5 build, because v2.4.6 also has an `ocaml4.14.2` asset and `ocaml[0-9.]+` would match both. Versions with no tag or with tags on two commits, two matching assets, and values with characters outside those below fail the check.
 
 Upstream can push a tag before it publishes the release: liquidsoap uploads the assets to a draft, which the API shows only to users who can push until liquidsoap publishes the release. Releases without matching assets wait 24 hours from their `published_at`, and tags without releases 24 hours from the tagger date of an annotated tag or the commit date of a lightweight one, with status `pending`. After that the check fails and names the release assets. Lightweight tags carry no date of their own, so a lightweight tag on a commit older than 24 hours fails the check in every run until the release is out. Tag and commit dates more than 24 hours after the run fail the check at once.
 

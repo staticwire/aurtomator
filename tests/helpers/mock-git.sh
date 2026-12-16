@@ -56,14 +56,14 @@ case "${*: -1}" in
   https://github.com/asset-owner/mixed-repo.git)
     tags=(build-7 v1.0.0 nightly v1.1.0 zz-last)
     ;;
-  # Two tags of one version
+  # Two tags of one version, in the order of git
   https://github.com/asset-owner/twin-repo.git)
-    tags=(v1.0.0 1.0.0)
+    tags=(1.0.0 v1.0.0)
     ;;
   # Two tags of one version on two commits
   https://github.com/asset-owner/twin-apart-repo.git)
-    printf '%s\trefs/tags/v1.0.0\n' "$(printf 'a%.0s' {1..40})"
     printf '%s\trefs/tags/1.0.0\n' "$(printf 'b%.0s' {1..40})"
+    printf '%s\trefs/tags/v1.0.0\n' "$(printf 'a%.0s' {1..40})"
     exit 0
     ;;
   # Lightweight tag v1.0.0 of commit aaaa..., and annotated tag v1.1.0, object bbbb... of commit

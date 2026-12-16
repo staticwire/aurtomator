@@ -27,9 +27,9 @@ tag_pkgvers() {
 }
 
 # Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, or
-# fail with the reason
+# fail with the reason; tags of one commit all print, one per line, in the order of stdin
 version_tag() {
-  local file="$1" pkgver="$2" project pairs tag version sha
+  local file="$1" pkgver="$2" project pairs tag version sha one=""
   local -a found=()
   local -A wanted=() shas=()
   project=$(pkg_get "$file" '.upstream.project // ""')
@@ -49,21 +49,38 @@ version_tag() {
     while IFS=$'\t' read -r sha tag; do
       [[ -z "${wanted[$tag]:-}" ]] || shas[$sha]=1
     done <<<"$3"
-    ((${#shas[@]} != 1)) || found=("${found[0]}")
+    ((${#shas[@]} != 1)) || one=1
   fi
-  if ((${#found[@]} > 1)); then
+  if ((${#found[@]} > 1)) && [[ -z "$one" ]]; then
     log_err "Tags ${found[*]} of ${project} all give version ${pkgver}; set 'upstream.tag_version_regex' to match one of them"
     return 1
   fi
-  printf '%s\n' "${found[0]}"
+  printf '%s\n' "${found[@]}"
 }
 
-# Succeed when .SRCINFO $1 downloads assets of the releases of GitHub project $2
+# Succeed when source entry $1 of a .SRCINFO downloads from a GitHub release a file of one of the asset names $2,
+# split by slashes; GitHub redirects www, latest/download and the old names of a renamed project
+release_asset_source() {
+  local url="${1#*::}" file name="" byte
+  [[ "${url,,}" =~ ^https://(www\.)?github\.com/[^/]+/[^/]+/releases/(latest/)?download/ ]] || return 1
+  file=${url%%[?#]*}
+  file=${file##*/}
+  # GitHub decodes the URL and ignores case before it looks up the name
+  while [[ "$file" =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
+    printf -v byte %b "\\x${BASH_REMATCH[2]}"
+    name+=${BASH_REMATCH[1]}$byte
+    file=${BASH_REMATCH[3]}
+  done
+  name+=$file
+  [[ -n "$name" && "/${2,,}/" == *"/${name,,}/"* ]]
+}
+
+# Succeed when .SRCINFO $1 downloads one of the release assets of names $2, split by slashes
 release_assets_used() {
-  local project="${2,,}" url
-  while IFS= read -r url; do
-    url=${url#*::}
-    [[ "${url,,}" != "https://github.com/$project/releases/download/"* ]] || return 0
+  local entry
+  [[ -n "$2" ]] || return 1
+  while IFS= read -r entry; do
+    ! release_asset_source "$entry" "$2" || return 0
   done < <(sed -n 's/^[[:space:]]*source\(_[A-Za-z0-9_]*\)\{0,1\} = //p' "$1")
   return 1
 }
@@ -87,7 +104,7 @@ fixed_tag() {
 }
 
 # Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
-# assets of the releases of GitHub project $5; fixed tags move with each upload
+# one of the release assets of names $5; fixed tags move with each upload
 source_record_write() {
   local commit=$2 assets=""
   if [[ -n "$3" ]] && fixed_tag "$1" >/dev/null; then

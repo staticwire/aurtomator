@@ -1448,7 +1448,8 @@ current: '1.0.0'"
   echo "$AUR_BASE" >"$PREPARED/base"
 }
 
-# Helper: setup_publish with the sources of tag v<pkgver> of owner/repo in place of those of example.com
+# Helper: setup_publish with the sources of tag v<pkgver> of owner/repo in place of those of example.com, or
+# with $1 in place of https://example.com/demo-
 setup_publish_github() {
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
@@ -1459,10 +1460,23 @@ current: '1.0.0'"
   mkdir -p "$PREPARED"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' '$H4')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 1 "$H3" "$H4"
-  sed -i 's|https://example.com/demo-|https://github.com/owner/repo/archive/v|' "$OLD" "$TEST_TMPDIR/old.SRCINFO" \
+  sed -i "s|https://example.com/demo-|${1:-https://github.com/owner/repo/archive/v}|" "$OLD" "$TEST_TMPDIR/old.SRCINFO" \
     "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
   make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
+}
+
+# check-all.sh reads the line of the package in _sources for --source, and the line holds the asset names
+@test "publish-pkg --source: records the assets of a release that the .SRCINFO downloads under another URL" {
+  local c a
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  setup_publish_github https://www.github.com/owner/old-name/releases/latest/download/demo-
+  mkdir -p "$TEST_TMPDIR/.status"
+  printf 'demo\t%s\t%s\t\tv1.1.0\towner/repo\t\t\tdemo-1.1.0.tar.gz/notes.txt\n' "$c" "$a" >"$TEST_TMPDIR/.status/_sources"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$a"
+  [ "$status" -eq 0 ]
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/demo.yml")" = "{\"commit\":\"$c\",\"assets\":\"$a\"}" ]
 }
 
 @test "publish-pkg --source: a push records the sources of the kinds the .SRCINFO has and drops accept_moved" {
@@ -1984,8 +1998,10 @@ last_updated: '2020-01-01'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
 }
 
-# The cooldown of the next version counts from the day the version reached the AUR
-@test "publish-pkg: dates the sync of a YAML that lags the AUR by the commit of its head" {
+# The cooldown of the next version counts from the day the version reached the AUR, and pushers of the AUR
+# repo set the dates of their commits
+@test "publish-pkg: dates the sync of a YAML that lags the AUR by an own commit at its head, and by today for others" {
+  local work="$TEST_TMPDIR/aur-work-demo"
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
 current: '0.9.0'
@@ -2000,6 +2016,14 @@ last_updated: '2020-01-01'"
   echo "$AUR_BASE" >"$PREPARED/base"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 $(date -u +%F)" ]
+  yq -i '.current = "0.9.0"' "$TEST_TMPDIR/packages/demo.yml"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 git -C "$work" -c user.name=aurtomator \
+    -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 2026-11-12" ]
 }
 
@@ -2188,9 +2212,9 @@ commit_aur_state() {
 @test "verify-pkg --source: takes an empty fingerprint of the release assets" {
   local c
   c=$(printf 'c%.0s' {1..40})
-  setup_verify https://github.com/owner/repo/releases/download/v1.1.0
+  setup_verify https://github.com/owner/repo/releases/latest/download
   rm -f "$TEST_TMPDIR/scripts/check-source.sh"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\tdemo-1.1.0.tar.gz\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
   chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" ""
   [ "$status" -eq 0 ]
@@ -2468,6 +2492,22 @@ commit_aur_state() {
   [[ "$output" == *"Source local.patch is a symlink or not a regular file in the AUR repo"* ]]
 }
 
+# makepkg takes a file of the AUR repo with the name of a remote source and downloads nothing
+@test "_source_file: takes an AUR file of a remote source only when it equals the download" {
+  local url=https://example.com/demo-1.1.0.tar.gz
+  mock_downloads
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  echo "source of $url" >"$TEST_TMPDIR/aur/demo-1.1.0.tar.gz"
+  run _source_file "$url" "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$TEST_TMPDIR/aur/demo-1.1.0.tar.gz" ]
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 1 ]
+  echo "planted" >"$TEST_TMPDIR/aur/demo-1.1.0.tar.gz"
+  run _source_file "$url" "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo-1.1.0.tar.gz"* ]]
+}
+
 @test "verify-pkg: refuses a checksum of a source it does not download" {
   setup_verify "file:///etc"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -2519,7 +2559,8 @@ commit_aur_state() {
   [[ "$output" == *"Cannot check the checksum of lp:demo"* ]]
 }
 
-@test "verify-pkg: takes a file next to the PKGBUILD over a download of the same name" {
+# makepkg builds from the file next to the PKGBUILD, and its checksum is the one prepare wrote
+@test "verify-pkg: refuses a file next to the PKGBUILD that differs from the download of the same name" {
   setup_verify
   echo "committed archive" >"$TEST_TMPDIR/aur-work-demo/demo-1.1.0.tar.gz"
   commit_aur_state "archive in the repo"
@@ -2528,8 +2569,8 @@ commit_aur_state() {
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 1 "sha256sums=('$sum' '$SUM_LOCAL')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 1 "$sum" "$SUM_LOCAL"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 0 ]
-  [ ! -e "$TEST_TMPDIR/curl.args" ]
+  [ "$status" -eq 1 ]
+  [ -s "$TEST_TMPDIR/curl.args" ]
 }
 
 # Helper: commit everything in a repo at a fixed date and tag the commit
@@ -6061,7 +6102,7 @@ current: '1.0.0'
 cooldown_days: 30
 last_updated: '$(date -u +%F)'"
   checked_status pkg "source_check: 1.0.0"
-  printf 'pkg\t%s\t\t\tv1.0.0\towner/repo\t\t\nother\t%s\t%s\taccept\tv2\towner/other\t%s\t\nbad\tx\t\t\tv1\to/r\t\t\n' "$c" "$c" "$a" "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\t\tv1.0.0\towner/repo\t\t\tapp.tar.gz\nother\t%s\t%s\taccept\tv2\towner/other\t%s\t\t\nbad\tx\t\t\tv1\to/r\t\t\t\n' "$c" "$c" "$a" "$c" >"$TEST_TMPDIR/.status/_sources"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   stub_script check-update.sh 1 "strategy ran"
   stub_script publish-pkg.sh 2
@@ -6069,7 +6110,7 @@ last_updated: '$(date -u +%F)'"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --source $c " ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$c"$'\t\t\tv1.0.0\towner/repo\t\t\nother\t'"$c"$'\t'"$a"$'\taccept\tv2\towner/other\t'"$c"$'\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$c"$'\t\t\tv1.0.0\towner/repo\t\t\tapp.tar.gz\nother\t'"$c"$'\t'"$a"$'\taccept\tv2\towner/other\t'"$c"$'\t\t' ]
   # Without a line of the package the publish gets no --source
   : >"$TEST_TMPDIR/.status/_sources"
   checked_status pkg "source_check: 1.0.0"
@@ -6085,7 +6126,7 @@ last_updated: '$(date -u +%F)'"
   project: owner/repo
 current: '1.0.0'"
   checked_status pkg "new_build: 1.0.0"
-  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
   stub_script check-update.sh 1 "strategy ran"
   stub_script update-pkg.sh 0
   stub_script verify-pkg.sh 0
@@ -6094,7 +6135,7 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/update-pkg.sh.args")" = "pkg 1.0.0 --rebuild --prepare $TEST_TMPDIR/out/prepared" ]
   checked_status pkg "new_build: 1.0.0"
-  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -6315,12 +6356,13 @@ current: '1.0.0'"
 # === moved_issue_body ===
 
 # Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,
-# and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5 and the record $6 and $7
+# and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5, the record $6 and $7 and the
+# asset names $8
 moved_statuses() {
   echo "moved: 0.16.0" >"$TEST_TMPDIR/pkg"
   printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
     5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f 0123456789abcdef0123456789abcdef01234567 >"$TEST_TMPDIR/_moved"
-  printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" \
+  printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" "${8:-}" \
     >"$TEST_TMPDIR/_sources"
 }
 
@@ -6358,7 +6400,8 @@ moved_statuses() {
   local a b
   a=$(printf 'a%.0s' {1..64})
   b=$(printf 'b%.0s' {1..64})
-  moved_statuses 2 "https://github.com/owner/repo/releases/download/v1.0.0/app-x86_64.tar.gz" "$a" v1.0.0 owner/repo "" "$b"
+  moved_statuses 2 "https://github.com/old-owner/repo/releases/latest/download/app-x86_64.tar.gz" "$a" v1.0.0 owner/repo "" \
+    "$b" app-x86_64.tar.gz
   GITHUB_REPOSITORY=owner/aur-packages run --keep-empty-lines moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run trunk
   [ "$status" -eq 0 ]
   [ "${lines[1]}" = 'Published version: `0.16.0-2`' ]
@@ -7093,9 +7136,9 @@ body_packages() {
   local c a
   c=$(printf 'c%.0s' {1..40})
   a=$(printf 'a%.0s' {1..64})
-  local foo=$'foo\t'"$c"$'\t'"$a"$'\t\tv1.0\towner/repo\t'"$c"$'\t'"$a" bar=$'bar\t'"$c"$'\t\taccept\tv`1`\to/r.x\t\t'
+  local foo=$'foo\t'"$c"$'\t'"$a"$'\t\tv1.0\towner/repo\t'"$c"$'\t'"$a"$'\tapp.tar.gz/notes.txt' bar=$'bar\t'"$c"$'\t\taccept\tv`1`\to/r.x\t\t\t'
   make_statuses check="source_check: 1.0.0" bad="source_check: 1.0 x" \
-    _sources="$foo"$'\n'"$bar"$'\nbaz\t'"$c"$'\t'"$a"$'\tlater\tv1\to/r\t\t\nqux\t\t'"$a"$'\t\tv1\to/r\t\t\nFoo\t'"$c"$'\t\t\tv1\to/r\t\t\nquux\t'"${c^^}"$'\t\t\tv1\to/r\t\t\ncorge\t'"$c"$'\t'"$a"$'\t\nnoproject\t'"$c"$'\t\t\tv1\tnone\t\t\nnotag\t'"$c"$'\t\t\t\to/r\t\t\nbell\t'"$c"$'\t\t\tv1\a\to/r\t\t'
+    _sources="$foo"$'\n'"$bar"$'\nbaz\t'"$c"$'\t'"$a"$'\tlater\tv1\to/r\t\t\t\nqux\t\t'"$a"$'\t\tv1\to/r\t\t\t\nFoo\t'"$c"$'\t\t\tv1\to/r\t\t\t\nquux\t'"${c^^}"$'\t\t\tv1\to/r\t\t\t\ncorge\t'"$c"$'\t'"$a"$'\t\nnoproject\t'"$c"$'\t\t\tv1\tnone\t\t\t\nnotag\t'"$c"$'\t\t\t\to/r\t\t\t\nbell\t'"$c"$'\t\t\tv1\a\to/r\t\t\t\neight\t'"$c"$'\t\t\tv1\to/r\t\t\nten\t'"$c"$'\t\t\tv1\to/r\t\t\ta\tb'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/check")" = "source_check: 1.0.0" ]

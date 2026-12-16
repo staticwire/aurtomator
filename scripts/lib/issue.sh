@@ -139,9 +139,10 @@ moved_issue_body() {
   url=${src#*::}
   name=${src%%::*}
   [[ "$src" == *::* ]] || name=${url##*/}
-  if [[ -n "$commit" ]]; then
+  if [[ -n "$commit" ]] && release_asset_source "$src" "$(_line_field "$dir/_sources" "$pkg" 9)"; then
+    kind=assets
+  elif [[ -n "$commit" ]]; then
     case "${url,,}" in
-      "https://github.com/${project,,}/releases/download/"*) kind=assets ;;
       "https://github.com/${project,,}/archive/"* | "https://codeload.github.com/${project,,}/"* | \
         "https://raw.githubusercontent.com/${project,,}/"* | "https://github.com/${project,,}/raw/"*) kind=commit ;;
     esac

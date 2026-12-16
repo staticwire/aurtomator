@@ -2717,13 +2717,13 @@ make_builder_inputs() {
   printf 'foo\t2.0-x\nbar\t3.0-x\nfoo2\t4.0-x\n' >"$BATS_TEST_TMPDIR/data/status/_assets"
   printf 'bar\t3.0\t\t\nfoo\t2.0\taarch64\t\n' >"$BATS_TEST_TMPDIR/data/status/_arches"
   printf 'bar\thold\tSplit package\nfoo\tnotice\tRead the notes\nfoo2\tnotice\tOther\n' >"$BATS_TEST_TMPDIR/data/status/_alerts"
-  printf 'bar\tb\t\t\tv3\to/r\t\t\nfoo\tf\t\taccept\tv2\to/r\t\t\n' >"$BATS_TEST_TMPDIR/data/status/_sources"
+  printf 'bar\tb\t\t\tv3\to/r\t\t\t\nfoo\tf\t\taccept\tv2\to/r\t\t\ta.tar.gz\n' >"$BATS_TEST_TMPDIR/data/status/_sources"
   PACKAGE_INPUT=foo COMPANIONS_INPUT=false SUDO_OUT=ok run_builder_step rules "Run the requires rules"
   [ "$status" -eq 0 ]
   [ "$(cat "$work/.status/_assets")" = $'foo\t2.0-x' ]
   [ "$(cat "$work/.status/_arches")" = $'foo\t2.0\taarch64\t' ]
   [ "$(cat "$work/.status/_alerts")" = $'foo\tnotice\tRead the notes' ]
-  [ "$(cat "$work/.status/_sources")" = $'foo\tf\t\taccept\tv2\to/r\t\t' ]
+  [ "$(cat "$work/.status/_sources")" = $'foo\tf\t\taccept\tv2\to/r\t\t\ta.tar.gz' ]
   [ "$(stat -c %a "$work/.status/_assets" "$work/.status/_arches" "$work/.status/_alerts" "$work/.status/_sources")" = $'644\n644\n644\n644' ]
 }
 
@@ -3257,6 +3257,41 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   run env LC_ALL=C ls -A "$results/packages"
   [ "$output" = "foo.yml" ]
   [ "$(stat -c %a "$results")" = "700" ]
+}
+
+# Publish writes current, current_asset, current_source, last_updated, arch_wait and arch_out, and
+# deletes accept_moved; YAMLs of builder that change any other key stay out of the commit
+@test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
+  mkdir -p "$ws/packages" "$work/packages"
+  for name in foo bar baz; do
+    cat >"$ws/packages/$name.yml" <<'EOF'
+name: demo # the name
+strategy: github-release
+upstream:
+  project: demo/demo
+current: 1.0.0
+accept_moved:
+  aur: 0123456789abcdef0123456789abcdef01234567
+alerts:
+  - kind: notice
+    text: hi
+EOF
+    cp "$ws/packages/$name.yml" "$work/packages/$name.yml"
+  done
+  yq -i '.current = "2.0.0" | .current_asset = "x" | .last_updated = "2026-12-16" | del(.accept_moved) |
+    .current_source = {"commit": "0123456789abcdef0123456789abcdef01234567"} |
+    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567" |
+    .name line_comment = ""' "$work/packages/foo.yml"
+  yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
+  yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
+  run_hand_over_step
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
+  [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
+  run env LC_ALL=C ls -A "$results/packages"
+  [ "$output" = "foo.yml" ]
+  cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
 }
 
 # update-readme.sh writes a page of the package table for each first letter past the limit of the README
@@ -5489,7 +5524,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
 @test "check-updates: the close step closes the issue of a moved source after a push or a comparison of its sources" {
   GH_OPEN=$'12 ✋ foo: source moved\n13 ✋ bar: source moved\n14 ✋ baz: source moved\n15 ✋ qux: source moved\n16 ✋ quux: source moved\n17 ✋ arch: source moved' \
     run_close_step foo=up_to_date bar="moved: 1.0" baz="rebuilt: 1.0" qux="source_check: 1.0" quux=up_to_date \
-    arch="arch_added: 1.0 aarch64" _sources=$'foo\tc\t\t\tv1.0\to/r\t\t'
+    arch="arch_added: 1.0 aarch64" _sources=$'foo\tc\t\t\tv1.0\to/r\t\t\t'
   [ "$status" -eq 0 ]
   grep -q '^issue close 12 ' "$GH_LOG"
   grep -q '^issue close 14 ' "$GH_LOG"
@@ -5555,7 +5590,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
 
 @test "check-updates: the close step leaves the issues that another account opened" {
   GH_OTHER_OPEN=$'2 ❌ foo: check failed\n3 ✋ bar: source moved' \
-    run_close_step foo=up_to_date bar=up_to_date _sources=$'bar\tc\t\t\tv1.0\to/r\t\t'
+    run_close_step foo=up_to_date bar=up_to_date _sources=$'bar\tc\t\t\tv1.0\to/r\t\t\t'
   [ "$status" -eq 0 ]
   no_call '^issue close'
 }

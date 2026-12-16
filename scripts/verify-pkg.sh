@@ -159,9 +159,12 @@ verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 if [[ -n "$SOURCE" ]]; then
   now=$("$SCRIPT_DIR/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
   # Tabs are IFS whitespace, so read would hand the tag to an empty fingerprint
-  now_commit=${now%%$'\t'*} now_assets=${now#*$'\t'}
-  now_assets=${now_assets%%$'\t'*}
-  release_assets_used "${PREPARED}/.SRCINFO" "$(pkg_get "$PKG_FILE" '.upstream.project // ""')" || now_assets=$SOURCE_ASSETS
+  now_commit=${now%%$'\t'*} rest=${now#*$'\t'}
+  now_assets=${rest%%$'\t'*} rest=${rest#*$'\t'}
+  # The tag stands before the asset names
+  now_names=""
+  [[ "$rest" != *$'\t'* ]] || now_names=${rest#*$'\t'}
+  release_assets_used "${PREPARED}/.SRCINFO" "$now_names" || now_assets=$SOURCE_ASSETS
   if [[ "$now_commit" != "$SOURCE_COMMIT" || "$now_assets" != "$SOURCE_ASSETS" ]]; then
     log_err "Upstream gives commit $now_commit and assets ${now_assets:-none} for $PKG_NAME $VERSION, and the check run took commit $SOURCE_COMMIT and assets ${SOURCE_ASSETS:-none}"
     exit 1
