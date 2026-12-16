@@ -663,7 +663,11 @@ case "$url" in
     printf '{"committer": {"date": "%s"}, "url": "https:\/\/example.com\/"}\n' \
       "${MOCK_TAG_DATE:-$(date -u -d "-${MOCK_TAG_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}"
     ;;
-  # Two tags of one version without a release
+  # Two tags of one version, and the release of the second
+  *api.github.com/repos/asset-owner/twin-repo/releases/tags/v1.0.0)
+    printf '{"tag_name": "v1.0.0", "published_at": "%s", "draft": false, "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
+      "$(date -u -d '-48 hours' +%Y-%m-%dT%H:%M:%SZ)" "{\"name\": \"twin-1.0.0.tar.gz\", \"digest\": \"sha256:$(printf 'e%.0s' {1..64})\"}"
+    ;;
   *api.github.com/repos/asset-owner/twin-repo/releases/tags/*)
     http_error 404
     ;;

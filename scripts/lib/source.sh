@@ -27,9 +27,9 @@ tag_pkgvers() {
 }
 
 # Print the tag among the tag names on stdin whose version gives pkgver $2 for package file $1, or
-# fail with the reason
+# fail with the reason; tags of one commit all print, one per line, in the order of stdin
 version_tag() {
-  local file="$1" pkgver="$2" project pairs tag version sha
+  local file="$1" pkgver="$2" project pairs tag version sha one=""
   local -a found=()
   local -A wanted=() shas=()
   project=$(pkg_get "$file" '.upstream.project // ""')
@@ -49,13 +49,13 @@ version_tag() {
     while IFS=$'\t' read -r sha tag; do
       [[ -z "${wanted[$tag]:-}" ]] || shas[$sha]=1
     done <<<"$3"
-    ((${#shas[@]} != 1)) || found=("${found[0]}")
+    ((${#shas[@]} != 1)) || one=1
   fi
-  if ((${#found[@]} > 1)); then
+  if ((${#found[@]} > 1)) && [[ -z "$one" ]]; then
     log_err "Tags ${found[*]} of ${project} all give version ${pkgver}; set 'upstream.tag_version_regex' to match one of them"
     return 1
   fi
-  printf '%s\n' "${found[0]}"
+  printf '%s\n' "${found[@]}"
 }
 
 # Succeed when source entry $1 of a .SRCINFO downloads from a GitHub release a file of one of the asset names $2,

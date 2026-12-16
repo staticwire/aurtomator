@@ -9502,19 +9502,19 @@ pkgver_dash: ''"
 }
 
 # check-source.sh takes the same tag, so both read one release
-@test "check-asset: takes the first of two tags of the version on one commit, and fails for two commits" {
+@test "check-asset: takes the tag with the release among two tags of the version on one commit, and fails for two commits" {
   mock_tags
   create_test_package "twin" "github-tag" "upstream:
   project: asset-owner/twin-repo
   asset_regex: '^twin-(.+)\\.tar\\.gz\$'
   asset_var: _twin"
-  run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
-  [[ "$output" != *"all give version"* ]]
-  [[ "$output" == *"tag v1.0.0 of asset-owner/twin-repo"* ]]
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = 1.0.0 ]
   yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
   run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0; set 'upstream.tag_version_regex' to match one of them"* ]]
+  [[ "$output" == *"Tags 1.0.0 v1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0; set 'upstream.tag_version_regex' to match one of them"* ]]
 }
 
 @test "check-asset: fails when the release cannot be read" {
@@ -9714,18 +9714,19 @@ source_assets() {
   [[ "$output" == *"Failed to fetch tags for missing-owner/missing-repo"* ]]
 }
 
-@test "check-source: takes the first of two tags of the version on one commit" {
+@test "check-source: takes the tag with the release among two tags of the version on one commit" {
   mock_tags
   create_test_package "twin" "github-tag" "upstream:
   project: asset-owner/twin-repo
 current: '1.0.0'"
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
   [ "$status" -eq 0 ]
-  [ "$(cut -f1,3 <<<"$output")" = "$(printf '0%.0s' {1..40})"$'\tv1.0.0' ]
+  [ "$(cut -f1,3,4 <<<"$output")" = "$(printf '0%.0s' {1..40})"$'\tv1.0.0\ttwin-1.0.0.tar.gz' ]
+  [[ "$(cut -f2 <<<"$output")" =~ ^[0-9a-f]{64}$ ]]
   yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
   run "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Tags v1.0.0 1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0"* ]]
+  [[ "$output" == *"Tags 1.0.0 v1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0"* ]]
 }
 
 # github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time

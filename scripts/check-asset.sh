@@ -59,8 +59,9 @@ refs=$(github_tags "$project" commits) || {
   exit 1
 }
 tags=$(cut -f2 <<<"$refs")
-# Tags of one commit give the tag that check-source.sh takes
-tag=$(version_tag "$PKG_FILE" "$PKGVER" "$refs" <<<"$tags") || exit 1
+listed=$(version_tag "$PKG_FILE" "$PKGVER" "$refs" <<<"$tags") || exit 1
+mapfile -t twins <<<"$listed"
+tag=${twins[0]}
 
 api="https://api.github.com/repos/${project}"
 err_file=$(mktemp)
@@ -161,9 +162,16 @@ wait_start() {
   done
 }
 
-rc=0
-release=$(release_of "$tag") || rc=$?
-((rc != 1)) || exit 1
+# Tags of one commit give the first of them with a release, or the first, as in check-source.sh
+for name in "${twins[@]}"; do
+  rc=0
+  release=$(release_of "$name") || rc=$?
+  ((rc != 1)) || exit 1
+  ((rc == 2)) || {
+    tag=$name
+    break
+  }
+done
 if ((rc == 2)); then
   date=$(tag_date "$tag") || exit 1
   wait_start "$date" || exit 1

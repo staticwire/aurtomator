@@ -26,7 +26,7 @@ pkg_read "$PKG_FILE" project '.upstream.project // ""' regex '.upstream.tag_vers
 dash=$(dash_from "$dash_tag" "$dash")
 MAX_ANSWER_MB=$(answer_mb_from "$max_mb") || exit 1
 api="https://api.github.com/repos/${project}"
-tag="" commit="" release=""
+tag="" commit="" release="" twins=()
 # Fixed tags give no version
 fixed_name=$(fixed_tag "$PKG_FILE") || fixed_name=""
 
@@ -47,7 +47,11 @@ if [[ -z "$commit" ]]; then
     exit 1
   }
   tag=$fixed_name
-  [[ -n "$tag" ]] || tag=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER" "$refs") || exit 1
+  if [[ -z "$tag" ]]; then
+    listed=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER" "$refs") || exit 1
+    mapfile -t twins <<<"$listed"
+    tag=${twins[0]}
+  fi
   while IFS=$'\t' read -r sha name; do
     [[ "$name" != "$tag" ]] || commit=$sha
   done <<<"$refs"
@@ -63,14 +67,20 @@ if [[ -z "$release" ]]; then
   trap 'rm -f "$err_file"' EXIT
   # GitHub answers 404 for a tag without a release and for a draft, and http_get adds its message
   not_found='returned error: 404(, .*)?$'
-  if ! release=$(github_api "${api}/releases/tags/$(url_path "$tag")" 2>"$err_file"); then
+  ((${#twins[@]} > 0)) || twins=("$tag")
+  release='{"assets": []}'
+  # Tags of one commit give the first of them with a release, or the first, as in check-asset.sh
+  for name in "${twins[@]}"; do
+    if answer=$(github_api "${api}/releases/tags/$(url_path "$name")" 2>"$err_file"); then
+      release=$answer tag=$name
+      break
+    fi
     if [[ ! "$(<"$err_file")" =~ $not_found ]]; then
       cat "$err_file" >&2
-      log_err "Failed to read the release of tag ${tag} of ${project}"
+      log_err "Failed to read the release of tag ${name} of ${project}"
       exit 1
     fi
-    release='{"assets": []}'
-  fi
+  done
 fi
 
 # Print the lines name<TAB>digest of the assets of the release; github-asset follows the listed assets alone,
