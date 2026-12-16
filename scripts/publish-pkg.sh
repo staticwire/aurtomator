@@ -164,12 +164,17 @@ rebuild_at_base=$REBUILD
 check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$rebuild_at_base" || handed_rc=$?
 # The arches of the update, when arch=() is a line of plain names
 final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final_words=""
-# Write to last_updated the UTC day of the commit at the head, today at the latest, as the cooldown of the next
-# version counts from the day its version reached the AUR
+# Write to last_updated the UTC day of an own commit at the head, today at the latest, as the cooldown of the next
+# version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
-  local day
-  day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
-  [[ "$day" < "$(date -u +%F)" ]] || day=$(date -u +%F)
+  local day today own
+  today=$(date -u +%F)
+  day=$today
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  if [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
+    day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
+    [[ "$day" < "$today" ]] || day=$today
+  fi
   pkg_set "$PKG_FILE" .last_updated "$day"
 }
 if ((handed_rc == 0)); then
@@ -179,7 +184,7 @@ if ((handed_rc == 0)); then
   lags=""
   if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
     lags=1
-    date_by_head
+    date_by_head || exit 1
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
@@ -208,7 +213,7 @@ if ((handed_rc == 0)); then
   # YAML takes what the push writes
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
   yq -i 'del(.accept_moved)' "$PKG_FILE"
-  [[ -z "$REBUILD" ]] || date_by_head
+  [[ -z "$REBUILD" ]] || date_by_head || exit 1
   write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
   exit 4
 fi
@@ -226,7 +231,7 @@ sync_lost_push() {
   pkg_set_current "$PKG_FILE" "$1" "$asset"
   [[ -n "$asset" ]] || yq -i 'del(.current_asset)' "$PKG_FILE"
   # The run read no sources of the version of that push
-  date_by_head
+  date_by_head || return 1
   yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
   words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
   wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')

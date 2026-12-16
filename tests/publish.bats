@@ -1998,8 +1998,10 @@ last_updated: '2020-01-01'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
 }
 
-# The cooldown of the next version counts from the day the version reached the AUR
-@test "publish-pkg: dates the sync of a YAML that lags the AUR by the commit of its head" {
+# The cooldown of the next version counts from the day the version reached the AUR, and pushers of the AUR
+# repo set the dates of their commits
+@test "publish-pkg: dates the sync of a YAML that lags the AUR by an own commit at its head, and by today for others" {
+  local work="$TEST_TMPDIR/aur-work-demo"
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
 current: '0.9.0'
@@ -2014,6 +2016,14 @@ last_updated: '2020-01-01'"
   echo "$AUR_BASE" >"$PREPARED/base"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 $(date -u +%F)" ]
+  yq -i '.current = "0.9.0"' "$TEST_TMPDIR/packages/demo.yml"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 git -C "$work" -c user.name=aurtomator \
+    -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 2026-11-12" ]
 }
 
