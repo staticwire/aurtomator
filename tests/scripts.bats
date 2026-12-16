@@ -9634,8 +9634,8 @@ source_assets() {
   assets+=" {\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"}]"
   MOCK_SOURCE_ASSETS="$assets" run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
-  # Slashes split the names, and the line holds no control character
-  MOCK_SOURCE_ASSETS='[{"name": "c/d.tar.gz"}, {"name": "e\u0001.tar.gz"}, {"name": "f\t.tar.gz"}, {"name": "g.tar.gz"}]' \
+  # Slashes split the names, the line holds no control character, and names of other types are left out
+  MOCK_SOURCE_ASSETS='[{"name": "c/d.tar.gz"}, {"name": 5}, {"name": "e\u0001.tar.gz"}, {"name": "f\t.tar.gz"}, {"name": "g.tar.gz"}]' \
     run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0\tg.tar.gz' ]
