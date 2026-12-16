@@ -663,13 +663,12 @@ case "$url" in
     printf '{"committer": {"date": "%s"}, "url": "https:\/\/example.com\/"}\n' \
       "${MOCK_TAG_DATE:-$(date -u -d "-${MOCK_TAG_AGE:-48} hours" +%Y-%m-%dT%H:%M:%SZ)}"
     ;;
-  # Two tags of one version, and the release of the second
-  *api.github.com/repos/asset-owner/twin-repo/releases/tags/v1.0.0)
-    printf '{"tag_name": "v1.0.0", "published_at": "%s", "draft": false, "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
-      "$(date -u -d '-48 hours' +%Y-%m-%dT%H:%M:%SZ)" "{\"name\": \"twin-1.0.0.tar.gz\", \"digest\": \"sha256:$(printf 'e%.0s' {1..64})\"}"
-    ;;
+  # Two tags of one version, and the release of MOCK_TWIN_RELEASE alone, the second tag v1.0.0 by default
   *api.github.com/repos/asset-owner/twin-repo/releases/tags/*)
-    http_error 404
+    [[ "$url" == */"${MOCK_TWIN_RELEASE:-v1.0.0}" ]] || http_error 404
+    printf '{"tag_name": "%s", "published_at": "%s", "draft": false, "html_url": "https:\/\/example.com\/", "assets": [%s]}\n' \
+      "${MOCK_TWIN_RELEASE:-v1.0.0}" "$(date -u -d '-48 hours' +%Y-%m-%dT%H:%M:%SZ)" \
+      "{\"name\": \"twin-1.0.0.tar.gz\", \"digest\": \"sha256:$(printf 'e%.0s' {1..64})\"}"
     ;;
   # The release of a tag with a plus sign, only under the encoded name
   *api.github.com/repos/asset-owner/plus-repo/releases/tags/v1.0%2B1)

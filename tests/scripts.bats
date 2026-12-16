@@ -9511,6 +9511,9 @@ pkgver_dash: ''"
   run --separate-stderr "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
   [ "$status" -eq 0 ]
   [ "$output" = 1.0.0 ]
+  MOCK_TWIN_RELEASE=1.0.0 run --separate-stderr "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = 1.0.0 ]
   yq -i '.upstream.project = "asset-owner/twin-apart-repo"' "$TEST_TMPDIR/packages/twin.yml"
   run "$TEST_TMPDIR/scripts/check-asset.sh" twin 1.0.0
   [ "$status" -eq 1 ]
