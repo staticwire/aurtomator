@@ -1448,7 +1448,8 @@ current: '1.0.0'"
   echo "$AUR_BASE" >"$PREPARED/base"
 }
 
-# Helper: setup_publish with the sources of tag v<pkgver> of owner/repo in place of those of example.com
+# Helper: setup_publish with the sources of tag v<pkgver> of owner/repo in place of those of example.com, or
+# with $1 in place of https://example.com/demo-
 setup_publish_github() {
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
@@ -1459,10 +1460,23 @@ current: '1.0.0'"
   mkdir -p "$PREPARED"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' '$H4')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 1 "$H3" "$H4"
-  sed -i 's|https://example.com/demo-|https://github.com/owner/repo/archive/v|' "$OLD" "$TEST_TMPDIR/old.SRCINFO" \
+  sed -i "s|https://example.com/demo-|${1:-https://github.com/owner/repo/archive/v}|" "$OLD" "$TEST_TMPDIR/old.SRCINFO" \
     "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
   make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
+}
+
+# check-all.sh reads the line of the package in _sources for --source, and the line holds the asset names
+@test "publish-pkg --source: records the assets of a release that the .SRCINFO downloads under another URL" {
+  local c a
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  setup_publish_github https://www.github.com/owner/old-name/releases/latest/download/demo-
+  mkdir -p "$TEST_TMPDIR/.status"
+  printf 'demo\t%s\t%s\t\tv1.1.0\towner/repo\t\t\tdemo-1.1.0.tar.gz/notes.txt\n' "$c" "$a" >"$TEST_TMPDIR/.status/_sources"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$a"
+  [ "$status" -eq 0 ]
+  [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/demo.yml")" = "{\"commit\":\"$c\",\"assets\":\"$a\"}" ]
 }
 
 @test "publish-pkg --source: a push records the sources of the kinds the .SRCINFO has and drops accept_moved" {
@@ -2188,9 +2202,9 @@ commit_aur_state() {
 @test "verify-pkg --source: takes an empty fingerprint of the release assets" {
   local c
   c=$(printf 'c%.0s' {1..40})
-  setup_verify https://github.com/owner/repo/releases/download/v1.1.0
+  setup_verify https://github.com/owner/repo/releases/latest/download
   rm -f "$TEST_TMPDIR/scripts/check-source.sh"
-  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\t\\tv1.1.0\\tdemo-1.1.0.tar.gz\\n" %q\n' "$c" >"$TEST_TMPDIR/scripts/check-source.sh"
   chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" ""
   [ "$status" -eq 0 ]
@@ -6332,12 +6346,13 @@ current: '1.0.0'"
 # === moved_issue_body ===
 
 # Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,
-# and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5 and the record $6 and $7
+# and the line of _sources of commit 03009a88..., assets $3, tag $4, project $5, the record $6 and $7 and the
+# asset names $8
 moved_statuses() {
   echo "moved: 0.16.0" >"$TEST_TMPDIR/pkg"
   printf 'pkg\t%s\tsha256sums\t%s\t%s\t%s\t%s\n' "$1" "$2" 9db9568cb4a595c04e444593e4c9f7b2962bc5e8c9f9bb106ec055fe94490e1e \
     5787c17fe3e02d0036a5fddd7bd9b237e7c33ad29a01bd879fa7566ed373ae7f 0123456789abcdef0123456789abcdef01234567 >"$TEST_TMPDIR/_moved"
-  printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" \
+  printf 'pkg\t03009a88dd1a8dc55604bc82506e16f8032d01a8\t%s\t\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$5" "${6:-}" "${7:-}" "${8:-}" \
     >"$TEST_TMPDIR/_sources"
 }
 
@@ -6375,7 +6390,8 @@ moved_statuses() {
   local a b
   a=$(printf 'a%.0s' {1..64})
   b=$(printf 'b%.0s' {1..64})
-  moved_statuses 2 "https://github.com/owner/repo/releases/download/v1.0.0/app-x86_64.tar.gz" "$a" v1.0.0 owner/repo "" "$b"
+  moved_statuses 2 "https://github.com/old-owner/repo/releases/latest/download/app-x86_64.tar.gz" "$a" v1.0.0 owner/repo "" \
+    "$b" app-x86_64.tar.gz
   GITHUB_REPOSITORY=owner/aur-packages run --keep-empty-lines moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run trunk
   [ "$status" -eq 0 ]
   [ "${lines[1]}" = 'Published version: `0.16.0-2`' ]

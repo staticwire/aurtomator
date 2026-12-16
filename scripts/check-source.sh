@@ -4,7 +4,8 @@
 # release assets, see https://aurtomator.dev/features/moved-sources/
 #
 # Usage: ./scripts/check-source.sh <package-name> <pkgver>
-# Exit codes: 0 commit<TAB>assets<TAB>tag on stdout, assets empty for no fingerprint, 1 failed
+# Exit codes: 0 commit<TAB>assets<TAB>tag<TAB>names on stdout, assets empty for no fingerprint, names the asset
+#   names of the release split by slashes, 1 failed
 
 set -euo pipefail
 SCRIPT_DIR=${BASH_SOURCE[0]%/*}
@@ -100,4 +101,9 @@ fingerprint=$(asset_lines | source_fingerprint) || {
   log_err "Failed to read the assets of release ${tag} of ${project}"
   exit 1
 }
-printf '%s\t%s\t%s\n' "$commit" "$fingerprint" "$tag"
+# Slashes split the names, so names with a slash or a control character stay out
+asset_names=$(yq -p json -r '[.assets[].name | select(tag == "!!str") | select(test("^[^/[:cntrl:]]+$"))] | sort | join("/")' <<<"$release") || {
+  log_err "Failed to read the asset names of release ${tag} of ${project}"
+  exit 1
+}
+printf '%s\t%s\t%s\t%s\n' "$commit" "$fingerprint" "$tag" "$asset_names"

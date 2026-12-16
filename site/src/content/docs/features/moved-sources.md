@@ -6,7 +6,7 @@ Upstreams can point a tag at another commit, or upload another release asset und
 
 ## What a run compares
 
-`current_source` in the package YAML holds the sources of `current` that the AUR has: `commit`, the commit of the tag of `current`, and `assets`, a sha256 over the names and digests of the assets of its release, for packages whose PKGBUILD downloads release assets of the project. Runs write it with each push and with each check that confirms the sources, and nobody edits it by hand.
+`current_source` in the package YAML holds the sources of `current` that the AUR has: `commit`, the commit of the tag of `current`, and `assets`, a sha256 over the names and digests of the assets of its release, for packages whose PKGBUILD downloads one of those assets. Sources count as assets when they are GitHub release downloads whose file name, decoded and in any letter case, is the name of an asset of that release, under `www.github.com`, `releases/latest/download/` and the old names of a renamed project as well. Runs write it with each push and with each check that confirms the sources, and nobody edits it by hand.
 
 ```yaml
 current: 0.16.0

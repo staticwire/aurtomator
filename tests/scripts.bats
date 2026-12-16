@@ -9623,12 +9623,17 @@ source_assets() {
   source_package
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
   # The order of the assets in the answer changes nothing
   assets="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$(printf 'a%.0s' {1..64})\"},"
   assets+=" {\"name\": \"b.tar.gz\", \"digest\": \"sha256:$(printf 'b%.0s' {1..64})\"}]"
   MOCK_SOURCE_ASSETS="$assets" run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
+  # Slashes split the names, and the line holds no control character
+  MOCK_SOURCE_ASSETS='[{"name": "c/d.tar.gz"}, {"name": "e\u0001.tar.gz"}, {"name": "f\t.tar.gz"}, {"name": "g.tar.gz"}]' \
+    run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0\tg.tar.gz' ]
 }
 
 # en_US.UTF-8 sorts a.tar.gz before B.tar.gz, and byte order puts B.tar.gz first
@@ -9641,21 +9646,21 @@ source_assets() {
   MOCK_SOURCE_ASSETS="[{\"name\": \"a.tar.gz\", \"digest\": \"sha256:$a\"}, {\"name\": \"B.tar.gz\", \"digest\": \"sha256:$b\"}]" \
     run --separate-stderr env -u LC_ALL -u LC_COLLATE LANG=en_US.UTF-8 "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0\tB.tar.gz/a.tar.gz' ]
 }
 
 @test "check-source: leaves assets empty for a release without assets or with one without digest, and for a tag without release" {
   source_package
   MOCK_SOURCE_ASSETS='[]' run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0\t' ]
   MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": "sha256:'"$(printf 'a%.0s' {1..64})"'"}, {"name": "b.tar.gz", "digest": null}]' \
     run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t\tv1.1.0\ta.tar.gz/b.tar.gz' ]
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 1.0.0
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
+  [ "$output" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0\t' ]
 }
 
 @test "check-source: reads the latest release of the run cache when its tag gives the version" {
@@ -9670,8 +9675,8 @@ source_assets() {
     "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null
     "$0/scripts/check-source.sh" src 1.0.0 2>/dev/null' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "$(printf 'd%.0s' {1..40})"$'\t\tv1.1.0' ]
-  [ "${lines[1]}" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0' ]
+  [ "${lines[0]}" = "$(printf 'd%.0s' {1..40})"$'\t\tv1.1.0\t' ]
+  [ "${lines[1]}" = "$(printf 'a%.0s' {1..40})"$'\t\tv1.0.0\t' ]
   # 1.0.0 is no tag of the cache and asks git and REST, 1.1.0 asks neither
   [ "$(grep -c 'releases/tags/' "$CURL_ARGS_LOG")" = 1 ]
   [ "$(grep -c . "$TEST_TMPDIR/ls-remote.args")" = 1 ]
@@ -9687,7 +9692,7 @@ source_assets() {
       >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
     "$0/scripts/check-source.sh" src 1.1.0 2>/dev/null' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'd%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'd%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
 }
 
 @test "check-source: fails with the reason when the tags or the release cannot be read" {
@@ -9732,13 +9737,13 @@ current: '20261001'"
   sum=$(printf 'a.tar.gz\tsha256:%s\n' "$a" | sha256sum)
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
 
   sum=$(printf 'a.tar.gz\t2026-10-01T10:00:00Z\n' | sha256sum)
   MOCK_SOURCE_ASSETS='[{"name": "a.tar.gz", "digest": null, "updated_at": "2026-10-01T10:00:00Z"}, {"name": "b.tar.gz"}]' \
     run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
 
   MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "digest": "sha256:'"$a"'"}]' run "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
   [ "$status" -eq 1 ]
@@ -9756,13 +9761,13 @@ current: '20261001'"
 current: '2026.10.01'"
   run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
 
   sum=$(printf 'a.tar.gz\tsha256:%s\nb.tar.gz\t2026-10-01T10:00:00Z\n' "$a" | sha256sum)
   MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "updated_at": "2026-10-01T10:00:00Z"}, {"name": "a.tar.gz", "digest": "sha256:'"$a"'"}]' \
     run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" src 2026.10.01
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0' ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"${sum%% *}"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
 }
 
 @test "fixed_tag: prints the tag of github-asset and of github-nightly on a fixed tag alone" {
@@ -9794,6 +9799,37 @@ current: '2026.10.01'"
   [ "$status" -eq 1 ]
 }
 
+# GitHub redirects www, latest/download and the old names of a renamed project to the assets of a release
+@test "release_assets_used: finds the assets of the release by file name in every GitHub URL form" {
+  local srcinfo="$BATS_TEST_TMPDIR/.SRCINFO" url
+  for url in https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz \
+    https://www.github.com/owner/repo/releases/download/v1.0.0/app.tar.gz \
+    https://GitHub.com/owner/repo/releases/latest/download/app.tar.gz \
+    https://github.com/old-owner/old-name/releases/download/v1.0.0/app.tar.gz \
+    https://github.com/owner/repo/releases/download/release/1.0.0/app.tar.gz \
+    x.tar.gz::https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz; do
+    printf '%s\n' 'pkgbase = pkg' $'\tsource = https://example.com/x.tar.gz' $'\tsource_x86_64 = '"$url" >"$srcinfo"
+    run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" notes.txt/app.tar.gz' "$TEST_TMPDIR" "$srcinfo"
+    [ "$status" -eq 0 ]
+  done
+  for url in https://github.com/owner/repo/releases/download/v1.0.0/app \
+    https://example.com/owner/repo/releases/download/v1.0.0/app.tar.gz \
+    https://github.com/owner/repo/archive/refs/tags/app.tar.gz \
+    git+https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz; do
+    printf '%s\n' 'pkgbase = pkg' $'\tsource = '"$url" >"$srcinfo"
+    run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" notes.txt/app.tar.gz' "$TEST_TMPDIR" "$srcinfo"
+    [ "$status" -eq 1 ]
+  done
+  # GitHub decodes the URL and ignores case before it looks up the name
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0%2B1/App-1.0%2b1.tar.gz' >"$srcinfo"
+  run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" app-1.0+1.tar.gz' "$TEST_TMPDIR" "$srcinfo"
+  [ "$status" -eq 0 ]
+  # Releases without assets have no names
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz' >"$srcinfo"
+  run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" ""' "$TEST_TMPDIR" "$srcinfo"
+  [ "$status" -eq 1 ]
+}
+
 @test "source_record_write: records the commit, and the assets where the .SRCINFO has release assets" {
   local c a srcinfo="$BATS_TEST_TMPDIR/.SRCINFO"
   c=$(printf 'c%.0s' {1..40})
@@ -9802,8 +9838,8 @@ current: '2026.10.01'"
   project: Owner/Repo
 current: '1.0.0'"
   record() {
-    run bash -c 'source "$0/scripts/lib.sh" && source_record_write "$0/packages/pkg.yml" "$1" "$2" "$3" Owner/Repo' \
-      "$TEST_TMPDIR" "$c" "$1" "$srcinfo"
+    run bash -c 'source "$0/scripts/lib.sh" && source_record_write "$0/packages/pkg.yml" "$1" "$2" "$3" "$4"' \
+      "$TEST_TMPDIR" "$c" "$1" "$srcinfo" notes.txt/app-x86_64.tar.gz
     [ "$status" -eq 0 ]
   }
   printf '%s\n' 'pkgbase = pkg' $'\tsource = pkg-1.0.0.tar.gz::https://github.com/owner/repo/archive/refs/tags/v1.0.0.tar.gz' >"$srcinfo"
@@ -9815,8 +9851,8 @@ current: '1.0.0'"
   # Release assets without a fingerprint leave their field out
   record ""
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
-  # Sources of another project, of git and of other hosts keep the commit, so the first check of a package is its last
-  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/other/repo/releases/download/v1.0.0/x.tar.gz' \
+  # Files outside the release, git sources and other hosts keep the commit, so the first check of a package is its last
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0.0/x.tar.gz' \
     $'\tsource = git+https://github.com/owner/repo.git#tag=v1.0.0' $'\tsource = https://example.com/owner/repo/archive/x' >"$srcinfo"
   record "$a"
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/pkg.yml")" = "{\"commit\":\"$c\"}" ]
@@ -10374,22 +10410,22 @@ repeat_char() {
 }
 
 # Helper: a check-source.sh that logs its arguments to check-source.args and prints commit $1 and assets $2,
-# cccc... and aaaa... by default, and tag v1.0.0, or fails with fail
-# Usage: stand_in_source [commit|fail] [assets]
+# cccc... and aaaa... by default, tag v1.0.0 and the asset names $3, or fails with fail
+# Usage: stand_in_source [commit|fail] [assets] [names]
 stand_in_source() {
   local body='echo "tags unreadable" >&2; exit 1'
   if [[ "${1:-}" != fail ]]; then
-    body=$(printf 'printf "%%s\\t%%s\\tv1.0.0\\n" %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}")
+    body=$(printf 'printf "%%s\\t%%s\\tv1.0.0\\t%%s\\n" %q %q %q' "${1:-$(repeat_char c 40)}" "${2-$(repeat_char a 64)}" "${3:-}")
   fi
   rm -f "$TEST_TMPDIR/scripts/check-source.sh"
   printf '#!/usr/bin/env bash\necho "$*" >>%q\n%s\n' "$TEST_TMPDIR/check-source.args" "$body" >"$TEST_TMPDIR/scripts/check-source.sh"
   chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
 }
 
-# Print the line of _sources of package $1 with commit $2, assets $3, flag $4, tag v1.0.0, project owner/repo
-# and the commit $5 and assets $6 of current_source
+# Print the line of _sources of package $1 with commit $2, assets $3, flag $4, tag v1.0.0, project owner/repo,
+# the commit $5 and assets $6 of current_source and the asset names $7
 source_line() {
-  printf '%s\t%s\t%s\t%s\tv1.0.0\towner/repo\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}"
+  printf '%s\t%s\t%s\t%s\tv1.0.0\towner/repo\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}" "${7:-}"
 }
 
 # Helper: pkg of strategy github-tag at current 1.0.0, whose strategy gives version $2, 1.0.0 by default,
@@ -10426,6 +10462,10 @@ ${1:-}"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)" "$(repeat_char a 64)")" ]
   [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
+  # The asset names of the release go along for publish and the issue
+  stand_in_source "" "" a.tar.gz/b.tar.gz
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "" "" "$(repeat_char d 40)" "$(repeat_char a 64)" a.tar.gz/b.tar.gz)" ]
   # Other assets of the commit of the record
   yq -i ".current_source.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/pkg.yml"
   stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"

@@ -80,6 +80,12 @@ if ! arch_list_ok "$ARCH_OUT"; then
 fi
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
+# check-all.sh takes --source from the line of the package in _sources, which holds the asset names of the release too
+SOURCE_NAMES=""
+if [[ -n "$SOURCE" && -f "${AURTOMATOR_DATA_DIR}/.status/_sources" ]]; then
+  SOURCE_NAMES=$(_line_field "${AURTOMATOR_DATA_DIR}/.status/_sources" "$PKG_NAME" 9)
+fi
+readonly SOURCE_NAMES
 ASSET_VAR=$(pkg_asset_var "$PKG_FILE") || exit 1
 readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
@@ -177,7 +183,7 @@ if ((handed_rc == 0)); then
   fi
   pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
-    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+    "$SOURCE_NAMES"
   # Verify found the sources of the rebuild behind the checksums of the AUR
   [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$PKG_FILE"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
@@ -272,7 +278,7 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   log_ok "The AUR head of $PKG_NAME is the rebuild of the move that accept_moved names, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
   [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
-    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+    "$SOURCE_NAMES"
   yq -i 'del(.accept_moved)' "$PKG_FILE"
   exit 2
 fi
@@ -324,7 +330,7 @@ pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
 # A push of other sources ends the record of the old ones, and the accept of a moved source with it
 if [[ -n "$SOURCE" ]]; then
   source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
-    "$(pkg_get "$PKG_FILE" '.upstream.project // ""')"
+    "$SOURCE_NAMES"
 else
   yq -i 'del(.current_source)' "$PKG_FILE"
 fi
