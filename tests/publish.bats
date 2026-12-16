@@ -6102,7 +6102,7 @@ current: '1.0.0'
 cooldown_days: 30
 last_updated: '$(date -u +%F)'"
   checked_status pkg "source_check: 1.0.0"
-  printf 'pkg\t%s\t\t\tv1.0.0\towner/repo\t\t\nother\t%s\t%s\taccept\tv2\towner/other\t%s\t\nbad\tx\t\t\tv1\to/r\t\t\n' "$c" "$c" "$a" "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\t\tv1.0.0\towner/repo\t\t\tapp.tar.gz\nother\t%s\t%s\taccept\tv2\towner/other\t%s\t\t\nbad\tx\t\t\tv1\to/r\t\t\t\n' "$c" "$c" "$a" "$c" >"$TEST_TMPDIR/.status/_sources"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   stub_script check-update.sh 1 "strategy ran"
   stub_script publish-pkg.sh 2
@@ -6110,7 +6110,7 @@ last_updated: '$(date -u +%F)'"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --source $c " ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = up_to_date ]
-  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$c"$'\t\t\tv1.0.0\towner/repo\t\t\nother\t'"$c"$'\t'"$a"$'\taccept\tv2\towner/other\t'"$c"$'\t' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "pkg"$'\t'"$c"$'\t\t\tv1.0.0\towner/repo\t\t\tapp.tar.gz\nother\t'"$c"$'\t'"$a"$'\taccept\tv2\towner/other\t'"$c"$'\t\t' ]
   # Without a line of the package the publish gets no --source
   : >"$TEST_TMPDIR/.status/_sources"
   checked_status pkg "source_check: 1.0.0"
@@ -6126,7 +6126,7 @@ last_updated: '$(date -u +%F)'"
   project: owner/repo
 current: '1.0.0'"
   checked_status pkg "new_build: 1.0.0"
-  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
   stub_script check-update.sh 1 "strategy ran"
   stub_script update-pkg.sh 0
   stub_script verify-pkg.sh 0
@@ -6135,7 +6135,7 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/update-pkg.sh.args")" = "pkg 1.0.0 --rebuild --prepare $TEST_TMPDIR/out/prepared" ]
   checked_status pkg "new_build: 1.0.0"
-  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -7136,9 +7136,9 @@ body_packages() {
   local c a
   c=$(printf 'c%.0s' {1..40})
   a=$(printf 'a%.0s' {1..64})
-  local foo=$'foo\t'"$c"$'\t'"$a"$'\t\tv1.0\towner/repo\t'"$c"$'\t'"$a" bar=$'bar\t'"$c"$'\t\taccept\tv`1`\to/r.x\t\t'
+  local foo=$'foo\t'"$c"$'\t'"$a"$'\t\tv1.0\towner/repo\t'"$c"$'\t'"$a"$'\tapp.tar.gz/notes.txt' bar=$'bar\t'"$c"$'\t\taccept\tv`1`\to/r.x\t\t\t'
   make_statuses check="source_check: 1.0.0" bad="source_check: 1.0 x" \
-    _sources="$foo"$'\n'"$bar"$'\nbaz\t'"$c"$'\t'"$a"$'\tlater\tv1\to/r\t\t\nqux\t\t'"$a"$'\t\tv1\to/r\t\t\nFoo\t'"$c"$'\t\t\tv1\to/r\t\t\nquux\t'"${c^^}"$'\t\t\tv1\to/r\t\t\ncorge\t'"$c"$'\t'"$a"$'\t\nnoproject\t'"$c"$'\t\t\tv1\tnone\t\t\nnotag\t'"$c"$'\t\t\t\to/r\t\t\nbell\t'"$c"$'\t\t\tv1\a\to/r\t\t'
+    _sources="$foo"$'\n'"$bar"$'\nbaz\t'"$c"$'\t'"$a"$'\tlater\tv1\to/r\t\t\t\nqux\t\t'"$a"$'\t\tv1\to/r\t\t\t\nFoo\t'"$c"$'\t\t\tv1\to/r\t\t\t\nquux\t'"${c^^}"$'\t\t\tv1\to/r\t\t\t\ncorge\t'"$c"$'\t'"$a"$'\t\nnoproject\t'"$c"$'\t\t\tv1\tnone\t\t\t\nnotag\t'"$c"$'\t\t\t\to/r\t\t\t\nbell\t'"$c"$'\t\t\tv1\a\to/r\t\t\t\neight\t'"$c"$'\t\t\tv1\to/r\t\t\nten\t'"$c"$'\t\t\tv1\to/r\t\t\ta\tb'
   run clean_statuses "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/st/check")" = "source_check: 1.0.0" ]

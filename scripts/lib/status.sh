@@ -110,12 +110,12 @@ _clean_without() {
   printf '%s' "$kept" >"$1"
 }
 
-# Keep the lines of _sources file $1 that name a package, a commit, assets or nothing, accept or nothing, a
-# tag, a GitHub project and the commit and assets of current_source, split by tabs, as check-all.sh writes them
+# Keep the lines of _sources file $1 that name a package, a commit, assets or nothing, accept or nothing, a tag, a
+# GitHub project, the commit and assets of current_source and the asset names, split by tabs, as check-all.sh writes them
 _clean_sources() {
   local line kept="" LC_ALL=C
   local re=$'^[a-z0-9][a-z0-9.+_-]*\t[0-9a-f]{40}\t([0-9a-f]{64})?\t(accept)?\t[^\t]+\t[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\t'
-  re+=$'([0-9a-f]{40})?\t([0-9a-f]{64})?$'
+  re+=$'([0-9a-f]{40})?\t([0-9a-f]{64})?\t[^\t]*$'
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ ! "$line" =~ $re ]] || has_control "$line" || kept+="$line"$'\n'
   done <"$1"
