@@ -3649,7 +3649,8 @@ python_files_db() {
 @test "archdb.sh: aur_packages asks once for the AUR providers of a name that no AUR package has" {
   printf '[{"Name": "python-foo-git", "Version": "2.0.r1-1", "Provides": ["python-foo=2.0"]},
     {"Name": "python-foo-bin", "Version": "1.5-1", "Provides": ["python-foo"]}, {"Name": "other", "Version": "1.0-1"},
-    {"Name": "python-bar-bin", "Version": "3.0-1", "Provides": ["python-bar"]}]\n' \
+    {"Name": "python-bar-bin", "Version": "3.0-1", "Provides": ["python-bar"]},
+    {"Name": "evil\\t9.9-1\\tpython-foo", "Version": "1.0-1", "Provides": ["python-foo"]}, {"Name": 7, "Version": "1.0-1", "Provides": ["python-foo"]}]\n' \
     >"$MOCK_FILES_DIR/aur-rpc.json"
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_archdb 'aur_packages python-foo other && aur_package python-foo && echo "$PKG_NAME $PKG_VERSION" &&
@@ -3658,6 +3659,8 @@ python_files_db() {
   [ "$output" = $'python-foo-bin 1.5\npython-foo-bin' ]
   [ "$(grep -c aur.archlinux.org/rpc/v5/search/ "$CURL_ARGS_LOG")" -eq 1 ]
   [[ "$(<"$CURL_ARGS_LOG")" == *"rpc/v5/search/python-foo?by=provides"* ]]
+  # Names of the search answer that are no package names, or no strings, reach no request
+  [[ "$(<"$CURL_ARGS_LOG")" != *evil* && "$(<"$CURL_ARGS_LOG")" != *"arg[]=7"* ]]
   MOCK_AUR_SEARCH_ERROR='Too many package results.' run_archdb 'aur_packages python-bar'
   [ "$status" -eq 1 ]
   [[ "$(<"$CURL_ARGS_LOG")" == *"rpc/v5/search/python-bar?by=provides"* ]]
