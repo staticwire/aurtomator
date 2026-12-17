@@ -165,7 +165,7 @@ _pkgbuild_parts() {
       in_sums = body(substr($0, index($0, "(") + 1))
       next
     }
-    !/^[ \t]*#/ && /(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums([^A-Za-z0-9]|$)/ { print "BAD\t" NR ": " $0 }
+    !/^[ \t]*#/ && /(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums/ { print "BAD\t" NR ": " $0 }
     { inside = !lead || quote != "" || list }
     lead && !plain($0) { lead = 0 }
     /^pkgver=/ { edit(8); print "SKEL\tpkgver="; print "PKGVER\t" substr($0, 8); next }
