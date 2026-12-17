@@ -2165,9 +2165,9 @@ run_drop_step() {
 
 BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
 
-# builder never writes the checkout, so git there runs as root, and only in
-# the commit step. builder's global config holds its name and key for the AUR.
-@test "check-updates: git runs only in the commit step, as root, in the checkout" {
+# builder never writes the checkout, so git there runs as root, and only in the steps
+# of publish that read the branch. builder's global config holds its name and key for the AUR.
+@test "check-updates: git runs only in the defer and commit steps, as root, in the checkout" {
   local job steps step line count=0 git_re='(^|[[:space:];&|(!$])git[[:space:]]' ws_git='git -c safe.directory="$PWD" '
   for job in check prepare verify publish; do
     mapfile -t steps < <(yq ".jobs.$job.steps[] | select(has(\"run\") and .name != \"Install dependencies\") | .name" "$CHECK_UPDATES")
@@ -2178,7 +2178,7 @@ BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
         [[ ! "$line" =~ ^[[:space:]]*# && "$line" =~ $git_re ]] || continue
         echo "$job, $step: $line"
         [[ "$line" != *"sudo -u builder git config --global "* ]] || continue
-        [ "$job $step" = "publish Commit changes via API" ]
+        [[ "$job $step" == "publish Commit changes via API" || "$job $step" == "publish Defer packages changed during the run" ]]
         [[ "${line//"$ws_git"/}" != *"git "* ]]
         count=$((count + 1))
       done
@@ -4615,21 +4615,20 @@ moved_tree() {
     { print $4 " " $3 }'
 }
 
-# Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
-# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
-# a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
-# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
-run_commit_step() {
-  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
-  mkdir -p "$bin"
-  cat >"$bin/sudo" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$SUDO_LOG"
-[[ "$1 $2" == "-u builder" ]] || exit 97
-shift 2
-exec "$@"
-EOF
-  cat >"$bin/gh" <<'EOF'
+# The tree of HEAD in the repository of make_commit_repo, as gh lists it, with file $1 holding
+# text $2 on the branch; the gh of write_git_data_gh serves that text as its blob
+branch_tree() {
+  local sha
+  mkdir -p "$BATS_TEST_TMPDIR/blobs"
+  sha=$(printf '%s\n' "$2" | git hash-object --stdin)
+  printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/blobs/$sha"
+  git -C "$BATS_TEST_TMPDIR/ws" ls-tree -r HEAD | awk -v f="$1" -v sha="$sha" '$4 == f { $3 = sha } { print $4 " " $3 }'
+}
+
+# Writes $1/gh, which answers the Git Data API requests of the steps of publish for the repository
+# of make_commit_repo, as run_commit_step describes, and logs each call to $GH_LOG
+write_git_data_gh() {
+  cat >"$1/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 endpoint=$2 filter="" inputs=0
@@ -4662,6 +4661,12 @@ case "$endpoint" in
     sha=$(tail -n 1 "$GH_LOG.blobs" | jq -r .content | command -p base64 -d | git hash-object --stdin)
     json="{\"sha\": \"$sha\"}"
     ;;
+  # Blobs of branch_tree, base64 in lines as GitHub sends them
+  repos/owner/fork/git/blobs/*)
+    blob="$GH_BLOBS/${endpoint##*/}"
+    [[ -f "$blob" ]] || exit 1
+    json=$(command -p base64 -- "$blob" | jq -Rs '{content: ., encoding: "base64"}')
+    ;;
   repos/owner/fork/git/trees)
     echo "inputs: $inputs" >>"$GH_LOG"
     [[ -z "${GH_CONTENT_FAIL:-}" ]] || ! jq -e 'any(.tree[]; has("content"))' "$GH_LOG.tree" >/dev/null || exit 1
@@ -4687,7 +4692,25 @@ else
   printf '%s\n' "$json"
 fi
 EOF
-  chmod +x "$bin/gh" "$bin/sudo"
+  chmod +x "$1/gh"
+}
+
+# Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
+# and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
+# a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
+# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
+run_commit_step() {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
+  mkdir -p "$bin"
+  cat >"$bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SUDO_LOG"
+[[ "$1 $2" == "-u builder" ]] || exit 97
+shift 2
+exec "$@"
+EOF
+  write_git_data_gh "$bin"
+  chmod +x "$bin/sudo"
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   : >"$GH_LOG"
@@ -4712,6 +4735,151 @@ no_call() {
 # Fails when the commit step wrote a blob or moved the branch
 no_commit() {
   no_call "git/blobs" && no_call "git/refs/heads/main "
+}
+
+# Runs the step of publish that defers changed packages in the repository of make_commit_repo, with
+# the prepared packages $@ in $BATS_TEST_TMPDIR/data/handoff and the gh of write_git_data_gh
+run_defer_step() {
+  local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin" data="$BATS_TEST_TMPDIR/data" pkg
+  mkdir -p "$bin"
+  write_git_data_gh "$bin"
+  rm -rf "$data"
+  for pkg in "$@"; do
+    mkdir -p "$data/handoff/prepared/$pkg"
+    echo "pkgver=2.0" >"$data/handoff/prepared/$pkg/PKGBUILD"
+  done
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
+  : >"$GH_LOG"
+  step_run publish "Defer packages changed during the run" >"$BATS_TEST_TMPDIR/step.sh"
+  ln -sfn "$BATS_TEST_DIRNAME/.." "$ws/aurtomator"
+  run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" REPO=owner/fork BRANCH="${DEFER_BRANCH:-main}" GH_REF="${GH_REF:-main}" DATA="$data" \
+    GH_BLOBS="$BATS_TEST_TMPDIR/blobs" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" \
+    GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
+    GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+# Prints the packages that the defer step listed for the next run
+deferred() {
+  cat "$BATS_TEST_TMPDIR/data/handoff/status/_unverified"
+}
+
+@test "check-updates: publish defers the packages whose YAML changed on the branch during the run" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared" at
+  at=$(step_index publish "Defer packages changed during the run")
+  [ "$at" -gt "$(step_index publish "Keep the statuses after a failed verify")" ]
+  [ "$at" -lt "$(step_index publish "Find packages to push")" ]
+  make_commit_repo
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml $'current: 1.0\ncooldown_days: 3')" run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::packages/foo.yml changed on main during the run"* ]]
+  [ ! -e "$prepared/foo" ]
+  [ -f "$prepared/bar/PKGBUILD" ]
+  [ "$(deferred)" = foo ]
+  # The YAML of another directory with the same blob as the checkout is no YAML of the package
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml $'current: 1.0\ncooldown_days: 3')"$'\n'"archive/packages/foo.yml $(git -C "$BATS_TEST_TMPDIR/ws" rev-parse HEAD:packages/foo.yml)" \
+    run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ "$(deferred)" = foo ]
+}
+
+# The YAML commit of an earlier attempt of the run writes the state of its pushes alone, and a
+# re-run of publish reports those pushes as its own
+@test "check-updates: publish keeps the packages whose YAML on the branch moved in the state of a push alone" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared"
+  make_commit_repo
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml $'current: 2.0\nlast_updated: \'2026-12-17\'')" run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ -f "$prepared/bar/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # A blob that gh does not give fails the step
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/foo.yml)" run_defer_step foo
+  [ "$status" -ne 0 ]
+}
+
+@test "check-updates: publish reads the head of a branch whose name holds # and %" {
+  make_commit_repo
+  DEFER_BRANCH='fix/a#b%c' GH_REF='fix/a%23b%25c' run_defer_step foo
+  [ "$status" -eq 0 ]
+  grep -qxF "api repos/owner/fork/git/ref/heads/fix/a%23b%25c --jq .object.sha" "$GH_LOG"
+}
+
+@test "check-updates: publish defers the packages whose YAML the branch removed during the run" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared"
+  make_commit_repo
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/bar.yml gone)" run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ ! -e "$prepared/bar" ]
+  [ "$(deferred)" = bar ]
+}
+
+@test "check-updates: publish defers nothing when the branch kept the YAMLs of the run" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared"
+  make_commit_repo
+  run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  no_call "tree-of-head?recursive"
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ -f "$prepared/bar/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree README.md)" run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ -f "$prepared/bar/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # Directories with no package name stay for the later steps
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree README.md)" run_defer_step foo Foo
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/Foo/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+}
+
+@test "check-updates: publish compares the keys in maintainers/ alone" {
+  local ws="$BATS_TEST_TMPDIR/ws" tree
+  make_commit_repo
+  mkdir -p "$ws/maintainers/team"
+  echo key >"$ws/maintainers/team/0123456789ABCDEF0123456789ABCDEF01234567.asc"
+  git -C "$ws" add maintainers
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m keys
+  # The recursive tree lists maintainers/team as an entry of type tree, which ls-tree -r leaves out
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree README.md)" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  tree="$(moved_tree README.md)"$'\n'"docs/maintainers/new.asc 0123456789012345678901234567890123456789"
+  GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+}
+
+@test "check-updates: publish defers every package when maintainers/ changed on the branch during the run" {
+  local ws="$BATS_TEST_TMPDIR/ws" prepared="$BATS_TEST_TMPDIR/data/handoff/prepared" tree
+  make_commit_repo
+  mkdir "$ws/maintainers"
+  echo key >"$ws/maintainers/0123456789ABCDEF0123456789ABCDEF01234567.asc"
+  git -C "$ws" add maintainers
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m keys
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree maintainers/0123456789ABCDEF0123456789ABCDEF01234567.asc)" run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::maintainers/ changed on main during the run"* ]]
+  [ ! -e "$prepared/foo" ]
+  [ ! -e "$prepared/bar" ]
+  [ "$(deferred | sort | paste -sd ' ')" = "bar foo" ]
+  # Keys the branch added count as a change too
+  tree="$(moved_tree README.md)"$'\n'"maintainers/new.asc 0123456789012345678901234567890123456789"
+  GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ "$(deferred)" = foo ]
+}
+
+@test "check-updates: publish fails before the push when it cannot read the branch" {
+  make_commit_repo
+  GH_REF=other run_defer_step foo
+  [ "$status" -ne 0 ]
+  GH_HEAD=$MOVED GH_TREE_FAIL=1 run_defer_step foo
+  [ "$status" -ne 0 ]
 }
 
 @test "check-updates: the commit step commits on the head it checked out" {

@@ -835,6 +835,53 @@ jobs:
             install -D -m 0644 "$file" "handoff/rules/$name"
           done
 
+      # Publish decides by the package YAMLs and maintainers/ of the commit of the run. Packages whose YAML on
+      # the branch differs from that commit past the keys of a push keep the status of the check run.
+      - name: Defer packages changed during the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          DATA: /data
+        run: |
+          prepared="$DATA/handoff/prepared"
+          compgen -G "$prepared/*/" >/dev/null || exit 0
+          # Branch names can hold # and %, which a URL path reads as a fragment and an escape
+          ref_path=$(jq -rn --arg b "$BRANCH" '$b | split("/") | map(@uri) | join("/")')
+          HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/$ref_path" --jq '.object.sha')
+          # builder never writes the checkout, so root's git may trust it
+          git_ws() { git -c safe.directory="$PWD" "$@"; }
+          [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]] || exit 0
+          BASE_TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.tree.sha')
+          remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
+            --jq '.tree[] | select(.type == "blob") | .path + " " + .sha')
+          keys_moved=""
+          if [[ "$(git_ws ls-tree -r --format='%(path) %(objectname)' HEAD -- maintainers | LC_ALL=C sort)" != \
+            "$(grep '^maintainers/' <<<"$remote" | LC_ALL=C sort)" ]]; then
+            keys_moved=1
+            echo "::notice::maintainers/ changed on $BRANCH during the run, so every package waits for the next run"
+          fi
+          mkdir -p "$DATA/handoff/status"
+          for dir in "$prepared"/*/; do
+            name=${dir%/}
+            name=${name##*/}
+            [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]] || continue
+            file="packages/$name.yml"
+            if [[ -z "$keys_moved" ]]; then
+              grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file" 2>/dev/null)" <<<"$remote" && continue
+              # The YAML commit of an earlier attempt of this run writes the state of its pushes alone
+              blob=$(awk -v f="$file" '$1 == f { print $2 }' <<<"$remote")
+              if [[ -n "$blob" ]]; then
+                content=$(gh api "repos/$REPO/git/blobs/$blob" --jq '.content')
+                base64 -d <<<"$content" >"$RUNNER_TEMP/branch.yml"
+                ./aurtomator/scripts/state-only.sh "$RUNNER_TEMP/branch.yml" "$file" && continue
+              fi
+              echo "::notice::$file changed on $BRANCH during the run, so $name waits for the next run"
+            fi
+            rm -rf -- "$dir"
+            printf '%s\n' "$name" >>"$DATA/handoff/status/_unverified"
+          done
+
       # Only a package to push needs the SSH and GPG keys, so a run before the secrets are set
       # still commits the README
       - name: Find packages to push

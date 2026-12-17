@@ -480,8 +480,8 @@ handed_failure() {
   echo "update_failed: prepare and verify handed over no update"
 }
 
-# Succeeds when status/_unverified of the handoff lists package $1: verify lists the packages it
-# had no time for, and the publish job lists every package after a failed verify
+# Succeeds when status/_unverified of the handoff lists package $1: verify lists the packages it had no time
+# for, and the publish job every package after a failed verify and those whose YAML changed during the run
 unverified() {
   local file="${WORK_DIR}/status/_unverified"
   [[ -d "${WORK_DIR}/status" && ! -L "${WORK_DIR}/status" && -f "$file" && ! -L "$file" ]] &&
@@ -1074,7 +1074,8 @@ run_package() {
             echo "held: $(checked_version "$pkg_name")" >"${STATUS_DIR}/${pkg_name}"
             return
           fi
-          # The check run left it for a later run, past the 100 jobs of a run, or verify past its budget
+          # The check run left it for a later run, past the 100 jobs of a run, verify past its budget, or
+          # publish after a change of its YAML on the branch
           if grep -qxF -e "$pkg_name" <<<"${CHECKED[_deferred]:-}" || unverified "$pkg_name"; then
             printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           else
