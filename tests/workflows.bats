@@ -3264,7 +3264,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
 @test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
   mkdir -p "$ws/packages" "$work/packages"
-  for name in foo bar baz; do
+  for name in foo bar baz qux; do
     cat >"$ws/packages/$name.yml" <<'EOF'
 name: demo # the name
 strategy: github-release
@@ -3285,10 +3285,13 @@ EOF
     .name line_comment = ""' "$work/packages/foo.yml"
   yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
   yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
+  # Pushes write current or current_source when they delete accept_moved
+  yq -i 'del(.accept_moved) | .last_updated = "2026-12-16"' "$work/packages/qux.yml"
   run_hand_over_step
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
   [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
+  [[ "$output" == *"::error::"*"packages/qux.yml"* ]]
   run env LC_ALL=C ls -A "$results/packages"
   [ "$output" = "foo.yml" ]
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
@@ -4796,6 +4799,25 @@ deferred() {
   # A blob that gh does not give fails the step
   GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/foo.yml)" run_defer_step foo
   [ "$status" -ne 0 ]
+}
+
+# accept_moved is the consent of the maintainer to the sources of a rebuild, and its removal alone takes it back
+@test "check-updates: publish defers a rebuild whose accept_moved the branch removed alone during the run" {
+  local ws="$BATS_TEST_TMPDIR/ws" prepared="$BATS_TEST_TMPDIR/data/handoff/prepared" old new
+  old="current_source:"$'\n'"  commit: $(printf '1%.0s' {1..40})"
+  new="current_source:"$'\n'"  commit: $(printf '2%.0s' {1..40})"
+  make_commit_repo
+  printf 'current: 1.0\n%s\naccept_moved:\n  commit: %s\n' "$old" "$(printf '2%.0s' {1..40})" >"$ws/packages/foo.yml"
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -am accept
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml "current: 1.0"$'\n'"$old")" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ "$(deferred)" = foo ]
+  # The YAML commit of an earlier attempt writes the sources of its rebuild with the removal
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml "current: 1.0"$'\n'"$new")" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
 }
 
 @test "check-updates: publish reads the head of a branch whose name holds # and %" {
