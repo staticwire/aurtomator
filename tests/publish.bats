@@ -2243,6 +2243,10 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "" --source-tag $'v1.1.0\tx'
   [ "$status" -eq 1 ]
   [ ! -e "$TEST_TMPDIR/scripts/check-source.sh.args" ]
+  # check-source.sh looks the tag up from the version when it gets none
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "" --source-tag ''
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/scripts/check-source.sh.args" ]
 }
 
 # check-all.sh --verify passes the version of the check run, so a prepared
