@@ -8025,10 +8025,12 @@ sha256sums=('SKIP' '$H4')"
   [[ "$output" == *"sha256sums_x86_64=() ; return 0"* ]]
 }
 
-@test "check_prepared_pkgbuild: rejects other lines that name a checksum array, and takes comments" {
+# bash runs a line that starts with # after a line that ends in a backslash, or after an open quote
+@test "check_prepared_pkgbuild: rejects every other line that names a checksum array, comments too" {
   local line
   for line in "sha256sums+=('SKIP')" "sha256sums[1]='SKIP'" "  sha256sums=('SKIP' 'SKIP')" 'unset b2sums_x86_64' \
-    '  read -rasha256sums <<<"$x"' "sha256sums+=('SKIP') # c"; do
+    '  read -rasha256sums <<<"$x"' "sha256sums+=('SKIP') # c" '# sha256sums of the patch is SKIP' \
+    $'_note=1\\\n#;sha256sums=(\'SKIP\' \'SKIP\')' $'_x="\n#"; sha256sums=(\'SKIP\' \'SKIP\')'; do
     write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')
 $line"
     write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' '$H4')
@@ -8036,12 +8038,17 @@ $line"
     run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
     [ "$status" -eq 1 ]
     [[ "$output" == *"AUR 'PKGBUILD' writes checksum arrays in a form that the update does not take"* ]]
-    [[ "$output" == *"$line"* ]]
+    [[ "$output" == *"${line##*$'\n'}"* ]]
   done
-  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')
-  # sha256sums+=('SKIP')"
-  write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' '$H4')
-  # sha256sums+=('SKIP')"
+}
+
+@test "check_prepared_pkgbuild: takes the word checksums in comments" {
+  write_pkgbuild "$OLD" 1.0.0 2 "# Checksums of the release files
+sha256sums=('$H1' '$H2')
+# the patch has its checksums here"
+  write_pkgbuild "$NEW" 1.1.0 1 "# Checksums of the release files
+sha256sums=('$H3' '$H4')
+# the patch has its checksums here"
   run check_prepared_pkgbuild "$OLD" "$NEW" 1.1.0
   [ "$status" -eq 0 ]
 }

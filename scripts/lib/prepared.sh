@@ -19,7 +19,7 @@ _has_nul() {
 #   PKGVER|PKGREL|ASSET|ARCH<TAB>value   the value of such a line
 #   SUM<TAB>array<TAB>index<TAB>HASH|SKIP, SUMVAL<TAB>array<TAB>value   one of each per checksum
 #   NOTE<TAB>text      a comment in or after a checksum array, or an empty line in one
-#   BAD<TAB>text       anything else in a checksum array, and other lines that name one, comment lines aside
+#   BAD<TAB>text       anything else in a checksum array, and every other line that names one, comments too
 #   NOEDIT<TAB>text    a pkgver=, pkgrel=, $2= or arch= line that update-pkg.sh cannot write whole
 _pkgbuild_parts() {
   awk -v asset="${2:-}" '
@@ -165,7 +165,10 @@ _pkgbuild_parts() {
       in_sums = body(substr($0, index($0, "(") + 1))
       next
     }
-    !/^[ \t]*#/ && /(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums/ { print "BAD\t" NR ": " $0 }
+    # Comments count too, since bash runs a line that starts with # after a backslash or an open quote;
+    # the word checksums names no array
+    { named = $0; gsub(/[Cc]hecksums/, "", named) }
+    named ~ /(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums/ { print "BAD\t" NR ": " $0 }
     { inside = !lead || quote != "" || list }
     lead && !plain($0) { lead = 0 }
     /^pkgver=/ { edit(8); print "SKEL\tpkgver="; print "PKGVER\t" substr($0, 8); next }
