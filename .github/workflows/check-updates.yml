@@ -875,7 +875,7 @@ jobs:
               if [[ -n "$blob" ]]; then
                 content=$(gh api "repos/$REPO/git/blobs/$blob" --jq '.content')
                 base64 -d <<<"$content" >"$RUNNER_TEMP/branch.yml"
-                ./aurtomator/scripts/state-only.sh "$RUNNER_TEMP/branch.yml" "$file" && continue
+                ./aurtomator/scripts/state-only.sh --branch "$RUNNER_TEMP/branch.yml" "$file" && continue
               fi
               echo "::notice::$file changed on $BRANCH during the run, so $name waits for the next run"
             fi

@@ -3285,15 +3285,14 @@ EOF
     .name line_comment = ""' "$work/packages/foo.yml"
   yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
   yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
-  # Pushes write current or current_source when they delete accept_moved
+  # Rebuilds of another archive of the same commit keep current and current_source
   yq -i 'del(.accept_moved) | .last_updated = "2026-12-16"' "$work/packages/qux.yml"
   run_hand_over_step
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
   [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
-  [[ "$output" == *"::error::"*"packages/qux.yml"* ]]
   run env LC_ALL=C ls -A "$results/packages"
-  [ "$output" = "foo.yml" ]
+  [ "$output" = $'foo.yml\nqux.yml' ]
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
 }
 
