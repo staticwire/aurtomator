@@ -311,12 +311,14 @@ if [[ "$MODE" == "verify" ]]; then
     sources_flag=""
     [[ "$found" != "source_check: "* ]] || sources_flag=--sources
     # accept in _sources rebuilds the version with the sources that accept_moved names, and verify reads them again
-    rebuild_flag="" accepted=""
+    rebuild_flag="" accepted="" accepted_tag=""
     if [[ "$found" != "source_check: "* ]]; then
-      accepted=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = ($4 == "accept") ? $2 "\t" $3 : "" } END { print l }' \
+      accepted=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = ($4 == "accept") ? $2 "\t" $3 "\t" $5 : "" } END { print l }' \
         <<<"${CHECKED[_sources]:-}")
     fi
-    [[ -z "$accepted" ]] || rebuild_flag=--rebuild
+    if [[ -n "$accepted" ]]; then
+      rebuild_flag=--rebuild accepted_tag=${accepted##*$'\t'} accepted=${accepted%$'\t'*}
+    fi
     asset_regex=$(pkg_get "$pkg_file" '.upstream.asset_regex // ""')
     asset=""
     [[ -z "$asset_regex" ]] || asset=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { v = $2 } END { print v }' <<<"${CHECKED[_assets]:-}")
@@ -339,7 +341,7 @@ if [[ "$MODE" == "verify" ]]; then
       AURTOMATOR_DOWNLOAD_NOTE=$download_note bounded "$UPDATE_TIMEOUT" "${AURTOMATOR_DIR}/scripts/verify-pkg.sh" \
         "$pkg_name" "$version" "$prepared" ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
         ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
-        2>"$err_file" || verify_rc=$?
+        ${accepted_tag:+--source-tag} ${accepted_tag:+"$accepted_tag"} 2>"$err_file" || verify_rc=$?
       verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$(head -n 1 -- "$download_note")")
       rm -f "$err_file" "$download_note"
     fi
@@ -480,8 +482,8 @@ handed_failure() {
   echo "update_failed: prepare and verify handed over no update"
 }
 
-# Succeeds when status/_unverified of the handoff lists package $1: verify lists the packages it
-# had no time for, and the publish job lists every package after a failed verify
+# Succeeds when status/_unverified of the handoff lists package $1: verify lists the packages it had no time
+# for, and the publish job every package after a failed verify and those whose YAML changed during the run
 unverified() {
   local file="${WORK_DIR}/status/_unverified"
   [[ -d "${WORK_DIR}/status" && ! -L "${WORK_DIR}/status" && -f "$file" && ! -L "$file" ]] &&
@@ -1074,7 +1076,8 @@ run_package() {
             echo "held: $(checked_version "$pkg_name")" >"${STATUS_DIR}/${pkg_name}"
             return
           fi
-          # The check run left it for a later run, past the 100 jobs of a run, or verify past its budget
+          # The check run left it for a later run, past the 100 jobs of a run, verify past its budget, or
+          # publish after a change of its YAML on the branch
           if grep -qxF -e "$pkg_name" <<<"${CHECKED[_deferred]:-}" || unverified "$pkg_name"; then
             printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           else

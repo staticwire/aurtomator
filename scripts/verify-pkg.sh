@@ -3,7 +3,7 @@
 # verify-pkg.sh - Check the checksums of an update that update-pkg.sh --prepare made against its
 # sources, after the checks of publish-pkg.sh; it never sources the PKGBUILD or runs makepkg
 #
-# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]
+# Usage: ./scripts/verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>] [--source-tag <tag>]
 # Exit codes: 0 verified, 1 failed or upstream gives other sources than --source, 3 the AUR moved since the
 # prepare, 4 the AUR has the version, and a source of it has another checksum, which <prepared-dir>/moved names
 
@@ -15,9 +15,9 @@ source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 require_cmd curl
 
-readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
-readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
-readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]}"
+readonly PKG_NAME="${1:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>] [--source-tag <tag>]}"
+readonly VERSION="${2:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>] [--source-tag <tag>]}"
+readonly PREPARED="${3:?Usage: verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>] [--source-tag <tag>]}"
 shift 3
 ASSET=""
 ARCH_EDIT=""
@@ -26,6 +26,7 @@ SOURCES=""
 SOURCE=""
 SOURCE_COMMIT=""
 SOURCE_ASSETS=""
+SOURCE_TAG=""
 REBUILD=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,6 +43,14 @@ while [[ $# -gt 0 ]]; do
       SOURCE_COMMIT="$2"
       SOURCE_ASSETS="$3"
       shift 3
+      ;;
+    --source-tag)
+      if [[ -z "${2:-}" || "$2" == *$'\t'* ]] || has_control "$2"; then
+        log_err "'--source-tag' needs a tag without control characters"
+        exit 1
+      fi
+      SOURCE_TAG="$2"
+      shift 2
       ;;
     --rebuild)
       REBUILD=1
@@ -70,7 +79,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-readonly ASSET ARCH_EDIT ARCH_OUT SOURCES SOURCE SOURCE_COMMIT SOURCE_ASSETS REBUILD
+readonly ASSET ARCH_EDIT ARCH_OUT SOURCES SOURCE SOURCE_COMMIT SOURCE_ASSETS SOURCE_TAG REBUILD
 validate_pkgver "$VERSION" || exit 1
 if ! arch_list_ok "$ARCH_OUT"; then
   log_err "'--arch-out' must name arches other than 'x86_64', separated by single spaces: ${ARCH_OUT@Q}"
@@ -157,7 +166,7 @@ mkdir "${tmp_dir}/downloads"
 verify_prepared_sums "$aur_files" "$PREPARED" "${tmp_dir}/downloads" || exit 1
 # Upstream can move the sources between the check and the downloads, and a rebuild publishes only accepted ones
 if [[ -n "$SOURCE" ]]; then
-  now=$("$SCRIPT_DIR/check-source.sh" "$PKG_NAME" "$VERSION") || exit 1
+  now=$("$SCRIPT_DIR/check-source.sh" "$PKG_NAME" "$VERSION" ${SOURCE_TAG:+"$SOURCE_TAG"}) || exit 1
   # Tabs are IFS whitespace, so read would hand the tag to an empty fingerprint
   now_commit=${now%%$'\t'*} rest=${now#*$'\t'}
   now_assets=${rest%%$'\t'*} rest=${rest#*$'\t'}

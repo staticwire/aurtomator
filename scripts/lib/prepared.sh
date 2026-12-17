@@ -19,7 +19,7 @@ _has_nul() {
 #   PKGVER|PKGREL|ASSET|ARCH<TAB>value   the value of such a line
 #   SUM<TAB>array<TAB>index<TAB>HASH|SKIP, SUMVAL<TAB>array<TAB>value   one of each per checksum
 #   NOTE<TAB>text      a comment in or after a checksum array, or an empty line in one
-#   BAD<TAB>text       anything else in a checksum array, and arrays below the leading assignments
+#   BAD<TAB>text       anything else in a checksum array, and every other line that names one, comments too
 #   NOEDIT<TAB>text    a pkgver=, pkgrel=, $2= or arch= line that update-pkg.sh cannot write whole
 _pkgbuild_parts() {
   awk -v asset="${2:-}" '
@@ -158,16 +158,17 @@ _pkgbuild_parts() {
     }
     in_sums && /^[ \t]*$/ { print "NOTE\t" }
     in_sums { in_sums = body($0); next }
-    /^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?=\(/ {
-      if (lead && quote == "" && !list) {
-        name = substr($0, 1, index($0, "=") - 1)
-        idx = 0
-        print "SKEL\tSUMS " name
-        in_sums = body(substr($0, index($0, "(") + 1))
-        next
-      }
-      print "BAD\t" NR ": " $0
+    lead && quote == "" && !list && /^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?=\(/ {
+      name = substr($0, 1, index($0, "=") - 1)
+      idx = 0
+      print "SKEL\tSUMS " name
+      in_sums = body(substr($0, index($0, "(") + 1))
+      next
     }
+    # Comments count too, since bash runs a line that starts with # after a backslash or an open quote;
+    # the word checksums names no array
+    { named = $0; gsub(/[Cc]hecksums/, "", named) }
+    named ~ /(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums/ { print "BAD\t" NR ": " $0 }
     { inside = !lead || quote != "" || list }
     lead && !plain($0) { lead = 0 }
     /^pkgver=/ { edit(8); print "SKEL\tpkgver="; print "PKGVER\t" substr($0, 8); next }
@@ -187,7 +188,7 @@ _pkgbuild_parts() {
 # Succeeds when the parts $1 of a PKGBUILD hold no BAD line; $2 names the file in the message
 _sum_parts_ok() {
   grep -q $'^BAD\t' <<<"$1" || return 0
-  log_err "$2 has more than checksums, comments and line continuations in a checksum array, or a checksum array below a line that holds more than assignments and comments:"
+  log_err "$2 writes checksum arrays in a form that the update does not take, see $(_docs_url supported-packages checksum-arrays-in-other-forms-blocked):"
   grep $'^BAD\t' <<<"$1" | cut -f2- >&2
   return 1
 }

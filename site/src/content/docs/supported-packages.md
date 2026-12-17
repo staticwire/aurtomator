@@ -201,17 +201,21 @@ Parts that change at every update, as the version without its dots, need a manua
 
 Dashes in place of some of the `pkgver_dash` characters, as `${pkgver/.rc/-rc}` with `pkgver_dash: .`, and any dash with `pkgver_dash: ''` pass verify, which reads every dash form of the version. The check of missing arches and the requires rules of `python.pyproject` build URLs from the `pkgver` and, with `pkgver_dash: _` or `.`, from the `pkgver` with each of these characters as a dash, as `${pkgver//./-}`. With another form in a source URL, the update leaves no arch out and the arches of `arch_out` stay out, and `python.pyproject` fails the check with `the check does not derive the form of <version> in <url>`. For versions such as `1.1.0-rc1`, the form that every check reads is `pkgver_dash: _` with `${pkgver//_/-}` in the sources: vercmp orders `1.1.0_rc1` and `1.1.0.rc1` as equal, so the change needs no `epoch`. Packages with `pkgver_dash: ''` set `python.pypi` or `python: none`.
 
-### Checksum arrays below commands or functions (BLOCKED)
+### Checksum arrays in other forms (BLOCKED)
 
-Checksum arrays below the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function, a condition or a here-document, and text after the `)` of a checksum array. Assignments may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does.
+The update takes checksum arrays in one form: `<type>sums=(...)` or `<type>sums_<arch>=(...)` at the start of a line, among the assignments above the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function or a condition. The values are hashes and `SKIP`, bare or in quotes, on one line or on several, with comments, empty lines and a backslash at the end of a line between them, and nothing follows the `)`. Every other line with the name of a checksum array in it stops the update, comments too: bash runs a line that starts with `#` when the line before ends in a backslash or leaves a quote open, and the text alone does not show which lines bash runs. Comments outside the arrays can say `checksums`, which names no array. Assignments above the arrays may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does.
 
-**Detection:** verify and publish read the PKGBUILD as text, and only the assignments at its top show what bash assigns without running it: arrays inside a function, a string or a here-document read the same as arrays at the top. Updates of such a PKGBUILD stop in verify and publish with a message that names the line.
+**Detection:** verify and publish read the PKGBUILD as text, and only the assignments at its top show what bash assigns without running it. Updates of such a PKGBUILD stop in verify and publish with a message that links this section and names the lines, and the issue of the failed update quotes it.
 
-**Correct approach:** keep the checksum arrays among the assignments above the first function:
+**Correct approach:** keep the checksum arrays among the assignments above the first function, in this form:
 
 ```bash
-source=("https://example.com/demo-${pkgver}.tar.gz")
-sha256sums=('...')
+source=("https://example.com/demo-${pkgver}.tar.gz"
+        "demo.service")
+source_x86_64=("https://example.com/demo-${pkgver}-x86_64.tar.gz")
+sha256sums=('...'
+            '...')
+sha256sums_x86_64=('...')
 
 package() {
 ```

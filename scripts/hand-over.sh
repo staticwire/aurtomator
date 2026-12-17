@@ -74,16 +74,6 @@ if [[ -d "$WORK/.status" && ! -L "$WORK/.status" ]]; then
   done
 fi
 take README.md "$RESULTS/README.md" "$results_max"
-# Succeeds when copy $1 of builder differs from YAML $2 of the checkout in the keys that a push
-# writes alone, and in accept_moved only by its removal
-state_only() {
-  local drop='del(.current, .current_asset, .current_source, .last_updated, .arch_wait, .arch_out)' new old
-  new=$(yq 'has("accept_moved")' "$1") || return 1
-  [[ "$new" == true ]] || drop+=' | del(.accept_moved)'
-  new=$(yq "$drop | ... comments=\"\"" "$1") || return 1
-  old=$(yq "$drop | ... comments=\"\"" "$2") || return 1
-  [[ "$new" == "$old" ]]
-}
 refused=""
 if [[ -d "$WORK/packages" && ! -L "$WORK/packages" ]]; then
   for f in "$WORK"/packages/*.yml; do
@@ -92,7 +82,7 @@ if [[ -d "$WORK/packages" && ! -L "$WORK/packages" ]]; then
     take "packages/$name" "$RESULTS/packages/$name" "$results_max"
     # The commit takes the YAMLs of the checkout alone
     if [[ -f "$RESULTS/packages/$name" && -f "packages/$name" && ! -L "packages/$name" ]] &&
-      ! state_only "$RESULTS/packages/$name" "packages/$name"; then
+      ! "${BASH_SOURCE[0]%/*}/state-only.sh" "$RESULTS/packages/$name" "packages/$name"; then
       rm -f -- "$RESULTS/packages/$name"
       echo "::error::builder changed packages/$name past the keys that a push writes, so 'Hand over' refuses it"
       refused=1

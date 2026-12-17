@@ -297,10 +297,10 @@ aur_screen() {
   return "$rc"
 }
 
-# Set PKG_NAME, PKG_VERSION, the pkgver, and PKG_REPO=aur for the AUR package that name or provides
-# $1 names; fail when the AUR has none
+# Set PKG_NAME, PKG_VERSION, the pkgver, and PKG_REPO=aur for the AUR package that name $1 names, or else
+# the lowest version by vercmp among those whose provides name it; fail when the AUR has none
 aur_package() {
-  local name version provides
+  local name version provides low_name="" low_version=""
   aur_packages "$1" || return 1
   while IFS=$'\t' read -r name version provides; do
     if [[ "$name" == "$1" && "$version" != - ]]; then
@@ -310,13 +310,14 @@ aur_package() {
     fi
   done <"$AURTOMATOR_RUN_CACHE/aur-pkgs"
   while IFS=$'\t' read -r name version provides; do
-    if [[ "$version" != - && ",$provides," == *",$1,"* ]]; then
-      version=${version#*:}
-      PKG_NAME=$name PKG_VERSION=${version%-*} PKG_REPO=aur
-      return 0
+    [[ "$version" != - && ",$provides," == *",$1,"* ]] || continue
+    if [[ -z "$low_name" ]] || (($(vercmp "$version" "$low_version") < 0)); then
+      low_name=$name low_version=$version
     fi
   done <"$AURTOMATOR_RUN_CACHE/aur-pkgs"
-  return 1
+  [[ -n "$low_name" ]] || return 1
+  low_version=${low_version#*:}
+  PKG_NAME=$low_name PKG_VERSION=${low_version%-*} PKG_REPO=aur
 }
 
 # Set PKG_NAME, PKG_VERSION and PKG_REPO for name or provides $1: the repositories first, then
