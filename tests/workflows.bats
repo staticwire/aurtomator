@@ -4617,6 +4617,13 @@ moved_tree() {
     { print $4 " " $3 }'
 }
 
+# The tree of HEAD in the repository of make_commit_repo, as gh lists it, with each name as it is
+api_tree() {
+  git -C "$BATS_TEST_TMPDIR/ws" ls-tree -r -z HEAD | while IFS=$'\t' read -r -d '' meta path; do
+    printf '%s %s\n' "$path" "${meta##* }"
+  done
+}
+
 # The tree of HEAD in the repository of make_commit_repo, as gh lists it, with file $1 holding
 # text $2 on the branch; the gh of write_git_data_gh serves that text as its blob
 branch_tree() {
@@ -4887,9 +4894,16 @@ deferred() {
   echo key >"$ws/maintainers/"$'Zo\xc3\xab'"/0123456789ABCDEF0123456789ABCDEF01234567.asc"
   git -C "$ws" add maintainers
   git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m team
-  tree=$(git -C "$ws" ls-tree -r -z HEAD | while IFS=$'\t' read -r -d '' meta path; do printf '%s %s\n' "$path" "${meta##* }"; done)
+  tree=$(api_tree)
   [[ "$tree" == *$'maintainers/Zo\xc3\xab/'* ]]
   GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # Files beside the directory whose names start with "maintainers " are no keys
+  echo notes >"$ws/maintainers notes.txt"
+  git -C "$ws" add "maintainers notes.txt"
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m notes
+  GH_HEAD=$MOVED GH_TREE="$(api_tree)" run_defer_step foo
   [ "$status" -eq 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
 }
