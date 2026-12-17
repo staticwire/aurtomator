@@ -216,7 +216,7 @@ repo_package() {
 # Read into aur-pkgs the AUR packages of names $@ that the run did not ask for yet, and for each name
 # that no AUR package has, the AUR packages whose provides name it
 aur_packages() {
-  local LC_ALL=C file name version provider arg answer
+  local LC_ALL=C file name version provider arg answer lines more
   local -A known=() found=()
   local -a batch=() providers=()
   archdb_cache || return 1
@@ -231,10 +231,10 @@ aur_packages() {
     known[$name]=1
     batch+=("$name")
   done
-  _aur_info "$file" "${batch[@]}" || return 1
+  lines=$(_aur_info "${batch[@]}") || return 1
   while IFS=$'\t' read -r name version _; do
-    [[ "$version" == - ]] || found[$name]=1
-  done <"$file"
+    [[ -z "$name" || "$version" == - ]] || found[$name]=1
+  done <<<"$lines"
   for name in "${batch[@]}"; do
     [[ -z "${found[$name]:-}" ]] || continue
     arg=${name//+/%2B}
@@ -249,14 +249,16 @@ aur_packages() {
       providers+=("$provider")
     done < <(yq -p json -r '.results[].Name | select(tag == "!!str")' <<<"$answer")
   done
-  _aur_info "$file" "${providers[@]}"
+  more=$(_aur_info "${providers[@]}") || return 1
+  # Failed requests leave the cache as it is, so a later call asks for those names again
+  printf '%s' "${lines:+$lines$'\n'}${more:+$more$'\n'}" >>"$file"
 }
 
-# Append to file $1 lines of the name, the version and the provides, joined by commas, of the AUR
-# packages of names $2 and on, through AUR RPC info in batches of 100
+# Print lines of the name, the version and the provides, joined by commas, of the AUR packages of
+# names $@, through AUR RPC info in batches of 100
 _aur_info() {
-  local LC_ALL=C file=$1 name answer query count=0 version provides lines out
-  local -a batch=("${@:2}")
+  local LC_ALL=C name answer query count=0 version provides lines out
+  local -a batch=("$@")
   while ((count < ${#batch[@]})); do
     query=""
     for name in "${batch[@]:count:100}"; do
@@ -284,7 +286,7 @@ _aur_info() {
     for name in "${batch[@]:count:100}"; do
       out+="$name"$'\t-\t\n'
     done
-    printf '%s' "$out" >>"$file"
+    printf '%s' "$out"
     count=$((count + 100))
   done
 }

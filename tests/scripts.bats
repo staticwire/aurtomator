@@ -3648,7 +3648,8 @@ python_files_db() {
 
 @test "archdb.sh: aur_packages asks once for the AUR providers of a name that no AUR package has" {
   printf '[{"Name": "python-foo-git", "Version": "2.0.r1-1", "Provides": ["python-foo=2.0"]},
-    {"Name": "python-foo-bin", "Version": "1.5-1", "Provides": ["python-foo"]}, {"Name": "other", "Version": "1.0-1"}]\n' \
+    {"Name": "python-foo-bin", "Version": "1.5-1", "Provides": ["python-foo"]}, {"Name": "other", "Version": "1.0-1"},
+    {"Name": "python-bar-bin", "Version": "3.0-1", "Provides": ["python-bar"]}]\n' \
     >"$MOCK_FILES_DIR/aur-rpc.json"
   export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
   run_archdb 'aur_packages python-foo other && aur_package python-foo && echo "$PKG_NAME $PKG_VERSION" &&
@@ -3660,6 +3661,10 @@ python_files_db() {
   MOCK_AUR_SEARCH_ERROR='Too many package results.' run_archdb 'aur_packages python-bar'
   [ "$status" -eq 1 ]
   [[ "$(<"$CURL_ARGS_LOG")" == *"rpc/v5/search/python-bar?by=provides"* ]]
+  # The failed search leaves python-bar out of the cache of the run, so the next call asks again
+  run_archdb 'aur_packages python-bar && aur_package python-bar && echo "$PKG_NAME"'
+  [ "$status" -eq 0 ]
+  [ "$output" = python-bar-bin ]
 }
 
 @test "archdb.sh: aur_package takes the lowest version among the packages that provide the name" {
