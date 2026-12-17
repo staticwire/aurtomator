@@ -8024,7 +8024,7 @@ sha256sums=('SKIP' '$H4')"
 @test "check_prepared_pkgbuild: rejects other lines that name a checksum array, and takes comments" {
   local line
   for line in "sha256sums+=('SKIP')" "sha256sums[1]='SKIP'" "  sha256sums=('SKIP' 'SKIP')" 'unset b2sums_x86_64' \
-    '  read -rasha256sums <<<"$x"'; do
+    '  read -rasha256sums <<<"$x"' "sha256sums+=('SKIP') # c"; do
     write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' '$H2')
 $line"
     write_pkgbuild "$NEW" 1.1.0 1 "sha256sums=('$H3' '$H4')
