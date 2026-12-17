@@ -3646,6 +3646,15 @@ python_files_db() {
   [ "$(grep -c aur.archlinux.org/rpc "$CURL_ARGS_LOG")" -eq 2 ]
 }
 
+@test "archdb.sh: aur_package takes the lowest version among the packages that provide the name" {
+  printf '[{"Name": "foo-high", "Version": "9.0-1", "Provides": ["foo"]}, {"Name": "foo-epoch", "Version": "1:0.1-1", "Provides": ["foo"]},
+    {"Name": "foo-low", "Version": "1.0-1", "Provides": ["foo=1.0"]}, {"Name": "foo-lower", "Version": "1.0-2", "Provides": ["foo"]}]\n' \
+    >"$MOCK_FILES_DIR/aur-rpc.json"
+  run_archdb 'aur_packages foo-high foo-epoch foo-low foo-lower; aur_package foo && echo "$PKG_NAME $PKG_VERSION"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "foo-low 1.0" ]
+}
+
 @test "archdb.sh: aur_packages fails on an AUR version other than epoch, pkgver and pkgrel" {
   local version
   for version in '0.0.41\u0001-1' '0.0.41' '1.0-x' 'abc-1' 'x:1.0-1' "$(printf '1%.0s' {1..65})-1"; do
