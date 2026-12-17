@@ -213,12 +213,12 @@ repo_package() {
   printf '%s\t%s\t%s\t%s\n' "$1" "$PKG_NAME" "$PKG_VERSION" "$PKG_REPO" >>"$file"
 }
 
-# Read the AUR packages of names $@ that the run did not ask for yet into aur-pkgs, lines of the
-# name, the version and the provides, joined by commas, through AUR RPC info in batches of 100
+# Read into aur-pkgs the AUR packages of names $@ that the run did not ask for yet, and for each name
+# that no AUR package has, the AUR packages whose provides name it
 aur_packages() {
-  local LC_ALL=C file name answer query count=0 version provides lines out
-  local -A known=()
-  local -a batch=()
+  local LC_ALL=C file name version provider arg answer
+  local -A known=() found=()
+  local -a batch=() providers=()
   archdb_cache || return 1
   file="$AURTOMATOR_RUN_CACHE/aur-pkgs"
   if [[ -f "$file" ]]; then
@@ -231,6 +231,32 @@ aur_packages() {
     known[$name]=1
     batch+=("$name")
   done
+  _aur_info "$file" "${batch[@]}" || return 1
+  while IFS=$'\t' read -r name version _; do
+    [[ "$version" == - ]] || found[$name]=1
+  done <"$file"
+  for name in "${batch[@]}"; do
+    [[ -z "${found[$name]:-}" ]] || continue
+    arg=${name//+/%2B}
+    answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/search/${arg//@/%40}?by=provides") || return 1
+    if [[ "$(yq -p json -r '.type' <<<"$answer")" != search ]]; then
+      log_err "https://aur.archlinux.org/rpc/v5/search: $(yq -p json -r '.error // "the answer holds no packages"' <<<"$answer")"
+      return 1
+    fi
+    while IFS= read -r provider; do
+      [[ "$provider" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ && -z "${known[$provider]:-}" ]] || continue
+      known[$provider]=1
+      providers+=("$provider")
+    done < <(yq -p json -r '.results[].Name | select(tag == "!!str")' <<<"$answer")
+  done
+  _aur_info "$file" "${providers[@]}"
+}
+
+# Append to file $1 lines of the name, the version and the provides, joined by commas, of the AUR
+# packages of names $2 and on, through AUR RPC info in batches of 100
+_aur_info() {
+  local LC_ALL=C file=$1 name answer query count=0 version provides lines out
+  local -a batch=("${@:2}")
   while ((count < ${#batch[@]})); do
     query=""
     for name in "${batch[@]:count:100}"; do

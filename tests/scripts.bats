@@ -3628,8 +3628,8 @@ python_files_db() {
     for n in python-svg.path kube-diagrams-git none-such; do aur_package "$n" && echo "$PKG_NAME $PKG_VERSION $PKG_REPO" || echo "$n: none"; done'
   [ "$status" -eq 0 ]
   [ "$output" = $'python-svg.path 6.3 aur\nkube-diagrams-git r675.70e1dda aur\nnone-such: none' ]
-  [ "$(grep -c aur.archlinux.org/rpc "$CURL_ARGS_LOG")" -eq 1 ]
-  [[ "$(<"$CURL_ARGS_LOG")" == *"https://aur.archlinux.org/rpc/v5/info?arg[]=python-svg.path&arg[]=kube-diagrams-git&arg[]=none-such" ]]
+  [ "$(grep -c aur.archlinux.org/rpc/v5/info "$CURL_ARGS_LOG")" -eq 1 ]
+  [[ "$(<"$CURL_ARGS_LOG")" == *"https://aur.archlinux.org/rpc/v5/info?arg[]=python-svg.path&arg[]=kube-diagrams-git&arg[]=none-such"$'\n'* ]]
 }
 
 @test "archdb.sh: aur_package finds a name of provides and asks in batches of 100" {
@@ -3643,7 +3643,23 @@ python_files_db() {
   : >"$CURL_ARGS_LOG"
   run_archdb 'aur_packages $(seq -f "pkg%g" 150)'
   [ "$status" -eq 0 ]
-  [ "$(grep -c aur.archlinux.org/rpc "$CURL_ARGS_LOG")" -eq 2 ]
+  [ "$(grep -c aur.archlinux.org/rpc/v5/info "$CURL_ARGS_LOG")" -eq 2 ]
+}
+
+@test "archdb.sh: aur_packages asks once for the AUR providers of a name that no AUR package has" {
+  printf '[{"Name": "python-foo-git", "Version": "2.0.r1-1", "Provides": ["python-foo=2.0"]},
+    {"Name": "python-foo-bin", "Version": "1.5-1", "Provides": ["python-foo"]}, {"Name": "other", "Version": "1.0-1"}]\n' \
+    >"$MOCK_FILES_DIR/aur-rpc.json"
+  export CURL_ARGS_LOG="$TEST_TMPDIR/curl-args"
+  run_archdb 'aur_packages python-foo other && aur_package python-foo && echo "$PKG_NAME $PKG_VERSION" &&
+    aur_package python-foo && echo "$PKG_NAME"'
+  [ "$status" -eq 0 ]
+  [ "$output" = $'python-foo-bin 1.5\npython-foo-bin' ]
+  [ "$(grep -c aur.archlinux.org/rpc/v5/search/ "$CURL_ARGS_LOG")" -eq 1 ]
+  [[ "$(<"$CURL_ARGS_LOG")" == *"rpc/v5/search/python-foo?by=provides"* ]]
+  MOCK_AUR_SEARCH_ERROR='Too many package results.' run_archdb 'aur_packages python-bar'
+  [ "$status" -eq 1 ]
+  [[ "$(<"$CURL_ARGS_LOG")" == *"rpc/v5/search/python-bar?by=provides"* ]]
 }
 
 @test "archdb.sh: aur_package takes the lowest version among the packages that provide the name" {

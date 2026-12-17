@@ -230,6 +230,21 @@ case "$url" in
         {"version": 5, "type": "multiinfo", "resultcount": length, "results": .}' |
       sed 's|^{|{"url": "https:\\/\\/example.com\\/", |'
     ;;
+  # AUR RPC search by provides: the name and version of the packages of aur-rpc.json whose provides
+  # name the keyword, or the error MOCK_AUR_SEARCH_ERROR
+  *aur.archlinux.org/rpc/v5/search/*)
+    value=${url##*/search/}
+    value=${value%%\?*}
+    printf -v value '%b' "${value//%/\\x}"
+    if [[ -n "${MOCK_AUR_SEARCH_ERROR:-}" ]]; then
+      printf '{"version": 5, "type": "error", "resultcount": 0, "results": [], "error": "%s"}\n' "$MOCK_AUR_SEARCH_ERROR"
+    else
+      { cat "$MOCK_FILES_DIR/aur-rpc.json" 2>/dev/null || echo '[]'; } |
+        KEY=$value yq -p json -o json -I0 '
+          [.[] | select((.Provides // []) | map(sub("[<>=].*$"; "")) | any_c(. == strenv(KEY))) | {"Name": .Name, "Version": .Version}] |
+          {"version": 5, "type": "search", "resultcount": length, "results": .}'
+    fi
+    ;;
   # npm and GitHub: answers with an escaped slash and U+FFFE, which JSON allows and YAML does not
   *registry.npmjs.org/escaped-package/latest)
     echo '{"version": "4.1.0", "homepage": "https:\/\/example.com\/￾"}'
