@@ -9884,6 +9884,10 @@ current: '2026.10.01'"
   printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0%2B1/App-1.0%2b1.tar.gz' >"$srcinfo"
   run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" app-1.0+1.tar.gz' "$TEST_TMPDIR" "$srcinfo"
   [ "$status" -eq 0 ]
+  # Asset names hold no slash, so an escaped one names no two assets
+  printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0.0/app%2Fdoc' >"$srcinfo"
+  run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" app/doc' "$TEST_TMPDIR" "$srcinfo"
+  [ "$status" -eq 1 ]
   # Releases without assets have no names
   printf '%s\n' 'pkgbase = pkg' $'\tsource = https://github.com/owner/repo/releases/download/v1.0.0/app.tar.gz' >"$srcinfo"
   run bash -c 'source "$0/scripts/lib.sh" && release_assets_used "$1" ""' "$TEST_TMPDIR" "$srcinfo"
