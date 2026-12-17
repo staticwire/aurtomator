@@ -9732,6 +9732,30 @@ current: '1.0.0'"
   [[ "$output" == *"Tags 1.0.0 v1.0.0 of asset-owner/twin-apart-repo all give version 1.0.0"* ]]
 }
 
+# verify passes the tag that the check run read, which the run cache can give apart from the twin rule
+@test "check-source: reads the release of the tag it is given" {
+  mock_tags
+  create_test_package "twin" "github-tag" "upstream:
+  project: asset-owner/twin-repo
+current: '1.0.0'"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '0%.0s' {1..40})"$'\t\t1.0.0\t' ]
+  run "$TEST_TMPDIR/scripts/check-source.sh" twin 1.0.0 v9.9.9
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Failed to read the commit of tag v9.9.9 of asset-owner/twin-repo"* ]]
+  source_package github-release
+  run bash -c 'source "$0/scripts/lib.sh"
+    export AURTOMATOR_RUN_CACHE
+    AURTOMATOR_RUN_CACHE=$(mktemp -d -p "$BATS_TEST_TMPDIR")
+    mkdir "$AURTOMATOR_RUN_CACHE/github"
+    printf "{\"tag_name\": \"v1.1.0\", \"tag_commit\": \"%s\", \"assets\": []}\n" "$(printf "d%.0s" {1..40})" \
+      >"$(_github_cached https://api.github.com/repos/source-owner/source-repo/releases/latest)"
+    "$0/scripts/check-source.sh" src 1.1.0 v1.1.0 2>/dev/null' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'c%.0s' {1..40})"$'\t'"$(source_assets)"$'\tv1.1.0\ta.tar.gz/b.tar.gz' ]
+}
+
 # github-asset follows the listed assets of a fixed tag, and assets uploaded without a digest give their upload time
 @test "check-source: prints the sha256 of the listed assets of the tag of github-asset" {
   local sum a

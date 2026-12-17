@@ -20,10 +20,10 @@ Hosts that time out without any answer are silent for the rest of the run: every
 
 ```text
 update-pkg.sh <package-name> <new-version> [--asset <value>] [--arch-out <arches>] [--rebuild] [--dry-run] [--prepare <dir>]
-verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>]
+verify-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--sources] [--source <commit> <assets>] [--source-tag <tag>]
 publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 check-asset.sh <package-name> <pkgver>
-check-source.sh <package-name> <pkgver>
+check-source.sh <package-name> <pkgver> [<tag>]
 check-arch.sh <package-name> <version> [--asset <value>]
 check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --rules <dir>] [--rules-later] [--dry-run]
 ```

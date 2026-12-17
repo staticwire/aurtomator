@@ -2222,6 +2222,29 @@ commit_aur_state() {
   [ "$status" -eq 1 ]
 }
 
+# The check run records the tag it read, and verify reads the release of that tag
+@test "verify-pkg --source-tag: hands the tag to check-source.sh and refuses a tag with a control character" {
+  local c
+  c=$(printf 'c%.0s' {1..40})
+  setup_verify https://github.com/owner/repo/releases/latest/download
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >"$0.args"\nprintf "%%s\\t\\t%%s\\t\\n" %q "${3:-none}"\n' "$c" \
+    >"$TEST_TMPDIR/scripts/check-source.sh"
+  chmod +x "$TEST_TMPDIR/scripts/check-source.sh"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "" --source-tag 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(<"$TEST_TMPDIR/scripts/check-source.sh.args")" = "demo 1.1.0 1.1.0" ]
+  rm -f "$TEST_TMPDIR/scripts/check-source.sh.args"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "" --source-tag $'v1.1.0\e'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'--source-tag' needs a tag without control characters"* ]]
+  [ ! -e "$TEST_TMPDIR/scripts/check-source.sh.args" ]
+  # A tab would split the fields of the answer of check-source.sh
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "" --source-tag $'v1.1.0\tx'
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/scripts/check-source.sh.args" ]
+}
+
 # check-all.sh --verify passes the version of the check run, so a prepared
 # update cannot name the version whose sources verify downloads
 @test "verify-pkg: refuses prepared files of another version than it is given, before any download" {
@@ -6139,7 +6162,7 @@ current: '1.0.0'"
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/verify-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]
+  [ "$(cat "$TEST_TMPDIR/verify-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c  --source-tag v1.0.0" ]
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]

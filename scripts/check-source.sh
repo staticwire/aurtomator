@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# check-source.sh - Print the commit of the tag of a version, or of a fixed tag, and the fingerprint of its
-# release assets, see https://aurtomator.dev/features/moved-sources/
+# check-source.sh - Print the commit of the tag of a version, of a fixed tag or of the given tag, and the
+# fingerprint of its release assets, see https://aurtomator.dev/features/moved-sources/
 #
-# Usage: ./scripts/check-source.sh <package-name> <pkgver>
+# Usage: ./scripts/check-source.sh <package-name> <pkgver> [<tag>]
 # Exit codes: 0 commit<TAB>assets<TAB>tag<TAB>names on stdout, assets empty for no fingerprint, names the asset
 #   names of the release split by slashes, 1 failed
 
@@ -14,8 +14,10 @@ SCRIPT_DIR=${BASH_SOURCE[0]%/*}
 source "$SCRIPT_DIR/lib.sh"
 require_cmd yq
 
-readonly PKG_NAME="${1:?Usage: check-source.sh <package-name> <pkgver>}"
-readonly PKGVER="${2:?Usage: check-source.sh <package-name> <pkgver>}"
+readonly PKG_NAME="${1:?Usage: check-source.sh <package-name> <pkgver> [<tag>]}"
+readonly PKGVER="${2:?Usage: check-source.sh <package-name> <pkgver> [<tag>]}"
+# verify gives the tag that the check run read, so both read one release
+readonly GIVEN_TAG="${3:-}"
 PKG_FILE="$(pkg_file "$PKG_NAME")"
 readonly PKG_FILE
 
@@ -31,7 +33,7 @@ tag="" commit="" release="" twins=()
 fixed_name=$(fixed_tag "$PKG_FILE") || fixed_name=""
 
 # github_prefetch keeps the latest release of github-release packages with the commit of its tag
-if [[ -z "$fixed_name" && -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
+if [[ -z "$fixed_name" && -z "$GIVEN_TAG" && -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
   cached=$(<"$(_github_cached "${api}/releases/latest")")
   tag=$(yq -p json -r '.tag_name // ""' <<<"$cached")
   if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") &&
@@ -46,7 +48,7 @@ if [[ -z "$commit" ]]; then
     log_err "Failed to fetch tags for ${project}"
     exit 1
   }
-  tag=$fixed_name
+  tag=${GIVEN_TAG:-$fixed_name}
   if [[ -z "$tag" ]]; then
     listed=$(cut -f2 <<<"$refs" | version_tag "$PKG_FILE" "$PKGVER" "$refs") || exit 1
     mapfile -t twins <<<"$listed"
