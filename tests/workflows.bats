@@ -4656,9 +4656,19 @@ case "$endpoint" in
   repos/owner/fork/git/commits/*) json='{"tree": {"sha": "tree-of-head"}}' ;;
   "repos/owner/fork/git/trees/tree-of-head?recursive=1")
     [[ -z "${GH_TREE_FAIL:-}" ]] || exit 1
-    json=$(jq -Rn '[inputs | select(length > 0) | capture("^(?<path>.*) (?<sha>[0-9a-f]+)$") | . + {type: "blob"}] as $blobs |
-      [$blobs[].path | split("/") | range(1; length) as $i | .[:$i] | join("/")] | unique |
-      {sha: "tree-of-head", tree: (map({path: ., type: "tree", sha: "0000000000000000000000000000000000000000"}) + $blobs)}' <<<"$GH_TREE")
+    blobs=$(jq -Rn '[inputs | select(length > 0) | capture("^(?<path>.*) (?<sha>[0-9a-f]+)$") | . + {type: "blob"}]' <<<"$GH_TREE")
+    # Directories carry the tree ids of git, from an index of these blobs in a scratch repository
+    ids=$(
+      export GIT_DIR="$GH_LOG.git" GIT_INDEX_FILE="$GH_LOG.index"
+      unset GIT_TEST_ASSUME_DIFFERENT_OWNER
+      rm -rf -- "$GIT_DIR" "$GIT_INDEX_FILE"
+      git init -q --bare
+      jq -j '.[] | "100644 \(.sha)\t\(.path)\u0000"' <<<"$blobs" | git update-index -z --index-info
+      git ls-tree -r -t -z "$(git write-tree --missing-ok)" |
+        jq -Rs 'split("\u0000") | map(select(test("^[0-7]+ tree ")) | split("\t") | {key: (.[1:] | join("\t")), value: .[0][-40:]}) | from_entries'
+    )
+    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" \
+      '{sha: "tree-of-head", tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
     ;;
   repos/owner/fork/git/blobs)
     sha=$(tail -n 1 "$GH_LOG.blobs" | jq -r .content | command -p base64 -d | git hash-object --stdin)
@@ -4873,6 +4883,16 @@ deferred() {
   GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
   [ "$status" -eq 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # git quotes names with bytes past ASCII, and the API lists them as they are
+  mkdir "$ws/maintainers/"$'Zo\xc3\xab'
+  echo key >"$ws/maintainers/"$'Zo\xc3\xab'"/0123456789ABCDEF0123456789ABCDEF01234567.asc"
+  git -C "$ws" add maintainers
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m team
+  tree=$(git -C "$ws" ls-tree -r -z HEAD | while IFS=$'\t' read -r -d '' meta path; do printf '%s %s\n' "$path" "${meta##* }"; done)
+  [[ "$tree" == *$'maintainers/Zo\xc3\xab/'* ]]
+  GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
 }
 
 @test "check-updates: publish defers every package when maintainers/ changed on the branch during the run" {
@@ -4891,6 +4911,11 @@ deferred() {
   # Keys the branch added count as a change too
   tree="$(moved_tree README.md)"$'\n'"maintainers/new.asc 0123456789012345678901234567890123456789"
   GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ "$(deferred)" = foo ]
+  # So does a branch without maintainers/
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree maintainers/0123456789ABCDEF0123456789ABCDEF01234567.asc gone)" run_defer_step foo
   [ "$status" -eq 0 ]
   [ ! -e "$prepared/foo" ]
   [ "$(deferred)" = foo ]

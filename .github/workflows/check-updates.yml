@@ -854,10 +854,11 @@ jobs:
           [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]] || exit 0
           BASE_TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.tree.sha')
           remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
-            --jq '.tree[] | select(.type == "blob") | .path + " " + .sha')
+            --jq '.tree[] | select(.type == "blob" or .path == "maintainers") | .path + " " + .sha')
           keys_moved=""
-          if [[ "$(git_ws ls-tree -r --format='%(path) %(objectname)' HEAD -- maintainers | LC_ALL=C sort)" != \
-            "$(grep '^maintainers/' <<<"$remote" | LC_ALL=C sort)" ]]; then
+          # The id of a tree covers the names and the contents of all its files, which git lists quoted
+          if [[ "$(git_ws rev-parse -q --verify HEAD:maintainers || true)" != \
+            "$(awk 'NF == 2 && $1 == "maintainers" { print $2 }' <<<"$remote")" ]]; then
             keys_moved=1
             echo "::notice::maintainers/ changed on $BRANCH during the run, so every package waits for the next run"
           fi
