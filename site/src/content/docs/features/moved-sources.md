@@ -66,4 +66,5 @@ When upstream moves the sources once more, the run publishes nothing and logs `<
 
 - Release assets without a digest from GitHub: `current_source` of such a release holds the commit alone.
 - Files on other hosts: the commit of the tag stands for them, so a moved tag starts the download, and a file replaced on the other host goes unseen.
+- Release downloads of another GitHub project whose file name is the name of an asset of the upstream release: they count as that asset, because GitHub serves a renamed project under its old names too, and a file replaced in the other project goes unseen.
 - Packages of other strategies. PyPI, npm, crates.io and RubyGems refuse a second upload of a version.
