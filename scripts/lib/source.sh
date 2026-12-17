@@ -72,7 +72,7 @@ release_asset_source() {
     file=${BASH_REMATCH[3]}
   done
   name+=$file
-  [[ -n "$name" && "/${2,,}/" == *"/${name,,}/"* ]]
+  [[ -n "$name" && "$name" != */* && "/${2,,}/" == *"/${name,,}/"* ]]
 }
 
 # Succeed when .SRCINFO $1 downloads one of the release assets of names $2, split by slashes

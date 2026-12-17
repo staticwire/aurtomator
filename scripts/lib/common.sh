@@ -831,6 +831,17 @@ _newest_release_tag() {
 # is true; build metadata after + takes no part in the order
 semver_newest() {
   LC_ALL=C awk -v pre="${1:-false}" '
+    # Number a as a string of digits without leading zeros: awk numbers lose digits past 2^53
+    function digits(a) {
+      a = a ""
+      sub(/^0+/, "", a)
+      return a
+    }
+    # 1 when number a is below number b
+    function numlt(a, b) {
+      a = digits(a); b = digits(b)
+      return length(a) != length(b) ? length(a) < length(b) : a < b
+    }
     # 1 when version a ranks below version b
     function below(a, b,   ca, cb, pa, pb, x, y, n, m, i, nx, ny) {
       sub(/\+.*/, "", a)
@@ -838,14 +849,14 @@ semver_newest() {
       ca = a; pa = ""; if (i = index(a, "-")) { ca = substr(a, 1, i - 1); pa = substr(a, i + 1) }
       cb = b; pb = ""; if (i = index(b, "-")) { cb = substr(b, 1, i - 1); pb = substr(b, i + 1) }
       split(ca, x, "."); split(cb, y, ".")
-      for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) return x[i] + 0 < y[i] + 0
+      for (i = 1; i <= 3; i++) if (digits(x[i]) != digits(y[i])) return numlt(x[i], y[i])
       if (pa == pb || pa == "") return 0
       if (pb == "") return 1
       n = split(pa, x, "."); m = split(pb, y, ".")
       for (i = 1; i <= n && i <= m; i++) {
-        if (x[i] == y[i]) continue
+        if (x[i] "" == y[i] "") continue
         nx = x[i] ~ /^[0-9]+$/; ny = y[i] ~ /^[0-9]+$/
-        if (nx && ny) return x[i] + 0 < y[i] + 0
+        if (nx && ny) return numlt(x[i], y[i])
         if (nx || ny) return nx
         return x[i] < y[i]
       }

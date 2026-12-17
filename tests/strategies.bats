@@ -979,6 +979,15 @@ run_pin() {
   [ "$output" = "1.10.0" ]
   run bash -c 'source "$0/scripts/lib/common.sh"; printf "%s\n" 2.0.0-rc.1 | semver_newest false' "$TEST_TMPDIR"
   [ -z "$output" ]
+  # Numbers past 2^53 rank by all their digits, whatever the order of the lines
+  run bash -c 'source "$0/scripts/lib/common.sh"; printf "%s\n" 1.0.9007199254740993 1.0.9007199254740992 | semver_newest false' "$TEST_TMPDIR"
+  [ "$output" = "1.0.9007199254740993" ]
+  run bash -c 'source "$0/scripts/lib/common.sh"; printf "%s\n" 1.0.9007199254740992 1.0.9007199254740993 | semver_newest false' "$TEST_TMPDIR"
+  [ "$output" = "1.0.9007199254740993" ]
+  run bash -c 'source "$0/scripts/lib/common.sh"; printf "%s\n" 1.0.0-rc.9007199254740993 1.0.0-rc.9007199254740992 | semver_newest true' "$TEST_TMPDIR"
+  [ "$output" = "1.0.0-rc.9007199254740993" ]
+  run bash -c 'source "$0/scripts/lib/common.sh"; printf "%s\n" 1.0.0-rc.9007199254740992 1.0.0-rc.9007199254740993 | semver_newest true' "$TEST_TMPDIR"
+  [ "$output" = "1.0.0-rc.9007199254740993" ]
 }
 
 @test "crates: leaves out yanked versions" {

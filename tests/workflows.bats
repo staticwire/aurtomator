@@ -3264,7 +3264,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
 @test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
   mkdir -p "$ws/packages" "$work/packages"
-  for name in foo bar baz; do
+  for name in foo bar baz qux; do
     cat >"$ws/packages/$name.yml" <<'EOF'
 name: demo # the name
 strategy: github-release
@@ -3285,12 +3285,14 @@ EOF
     .name line_comment = ""' "$work/packages/foo.yml"
   yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
   yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
+  # Rebuilds of another archive of the same commit keep current and current_source
+  yq -i 'del(.accept_moved) | .last_updated = "2026-12-16"' "$work/packages/qux.yml"
   run_hand_over_step
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
   [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
   run env LC_ALL=C ls -A "$results/packages"
-  [ "$output" = "foo.yml" ]
+  [ "$output" = $'foo.yml\nqux.yml' ]
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
 }
 
@@ -4615,6 +4617,13 @@ moved_tree() {
     { print $4 " " $3 }'
 }
 
+# The tree of HEAD in the repository of make_commit_repo, as gh lists it, with each name as it is
+api_tree() {
+  git -C "$BATS_TEST_TMPDIR/ws" ls-tree -r -z HEAD | while IFS=$'\t' read -r -d '' meta path; do
+    printf '%s %s\n' "$path" "${meta##* }"
+  done
+}
+
 # The tree of HEAD in the repository of make_commit_repo, as gh lists it, with file $1 holding
 # text $2 on the branch; the gh of write_git_data_gh serves that text as its blob
 branch_tree() {
@@ -4653,9 +4662,19 @@ case "$endpoint" in
   repos/owner/fork/git/commits/*) json='{"tree": {"sha": "tree-of-head"}}' ;;
   "repos/owner/fork/git/trees/tree-of-head?recursive=1")
     [[ -z "${GH_TREE_FAIL:-}" ]] || exit 1
-    json=$(jq -Rn '[inputs | select(length > 0) | capture("^(?<path>.*) (?<sha>[0-9a-f]+)$") | . + {type: "blob"}] as $blobs |
-      [$blobs[].path | split("/") | range(1; length) as $i | .[:$i] | join("/")] | unique |
-      {sha: "tree-of-head", tree: (map({path: ., type: "tree", sha: "0000000000000000000000000000000000000000"}) + $blobs)}' <<<"$GH_TREE")
+    blobs=$(jq -Rn '[inputs | select(length > 0) | capture("^(?<path>.*) (?<sha>[0-9a-f]+)$") | . + {type: "blob"}]' <<<"$GH_TREE")
+    # Directories carry the tree ids of git, from an index of these blobs in a scratch repository
+    ids=$(
+      export GIT_DIR="$GH_LOG.git" GIT_INDEX_FILE="$GH_LOG.index"
+      unset GIT_TEST_ASSUME_DIFFERENT_OWNER
+      rm -rf -- "$GIT_DIR" "$GIT_INDEX_FILE"
+      git init -q --bare
+      jq -j '.[] | "100644 \(.sha)\t\(.path)\u0000"' <<<"$blobs" | git update-index -z --index-info
+      git ls-tree -r -t -z "$(git write-tree --missing-ok)" |
+        jq -Rs 'split("\u0000") | map(select(test("^[0-7]+ tree ")) | split("\t") | {key: (.[1:] | join("\t")), value: .[0][-40:]}) | from_entries'
+    )
+    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" \
+      '{sha: "tree-of-head", tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
     ;;
   repos/owner/fork/git/blobs)
     sha=$(tail -n 1 "$GH_LOG.blobs" | jq -r .content | command -p base64 -d | git hash-object --stdin)
@@ -4798,6 +4817,25 @@ deferred() {
   [ "$status" -ne 0 ]
 }
 
+# accept_moved is the consent of the maintainer to the sources of a rebuild, and its removal alone takes it back
+@test "check-updates: publish defers a rebuild whose accept_moved the branch removed alone during the run" {
+  local ws="$BATS_TEST_TMPDIR/ws" prepared="$BATS_TEST_TMPDIR/data/handoff/prepared" old new
+  old="current_source:"$'\n'"  commit: $(printf '1%.0s' {1..40})"
+  new="current_source:"$'\n'"  commit: $(printf '2%.0s' {1..40})"
+  make_commit_repo
+  printf 'current: 1.0\n%s\naccept_moved:\n  commit: %s\n' "$old" "$(printf '2%.0s' {1..40})" >"$ws/packages/foo.yml"
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -am accept
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml "current: 1.0"$'\n'"$old")" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ "$(deferred)" = foo ]
+  # The YAML commit of an earlier attempt writes the sources of its rebuild with the removal
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml "current: 1.0"$'\n'"$new")" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ -f "$prepared/foo/PKGBUILD" ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+}
+
 @test "check-updates: publish reads the head of a branch whose name holds # and %" {
   make_commit_repo
   DEFER_BRANCH='fix/a#b%c' GH_REF='fix/a%23b%25c' run_defer_step foo
@@ -4851,6 +4889,23 @@ deferred() {
   GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
   [ "$status" -eq 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # git quotes names with bytes past ASCII, and the API lists them as they are
+  mkdir "$ws/maintainers/"$'Zo\xc3\xab'
+  echo key >"$ws/maintainers/"$'Zo\xc3\xab'"/0123456789ABCDEF0123456789ABCDEF01234567.asc"
+  git -C "$ws" add maintainers
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m team
+  tree=$(api_tree)
+  [[ "$tree" == *$'maintainers/Zo\xc3\xab/'* ]]
+  GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
+  # Files beside the directory whose names start with "maintainers " are no keys
+  echo notes >"$ws/maintainers notes.txt"
+  git -C "$ws" add "maintainers notes.txt"
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m notes
+  GH_HEAD=$MOVED GH_TREE="$(api_tree)" run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/data/handoff/status/_unverified" ]
 }
 
 @test "check-updates: publish defers every package when maintainers/ changed on the branch during the run" {
@@ -4869,6 +4924,11 @@ deferred() {
   # Keys the branch added count as a change too
   tree="$(moved_tree README.md)"$'\n'"maintainers/new.asc 0123456789012345678901234567890123456789"
   GH_HEAD=$MOVED GH_TREE=$tree run_defer_step foo
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ "$(deferred)" = foo ]
+  # So does a branch without maintainers/
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree maintainers/0123456789ABCDEF0123456789ABCDEF01234567.asc gone)" run_defer_step foo
   [ "$status" -eq 0 ]
   [ ! -e "$prepared/foo" ]
   [ "$(deferred)" = foo ]
