@@ -65,7 +65,7 @@ Replace the leaked secret first, then check what its holder could change. The se
 - Releases to `builder` in the job `rules`, in the requirements check of `validate.yml`, and for their metadata in `check` and `prepare`: their files are parsed only there, and `publish` takes the lines of the rules as data.
 - The AUR repository to the jobs: PKGBUILD code runs only as `builder`.
 - One package of a `prepare` batch to another: each runs in a container of its own with its own disk, memory, processes and network, and receives and hands over the files of its own package alone.
-- Root to `builder` in each job: `builder` writes only into a directory of its own, and root takes its results as data. Root takes from the package YAMLs of `builder` only the keys that a push writes. In `publish`, `builder` reaches the AUR key and the signing subkey only through the sockets of their agents, which export no key.
+- Root to `builder` in each job: `builder` writes only into a directory of its own, and root takes its results as data. Root takes from the package YAMLs of `builder` only the values of the keys that a push writes. In `publish`, `builder` reaches the AUR key and the signing subkey only through the sockets of their agents, which export no key.
 - Jobs without secrets to `publish`: `publish` takes the verified files and checks them against the AUR copy before the push.
 - GitHub to your machine: `aurtomator.sh` fetches the pinned commit into a cache that only your account can write, and refuses links in it.
 

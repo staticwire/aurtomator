@@ -3254,7 +3254,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$output" = $'_alerts\n_upstream\nfoo' ]
   [ "$(<"$BATS_TEST_TMPDIR/data/statuses/foo")" = "updated: 2.0" ]
   [ "$(<"$results/README.md")" = "new table" ]
-  run env LC_ALL=C ls -A "$results/packages"
+  run env LC_ALL=C ls -A "$BATS_TEST_TMPDIR/data/packages"
   [ "$output" = "foo.yml" ]
   [ "$(stat -c %a "$results")" = "700" ]
 }
@@ -3264,7 +3264,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
 @test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
   mkdir -p "$ws/packages" "$work/packages"
-  for name in foo bar baz qux; do
+  for name in foo bar baz qux quux; do
     cat >"$ws/packages/$name.yml" <<'EOF'
 name: demo # the name
 strategy: github-release
@@ -3281,19 +3281,57 @@ EOF
   done
   yq -i '.current = "2.0.0" | .current_asset = "x" | .last_updated = "2026-12-16" | del(.accept_moved) |
     .current_source = {"commit": "0123456789abcdef0123456789abcdef01234567"} |
-    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567" |
-    .name line_comment = ""' "$work/packages/foo.yml"
+    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567"' \
+    "$work/packages/foo.yml"
   yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
   yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
   # Rebuilds of another archive of the same commit keep current and current_source
   yq -i 'del(.accept_moved) | .last_updated = "2026-12-16"' "$work/packages/qux.yml"
+  # Publish writes no anchor or alias, and JSON output would expand the aliases
+  yq -i '.current = "2.0.0" | .current anchor = "v" | .last_updated alias = "v"' "$work/packages/quux.yml"
   run_hand_over_step
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
   [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
+  [[ "$output" == *"::error::"*"packages/quux.yml"* ]]
   run env LC_ALL=C ls -A "$results/packages"
   [ "$output" = $'foo.yml\nqux.yml' ]
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
+}
+
+@test "check-updates: Hand over writes the YAML of the checkout with the values of the keys of a push from builder" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
+  mkdir -p "$ws/packages" "$work/packages"
+  for name in foo bar baz; do
+    cat >"$ws/packages/$name.yml" <<'EOF'
+# Demo package
+name: demo # the name
+strategy: github-release
+upstream:
+    project: demo/demo
+current: 1.0.0 # the version
+current_source:
+    commit: 0123456789abcdef0123456789abcdef01234567
+accept_moved:
+    aur: 0123456789abcdef0123456789abcdef01234567
+arch_wait:
+    version: 1.0.0
+    since: "2026-12-01T00:00:00Z"
+EOF
+    cp "$ws/packages/$name.yml" "$work/packages/$name.yml"
+  done
+  yq -i '. head_comment = "builder head" | . foot_comment = "builder foot" | .current = "2.0.0" |
+    .current line_comment = "builder line" | .last_updated = "2026-12-16"' "$work/packages/foo.yml"
+  yq -i '.current = .current' "$work/packages/bar.yml"
+  yq -i 'del(.current_source, .arch_wait, .accept_moved) | .current = "2.0.0"' "$work/packages/baz.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  run ! grep -q builder "$results/packages/foo.yml"
+  [ "$(yq -o json -I0 '[.current, .last_updated, (.name | line_comment)]' "$results/packages/foo.yml")" = \
+    '["2.0.0","2026-12-16","the name"]' ]
+  cmp "$ws/packages/bar.yml" "$results/packages/bar.yml"
+  [ "$(yq -o json -I0 '[has("current_source"), has("arch_wait"), has("accept_moved"), .current]' "$results/packages/baz.yml")" = \
+    '[false,false,false,"2.0.0"]' ]
 }
 
 # The commit takes no YAML whose checkout copy is a link, so Hand over compares no YAML of builder with the target
@@ -3306,7 +3344,7 @@ EOF
   yq -i '.upstream.project = "other/demo"' "$work/packages/foo.yml"
   run_hand_over_step
   [ "$status" -eq 0 ]
-  [ -f "$results/packages/foo.yml" ]
+  [ ! -e "$results/packages/foo.yml" ]
 }
 
 @test "check-updates: Hand over copies no YAML whose name holds a package name with more after it" {
@@ -3316,7 +3354,7 @@ EOF
   echo "current: 2.0" >"$work/packages/a.yml%.yml"
   run_hand_over_step
   [ "$status" -eq 0 ]
-  run env LC_ALL=C ls -A "$results/packages"
+  run env LC_ALL=C ls -A "$BATS_TEST_TMPDIR/data/packages"
   [ "$output" = "foo.yml" ]
 }
 
@@ -3407,7 +3445,7 @@ EOF
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_upstream" ]
   [ "$(<"$BATS_TEST_TMPDIR/data/statuses/foo")" = "updated: 2.0" ]
   [ ! -e "$BATS_TEST_TMPDIR/results/README.md" ]
-  [ "$(stat -c %s "$BATS_TEST_TMPDIR/results/packages/foo.yml")" -eq $((16 * 1024 * 1024)) ]
+  [ "$(stat -c %s "$BATS_TEST_TMPDIR/data/packages/foo.yml")" -eq $((16 * 1024 * 1024)) ]
   [[ "$output" == *"::warning::handoff/prepared/foo/PKGBUILD is larger than 1048576 bytes"* ]]
   [[ "$output" == *"::warning::handoff/prepared/foo/base is larger than 64 bytes"* ]]
   [[ "$output" == *"::warning::handoff/status/foo is larger than 65536 bytes"* ]]
