@@ -1573,6 +1573,20 @@ current: '1.0.0'"
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
 
+# The YAML of the first attempt holds its push, so write_others alone makes the keyring of the AUR signers
+@test "publish-pkg: a retry on its own push fails, and writes nothing, without the keyring of the AUR signers" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  cp "$yml" "$TEST_TMPDIR/yml.pushed"
+  printf '%s\n' '#!/bin/sh' 'case "$*" in */signers) exit 1 ;; esac' "exec $(command -v mkdir) \"\$@\"" >"$MOCK_DIR/mkdir"
+  chmod +x "$MOCK_DIR/mkdir"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.pushed" "$yml"
+}
+
 @test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
   local work="$TEST_TMPDIR/aur-work-demo" other
   setup_publish
@@ -3412,6 +3426,50 @@ setup_lost_asset() {
   [[ "$output" == *"999"*"1.1.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
   cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+# Helper: an AUR head by author $1 whose PKGBUILD holds 1.0.6-1 and whose .SRCINFO holds 1.0.5-1
+stale_srcinfo_head() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  write_pkgbuild "$work/PKGBUILD" 1.0.6 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$work/.SRCINFO" 1.0.5 1 "$H1" "$H2"
+  git -C "$work" add PKGBUILD .SRCINFO
+  git -C "$work" -c user.name="$1" -c user.email="$2" -c commit.gpgsign=false commit -qm "1.0.6"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+}
+
+@test "publish-pkg: fails on an own head whose .SRCINFO lags its PKGBUILD, and writes and pushes nothing" {
+  local head
+  stale_srcinfo_head aurtomator aurtomator@users.noreply.github.com
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+@test "publish-pkg: fails on a head of others whose .SRCINFO lags its PKGBUILD, and writes and pushes nothing" {
+  local head
+  stale_srcinfo_head someone someone@example.com
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+# An own push of the version of the update with another asset value whose YAML commit is missing
+@test "publish-pkg: takes the state of a lost push at the version of the update with another asset value" {
+  setup_lost_asset 7
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 2 "sha256sums=('$H3' '$H4')"
+  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 2 "$H3" "$H4"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --asset 2
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
 }
 
 @test "publish-pkg --dry-run: writes no state of a lost push" {
@@ -7526,6 +7584,22 @@ make_export_clone() {
   [ ! -e "$TEST_TMPDIR/clone/PKGBUILD" ]
 }
 
+# git mktree refuses the name x/PKGBUILD, so the tree is written byte for byte
+@test "aur_export: skips a tree entry whose name holds a slash" {
+  local clone="$TEST_TMPDIR/clone" blob hex tree commit
+  make_export_clone
+  blob=$(git -C "$clone" rev-parse HEAD:PKGBUILD)
+  hex=$(sed 's/../\\x&/g' <<<"$blob")
+  printf '%b' "100644 PKGBUILD\\0${hex}100644 x/PKGBUILD\\0${hex}" >"$TEST_TMPDIR/tree.raw"
+  tree=$(git -C "$clone" hash-object -t tree --literally -w "$TEST_TMPDIR/tree.raw")
+  commit=$(git -C "$clone" -c user.name=aur -c user.email=aur@example.invalid commit-tree "$tree" -m slash)
+  git -C "$clone" update-ref HEAD "$commit"
+  run aur_export "$clone" "$TEST_TMPDIR/files"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/files/PKGBUILD")" = "pkgver=1.0.0" ]
+  [ ! -e "$TEST_TMPDIR/files/x" ]
+}
+
 @test "aur_reanchor: puts a clone without a checkout on master and checks nothing out" {
   make_export_clone
   local clone="$TEST_TMPDIR/clone"
@@ -10874,4 +10948,48 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.5.0rc1 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 1 ]
   [[ "$output" == *"'upstream.asset_var' is set, so '--asset' is needed"* ]]
+}
+
+@test "publish-pkg: fails on a --source commit of 41 hex digits, and pushes nothing" {
+  local head
+  setup_publish
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$(printf 'a%.0s' {1..41})" ""
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+}
+
+@test "publish-pkg: fails on --asset for a package without asset_var, and pushes nothing" {
+  local head
+  setup_publish
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --asset 2
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+}
+
+@test "publish-pkg: keeps the mode of the package YAML on a push" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  chmod 0644 "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$yml")" = 644 ]
+}
+
+# A head of others at the version of the update, with the files of the update, under a YAML that lags it
+@test "publish-pkg: lists no commits of others for a head of others at the version of the update" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m own
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  git -C "$work" add PKGBUILD .SRCINFO
+  git -C "$work" -c user.name=someone -c user.email=someone@example.com -c commit.gpgsign=false commit -qm 1.1.0
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = 1.1.0 ]
+  [ ! -e "$PREPARED/others" ]
 }
