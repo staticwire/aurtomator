@@ -9824,6 +9824,11 @@ current: '20261001'"
   MOCK_SOURCE_ASSETS='[{"name": "b.tar.gz", "digest": "sha256:'"$a"'"}]' run "$TEST_TMPDIR/scripts/check-source.sh" src 20261001
   [ "$status" -eq 1 ]
   [[ "$output" == *"Asset 'a.tar.gz' not found in release 'v1.1.0' of source-owner/source-repo"* ]]
+
+  # Fixed tags that yq cannot read fail check-source, which reads no tag of the version in their place
+  refuse_yq '.upstream.tag // ""'
+  run "$TEST_TMPDIR/scripts/check-source.sh" src 1.1.0
+  [ "$status" -eq 1 ]
 }
 
 @test "check-source: prints the sha256 of the assets of the fixed tag of github-nightly" {

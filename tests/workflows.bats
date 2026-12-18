@@ -3364,7 +3364,7 @@ EOF
 name: demo # the name
 strategy: github-release
 upstream:
-    project: demo/demo
+    project: demo/demo # the project
 current: 1.0.0 # the version
 current_source:
     commit: 0123456789abcdef0123456789abcdef01234567
@@ -3383,8 +3383,8 @@ EOF
   run_hand_over_step
   [ "$status" -eq 0 ]
   run ! grep -q builder "$results/packages/foo.yml"
-  [ "$(yq -o json -I0 '[.current, .last_updated, (.name | line_comment)]' "$results/packages/foo.yml")" = \
-    '["2.0.0","2026-12-16","the name"]' ]
+  [ "$(yq -o json -I0 '[.current, .last_updated, (.name | line_comment), (.upstream.project | line_comment)]' "$results/packages/foo.yml")" = \
+    '["2.0.0","2026-12-16","the name","the project"]' ]
   cmp "$ws/packages/bar.yml" "$results/packages/bar.yml"
   [ "$(yq -o json -I0 '[has("current_source"), has("arch_wait"), has("accept_moved"), .current]' "$results/packages/baz.yml")" = \
     '[false,false,false,"2.0.0"]' ]
@@ -5245,9 +5245,22 @@ deferred() {
 }
 
 @test "check-updates: the commit step stops on a cut listing of the new tree" {
+  local ws="$BATS_TEST_TMPDIR/ws"
   make_commit_repo README.md="new table"
   GH_NEW_TREE_CUT=1 run_commit_step
   [ "$status" -ne 0 ]
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
+  # Trees that only remove pages have no file whose sum a cut listing lacks
+  rm -rf "$ws" "$BATS_TEST_TMPDIR/results"
+  make_commit_repo
+  mkdir "$ws/table"
+  echo "old page c" >"$ws/table/c.md"
+  git -C "$ws" add table
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m pages
+  GH_NEW_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  jq -e '[.tree[] | [.path, .sha]] == [["table/c.md", null]]' "$GH_LOG.tree"
   no_call "git/commits "
   no_call "git/refs/heads/main "
 }

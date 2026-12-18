@@ -11088,6 +11088,16 @@ arch_out:
   [ "$(pkg_get "$TEST_TMPDIR/packages/pkg.yml" '.arch_wait.version + " " + .arch_wait.since')" = "2.0.0 2026-11-10T09:00:00Z" ]
 }
 
+@test "check-all --publish: pushes nothing when it cannot write arch_wait" {
+  checked_arch_package 1.0.0 "new_version: 2.0.0" $'pkg\t2.0.0\taarch64\t2026-11-10T09:00:00Z'
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 0
+  refuse_yq '.arch_wait.version // ""'
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg")" == "check_failed: "* ]]
+}
+
 @test "check-all --publish: lists each package with an arch out in _without" {
   checked_arch_package 1.0.0 up_to_date
   yq -i ".arch_out.riscv64 = \"$(printf 'b%.0s' {1..40})\"" "$TEST_TMPDIR/packages/pkg.yml"
