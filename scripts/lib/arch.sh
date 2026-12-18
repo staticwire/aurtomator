@@ -4,9 +4,9 @@
 
 # Succeeds when package file $1 lets a version go out without some arches
 missing_arch_allowed() {
-  local allow
-  allow=$(pkg_bool "$1" .allow_missing_arch) || return 1
-  [[ "$allow" != false && "$(pkgver_dash "$1")" != drop ]]
+  local allow dash
+  allow=$(pkg_bool "$1" .allow_missing_arch) && dash=$(pkgver_dash "$1") || return 1
+  [[ "$allow" != false && "$dash" != drop ]]
 }
 
 # Print the version of the value $1 of an arch_back or arch_added status, a
@@ -26,7 +26,10 @@ arch_list_ok() {
 # Succeeds for the arches $1 and the start $2 of the wait of a line of _arches,
 # each of which may be empty; a start after now would hold the wait for good
 arch_record_ok() {
-  arch_list_ok "$1" && { [[ -z "$2" ]] || { valid_time "$2" && [[ ! "$2" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; }; }
+  local now
+  arch_list_ok "$1" || return 1
+  [[ -n "$2" ]] || return 0
+  valid_time "$2" && now=$(date -u +%Y-%m-%dT%H:%M:%SZ) && [[ ! "$2" > "$now" ]]
 }
 
 # Print the arches out of line $1 of _arches for version $2; fails for a line of
@@ -82,7 +85,9 @@ set_arch_wait() {
 # maintainer and has nothing to come back with
 pkgbuild_assigns_source() {
   local -x LC_ALL=C
-  grep -qE "(^|;)[[:space:]]*source_$2[+]?=" < <(sed -E 's/(^|[[:space:]])#.*//' "$1")
+  local text
+  text=$(sed -E 's/(^|[[:space:]])#.*//' "$1") || return 1
+  grep -qE "(^|;)[[:space:]]*source_$2[+]?=" <<<"$text"
 }
 
 # Write the arch state of package file $1 after an update to the arch words $2 that leaves out
@@ -144,7 +149,7 @@ srcinfo_built() {
 # the arches of HEAD and $4 its PKGBUILD, and that the commit of arch_wait builds, then that commit
 wait_out() {
   local -x LC_ALL=C
-  local commit arches out arch kept=""
+  local commit arches out arch srcinfo kept=""
   local -a built
   commit=$(pkg_get "$1" '.arch_wait.commit // ""') || return 1
   arches=$(pkg_get "$1" '.arch_wait.arches // ""') || return 1
@@ -153,7 +158,8 @@ wait_out() {
     return 0
   fi
   out=$(arch_minus "$arches" "$3 x86_64")
-  out=$(srcinfo_built <(git -C "$2" show "${commit}:.SRCINFO") "$out")
+  srcinfo=$(git -C "$2" show "${commit}:.SRCINFO") || return 1
+  out=$(srcinfo_built /dev/stdin "$out" <<<"$srcinfo")
   # Arches that HEAD dropped together with their source_<arch> stay dropped
   read -ra built <<<"$out"
   for arch in "${built[@]}"; do
@@ -194,9 +200,10 @@ pkgbuild_arch_words() {
   # Under a UTF-8 locale grep leaves out a line with a byte that is no UTF-8
   local -x LC_ALL=C
   local line_re='^arch=\(([^)]*)\)[[:space:]]*$' word_re="^'([a-z0-9_]+)'$|^\"([a-z0-9_]+)\"$|^([a-z0-9_]+)$"
-  local word
+  local word text
   local -a arch_lines arch_tokens arch_names=()
-  mapfile -t arch_lines < <(grep -E '^[[:space:]]*arch\+?=' "$1")
+  text=$(grep -E '^[[:space:]]*arch\+?=' "$1") || (($? == 1)) || return 1
+  text_lines arch_lines "$text"
   if ((${#arch_lines[@]} != 1)) || [[ ! "${arch_lines[0]}" =~ $line_re ]]; then
     return 1
   fi
@@ -310,13 +317,14 @@ prepared_arch_words() {
 # Check the arches $3 that come back in prepared dir $2 against their commits in
 # $1/<arch>/; $4 to $8 are version, pkgver_dash, pkgver_format, asset_var, asset
 check_arches_back() {
-  local arch ref sums old_ver old_up="" new_up="" old_asset="" text i old new key old_key new_key old_val new_val ok want arch_words
+  local arch ref sums new_sums parts old_ver old_up="" new_up="" old_asset="" text i old new key old_key new_key old_val new_val ok want arch_words
   local -a back_arches ref_lines new_lines
   read -ra back_arches <<<"$3"
   for arch in "${back_arches[@]}"; do
     ref="$1/$arch"
-    sums=$(_arch_sum_arrays "$(_pkgbuild_parts "$ref/PKGBUILD")" "$arch" keep)
-    if [[ "$(_arch_sum_arrays "$(_pkgbuild_parts "$2/PKGBUILD")" "$arch" keep)" != "$sums" ]]; then
+    parts=$(_pkgbuild_parts "$ref/PKGBUILD") && sums=$(_arch_sum_arrays "$parts" "$arch" keep) &&
+      parts=$(_pkgbuild_parts "$2/PKGBUILD") && new_sums=$(_arch_sum_arrays "$parts" "$arch" keep) || return 1
+    if [[ "$new_sums" != "$sums" ]]; then
       log_err "Prepared 'PKGBUILD' puts $arch back with other checksum arrays than the commit of 'arch_out.$arch'"
       return 1
     fi
@@ -329,8 +337,8 @@ check_arches_back() {
     [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7")
     text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}")
     arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch"
-    mapfile -t ref_lines < <(srcinfo_arch_lines "$ref/.SRCINFO" "$arch")
-    mapfile -t new_lines < <(srcinfo_arch_lines "$2/.SRCINFO" "$arch")
+    output_lines ref_lines srcinfo_arch_lines "$ref/.SRCINFO" "$arch" || return 1
+    output_lines new_lines srcinfo_arch_lines "$2/.SRCINFO" "$arch" || return 1
     if ((${#ref_lines[@]} != ${#new_lines[@]})); then
       log_err "Prepared '.SRCINFO' has ${#new_lines[@]} lines of $arch, the commit of 'arch_out.$arch' has ${#ref_lines[@]}"
       return 1
@@ -370,15 +378,16 @@ check_arches_back() {
 # Print the https URLs of source_$2 of .SRCINFO $1 with version $3 replaced by $4; $5 to $9 are the upstream
 # versions, pkgver_dash and asset values. Fails on a dash form of the version that _bump_dash_form refuses
 arch_urls() {
-  local key=$'\tsource_'"$2"' = ' old="$3" new="$4" dash="$7" url arch_words
+  local key=$'\tsource_'"$2"' = ' old="$3" new="$4" dash="$7" url urls arch_words
   arch_words="$(_srcinfo_arch_words "$1") $2"
+  urls=$(awk -v k="$key" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1") || return 1
   while IFS= read -r url; do
     url="${url#*::}"
     [[ "$url" == https://* ]] || continue
     [[ -z "$8" ]] || url=$(_replace_asset "$url" "$8" "$9" "$arch_words")
     url=$(_bump_dash_form "$url" "${5:-$old}" "${6:-$new}" "$dash" "$arch_words") || return 1
     _bump_version "$url" "$old" "$new" "$5" "$6" "$arch_words"
-  done < <(awk -v k="$key" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1")
+  done <<<"$urls"
 }
 
 # Print line $1 with each asset value $2 replaced by $3; arch names $4 with a letter stay as they are,

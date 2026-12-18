@@ -108,12 +108,13 @@ srcinfo_depends() {
 # PEP 503 name, the pkgname and the version, and set ARCHDB_FILES to files, or none without a database
 # shellcheck disable=SC2034 # pyrules.sh reads ARCHDB_FILES
 files_index_python() {
-  local LC_ALL=C file pkg path dir dist version i
+  local LC_ALL=C file pkg path dir dist version i start
   # Packages built with setuptools ship <name>-<version>[-py3.<n>].egg-info, a directory or a file
   local re='^usr/lib/python3\.[0-9]+/site-packages/[^/]+\.(dist-info/METADATA|egg-info(/PKG-INFO)?)$'
   archdb_cache || return 1
   file="$AURTOMATOR_RUN_CACHE/py-dists"
   if [[ ! -f "$file" ]]; then
+    pacman -Fx --machinereadable "${re%\$}\$" >"$file.raw" 2>/dev/null || true
     {
       while IFS= read -r -d '' _ && IFS= read -r -d '' pkg && IFS= read -r -d '' _ && IFS= read -r path; do
         [[ "$path" =~ $re ]] || continue
@@ -131,14 +132,16 @@ files_index_python() {
             break
           fi
         done
-      done < <(pacman -Fx --machinereadable "${re%\$}\$" 2>/dev/null)
+      done <"$file.raw"
     } | sort -u >"$file.part"
+    rm -f -- "$file.raw"
     [[ -s "$file.part" ]] || echo '#none' >"$file.part"
     mv "$file.part" "$file"
   fi
   # shellcheck disable=SC2034 # pyrules.sh reads it
   ARCHDB_FILES=files
-  if [[ "$(head -c 5 "$file")" == '#none' ]]; then
+  start=$(head -c 5 "$file") || return 1
+  if [[ "$start" == '#none' ]]; then
     ARCHDB_FILES=none
   fi
 }
@@ -216,7 +219,7 @@ repo_package() {
 # Read into aur-pkgs the AUR packages of names $@ that the run did not ask for yet, and for each name
 # that no AUR package has, the AUR packages whose provides name it
 aur_packages() {
-  local LC_ALL=C file name version provider arg answer lines more
+  local LC_ALL=C file name version provider arg answer kind names lines more
   local -A known=() found=()
   local -a batch=() providers=()
   archdb_cache || return 1
@@ -239,15 +242,16 @@ aur_packages() {
     [[ -z "${found[$name]:-}" ]] || continue
     arg=${name//+/%2B}
     answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/search/${arg//@/%40}?by=provides") || return 1
-    if [[ "$(yq -p json -r '.type' <<<"$answer")" != search ]]; then
+    if ! kind=$(yq -p json -r '.type' <<<"$answer") || [[ "$kind" != search ]]; then
       log_err "https://aur.archlinux.org/rpc/v5/search: $(yq -p json -r '.error // "the answer holds no packages"' <<<"$answer")"
       return 1
     fi
+    names=$(yq -p json -r '.results[].Name | select(tag == "!!str")' <<<"$answer") || return 1
     while IFS= read -r provider; do
       [[ "$provider" =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ && -z "${known[$provider]:-}" ]] || continue
       known[$provider]=1
       providers+=("$provider")
-    done < <(yq -p json -r '.results[].Name | select(tag == "!!str")' <<<"$answer")
+    done <<<"$names"
   done
   more=$(_aur_info "${providers[@]}") || return 1
   # Failed requests leave the cache as it is, so a later call asks for those names again
@@ -257,7 +261,7 @@ aur_packages() {
 # Print lines of the name, the version and the provides, joined by commas, of the AUR packages of
 # names $@, through AUR RPC info in batches of 100
 _aur_info() {
-  local LC_ALL=C name answer query count=0 version provides lines out
+  local LC_ALL=C name answer kind query count=0 version provides lines out
   local -a batch=("$@")
   while ((count < ${#batch[@]})); do
     query=""
@@ -266,7 +270,7 @@ _aur_info() {
       query+="&arg[]=${name//@/%40}"
     done
     answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/info?${query#&}") || return 1
-    if [[ "$(yq -p json -r '.type' <<<"$answer")" != multiinfo ]]; then
+    if ! kind=$(yq -p json -r '.type' <<<"$answer") || [[ "$kind" != multiinfo ]]; then
       log_err "https://aur.archlinux.org/rpc/v5/info: $(yq -p json -r '.error // "the answer holds no packages"' <<<"$answer")"
       return 1
     fi

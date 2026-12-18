@@ -148,7 +148,8 @@ record_package() {
   esac
 }
 
-mapfile -t names < <(printf '%s\n' "${!YAML[@]}" "${!EVENT[@]}" | sort -u)
+names_text=$(printf '%s\n' "${!YAML[@]}" "${!EVENT[@]}" | sort -u)
+text_lines names "$names_text"
 for name in "${names[@]}"; do
   [[ -n "$name" ]] || continue
   if [[ -n "${YAML[$name]:-}" ]]; then
@@ -164,7 +165,8 @@ trap 'rm -f -- "${ARG[out]}.tmp"' EXIT
     printf '%s\n' "$STATS_HEADER"
   else
     cat -- "${ARG[journal]}"
-    [[ -z "$(tail -c 1 -- "${ARG[journal]}")" ]] || echo
+    last_char=$(tail -c 1 -- "${ARG[journal]}")
+    [[ -z "$last_char" ]] || echo
   fi
   printf '%s' "$rows"
 } >"${ARG[out]}.tmp"

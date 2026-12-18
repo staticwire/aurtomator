@@ -151,7 +151,9 @@ already_on_aur() {
 # Hand a rebuild over to the files of the AUR when its PKGBUILD equals theirs apart from pkgrel
 same_rebuild() {
   git -C "$aur_dir" cat-file blob HEAD:PKGBUILD >"${tmp_dir}/PKGBUILD.aur" || exit 1
-  if cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "${tmp_dir}/PKGBUILD.aur") <(sed 's/^pkgrel=.*/pkgrel=/' "${aur_dir}/PKGBUILD"); then
+  sed 's/^pkgrel=.*/pkgrel=/' "${tmp_dir}/PKGBUILD.aur" >"${tmp_dir}/PKGBUILD.aur.cmp" || exit 1
+  sed 's/^pkgrel=.*/pkgrel=/' "${aur_dir}/PKGBUILD" >"${tmp_dir}/PKGBUILD.new.cmp" || exit 1
+  if cmp -s "${tmp_dir}/PKGBUILD.aur.cmp" "${tmp_dir}/PKGBUILD.new.cmp"; then
     cat "${tmp_dir}/PKGBUILD.aur" >"${aur_dir}/PKGBUILD"
     already_on_aur
   fi
@@ -161,21 +163,24 @@ same_rebuild() {
 # arches into pgp_keys and pgp_arches
 pgp_keys=()
 pgp_arches=()
+signed_sources=()
 read_signers() {
   if ! (cd "$aur_dir" && makepkg --printsrcinfo) >"${tmp_dir}/signers.SRCINFO"; then
     log_err "'makepkg --printsrcinfo' failed"
     exit 1
   fi
-  mapfile -t pgp_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "${tmp_dir}/signers.SRCINFO")
-  mapfile -t pgp_arches < <(awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' "${tmp_dir}/signers.SRCINFO")
+  output_lines pgp_keys sed -n 's/^[[:space:]]*validpgpkeys = //p' "${tmp_dir}/signers.SRCINFO" || exit 1
+  output_lines pgp_arches awk '/^pkgname = / { exit } sub(/^[[:space:]]*arch = /, "")' "${tmp_dir}/signers.SRCINFO" || exit 1
 }
 
 # Name the keys of validpgpkeys that no source holds, after a failed check of signatures
 name_missing_keys() {
   local fpr
-  while IFS= read -r fpr; do
+  local -a fprs
+  output_lines fprs pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}" || return 1
+  for fpr in "${fprs[@]}"; do
     log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
-  done < <(pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}")
+  done
 }
 
 # check-all.sh compares with current, which lags the AUR after a push by hand, or with nothing,
@@ -214,14 +219,15 @@ if [[ -n "$ARCH_EDIT" ]]; then
   mapfile -t arch_words <<<"$arch_text"
   back=$(arch_refs "$aur_dir" "${arch_words[*]}" "$PKG_FILE" "$ARCH_OUT" "${tmp_dir}/ref") || exit 1
   [[ -z "$back" ]] || log_info "Putting $back back in arch=()"
-  read -ra new_words <<<"$(arch_update_words "${arch_words[*]}" "$ARCH_OUT" "" "$back" "${tmp_dir}/ref")"
+  update_words=$(arch_update_words "${arch_words[*]}" "$ARCH_OUT" "" "$back" "${tmp_dir}/ref") || exit 1
+  read -ra new_words <<<"$update_words"
 fi
 
 # The AUR already has the update when pkgver and pkgrel, as bash reads them,
 # and arch=() hold its values; a new asset value raises pkgrel
-if [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgver)" == "$NEW_VERSION" ]] &&
-  [[ "$(_plain_value "${aur_dir}/PKGBUILD" pkgrel)" == "$pkgrel" ]] &&
-  [[ "${new_words[*]}" == "${arch_words[*]}" ]]; then
+aur_pkgver=$(_plain_value "${aur_dir}/PKGBUILD" pkgver) || exit 1
+aur_pkgrel=$(_plain_value "${aur_dir}/PKGBUILD" pkgrel) || exit 1
+if [[ "$aur_pkgver" == "$NEW_VERSION" && "$aur_pkgrel" == "$pkgrel" && "${new_words[*]}" == "${arch_words[*]}" ]]; then
   already_on_aur
 fi
 
@@ -250,7 +256,8 @@ if [[ -n "$ARCH_EDIT" ]]; then
       kept+="${kept:+ }$arch"
     fi
   done
-  read -ra new_words <<<"$(arch_update_words "${arch_words[*]}" "$ARCH_OUT" "$kept" "$back" "${tmp_dir}/ref")"
+  update_words=$(arch_update_words "${arch_words[*]}" "$ARCH_OUT" "$kept" "$back" "${tmp_dir}/ref") || exit 1
+  read -ra new_words <<<"$update_words"
   for arch in "${listed[@]}"; do
     [[ " ${new_words[*]} " == *" $arch "* ]] || skip_arches+="${skip_arches:+ }$arch"
   done
@@ -299,8 +306,9 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   fi
   # makepkg checks no source here, so the signed git tags of validpgpkeys are checked alone
   read_signers
-  mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
-  if ((${#pgp_keys[@]} > 0)) && [[ -n "$(pgp_signature_files "${tmp_dir}/signers.SRCINFO")" ]]; then
+  output_lines signed_sources pgp_signed_sources "${tmp_dir}/signers.SRCINFO" || exit 1
+  signature_files=$(pgp_signature_files "${tmp_dir}/signers.SRCINFO") || exit 1
+  if ((${#pgp_keys[@]} > 0)) && [[ -n "$signature_files" ]]; then
     log_err "$PKG_NAME has signature files and 'SKIP' checksums alone, which aurtomator checks only beside real checksums: run 'updpkgsums' and push the 'PKGBUILD' with its checksums to the AUR"
     exit 1
   fi

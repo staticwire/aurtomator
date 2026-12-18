@@ -38,12 +38,16 @@ name_re='[a-z0-9][a-z0-9.+_-]*'
 if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
   # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
   declare -A key_count=() key_bytes=() keys_over=()
+  # Variables hold no NUL, so the list goes through a file
+  list=$(mktemp) || exit 1
+  (cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null) >"$list" || true
   while IFS=' ' read -r -d '' size f; do
     [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
     name=${BASH_REMATCH[1]}
     key_count[$name]=$((${key_count[$name]:-0} + 1))
     key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
-  done < <(cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+  done <"$list"
+  rm -f -- "$list"
   for name in "${!key_count[@]}"; do
     count=${key_count[$name]} bytes=${key_bytes[$name]}
     if ((count > 32 || bytes > 262144)); then

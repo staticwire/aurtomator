@@ -334,7 +334,7 @@ declare -gA _PYPI_SIMPLE
 # Set PYPI_RELEASE to the version PyPI lists for release $2 of project $1 under PEP 440, PYPI_FILES to its
 # files not yanked (name, URL, sha256, metadata sha256 or -, size); return 3 when PyPI lists no such release
 pypi_release() {
-  local LC_ALL=C norm page version found="" digits line name url sha core size stem spelled
+  local LC_ALL=C norm page version found="" digits line name url sha core size stem spelled tag
   local -a versions rows
   PYPI_RELEASE="" PYPI_FILES=""
   if ! _pypi_norm "$1"; then
@@ -347,11 +347,11 @@ pypi_release() {
     _PYPI_SIMPLE[$norm]=$page
   fi
   page=${_PYPI_SIMPLE[$norm]}
-  if [[ "$(yq -p json '.versions | tag' <<<"$page")" != '!!seq' ]]; then
+  if ! tag=$(yq -p json '.versions | tag' <<<"$page") || [[ "$tag" != '!!seq' ]]; then
     log_err "https://pypi.org/simple/$norm/: the answer lists no versions"
     return 1
   fi
-  mapfile -t versions < <(yq -p json -r '.versions[] | select(tag == "!!str")' <<<"$page")
+  output_lines versions yq -p json -r '.versions[] | select(tag == "!!str")' <<<"$page" || return 1
   for version in "${versions[@]}"; do
     if [[ "$version" == "$2" ]]; then
       found=$version
@@ -378,8 +378,8 @@ pypi_release() {
   PYPI_RELEASE=$found
   _pypi_digits "$found"
   digits=$PYPI_DIGITS
-  mapfile -t rows < <(yq -p json -r '.files[] | select((.yanked // false) == false) | [.filename, .url, (.hashes.sha256 // "-"),
-    ((."core-metadata" | select(tag == "!!map") | .sha256) // "-"), (.size // 0 | tostring)] | join("\t")' <<<"$page")
+  output_lines rows yq -p json -r '.files[] | select((.yanked // false) == false) | [.filename, .url, (.hashes.sha256 // "-"),
+    ((."core-metadata" | select(tag == "!!map") | .sha256) // "-"), (.size // 0 | tostring)] | join("\t")' <<<"$page" || return 1
   for line in "${rows[@]}"; do
     IFS=$'\t' read -r name url sha core size <<<"$line"
     [[ "$name" =~ ^[A-Za-z0-9._+!-]+$ && "$url" =~ ^https://[!-~]+$ && "$sha" =~ ^[0-9a-f]{64}$ &&
@@ -404,7 +404,7 @@ pypi_release() {
 # Print the metadata headers of release $2 of project $1: .metadata of a wheel (none-any, linux x86_64, any),
 # else PKG-INFO of the sdist unless $3 is wheels; return 3 without the release, 4 without such metadata
 pypi_metadata() {
-  local LC_ALL=C name url sha core size pick="" tmp rc=0
+  local LC_ALL=C name url sha core size pick="" tmp sum rc=0
   local -a linux=() other=() sdists=()
   pypi_release "$1" "$2" || return
   while IFS=$'\t' read -r name url sha core size; do
@@ -440,7 +440,7 @@ pypi_metadata() {
   IFS=$'\t' read -r name url sha <<<"$pick"
   tmp=$(download_temp) || return 1
   http_get "$url" -o "$tmp" || rc=1
-  if ((rc == 0)) && [[ "$(sha256sum "$tmp")" != "$sha "* ]]; then
+  if ((rc == 0)) && ! { sum=$(sha256sum "$tmp") && [[ "$sum" == "$sha "* ]]; }; then
     log_err "$name does not match its sha256"
     rc=1
   fi
@@ -559,7 +559,7 @@ requires_names() {
 # Print the version that metadata headers $1 of project $2 pin its requirement on project $3 to
 # with ==; fail unless the requirements on $3 that apply on Arch pin one version
 requires_pin() {
-  local req want joined
+  local req want joined text
   local -a pins=()
   if ! _pypi_norm "$3"; then
     log_err "$3 is not a PyPI project name"
@@ -580,7 +580,8 @@ requires_pin() {
     log_err "$2 lists no requirement on $3 that applies on Arch"
     return 1
   fi
-  mapfile -t pins < <(printf '%s\n' "${pins[@]}" | LC_ALL=C sort -u)
+  text=$(printf '%s\n' "${pins[@]}" | LC_ALL=C sort -u) || return 1
+  text_lines pins "$text"
   if ((${#pins[@]} > 1)); then
     printf -v joined '%s, ' "${pins[@]}"
     log_err "$2 pins $3 to more than one version: ${joined%, }"
@@ -661,8 +662,8 @@ _requirement_read() {
 _requires_list() {
   local req
   local -a python
-  mapfile -t REQUIRES_LIST < <(metadata_field "$1" Requires-Dist)
-  mapfile -t python < <(metadata_field "$1" Requires-Python)
+  output_lines REQUIRES_LIST metadata_field "$1" Requires-Dist || return 1
+  output_lines python metadata_field "$1" Requires-Python || return 1
   # shellcheck disable=SC2034 # pyrules.sh reads it
   REQUIRES_PYTHON=${python[0]:-}
   for req in "${REQUIRES_LIST[@]}"; do

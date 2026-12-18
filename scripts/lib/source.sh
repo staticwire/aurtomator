@@ -77,11 +77,12 @@ release_asset_source() {
 
 # Succeed when .SRCINFO $1 downloads one of the release assets of names $2, split by slashes
 release_assets_used() {
-  local entry
+  local entry entries
   [[ -n "$2" ]] || return 1
+  entries=$(sed -n 's/^[[:space:]]*source\(_[A-Za-z0-9_]*\)\{0,1\} = //p' "$1") || return 1
   while IFS= read -r entry; do
     ! release_asset_source "$entry" "$2" || return 0
-  done < <(sed -n 's/^[[:space:]]*source\(_[A-Za-z0-9_]*\)\{0,1\} = //p' "$1")
+  done <<<"$entries"
   return 1
 }
 

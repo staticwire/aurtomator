@@ -26,7 +26,7 @@ if [[ -z "$tag_version_regex" ]]; then
   if ! release=$(http_get_json "${api}/releases/latest"); then
     if ! releases=$(http_get_json "${api}/releases?limit=1"); then
       echo "Failed to fetch the latest release of ${project}" >&2
-    elif [[ "$(yq -p json 'length' <<<"$releases")" == 0 ]]; then
+    elif count=$(yq -p json 'length' <<<"$releases") && [[ "$count" == 0 ]]; then
       echo "${project} has no releases; gitea-tag reads its tags" >&2
     else
       echo "${project} has no release outside drafts and pre-releases" >&2

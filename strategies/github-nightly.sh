@@ -43,7 +43,8 @@ if [[ -n "$nightly_tag_regex" ]]; then
   }
   if [[ -z "$release" ]]; then
     # Empty lists say nothing about the regex
-    if [[ "$(github_api "${api}/releases?per_page=1" | yq -p json 'length')" == 0 ]]; then
+    count=$(github_api "${api}/releases?per_page=1" | yq -p json 'length') || count=""
+    if [[ "$count" == 0 ]]; then
       echo "The release list of ${owner_repo} is empty" >&2
     else
       echo "No release among the newest 300 of ${owner_repo} has a tag that 'nightly_tag_regex' '${nightly_tag_regex}' matches" >&2

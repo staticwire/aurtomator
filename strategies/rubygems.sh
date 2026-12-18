@@ -27,12 +27,13 @@ json=$(http_get_json "https://rubygems.org/api/v1/versions/${registry}.json") ||
 
 # Gems list each release once per platform, and their pre-releases hold a letter
 best=""
+versions=$(yq -p json -r '.[] | select(.prerelease == false and .platform == "ruby") | .number | select(tag == "!!str")' <<<"$json")
 while IFS= read -r version; do
   gem_version_valid "$version" || continue
   if [[ -z "$best" ]] || { gem_cmp "$version" "$best" && ((GEM_ORDER > 0)); }; then
     best=$version
   fi
-done < <(yq -p json -r '.[] | select(.prerelease == false and .platform == "ruby") | .number | select(tag == "!!str")' <<<"$json")
+done <<<"$versions"
 
 if [[ -z "$best" ]]; then
   echo "No stable version of ${registry} on rubygems.org" >&2

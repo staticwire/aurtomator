@@ -35,13 +35,18 @@ fixed_name=$(fixed_tag "$PKG_FILE") || fixed_rc=$?
 ((fixed_rc < 2)) || exit 1
 
 # github_prefetch keeps the latest release of github-release packages with the commit of its tag
-if [[ -z "$fixed_name" && -z "$GIVEN_TAG" && -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then
-  cached=$(<"$(_github_cached "${api}/releases/latest")")
+cached_file=""
+if [[ -z "$fixed_name" && -z "$GIVEN_TAG" && -n "${AURTOMATOR_RUN_CACHE:-}" ]]; then
+  cached_file=$(_github_cached "${api}/releases/latest")
+fi
+if [[ -n "$cached_file" && -f "$cached_file" ]]; then
+  cached=$(<"$cached_file")
   tag=$(yq -p json -r '.tag_name // ""' <<<"$cached")
-  if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") &&
-    [[ -n "$version" && "$(to_pkgver "$version" "$dash" "$format")" == "$PKGVER" ]]; then
+  if [[ -n "$tag" ]] && version=$(tag_versions "$regex" "$replace" <<<"$tag") && [[ -n "$version" ]] &&
+    cached_pkgver=$(to_pkgver "$version" "$dash" "$format") && [[ "$cached_pkgver" == "$PKGVER" ]]; then
     commit=$(yq -p json -r '.tag_commit // ""' <<<"$cached")
-    [[ $(yq -p json -r '.assets | tag' <<<"$cached") != "!!seq" ]] || release=$cached
+    assets_tag=$(yq -p json -r '.assets | tag' <<<"$cached")
+    [[ "$assets_tag" != "!!seq" ]] || release=$cached
   fi
 fi
 
@@ -79,7 +84,8 @@ if [[ -z "$release" ]]; then
       release=$answer tag=$name
       break
     fi
-    if [[ ! "$(<"$err_file")" =~ $not_found ]]; then
+    err=$(<"$err_file") || err=""
+    if [[ ! "$err" =~ $not_found ]]; then
       cat "$err_file" >&2
       log_err "Failed to read the release of tag ${name} of ${project}"
       exit 1
@@ -99,7 +105,7 @@ asset_lines() {
     yq -p json -r '.assets[] | [.name, .digest // .updated_at // ""] | @tsv' <<<"$release"
     return
   fi
-  mapfile -t listed < <(pkg_get "$PKG_FILE" '.upstream.assets // [] | .[]')
+  output_lines listed pkg_get "$PKG_FILE" '.upstream.assets // [] | .[]' || return 1
   for name in "${listed[@]}"; do
     line=$(NAME=$name yq -p json -r '.assets[] | select(.name == strenv(NAME)) | [.name, .digest // .updated_at // ""] | @tsv' \
       <<<"$release") || return 1

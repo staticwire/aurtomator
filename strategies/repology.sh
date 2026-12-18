@@ -24,14 +24,16 @@ trap 'rm -f -- "$err_file"' EXIT
 if ! entries=$(http_get_json "https://repology.org/api/v1/project/${repology_name}" \
   -A "${USER_AGENT} (+https://github.com/staticwire/aurtomator)" 2>"$err_file"); then
   cat -- "$err_file" >&2
-  if [[ "$(<"$err_file")" == *"returned error: 403"* ]]; then
+  err=$(<"$err_file") || err=""
+  if [[ "$err" == *"returned error: 403"* ]]; then
     echo "repology.org answered 403, as it does to clients that send more than one request per second" >&2
   fi
   echo "Failed to fetch Repology info for ${repology_name}" >&2
   exit 1
 fi
 
-if [[ $(yq -p json -r 'length' <<<"$entries") == 0 ]]; then
+entries_count=$(yq -p json -r 'length' <<<"$entries")
+if [[ "$entries_count" == 0 ]]; then
   echo "Project ${repology_name} not found on Repology" >&2
   exit 1
 fi

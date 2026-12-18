@@ -8,9 +8,11 @@
 UNDERIVED_PART="Lines with a part of the version that the check does not derive stop here, see https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked"
 
 # Succeeds when file $1 holds a NUL byte, which $(...) drops and mapfile cuts the line at,
-# so the checks would compare something else
+# so the checks would compare something else; a file that cannot be read counts as one
 _has_nul() {
-  [[ "$(tr -d '\000' <"$1" | wc -c)" -ne "$(wc -c <"$1")" ]]
+  local kept all
+  kept=$(tr -d '\000' <"$1" | wc -c) && all=$(wc -c <"$1") || return 0
+  ((kept != all))
 }
 
 # Split PKGBUILD $1, with asset_var $2 if any, into lines of seven kinds without running it:
@@ -261,6 +263,16 @@ arch_sum_lines() {
     }' "$1"
 }
 
+# Print the text of each NOTE line of parts $2 that parts $1 lacks, as often as $2 has it more,
+# sorted; parts lines start with their kind and a tab, so the line = splits the two
+_new_notes() {
+  printf '%s\n=\n%s\n' "$1" "$2" | awk '
+    $0 == "=" && !new { new = 1; next }
+    !/^NOTE\t/ { next }
+    !new { old[$0]++; next }
+    old[$0]-- <= 0 { print substr($0, 6) }' | LC_ALL=C sort
+}
+
 # Print the checksum arrays of parts $1 wherever they stand: the name of each array and a
 # line per checksum, sorted by name, arrays of one name in file order
 _sum_arrays() {
@@ -377,8 +389,8 @@ check_handed_aur_files() {
 #          and the asset_var line, to the values above, 1 otherwise (reason on stderr)
 check_prepared_pkgbuild() {
   local version="$3" rel="${4:-1}" asset_var="${5:-}" asset="${6:-}" want_arch="${7:-}"
-  local old_parts new_parts value old_arch new_arch
-  local -a assets notes
+  local old_parts new_parts value old_arch new_arch old_skel new_skel text
+  local -a assets notes lines
   if ! old_parts=$(_pkgbuild_parts "$1" "$asset_var") || ! new_parts=$(_pkgbuild_parts "$2" "$asset_var"); then
     log_err "Could not read the 'PKGBUILD' to compare"
     return 1
@@ -394,8 +406,7 @@ check_prepared_pkgbuild() {
   _edit_parts_ok "$old_parts" "AUR 'PKGBUILD'" && _edit_parts_ok "$new_parts" "Prepared 'PKGBUILD'" || return 1
   # updpkgsums writes no comment, so any comment or empty line in an array
   # must be one the AUR copy has, as often as it has it
-  mapfile -t notes < <(LC_ALL=C comm -23 <(grep $'^NOTE\t' <<<"$new_parts" | LC_ALL=C sort) \
-    <(grep $'^NOTE\t' <<<"$old_parts" | LC_ALL=C sort) | cut -f2-)
+  output_lines notes _new_notes "$old_parts" "$new_parts" || return 1
   if ((${#notes[@]} > 0)); then
     log_err "Prepared 'PKGBUILD' adds comments or empty lines to the checksum arrays:"
     printf '  %s\n' "${notes[@]@Q}" >&2
@@ -403,10 +414,13 @@ check_prepared_pkgbuild() {
   fi
   # updpkgsums writes all checksum arrays in one block at the place of the first one, and a run
   # without it leaves them where they stand, but for those of the arches that go and come back
-  if [[ "$(_arch_skel "$old_parts" "${8:-}")" != "$(_arch_skel "$new_parts" "${9:-}")" ]] &&
-    [[ "$(_merged_skel all "$old_parts")" != "$(_merged_skel runs "$new_parts")" ]]; then
-    log_err "Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"
-    return 1
+  old_skel=$(_arch_skel "$old_parts" "${8:-}") && new_skel=$(_arch_skel "$new_parts" "${9:-}") || return 1
+  if [[ "$old_skel" != "$new_skel" ]]; then
+    old_skel=$(_merged_skel all "$old_parts") && new_skel=$(_merged_skel runs "$new_parts") || return 1
+    if [[ "$old_skel" != "$new_skel" ]]; then
+      log_err "Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"
+      return 1
+    fi
   fi
   old_arch=$(grep $'^ARCH\t' <<<"$old_parts" || true)
   new_arch=$(grep $'^ARCH\t' <<<"$new_parts" || true)
@@ -418,24 +432,34 @@ check_prepared_pkgbuild() {
     log_err "Prepared 'PKGBUILD' has arch=${new_arch#ARCH$'\t'}, expected ${want_arch}"
     return 1
   fi
-  if [[ "$(_arch_sum_arrays "$old_parts" "${8:-}" drop)" != "$(_arch_sum_arrays "$new_parts" "${9:-}" drop)" ]]; then
+  old_skel=$(_arch_sum_arrays "$old_parts" "${8:-}" drop) && new_skel=$(_arch_sum_arrays "$new_parts" "${9:-}" drop) || return 1
+  if [[ "$old_skel" != "$new_skel" ]]; then
     log_err "Prepared 'PKGBUILD' changes the checksum arrays: their names, lengths or SKIP entries differ from the AUR"
     return 1
   fi
-  while IFS=$'\t' read -r _ value; do
+  # Parts lines start with their kind and a tab, so none of them is empty
+  text=$(grep $'^PKGVER\t' <<<"$new_parts") || (($? == 1)) || return 1
+  text_lines lines "$text"
+  for value in "${lines[@]}"; do
+    IFS=$'\t' read -r _ value <<<"$value"
     if [[ "$value" != "$version" ]]; then
       log_err "Prepared 'PKGBUILD' has pkgver=${value}, expected ${version}"
       return 1
     fi
-  done < <(grep $'^PKGVER\t' <<<"$new_parts")
-  while IFS=$'\t' read -r _ value; do
+  done
+  text=$(grep $'^PKGREL\t' <<<"$new_parts") || (($? == 1)) || return 1
+  text_lines lines "$text"
+  for value in "${lines[@]}"; do
+    IFS=$'\t' read -r _ value <<<"$value"
     if [[ "$value" != "$rel" ]]; then
       log_err "Prepared 'PKGBUILD' has pkgrel=${value}, expected ${rel}"
       return 1
     fi
-  done < <(grep $'^PKGREL\t' <<<"$new_parts")
+  done
   [[ -n "$asset_var" ]] || return 0
-  mapfile -t assets < <(grep $'^ASSET\t' <<<"$new_parts" | cut -f2-)
+  text=$(grep $'^ASSET\t' <<<"$new_parts") || (($? == 1)) || return 1
+  text_lines assets "$text"
+  assets=("${assets[@]#ASSET$'\t'}")
   if ((${#assets[@]} != 1)); then
     log_err "Prepared 'PKGBUILD' needs one ${asset_var}= line, it has ${#assets[@]}"
     return 1
@@ -450,7 +474,7 @@ check_prepared_pkgbuild() {
 # Returns: 1 for no such line, several, or a refused value (reason on stderr)
 _asset_line_value() {
   local -a values
-  mapfile -t values < <(sed -n "s/^$2=//p" "$1")
+  output_lines values sed -n "s/^$2=//p" "$1" || return 1
   if ((${#values[@]} != 1)); then
     log_err "$3 needs one '$2=' line, it has ${#values[@]}"
     return 1
@@ -460,11 +484,12 @@ _asset_line_value() {
 }
 
 # Print the value of the first line of PKGBUILD $1 that sets variable $2, as bash reads
-# it: without its quotes and without a comment after it
+# it: without its quotes and without a comment after it; fails when sed cannot read the file
 _plain_value() {
   local value end='([[:space:]]+#.*|[[:space:]]*)$'
   local dq="^\"([^\"]*)\"$end" sq="^'([^']*)'$end" bare="^([^[:space:]]*)$end"
-  value=$(sed -n "s/^$2=//p" "$1" | head -1)
+  value=$(sed -n "s/^$2=//p" "$1") || return 1
+  value=${value%%$'\n'*}
   if [[ "$value" =~ $dq || "$value" =~ $sq || "$value" =~ $bare ]]; then
     value="${BASH_REMATCH[1]}"
   fi
@@ -474,7 +499,9 @@ _plain_value() {
 # Print the pkgrel of an update of AUR PKGBUILD $1 to version $2: the AUR
 # pkgrel when the AUR has that version already, and 1 for a new version
 _update_pkgrel() {
-  if [[ "$2" == "$(_plain_value "$1" pkgver)" ]]; then
+  local aur_ver
+  aur_ver=$(_plain_value "$1" pkgver) || return 1
+  if [[ "$2" == "$aur_ver" ]]; then
     _plain_value "$1" pkgrel
   else
     echo 1
@@ -487,13 +514,14 @@ _update_pkgrel() {
 # Returns: 1 for a refused asset_var line, or a rebuild of a pkgrel that is no integer
 _asset_pkgrel() {
   local -x LC_ALL=C
-  local old_asset old_rel
+  local old_asset old_ver old_rel
   old_asset=$(_asset_line_value "$1" "$2" "AUR 'PKGBUILD'") || return 1
-  if [[ "$3" != "$(_plain_value "$1" pkgver)" ]]; then
+  old_ver=$(_plain_value "$1" pkgver) || return 1
+  if [[ "$3" != "$old_ver" ]]; then
     echo 1
     return 0
   fi
-  old_rel=$(_plain_value "$1" pkgrel)
+  old_rel=$(_plain_value "$1" pkgrel) || return 1
   if [[ "$4" == "$old_asset" ]]; then
     printf '%s\n' "$old_rel"
     return 0
@@ -505,12 +533,13 @@ _asset_pkgrel() {
 # for a version the AUR lacks; fails for a rebuild of a pkgrel that is no integer
 _rebuild_pkgrel() {
   local -x LC_ALL=C
-  local old_rel
-  if [[ "$2" != "$(_plain_value "$1" pkgver)" ]]; then
+  local old_ver old_rel
+  old_ver=$(_plain_value "$1" pkgver) || return 1
+  if [[ "$2" != "$old_ver" ]]; then
     echo 1
     return 0
   fi
-  old_rel=$(_plain_value "$1" pkgrel)
+  old_rel=$(_plain_value "$1" pkgrel) || return 1
   if [[ ! "$old_rel" =~ ^[0-9]+$ ]]; then
     log_err "Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has ${old_rel}"
     return 1
@@ -659,7 +688,10 @@ _bump_dash_form() {
 # Returns: 0 when the prepared line is the AUR line with the version replaced, a dash in place
 #          of the pkgver_dash character counting as that character, or as nothing for drop
 _bumped_with_dash() {
-  [[ "$(_undash_version "$2" "$4" "$5")" == "$(_bump_version "$(_undash_version "$1" "$3" "$5")" "$3" "$4" "" "" "${6:-}")" ]]
+  local old new
+  new=$(_undash_version "$2" "$4" "$5") && old=$(_undash_version "$1" "$3" "$5") &&
+    old=$(_bump_version "$old" "$3" "$4" "" "" "${6:-}") || return 1
+  [[ "$new" == "$old" ]]
 }
 
 # Args: $1=AUR line, $2=prepared line, $3=old and $4=new version, $5=old and $6=new upstream
@@ -667,7 +699,7 @@ _bumped_with_dash() {
 # Returns: 0 when the prepared line is the AUR line with the version and each asset value
 #          replaced, the parts between the asset values compared one by one
 _bumped_line() {
-  local old="$1" new="$2"
+  local old="$1" new="$2" bumped
   if [[ -n "${8:-}" ]]; then
     while [[ "$old" == *"$8"* ]]; do
       if [[ "$new" != *"$9"* ]] || ! _bumped_line "${old%%"$8"*}" "${new%%"$9"*}" "${@:3:5}" "" "" "${10:-}"; then
@@ -677,7 +709,8 @@ _bumped_line() {
       new="${new#*"$9"}"
     done
   fi
-  [[ "$new" == "$(_bump_version "$old" "$3" "$4" "$5" "$6" "${10:-}")" ]] || _bumped_with_dash "$old" "$new" "$3" "$4" "$7" "${10:-}"
+  bumped=$(_bump_version "$old" "$3" "$4" "$5" "$6" "${10:-}") || return 1
+  [[ "$new" == "$bumped" ]] || _bumped_with_dash "$old" "$new" "$3" "$4" "$7" "${10:-}"
 }
 
 # Print the arch names of .SRCINFO $1, from its arch lines and the ends of its keys, as
@@ -724,11 +757,11 @@ _bumped_any_rel() {
 # Succeeds when line $1 holds old version $2 in a form the check of a line moves to version $3: $4 and $5
 # are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
 _moves_version() {
-  local line="$1"
+  local line="$1" bumped
   [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
-  if [[ "$line" == *"${2:0:1}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]] &&
-    [[ "$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")" != "$line" ]]; then
-    return 0
+  if [[ "$line" == *"${2:0:1}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
+    bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
+    [[ "$bumped" == "$line" ]] || return 0
   fi
   [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
 }
@@ -749,17 +782,19 @@ _drop_whole() {
   printf '%s' "$out$rest"
 }
 
-# Print the first line of PKGBUILD text $1 where _moves_version finds old version $3, with $4 to $10 as its
-# $3 to $9, once the values of AUR .SRCINFO $2 where it finds it, but pkgver, pkgrel and sources, leave it
+# Print the first line of PKGBUILD text $1 where _moves_version, with $4 to $10 as its $3 to $9, finds old version $3,
+# once the values of AUR .SRCINFO $2 where it finds it, but pkgver, pkgrel and sources, leave it, or nothing
 _held_version_line() {
-  local line rest value
+  local line rest value text
   local -a all values=()
-  mapfile -t all < <(awk -F' = ' '
+  text=$(awk -F' = ' '
       { key = $1; sub(/^[ \t]+/, "", key) }
       NF > 1 && key != "pkgver" && key != "pkgrel" && key !~ /^source(_|$)/ {
         value = substr($0, index($0, " = ") + 3); print length(value) "\t" value
       }
-    ' "$2" | LC_ALL=C sort -rn | cut -f2-)
+    ' "$2" | LC_ALL=C sort -rn | cut -f2-) || return 1
+  # Empty values sort last, and _moves_version finds no version in them
+  text_lines all "$text"
   for value in "${all[@]}"; do
     ! _moves_version "$value" "${@:3}" || values+=("$value")
   done
@@ -773,7 +808,6 @@ _held_version_line() {
       return 0
     fi
   done <<<"$1"
-  return 1
 }
 
 # Print "SKIP <arch suffix>:<index>" for each source of .SRCINFO $1 that is SKIP in every
@@ -807,8 +841,10 @@ _is_vcs_pin() {
 # Succeeds when source lines $1 and $2 save their file under names before :: that differ in
 # digits alone, with the same URL after it
 _name_differs_in_digits() {
+  local old new
   [[ "$1" == *::* && "$2" == *::* && "${1#*::}" == "${2#*::}" ]] || return 1
-  [[ "$(sed -E 's/[0-9]+/0/g' <<<"${1%%::*}")" == "$(sed -E 's/[0-9]+/0/g' <<<"${2%%::*}")" ]]
+  old=$(sed -E 's/[0-9]+/0/g' <<<"${1%%::*}") && new=$(sed -E 's/[0-9]+/0/g' <<<"${2%%::*}") || return 1
+  [[ "$old" == "$new" ]]
 }
 
 # Print line $1 of a .SRCINFO for a message without its indent, in the quoting of ${line@Q}
@@ -853,8 +889,8 @@ check_prepared_srcinfo() {
     return 1
   fi
   local -a old_lines new_lines
-  mapfile -t old_lines < <(_srcinfo_without "$1" "${9:-}" "$2")
-  mapfile -t new_lines < <(_srcinfo_without "$2" "${10:-}" "$1")
+  output_lines old_lines _srcinfo_without "$1" "${9:-}" "$2" || return 1
+  output_lines new_lines _srcinfo_without "$2" "${10:-}" "$1" || return 1
   _drop_trailing_blank old_lines
   _drop_trailing_blank new_lines
   if [[ "${#old_lines[@]}" -ne "${#new_lines[@]}" ]]; then
@@ -878,20 +914,25 @@ check_prepared_srcinfo() {
   fi
   local arch_words held
   arch_words="$(_srcinfo_arch_words "$1") ${9:-} ${10:-}"
-  if held=$(_held_version_line "$text" "$1" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$arch_words"); then
+  held=$(_held_version_line "$text" "$1" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$arch_words") || return 1
+  if [[ -n "$held" ]]; then
     log_err "The AUR 'PKGBUILD' holds the old version in a line the update keeps: $(_shown_line "$held"). The update writes only 'pkgver=', 'pkgrel=', the asset line and the checksums, see https://aurtomator.dev/supported-packages/#sources-that-do-not-follow-pkgver-blocked"
     return 1
   fi
 
   local -A skip_sources=() hashed_sources=() source_counts=()
-  local checksum entry
-  while read -r checksum entry; do
+  local checksum entry checksums sum_line
+  local -a sum_lines
+  checksums=$(_source_checksums "$1") || return 1
+  text_lines sum_lines "$checksums"
+  for sum_line in "${sum_lines[@]}"; do
+    read -r checksum entry <<<"$sum_line"
     if [[ "$checksum" == SKIP ]]; then
       skip_sources["$entry"]=1
     else
       hashed_sources["$entry"]=1
     fi
-  done < <(_source_checksums "$1")
+  done
 
   # Groups are the common sources and checksums, _, or those of one
   # architecture, _x86_64
@@ -1129,7 +1170,7 @@ prepared_key_files() {
     log_err "The prepared keys/ or keys/pgp/ is a link"
     return 1
   fi
-  mapfile -t listed_keys < <(sed -n 's/^[[:space:]]*validpgpkeys = //p' "$1/.SRCINFO")
+  output_lines listed_keys sed -n 's/^[[:space:]]*validpgpkeys = //p' "$1/.SRCINFO" || return 1
   for file in "$1/keys/pgp"/*; do
     [[ -e "$file" || -L "$file" ]] || continue
     name=${file##*/}
@@ -1184,17 +1225,17 @@ check_prepared_files() {
       return 1
     fi
   done
-  rel=$(_update_pkgrel "$1/PKGBUILD" "$3")
+  rel=$(_update_pkgrel "$1/PKGBUILD" "$3") || return 1
   if [[ -n "${6:-}" ]]; then
     rel=$(_asset_pkgrel "$1/PKGBUILD" "$6" "$3" "$7") || return 1
-    old_asset=$(_asset_line_value "$1/PKGBUILD" "$6" "AUR 'PKGBUILD'")
+    old_asset=$(_asset_line_value "$1/PKGBUILD" "$6" "AUR 'PKGBUILD'") || return 1
   fi
   if [[ -n "${10:-}" ]]; then
     rel=$(_rebuild_pkgrel "$1/PKGBUILD" "$3") || return 1
   fi
   # The arches the update takes out and those it puts back
   if [[ -n "${8:-}" ]]; then
-    mapfile -t aur_words < <(pkgbuild_arch_words "$1/PKGBUILD")
+    output_lines aur_words pkgbuild_arch_words "$1/PKGBUILD" || return 1
     read -ra new_words <<<"$8"
     want_arch=$(arch_line "$(grep -m1 '^arch=(' "$1/PKGBUILD")" "${new_words[@]}")
     drop=$(arch_minus "${aur_words[*]}" "$8")

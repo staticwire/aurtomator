@@ -36,7 +36,7 @@ require_cmd() {
   fi
   [[ "$cmd" == yq ]] || return 0
   # The scripts a run starts inherit the path of the yq it checked, and another yq is checked again
-  local path=""
+  local path="" probe
   ! hash yq 2>/dev/null || path=${BASH_CMDS[yq]:-}
   [[ -z "$path" || "${AURTOMATOR_YQ_CHECKED:-}" != "$path" ]] || return 0
   # The yq of Arch extra is a jq wrapper with another expression syntax
@@ -45,7 +45,8 @@ require_cmd() {
     exit 1
   fi
   # Releases of mikefarah/yq before 4.40.1 lack -r, document_index or kind
-  if [[ $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
+  probe=$(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) || probe=""
+  if [[ "$probe" != true ]]; then
     log_err "yq is older than the scripts need, and this one prints: $version"
     exit 1
   fi
@@ -74,6 +75,33 @@ nul_fields() {
   ((nul_fields_rc != 0)) || mapfile -d '' nul_fields_out <"$nul_fields_file"
   rm -f -- "$nul_fields_file"
   return "$nul_fields_rc"
+}
+
+# Print the paths that find with arguments $@ lists, sorted by bytes and each ended by a NUL, for
+# nul_fields; find reports the directories that it cannot read and lists the rest
+find_sorted() {
+  { find "$@" -print0 || true; } | LC_ALL=C sort -z
+}
+
+# Set array $1 to the lines of text $2, which a command substitution read, and to no element for an
+# empty $2; scripts read outputs into variables, because process substitutions drop the exit code
+text_lines() {
+  local -n text_lines_out=$1
+  text_lines_out=()
+  # shellcheck disable=SC2034 # the caller reads the array that the name refers to
+  [[ -z "$2" ]] || mapfile -t text_lines_out <<<"$2"
+}
+
+# Set array $1 to the lines that command $2 with its arguments prints, as mapfile reads them, empty
+# lines at the end included; fails as the command fails. The dot keeps the line breaks at the end.
+output_lines() {
+  local -n output_lines_out=$1
+  local output_lines_text
+  output_lines_out=()
+  output_lines_text=$("${@:2}" && echo .) || return
+  output_lines_text=${output_lines_text%.}
+  # shellcheck disable=SC2034 # the caller reads the array that the name refers to
+  [[ -z "$output_lines_text" ]] || mapfile -t output_lines_out <<<"${output_lines_text%$'\n'}"
 }
 
 # === YAML (via yq) ===
@@ -165,8 +193,8 @@ pkg_set_current() {
 # Usage: pkgver_dash packages/my-package.yml
 pkgver_dash() {
   local file="$1" tag dash=""
-  tag=$(pkg_get "$file" '.pkgver_dash | tag')
-  [[ "$tag" == "!!null" ]] || dash=$(pkg_get "$file" '.pkgver_dash')
+  tag=$(pkg_get "$file" '.pkgver_dash | tag') || return 1
+  [[ "$tag" == "!!null" ]] || dash=$(pkg_get "$file" '.pkgver_dash') || return 1
   dash_from "$tag" "$dash"
 }
 
@@ -206,8 +234,9 @@ pkg_asset_var() {
 # Succeed when key $2 of package file $1 is a map of commit (40 lowercase hex), assets (64 lowercase hex)
 # or both, and for accept_moved aur (40 lowercase hex), the AUR head of the move, beside them
 source_map_ok() {
-  local file="$1" key="$2" fields field value re LC_ALL=C
-  [[ $(pkg_get "$file" ".$key | tag") == "!!map" ]] || return 1
+  local file="$1" key="$2" tag fields field value re LC_ALL=C
+  tag=$(pkg_get "$file" ".$key | tag") || return 1
+  [[ "$tag" == "!!map" ]] || return 1
   fields=$(pkg_get "$file" ".$key | keys | .[]") || return 1
   grep -qx -e commit -e assets <<<"$fields" || return 1
   while IFS= read -r field; do
@@ -238,13 +267,13 @@ pkg_file() {
 # Print the package name of argument $1 of a command: the argument itself, or for a path, which
 # shells complete, the name of the package YAML it names in packages/ of the data directory
 package_arg() {
-  local base="${1##*/}" dir
+  local base="${1##*/}" dir packages
   if [[ "$1" != */* ]]; then
     printf '%s\n' "$1"
     return 0
   fi
   if [[ "$base" == ?*.yml ]] && dir=$(realpath -e -- "${1%/*}/." 2>/dev/null) &&
-    [[ "$dir" == "$(realpath -e -- "${AURTOMATOR_DATA_DIR}/packages" 2>/dev/null)" ]]; then
+    packages=$(realpath -e -- "${AURTOMATOR_DATA_DIR}/packages" 2>/dev/null) && [[ "$dir" == "$packages" ]]; then
     printf '%s\n' "${base%.yml}"
     return 0
   fi
@@ -580,9 +609,9 @@ http_get_json() {
 # Print answer $2 when it is a JSON object or array, and fail naming URL $1 otherwise
 _json_answer() {
   # Pattern trims take time that grows with the square of the leading spaces, which upstreams choose
-  local lead='^[[:space:]]*[[{]'
-  if [[ ! "$2" =~ $lead ]] ||
-    [[ ! "$(yq -p json 'tag' <<<"$2" 2>/dev/null)" =~ ^!!(map|seq)$ ]]; then
+  local lead='^[[:space:]]*[[{]' tag
+  if [[ ! "$2" =~ $lead ]] || ! tag=$(yq -p json 'tag' <<<"$2" 2>/dev/null) ||
+    [[ ! "$tag" =~ ^!!(map|seq)$ ]]; then
     printf '%s: the answer is not JSON\n' "$1" >&2
     return 1
   fi
@@ -764,7 +793,8 @@ github_prefetch() {
     [[ -z "${nightly[$repo]:-}" ]] && repos+=("$repo")
   done
   ((${#repos[@]} > 0)) || return 0
-  mapfile -t repos < <(printf '%s\n' "${repos[@]}" | sort -u)
+  rows=$(printf '%s\n' "${repos[@]}" | sort -u) || return 0
+  text_lines repos "$rows"
   dir="$AURTOMATOR_RUN_CACHE/github"
   mkdir -p "$dir"
   header=$(download_temp) || return 0
@@ -1008,12 +1038,13 @@ version_jump() {
 # Fails when version $4 of package $1 with file $2 goes below the pkgver of AUR .SRCINFO $3 without
 # allow_downgrade, jumps from it without allow_version_jump, or an alert holds it, as fired_alerts mode $5 finds
 aur_version_ok() {
-  local aur_pkgver allow_downgrade allow_version_jump alerts held
+  local aur_pkgver allow_downgrade allow_version_jump alerts held current order
   aur_pkgver=$(srcinfo_pkgver "$3" 2>/dev/null || true)
   allow_downgrade=$(pkg_bool "$2" .allow_downgrade) || return 1
   allow_version_jump=$(pkg_bool "$2" .allow_version_jump) || return 1
   if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
-    if [[ -z "$(pkg_get "$2" '.current // ""')" ]]; then
+    current=$(pkg_get "$2" '.current // ""') || return 1
+    if [[ -z "$current" ]]; then
       log_err "$1 has no 'current', and the AUR '.SRCINFO' holds no 'pkgver' to compare $4 with"
       return 1
     fi
@@ -1021,7 +1052,8 @@ aur_version_ok() {
     return 0
   fi
   [[ "$aur_pkgver" != "$4" ]] || return 0
-  if [[ "$(vercmp "$aur_pkgver" "$4")" -gt 0 && "$allow_downgrade" != true ]]; then
+  order=$(vercmp "$aur_pkgver" "$4") || return 1
+  if [[ "$order" -gt 0 && "$allow_downgrade" != true ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and $4 is below it"
     return 1
   fi
@@ -1039,12 +1071,14 @@ aur_version_ok() {
 
 # Succeeds when $1 is a real date in the form YYYY-MM-DD
 valid_date() {
-  [[ "$(date -u -d "$1" +%F 2>/dev/null)" == "$1" ]]
+  local day
+  day=$(date -u -d "$1" +%F 2>/dev/null) && [[ "$day" == "$1" ]]
 }
 
 # Succeeds when $1 is a real UTC time in the form YYYY-MM-DDTHH:MM:SSZ
 valid_time() {
-  [[ "$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" == "$1" ]]
+  local time
+  time=$(date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [[ "$time" == "$1" ]]
 }
 
 # Prints the seconds in environment variable $1, or $2 when it is unset or empty. Only digits
@@ -1062,11 +1096,12 @@ env_seconds() {
 # Prints the first day, YYYY-MM-DD, on which package file $1 may be pushed
 # again, or nothing without a cooldown. Returns 1 when a field is not valid.
 cooldown_until() {
-  local file="$1" days last
+  local file="$1" days last strategy today
   days=$(pkg_get "$file" '.cooldown_days // ""')
   if [[ -z "$days" ]]; then
     days=0
-    [[ "$(pkg_get "$file" .strategy)" != git-latest ]] || days=7
+    strategy=$(pkg_get "$file" .strategy) || return 1
+    [[ "$strategy" != git-latest ]] || days=7
   fi
   # Only digits reach (( )): bash runs $(...) in an array subscript there
   if [[ ! "$days" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((days > 365)); then
@@ -1080,7 +1115,8 @@ cooldown_until() {
     return 1
   fi
   # validate-pkg.sh refuses this date too, which would hold every push until that day
-  if [[ "$last" > "$(date -u +%F)" ]]; then
+  today=$(date -u +%F) || return 1
+  if [[ "$last" > "$today" ]]; then
     echo "'last_updated' is later than today: $last" >&2
     return 1
   fi
@@ -1136,13 +1172,15 @@ github_tags() {
 # Print the newest version on stdin by vercmp, which splits off pkgrel at a dash.
 # The comparison drops the dashes before a letter and turns any other dash into a dot.
 newest_version() {
-  local version key newest="" newest_key="" i
+  local version key newest="" newest_key="" i text
   local -a all_versions keys
   mapfile -t all_versions
   # [A-Za-z] takes the letters of the locale, and CI runs in C.UTF-8
-  mapfile -t keys < <(printf '%s\n' "${all_versions[@]}" | LC_ALL=C sed -E 's/-+([A-Za-z])/\1/g; s/-/./g')
+  text=$(printf '%s\n' "${all_versions[@]}" | LC_ALL=C sed -E 's/-+([A-Za-z])/\1/g; s/-/./g') || return 1
+  # The text lacks the keys of the empty versions at the end, which the loop skips
+  text_lines keys "$text"
   for i in "${!all_versions[@]}"; do
-    version=${all_versions[i]} key=${keys[i]}
+    version=${all_versions[i]} key=${keys[i]:-}
     [[ -n "$version" ]] || continue
     if [[ -z "$newest" ]] || (($(vercmp "$key" "$newest_key") > 0)); then
       newest=$version
@@ -1364,11 +1402,13 @@ ere_valid() {
 # Succeeds when grep -P compiles Perl regex $1. github-nightly reads the version
 # out of a release body with such a regex.
 pcre_valid() {
-  local bound rc=0
+  local bound bounds rc=0
   _regex_short "$1" || return 1
+  # grep exits 1 for a regex without bounds
+  bounds=$(LC_ALL=C grep -oE '[{]([0-9]+(,[0-9]*)?|,[0-9]+)[}]' <<<"$1" | LC_ALL=C grep -oE '[0-9]+') || (($? == 1)) || return 1
   while IFS= read -r bound; do
     _repeat_count_ok "$bound" || return 1
-  done < <(LC_ALL=C grep -oE '[{]([0-9]+(,[0-9]*)?|,[0-9]+)[}]' <<<"$1" | LC_ALL=C grep -oE '[0-9]+')
+  done <<<"$bounds"
   # grep exits 2 for a pattern it cannot compile
   grep -qP -e "$1" </dev/null 2>/dev/null || rc=$?
   ((rc != 2))

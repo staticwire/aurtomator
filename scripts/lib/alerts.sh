@@ -42,7 +42,8 @@ alert_note() {
 # a bare number, boolean or date as another type than text
 alert_note_error() {
   local value
-  if [[ "$(pkg_get "$1" ".alerts[$2].note | select(tag == \"!!str\")")" == *$'\t'* ]]; then
+  value=$(pkg_get "$1" ".alerts[$2].note | select(tag == \"!!str\")") || value=""
+  if [[ "$value" == *$'\t'* ]]; then
     echo 'must be one line of text without tabs'
     return
   fi
@@ -66,7 +67,7 @@ fired_alerts() {
 }
 
 _fired_alerts() {
-  local file="$1" current="$2" latest="$3" offline="${4:-}" count i kind value rc action note change hold
+  local file="$1" current="$2" latest="$3" offline="${4:-}" count i kind value rc action note change hold strategy source has_note
   local -A listed=()
   PY_STATE=""
   count=$(pkg_get "$file" '.alerts | length') || return 1
@@ -87,13 +88,18 @@ _fired_alerts() {
         log_err "'alerts[$i].requires' must be 'changed', 'unmet' or 'imports', got '$value'"
         return 1
       fi
-      if [[ ! $(pkg_get "$file" .strategy) =~ ^(pypi|rubygems)$ &&
-      -z "$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""' 2>/dev/null)" ]]; then
+      strategy=$(pkg_get "$file" .strategy) || return 1
+      source=""
+      [[ "$strategy" =~ ^(pypi|rubygems)$ ]] ||
+        source=$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""') ||
+        return 1
+      if [[ ! "$strategy" =~ ^(pypi|rubygems)$ && -z "$source" ]]; then
         log_err "'alerts[$i].requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"
         return 1
       fi
       note=""
-      if [[ $(pkg_get "$file" ".alerts[$i] | has(\"note\")") == true ]] && ! note=$(alert_note "$file" "$i"); then
+      has_note=$(pkg_get "$file" ".alerts[$i] | has(\"note\")") || return 1
+      if [[ "$has_note" == true ]] && ! note=$(alert_note "$file" "$i"); then
         log_err "'alerts[$i].note' $(alert_note_error "$file" "$i")"
         return 1
       fi
@@ -176,10 +182,11 @@ imports_late_note() {
 # Print the lines of hold or notice, a tab and the note, of requires rule $1 on the Python side; changed
 # compares the release of current, which pkgver_format, pkgver_dash and newest change
 _python_rule() {
-  local change
+  local change format dash
   if [[ "$1" == changed ]]; then
     [[ -n "$current" && "$PY_SOURCE" == pypi && -z "${PY_NEWEST:-}" ]] || return 0
-    [[ -z "$(pkg_get "$file" '.pkgver_format // ""')" && -z "$(pkgver_dash "$file")" ]] || return 0
+    format=$(pkg_get "$file" '.pkgver_format // ""') && dash=$(pkgver_dash "$file") || return 1
+    [[ -z "$format" && -z "$dash" ]] || return 0
     change=$(requires_change "$file" "$current" "$latest" "$PY_PROJECT") || return 1
     [[ -z "$change" ]] || printf 'hold\t%s\n' "$change"
     return 0
@@ -189,11 +196,12 @@ _python_rule() {
 
 # Print the lines of requires rule $1 on the side of gems, as _python_rule does
 _ruby_rule() {
-  local change
+  local change format dash
   case $1 in
     changed)
       [[ -n "$current" ]] || return 0
-      [[ -z "$(pkg_get "$file" '.pkgver_format // ""')" && -z "$(pkgver_dash "$file")" ]] || return 0
+      format=$(pkg_get "$file" '.pkgver_format // ""') && dash=$(pkgver_dash "$file") || return 1
+      [[ -z "$format" && -z "$dash" ]] || return 0
       change=$(ruby_change "$file" "$RB_GEM" "$current" "$latest") || return 1
       [[ -z "$change" ]] || printf 'hold\t%s\n' "$change"
       ;;
@@ -205,7 +213,8 @@ _ruby_rule() {
 # Print yes when the requires rules run for package file $1, as a pkgname of its AUR .SRCINFO has Python
 # or Ruby in depends that python: none or ruby: none does not turn off, and no otherwise; fail on the AUR
 requires_needed() {
-  local name srcinfo pkgname rc=0
+  local name srcinfo pkgname text rc=0
+  local -a pkgnames
   name=$(package_name "$1") || return 1
   srcinfo=$(aur_srcinfo "$name") || rc=$?
   if ((rc == 3)); then
@@ -213,34 +222,39 @@ requires_needed() {
     return 0
   fi
   ((rc == 0)) || return 1
-  while IFS= read -r pkgname; do
+  text=$(srcinfo_pkgnames "$srcinfo") || return 1
+  text_lines pkgnames "$text"
+  for pkgname in "${pkgnames[@]}"; do
     if { pkgname_has_python "$srcinfo" "$pkgname" && ! _requires_off "$1" python; } ||
       { pkgname_has_ruby "$srcinfo" "$pkgname" && ! _requires_off "$1" ruby; }; then
       echo yes
       return 0
     fi
-  done < <(srcinfo_pkgnames "$srcinfo")
+  done
   echo no
 }
 
 # Print a line of the name and python or ruby for each package file of $@ whose AUR depends hold that
 # language and whose YAML names no source of its requirements; fail when the AUR cannot be read
 requirements_missing() {
-  local list name needed file stem python ruby srcinfo pkgname has_python has_ruby rc=0
-  local -a regular=() names=()
+  local list name needed file stem python ruby srcinfo pkgname has_python has_ruby text row rc=0
+  local -a regular=() names=() rows pkgnames
   local -A files=() python_of=() ruby_of=()
   list=$(download_temp) || return 1
   for file in "$@"; do
     [[ ! -f "$file" || -L "$file" ]] || regular+=("$file")
   done
   # One yq call reads the names of all packages; a name that differs from its file names none
-  while IFS=$'\t' read -r file name; do
+  text=$(package_rows '[filename, .name // ""] | map(tostring) | join("\t")' "${regular[@]}") || return 1
+  text_lines rows "$text"
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r file name <<<"$row"
     stem=${file##*/}
     [[ "$name" == "${stem%.yml}" ]] || continue
     is_package_name "$name" || continue
     files[$name]=$file
     printf '%s\n' "$name"
-  done < <(package_rows '[filename, .name // ""] | map(tostring) | join("\t")' "${regular[@]}") >"$list"
+  done >"$list"
   # Without names the AUR has nothing to screen
   if [[ ! -s "$list" ]]; then
     rm -f -- "$list"
@@ -249,6 +263,7 @@ requirements_missing() {
   needed=$(aur_screen "$list") || rc=$?
   rm -f -- "$list"
   ((rc == 0)) || return 1
+  needed=$(LC_ALL=C sort <<<"$needed") || return 1
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     file=${files[$name]}
@@ -258,7 +273,7 @@ requirements_missing() {
     [[ -n "$python$ruby" ]] || continue
     names+=("$name")
     python_of[$name]=$python ruby_of[$name]=$ruby
-  done < <(LC_ALL=C sort <<<"$needed")
+  done <<<"$needed"
   aur_srcinfo_each "${names[@]}" || return 1
   for name in "${names[@]}"; do
     python=${python_of[$name]} ruby=${ruby_of[$name]}
@@ -267,10 +282,12 @@ requirements_missing() {
     ((rc != 3)) || continue
     ((rc == 0)) || return 1
     has_python="" has_ruby=""
-    while IFS= read -r pkgname; do
+    text=$(srcinfo_pkgnames "$srcinfo") || return 1
+    text_lines pkgnames "$text"
+    for pkgname in "${pkgnames[@]}"; do
       [[ -z "$python" ]] || ! pkgname_has_python "$srcinfo" "$pkgname" || has_python=1
       [[ -z "$ruby" ]] || ! pkgname_has_ruby "$srcinfo" "$pkgname" || has_ruby=1
-    done < <(srcinfo_pkgnames "$srcinfo")
+    done
     [[ -z "$has_python" ]] || printf '%s\tpython\n' "$name"
     [[ -z "$has_ruby" ]] || printf '%s\truby\n' "$name"
   done
@@ -335,23 +352,28 @@ requires_rules() {
 
 # Succeed when key $2, python or ruby, of package file $1 is none
 _requires_off() {
-  [[ "$(pkg_get "$1" ".$2 | tag")" == "!!str" && "$(pkg_get "$1" ".$2")" == none ]]
+  local value
+  value=$(pkg_get "$1" ".$2 | select(tag == \"!!str\")") || return 1
+  [[ "$value" == none ]]
 }
 
 # Set REQ_SRCINFO, PY_STATE and RB_STATE once per call of _fired_alerts: a state is ready when the AUR
 # .SRCINFO has a pkgname with that language in depends and a source of requirements, none otherwise
 _requires_state() {
-  local name rc=0 pkgname python="" ruby="" format version
+  local name rc=0 pkgname python="" ruby="" format version text
+  local -a pkgnames
   [[ -z "$PY_STATE" ]] || return 0
   PY_STATE=none RB_STATE=none
   name=$(package_name "$file") || return 1
   REQ_SRCINFO=$(aur_srcinfo "$name") || rc=$?
   ((rc != 3)) || return 0
   ((rc == 0)) || return 1
-  while IFS= read -r pkgname; do
+  text=$(srcinfo_pkgnames "$REQ_SRCINFO") || return 1
+  text_lines pkgnames "$text"
+  for pkgname in "${pkgnames[@]}"; do
     ! pkgname_has_python "$REQ_SRCINFO" "$pkgname" || python=1
     ! pkgname_has_ruby "$REQ_SRCINFO" "$pkgname" || ruby=1
-  done < <(srcinfo_pkgnames "$REQ_SRCINFO")
+  done
   [[ -n "$python$ruby" ]] || return 0
   # The check gives the version after pkgver_format, and the sources take the upstream version
   version=$latest

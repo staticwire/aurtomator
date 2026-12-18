@@ -43,7 +43,8 @@ format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""')
 asset_var=$(pkg_asset_var "$PKG_FILE") || exit 1
 
 declare -A out_commit=()
-mapfile -t out_keys < <(pkg_get "$PKG_FILE" '.arch_out // {} | keys | .[]')
+declare -a out_keys
+output_lines out_keys pkg_get "$PKG_FILE" '.arch_out // {} | keys | .[]' || exit 1
 for arch in "${out_keys[@]}"; do
   commit=$(ARCH="$arch" yq -r '.arch_out[strenv(ARCH)]' "$PKG_FILE")
   if [[ ! "$arch" =~ ^[a-z0-9_]+$ || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
@@ -80,7 +81,8 @@ for arch in "${out_keys[@]}"; do
     log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' is not in the AUR repo"
     exit 1
   fi
-  if ! grep -qxF -e "$arch" < <(srcinfo_arches "$work/$arch/.SRCINFO"); then
+  built_arches=$(srcinfo_arches "$work/$arch/.SRCINFO") || exit 1
+  if ! grep -qxF -e "$arch" <<<"$built_arches"; then
     log_err "$PKG_NAME: the commit ${out_commit[$arch]} of 'arch_out.$arch' does not build $arch"
     exit 1
   fi
@@ -112,7 +114,8 @@ aur_asset=""
 [[ -z "$asset_var" ]] || aur_asset=$(_plain_value "$work/HEAD/PKGBUILD" "$asset_var")
 new_asset="${ASSET:-$aur_asset}"
 ask=()
-if [[ "$(srcinfo_pkgver "$work/HEAD/.SRCINFO")" != "$VERSION" || "$aur_asset" != "$new_asset" ]]; then
+head_pkgver=$(srcinfo_pkgver "$work/HEAD/.SRCINFO")
+if [[ "$head_pkgver" != "$VERSION" || "$aur_asset" != "$new_asset" ]]; then
   ask=("${arches[@]}")
 fi
 ask+=("${out_now[@]}")
@@ -181,7 +184,9 @@ fi
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 start=$now
 waited=$(pkg_get "$PKG_FILE" '.arch_wait.arches // ""')
-if [[ "$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')" == "$VERSION" || -z "$(arch_minus "${leaving[*]}" "$waited")" ]]; then
+wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')
+still_out=$(arch_minus "${leaving[*]}" "$waited")
+if [[ "$wait_version" == "$VERSION" || -z "$still_out" ]]; then
   since=$(pkg_get "$PKG_FILE" '.arch_wait.since // ""')
   ! valid_time "$since" || [[ "$since" > "$now" ]] || start=$since
 fi

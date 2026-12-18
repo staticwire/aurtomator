@@ -8,12 +8,15 @@
 # and the version, default gems included; set ARCHDB_GEMS to files, or none without a database
 # shellcheck disable=SC2034 # the rules of gems read ARCHDB_GEMS
 files_index_gems() {
-  local LC_ALL=C file pkg path stem gem version i
+  local LC_ALL=C file pkg path stem gem version i head
   local re='^usr/lib/ruby/gems/[^/]+/specifications/(default/)?[^/]+\.gemspec$'
   archdb_cache || return 1
   file="$AURTOMATOR_RUN_CACHE/gems"
   if [[ ! -f "$file" ]]; then
+    # pacman fails without a files database, and the file then holds #none
     {
+      pacman -Fx --machinereadable "${re%\$}\$" 2>/dev/null || true
+    } | {
       while IFS= read -r -d '' _ && IFS= read -r -d '' pkg && IFS= read -r -d '' _ && IFS= read -r path; do
         [[ "$path" =~ $re ]] || continue
         stem=${path##*/}
@@ -27,13 +30,14 @@ files_index_gems() {
             break
           fi
         done
-      done < <(pacman -Fx --machinereadable "${re%\$}\$" 2>/dev/null)
+      done
     } | sort -u >"$file.part"
     [[ -s "$file.part" ]] || echo '#none' >"$file.part"
     mv "$file.part" "$file"
   fi
   ARCHDB_GEMS=files
-  if [[ "$(head -c 5 "$file")" == '#none' ]]; then
+  head=$(head -c 5 "$file") || return 1
+  if [[ "$head" == '#none' ]]; then
     ARCHDB_GEMS=none
   fi
 }
@@ -47,9 +51,10 @@ gems_of() {
 # Set RUBY_FULL to X.Y.Z of package ruby in the pacman databases and RUBY_DEPENDS to the names of its
 # depends, once per process, empty without it
 ruby_version() {
-  local LC_ALL=C line dep
+  local LC_ALL=C line dep info
   [[ -z "${RUBY_READ:-}" ]] || return 0
   RUBY_READ=1 RUBY_FULL="" RUBY_DEPENDS=()
+  info=$(LC_ALL=C pacman -Si ruby 2>/dev/null) || info=""
   while IFS= read -r line; do
     if [[ "$line" =~ ^Version[[:blank:]]*:[[:blank:]]*([0-9]+:)?([0-9]+\.[0-9]+\.[0-9]+)-[0-9.]+[[:blank:]]*$ ]]; then
       RUBY_FULL=${BASH_REMATCH[2]}
@@ -59,13 +64,13 @@ ruby_version() {
         [[ "$dep" == None ]] || RUBY_DEPENDS+=("$dep")
       done
     fi
-  done < <(LC_ALL=C pacman -Si ruby 2>/dev/null)
+  done <<<"$info"
 }
 
 # Set GEM_RUNTIME (lines of name and requirements), GEM_RUBY, GEM_SHA and GEM_URI of release $2 of gem $1
 # from rubygems.org; return 3 when rubygems.org lists no such release
 gem_release() {
-  local LC_ALL=C json err name req
+  local LC_ALL=C json err name req platform runtime
   GEM_RUNTIME="" GEM_RUBY="" GEM_SHA="" GEM_URI=""
   if [[ ! "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! gem_version_valid "$2"; then
     log_err "rubygems.org names gems and versions of A-Za-z0-9._- alone: ${1@Q} ${2@Q}"
@@ -83,10 +88,12 @@ gem_release() {
     return 1
   fi
   rm -f "$err"
-  if [[ "$(yq -p json -r '.platform // ""' <<<"$json")" != ruby ]]; then
+  platform=$(yq -p json -r '.platform // ""' <<<"$json") || return 1
+  if [[ "$platform" != ruby ]]; then
     log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: the answer is not the release for the platform 'ruby'"
     return 1
   fi
+  runtime=$(yq -p json -r '.dependencies.runtime // [] | .[] | [.name, .requirements] | join("\t")' <<<"$json") || return 1
   while IFS=$'\t' read -r name req; do
     [[ -n "$name" ]] || continue
     if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || ! "$req" =~ ^[=!\<\>~\ 0-9A-Za-z.,-]+$ ]]; then
@@ -94,7 +101,7 @@ gem_release() {
       return 1
     fi
     GEM_RUNTIME+="$name"$'\t'"$req"$'\n'
-  done < <(yq -p json -r '.dependencies.runtime // [] | .[] | [.name, .requirements] | join("\t")' <<<"$json")
+  done <<<"$runtime"
   GEM_RUNTIME=${GEM_RUNTIME%$'\n'}
   GEM_RUBY=$(yq -p json -r '.ruby_version // ""' <<<"$json")
   GEM_SHA=$(yq -p json -r '.sha // ""' <<<"$json")
@@ -109,18 +116,23 @@ gem_release() {
 # Set the gem whose release $2 gives the requirements of package file $1: RB_SOURCE (gem or none), RB_GEM
 # and RB_VERSION; fail for a package with Ruby in depends that names none
 ruby_source() {
+  local dash tag ruby strategy
   RB_SOURCE="" RB_GEM="" RB_VERSION=$2
   # RubyGems writes each dash of a version as .pre., and pkgver_dash _ writes it as _
-  [[ "$(pkgver_dash "$1")" != _ ]] || RB_VERSION=${2//_/.pre.}
-  if [[ "$(pkg_get "$1" '.ruby | tag')" == "!!str" && "$(pkg_get "$1" .ruby)" == none ]]; then
+  dash=$(pkgver_dash "$1") || return 1
+  [[ "$dash" != _ ]] || RB_VERSION=${2//_/.pre.}
+  tag=$(pkg_get "$1" '.ruby | tag') || return 1
+  ruby=$(pkg_get "$1" .ruby) || return 1
+  if [[ "$tag" == "!!str" && "$ruby" == none ]]; then
     RB_SOURCE=none
     return 0
   fi
-  if [[ "$(pkg_get "$1" .strategy)" == rubygems ]]; then
+  strategy=$(pkg_get "$1" .strategy) || return 1
+  if [[ "$strategy" == rubygems ]]; then
     RB_SOURCE=gem RB_GEM=$(pkg_get "$1" .upstream.registry)
     return 0
   fi
-  case $(pkg_get "$1" '.ruby | tag') in
+  case $tag in
     "!!map")
       RB_GEM=$(pkg_get "$1" '.ruby.gem // ""')
       if [[ -n "$RB_GEM" ]]; then
@@ -136,11 +148,15 @@ ruby_source() {
 # Succeed when package file $1 names the source of its gem in a key that ruby_source takes: ruby: none,
 # strategy rubygems or ruby.gem
 ruby_keyed() {
-  if [[ "$(pkg_get "$1" '.ruby | tag')" == "!!str" && "$(pkg_get "$1" .ruby)" == none ]] ||
-    [[ "$(pkg_get "$1" .strategy)" == rubygems ]]; then
+  local tag ruby strategy gem
+  tag=$(pkg_get "$1" '.ruby | tag') || return 1
+  ruby=$(pkg_get "$1" .ruby) || return 1
+  strategy=$(pkg_get "$1" .strategy) || return 1
+  if [[ "$tag" == "!!str" && "$ruby" == none ]] || [[ "$strategy" == rubygems ]]; then
     return 0
   fi
-  [[ "$(pkg_get "$1" '.ruby | tag')" == "!!map" && -n "$(pkg_get "$1" '.ruby.gem // ""')" ]]
+  gem=$(pkg_get "$1" '.ruby.gem // ""') || return 1
+  [[ "$tag" == "!!map" && -n "$gem" ]]
 }
 
 # Succeed when depends of pkgname $2 of .SRCINFO $1 hold ruby or ruby-*
@@ -151,13 +167,14 @@ pkgname_has_ruby() {
 # Print the package name that ruby.map of package file $1 gives gem $2; the name stays out of the yq
 # expression, since require paths of the gem reach it
 ruby_map() {
-  local key value
+  local key value lines
+  lines=$(_ruby_map_lines "$1") || return 1
   while IFS=$'\t' read -r key value; do
     if [[ "$key" == "$2" ]]; then
       printf '%s\n' "$value"
       return 0
     fi
-  done < <(_ruby_map_lines "$1")
+  done <<<"$lines"
 }
 
 # Print the entries of ruby.map of package file $1 with a string value, lines of the key, a tab and the value
@@ -168,11 +185,13 @@ _ruby_map_lines() {
 # Set MATCH_PKG, MATCH_VERSION and MATCH_FROM, gem, pkgver or aur, for the entry of depends of pkgname
 # $3 of .SRCINFO $2 that meets gem $4 of package file $1; fail when none does
 ruby_match() {
-  local dep name version mapped candidate pkg pkg_version pkg_repo
-  local -a candidates=("ruby-$4" "ruby-${4//_/-}" "$4")
-  mapped=$(ruby_map "$1" "$4")
+  local dep name version mapped candidate pkg pkg_version pkg_repo text gems
+  local -a candidates=("ruby-$4" "ruby-${4//_/-}" "$4") deps
+  mapped=$(ruby_map "$1" "$4") || return 1
   [[ -z "$mapped" ]] || candidates+=("$mapped")
-  while IFS= read -r dep; do
+  text=$(srcinfo_depends "$2" "$3" depends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     if ! arch_package "$dep"; then
       log_warn "$3: 'depends' entry $dep is in neither the repositories nor the AUR"
       continue
@@ -184,12 +203,13 @@ ruby_match() {
       return 0
     fi
     if [[ "$pkg_repo" != aur ]]; then
+      gems=$(gems_of "$pkg") || return 1
       while IFS=$'\t' read -r name version; do
         if [[ "$name" == "$4" ]]; then
           MATCH_PKG=$pkg MATCH_VERSION=$version MATCH_FROM=gem
           return 0
         fi
-      done < <(gems_of "$pkg")
+      done <<<"$gems"
     fi
     for candidate in "${candidates[@]}"; do
       if [[ "$candidate" == "$dep" || "$candidate" == "$pkg" ]] || _python_provides "$candidate" "$pkg" "$pkg_repo"; then
@@ -198,7 +218,7 @@ ruby_match() {
         return 0
       fi
     done
-  done < <(srcinfo_depends "$2" "$3" depends)
+  done
   return 1
 }
 
@@ -248,7 +268,8 @@ ruby_change() {
 ruby_unmet() {
   local file=$1 srcinfo=$2 gem=$3 version=$4 read="" pkgname prefix="" dep line out
   local -a pkgnames deps unknown
-  mapfile -t pkgnames < <(srcinfo_pkgnames "$srcinfo")
+  out=$(srcinfo_pkgnames "$srcinfo") || return 1
+  text_lines pkgnames "$out"
   ((${#pkgnames[@]} < 2)) || prefix=1
   for pkgname in "${pkgnames[@]}"; do
     pkgname_has_ruby "$srcinfo" "$pkgname" || continue
@@ -260,7 +281,8 @@ ruby_unmet() {
       files_index_gems || return 1
       ruby_version
     fi
-    mapfile -t deps < <(srcinfo_depends "$srcinfo" "$pkgname" depends)
+    out=$(srcinfo_depends "$srcinfo" "$pkgname" depends) || return 1
+    text_lines deps "$out"
     unknown=()
     for dep in "${deps[@]}"; do
       repo_package "$dep" || unknown+=("$dep")
@@ -316,7 +338,8 @@ _ruby_unmet_one() {
 ruby_imports() {
   local pkgname any="" work rc=0 out
   local -a pkgnames
-  mapfile -t pkgnames < <(srcinfo_pkgnames "$2")
+  out=$(srcinfo_pkgnames "$2") || return 1
+  text_lines pkgnames "$out"
   for pkgname in "${pkgnames[@]}"; do
     ! pkgname_has_ruby "$2" "$pkgname" || any=1
   done
@@ -357,14 +380,15 @@ _rb_bsdtar_failed() {
 # ruby_imports for package file $1, .SRCINFO $2, gem $3, release $4, work directory $5 and the
 # pkgnames after it: reads the files of the .gem and prints the notes of each pkgname
 _ruby_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname
-  local -a pkgnames=("${@:6}") paths=() tree_paths=() exes=() exts=() files=() include
+  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname sum text
+  local -a pkgnames=("${@:6}") paths=() tree_paths=() exes=() exts=() files=() include found
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
   MAX_ANSWER_MB=$(max_answer_mb "$file") || return 1
   gem_release "$gem" "$4" || return 1
   name=${GEM_URI##*/}
   http_get "$GEM_URI" -o "$work/gem" || return 1
-  if [[ "$(sha256sum "$work/gem")" != "$GEM_SHA "* ]]; then
+  sum=$(sha256sum "$work/gem") || return 1
+  if [[ "$sum" != "$GEM_SHA "* ]]; then
     log_err "$name does not match its sha256"
     return 1
   fi
@@ -376,9 +400,12 @@ _ruby_imports_read() {
   fi
   # yq refuses the !ruby/object tags of the spec, and the keys at column 0 hold what the rule reads
   bindir=$(awk '/^bindir: / { print $2; exit }' "$work/spec")
-  mapfile -t exes < <(awk '/^[a-z_]+:/ { key = $1; next } key == "executables:" && /^- / { print $2 }' "$work/spec")
-  mapfile -t paths < <(awk '/^[a-z_]+:/ { key = $1; next } key == "require_paths:" && /^- / { print $2 }' "$work/spec")
-  mapfile -t exts < <(awk '/^[a-z_]+:/ { key = $1; next } key == "extensions:" && /^- / { print $2 }' "$work/spec")
+  text=$(awk '/^[a-z_]+:/ { key = $1; next } key == "executables:" && /^- / { print $2 }' "$work/spec") || return 1
+  text_lines exes "$text"
+  text=$(awk '/^[a-z_]+:/ { key = $1; next } key == "require_paths:" && /^- / { print $2 }' "$work/spec") || return 1
+  text_lines paths "$text"
+  text=$(awk '/^[a-z_]+:/ { key = $1; next } key == "extensions:" && /^- / { print $2 }' "$work/spec") || return 1
+  text_lines exts "$text"
   ((${#paths[@]} > 0)) || paths=(lib)
   bindir=${bindir:-bin}
   for path in "${paths[@]}"; do
@@ -426,10 +453,11 @@ _ruby_imports_read() {
   done
   for path in "${paths[@]}"; do
     [[ -d "$work/tree/$path" ]] || continue
-    while IFS= read -r -d '' name; do
+    nul_fields found find_sorted "$work/tree/$path" -type f -name '*.rb' || return 1
+    for name in "${found[@]}"; do
       name=${name#"$work/tree/"}
       [[ "$name" != *$'\t'* ]] && ! has_control "$name" && files+=("$name")
-    done < <(find "$work/tree/$path" -type f -name '*.rb' -print0 | sort -z)
+    done
   done
   for name in "${exes[@]}"; do
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ && -f "$work/tree/$bindir/$name" ]] && files+=("$bindir/$name")
@@ -517,7 +545,8 @@ _ruby_imports_classify() {
   for path in "${!reqs[@]}"; do
     while IFS=$'\t' read -r scope type req; do
       [[ -n "$req" && "$type" != relative && -z "${ext[$req]:-}" ]] || continue
-      [[ -z "$(_ruby_own_file "$tree" "$type" "$req" "${rps[@]}")" && -z "${builtin[${req%.rb}]:-}" ]] || continue
+      own=$(_ruby_own_file "$tree" "$type" "$req" "${rps[@]}") || return 1
+      [[ -z "$own" && -z "${builtin[${req%.rb}]:-}" ]] || continue
       if [[ -n "${reached[$path]:-}" && "$scope" == module ]]; then
         required[${req%.rb}]=1
       else
@@ -556,7 +585,8 @@ _ruby_owners() {
     [[ "$req" =~ ^[A-Za-z0-9_][A-Za-z0-9_/-]*(\.[A-Za-z0-9_-]+)*$ ]] && words+=("${req//./\\.}")
   done
   ((${#words[@]} > 0)) || return 0
-  mapfile -t alternations < <(files_index_alternations "${words[@]}")
+  out=$(files_index_alternations "${words[@]}") || return 1
+  text_lines alternations "$out"
   for alternation in "${alternations[@]}"; do
     out=$(files_index_owner "^usr/lib/ruby/(3\\.[0-9]+\\.0/(x86_64-linux/)?|gems/[^/]+/gems/[^/]+/lib/)($alternation)\\.(rb|so)\$") ||
       return 1
@@ -570,22 +600,29 @@ _ruby_owners() {
 # Print the notes of pkgname $3 of .SRCINFO $2 of package file $1, with RB_REQUIRED, RB_OPTIONAL and
 # RB_ERRORS of the release and the owners of file $5; $4 is the number of pkgnames, more than one names it
 _ruby_imports_notes() {
-  local LC_ALL=C file=$1 srcinfo=$2 prefix="" req dep owner met entry first path pkg
+  local LC_ALL=C file=$1 srcinfo=$2 prefix="" req dep owner met entry first path pkg text
   local -A in_depends=() in_opt=() noted=() table=() mapped=()
-  local -a owners skips all=("${RB_REQUIRED[@]}" "${RB_OPTIONAL[@]}")
+  local -a owners skips deps all=("${RB_REQUIRED[@]}" "${RB_OPTIONAL[@]}")
   (($4 < 2)) || prefix="$3: "
-  mapfile -t skips < <(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")')
-  while IFS= read -r dep; do
+  text=$(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")') || return 1
+  text_lines skips "$text"
+  text=$(srcinfo_depends "$srcinfo" "$3" depends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_depends[$dep]=1
     ! arch_package "$dep" 2>/dev/null || in_depends[$PKG_NAME]=1
-  done < <(srcinfo_depends "$srcinfo" "$3" depends)
-  while IFS= read -r dep; do
+  done
+  text=$(srcinfo_depends "$srcinfo" "$3" optdepends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_opt[$dep]=1
     ! arch_package "$dep" 2>/dev/null || in_opt[$PKG_NAME]=1
-  done < <(srcinfo_depends "$srcinfo" "$3" optdepends)
-  while IFS= read -r dep; do
+  done
+  text=$(srcinfo_pkgnames "$srcinfo") || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_depends[$dep]=1
-  done < <(srcinfo_pkgnames "$srcinfo")
+  done
   in_depends[ruby]=1
   # Packages that ruby depends on come with it, as rubygems does
   ruby_version
@@ -599,9 +636,10 @@ _ruby_imports_notes() {
     [[ -z "$path" ]] || table[$path]+="$pkg"$'\n'
   done <"$5"
   # The first entry of each key wins, as in ruby_map
+  text=$(_ruby_map_lines "$file") || return 1
   while IFS=$'\t' read -r path pkg; do
     [[ -z "$path" || -n "${mapped[$path]+set}" ]] || mapped[$path]=$pkg
-  done < <(_ruby_map_lines "$file")
+  done <<<"$text"
   for req in "${all[@]}"; do
     ! rules_late || return 3
     { [[ -z "${noted[$req]:-}" ]] && ! _ruby_skipped "$req" "${skips[@]}"; } || continue
