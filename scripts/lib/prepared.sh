@@ -523,7 +523,7 @@ _rebuild_pkgrel() {
 # Args: $1=line, $2=old version, $3=new version, $4=old upstream version, $5=new upstream version,
 #       $6=arch names, which stay as they are, separated by spaces
 _bump_version() {
-  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept
+  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept short=-1
   if [[ -z "$old" ]]; then
     printf '%s\n' "$rest"
     return 0
@@ -545,6 +545,7 @@ _bump_version() {
   old="${old%%+*}"
   new="${new%%+*}"
   if [[ "${old%.*}" == *.* ]]; then
+    short=${#olds[@]}
     olds+=("${old%.*}")
     news+=("${new%.*}")
   fi
@@ -570,8 +571,10 @@ _bump_version() {
     fi
     matched=false
     for i in "${!olds[@]}"; do
-      # Empty forms, as before the + of +1, would match at every position and never move on
-      if [[ -n "${olds[$i]}" && "${lead:${#1}-${#rest}:1}" != [0-9.] && "$rest" == "${olds[$i]}"* && "${rest:${#olds[$i]}:1}" != [0-9] ]]; then
+      # Empty forms, as before the + of +1, would match at every position and never move on; the
+      # version without its last component before a dot and a digit is part of another, as in dep-1.2.9
+      if [[ -n "${olds[$i]}" && "${lead:${#1}-${#rest}:1}" != [0-9.] && "$rest" == "${olds[$i]}"* && "${rest:${#olds[$i]}:1}" != [0-9] ]] &&
+        { ((i != short)) || [[ "${rest:${#olds[$i]}:2}" != .[0-9] ]]; }; then
         out+="${news[$i]}"
         rest="${rest:${#olds[$i]}}"
         matched=true

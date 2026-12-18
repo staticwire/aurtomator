@@ -8518,6 +8518,16 @@ write_srcinfo_line() {
   [ "$status" -eq 0 ]
 }
 
+# 1.2 of 1.2.3 followed by a dot and a digit is part of another version
+@test "check_prepared_srcinfo: keeps another version of the same major.minor" {
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 1.2.3 "source = https://example.com/dep-1.2.9.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 1.3.0 "source = https://example.com/dep-1.2.9.tar.gz"
+  run check_prepared_srcinfo "_dep=dep-1.2.9" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.3.0
+  [ "$status" -eq 0 ]
+  run _bump_version "https://example.com/1.2/demo-1.2.3/dep-1.2.9/1.2.3.tar.gz" 1.2.3 1.3.0 "" "" ""
+  [ "$output" = "https://example.com/1.3/demo-1.3.0/dep-1.2.9/1.3.0.tar.gz" ]
+}
+
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
   write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.13.0+dev+1853+g6edb38ca98 "provides = neovim=0.13.0"
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.14.0+dev+5+gabcdef0 "provides = neovim=0.14.0"
