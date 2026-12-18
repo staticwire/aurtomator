@@ -3296,6 +3296,30 @@ EOF
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
 }
 
+# The commit takes no YAML whose checkout copy is a link, so Hand over compares no YAML of builder with the target
+@test "check-updates: Hand over compares no YAML of builder with a checkout YAML that is a link" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
+  mkdir -p "$ws/packages" "$work/packages"
+  printf '%s\n' "name: foo" "strategy: github-release" "upstream:" "  project: demo/demo" "current: 1.0.0" >"$BATS_TEST_TMPDIR/foo.yml"
+  ln -s "$BATS_TEST_TMPDIR/foo.yml" "$ws/packages/foo.yml"
+  cp "$BATS_TEST_TMPDIR/foo.yml" "$work/packages/foo.yml"
+  yq -i '.upstream.project = "other/demo"' "$work/packages/foo.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [ -f "$results/packages/foo.yml" ]
+}
+
+@test "check-updates: Hand over copies no YAML whose name holds a package name with more after it" {
+  local work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
+  mkdir -p "$work/packages"
+  echo "current: 2.0" >"$work/packages/foo.yml"
+  echo "current: 2.0" >"$work/packages/a.yml%.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  run env LC_ALL=C ls -A "$results/packages"
+  [ "$output" = "foo.yml" ]
+}
+
 # update-readme.sh writes a page of the package table for each first letter past the limit of the README
 @test "check-updates: Hand over copies the pages of the package table alone" {
   local work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
