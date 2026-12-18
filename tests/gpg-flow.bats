@@ -496,6 +496,48 @@ expired_subkey() {
   [ "$output" = "$(lines_of HEAD "key $sub expired")" ]
 }
 
+# Helper: key $1 of keyring $TEST_TMPDIR/sigexp, made ten days ago with a signing subkey, whose gpg makes
+# signatures that expire after one day inside that day; prints the fingerprint of the key
+expired_signature() {
+  local exp="$TEST_TMPDIR/sigexp" past fpr
+  past=$(($(date +%s) - 10 * 86400))
+  mkdir -m 0700 "$exp"
+  gpg --homedir "$exp" --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-gen-key "$1" ed25519 cert never 2>/dev/null
+  fpr=$(gpg --homedir "$exp" --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  gpg --homedir "$exp" --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-add-key "$fpr" ed25519 sign never 2>/dev/null
+  printf '%s\n' "faked-system-time $((past + 3600))" 'default-sig-expire 1d' >"$exp/gpg.conf"
+  printf '%s\n' "$fpr"
+}
+
+@test "aur_others: takes a commit of GPG_KEY_ID whose signature expired as own" {
+  local fpr
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  fpr=$(expired_signature 'Test Own <own@test>')
+  GNUPGHOME="$TEST_TMPDIR/sigexp" sig_commit aurtomator aurtomator@users.noreply.github.com \
+    "1.0.0 release from github-release" "$fpr"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.5 release from github-release"
+  gpg --homedir "$TEST_TMPDIR/sigexp" --batch --armor --export "$fpr" | gpg --batch --quiet --import 2>/dev/null
+  GPG_KEY_ID="$fpr" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+@test "aur_others: marks a commit of a key of maintainers/ whose signature expired as expired" {
+  local fpr sub
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  fpr=$(expired_signature 'Tess Old <old@test>')
+  sub=$(gpg --homedir "$TEST_TMPDIR/sigexp" --batch --with-colons --list-keys "$fpr" | awk -F: '$1 == "sub" { print $5 }')
+  GNUPGHOME="$TEST_TMPDIR/sigexp" sig_commit "Tess Old" old@test "Add a patch" "$fpr"
+  mkdir "$TEST_TMPDIR/maintainers"
+  gpg --homedir "$TEST_TMPDIR/sigexp" --batch --armor --export "$fpr" >"$TEST_TMPDIR/maintainers/$fpr.asc"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key $sub expired")" ]
+}
+
 @test "aur_others: lists every commit when revoked subkeys of GPG_KEY_ID made all its signatures" {
   local fpr sub
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -762,6 +804,13 @@ EOF
   [ -n "$stderr" ]
 }
 
+@test "aur_signers: prints no key when GPG_KEY_ID matches more than one key" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  GPG_KEY_ID=test run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # === setup.sh GPG step with real keys ===
 
 @test "gpg-real: setup.sh refuses a master key" {
@@ -922,4 +971,13 @@ EOF
     --gpg-key "$WITHPASS_SUBKEY_ID" --non-interactive
   [ "$status" -eq 0 ]
   grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
+}
+
+@test "aur_own_commit: fails on a ref that names no commit" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  stage_aur_update
+  run aur_own_commit "$AUR_DIR" 0123456789abcdef0123456789abcdef01234567 ""
+  [ "$status" -eq 1 ]
+  run aur_own_commit "$AUR_DIR" "HEAD^{tree}" ""
+  [ "$status" -eq 1 ]
 }
