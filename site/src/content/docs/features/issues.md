@@ -43,6 +43,8 @@ Whoever can push to the AUR repository of a package, a co-maintainer for example
 
 With [GPG signing](/gpg-signing/), own commits carry a good signature of the key of `GPG_SIGNING_KEY`, also one of its expired subkeys. Logs whose signatures of that key all come from revoked subkeys hold no own commit, so the notice lists every commit of the log, see [Replace the subkey](/gpg-signing/#replace-the-subkey). Without signing, and in a log without a signature of that key, own commits are those whose author has the name and email of the AUR commits of aurtomator: `AUR_GIT_NAME` and `AUR_GIT_EMAIL`, or `aurtomator` and `aurtomator@users.noreply.github.com` without them. Anyone who pushes to the AUR repository can write that name and email into a commit, which then counts as own. Signing needs your key, so in a log with your signatures such commits open the notice.
 
+Without signing, own commits are those under the current `AUR_GIT_NAME` and `AUR_GIT_EMAIL`. Packages whose AUR log holds only commits under other values get no notice at their next push, whatever commits of others the log holds, and later pushes take that push as their own commit.
+
 Commits with a good signature of a key in `maintainers/` of your repository stay out of the list wherever they stand above the own commit, and the commits of others below them stay in it. Commits of revoked and expired keys of `maintainers/` open the notice. The list works without signing of your own, see [Keys of co-maintainers](/gpg-signing/#keys-of-co-maintainers).
 
 The notice lists the commits of others newest first with the short commit, the author name, the signature mark and the subject in a code block, 20 at most and the count of the rest, and links the AUR log of the package. The marks:
