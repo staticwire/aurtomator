@@ -4735,8 +4735,8 @@ case "$endpoint" in
       git ls-tree -r -t -z "$(git write-tree --missing-ok)" |
         jq -Rs 'split("\u0000") | map(select(test("^[0-7]+ tree ")) | split("\t") | {key: (.[1:] | join("\t")), value: .[0][-40:]}) | from_entries'
     )
-    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" \
-      '{sha: "tree-of-head", tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
+    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" --arg cut "${GH_TREE_CUT:-}" \
+      '{sha: "tree-of-head", truncated: ($cut != ""), tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
     ;;
   repos/owner/fork/git/blobs)
     sha=$(tail -n 1 "$GH_LOG.blobs" | jq -r .content | command -p base64 -d | git hash-object --stdin)
@@ -4761,7 +4761,7 @@ case "$endpoint" in
         [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
         [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
         jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
-      done | jq -s '{sha: "tree", tree: .}')
+      done | jq -s --arg cut "${GH_NEW_TREE_CUT:-}" '{sha: "tree", truncated: ($cut != ""), tree: .}')
     ;;
   repos/owner/fork/git/commits) json='{"sha": "commit"}' ;;
   "repos/owner/fork/git/refs/heads/${GH_REF:-main}") json='{}' ;;
@@ -4779,7 +4779,8 @@ EOF
 # Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
 # and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
 # a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
-# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
+# lists path $GH_TREE_KEEPS in the new tree when the tree request removes it, and marks the listing of
+# the tree of the head cut with $GH_TREE_CUT and the listing of the new tree with $GH_NEW_TREE_CUT
 run_commit_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
@@ -4799,7 +4800,7 @@ EOF
   : >"$SUDO_LOG"
   step_run publish "Commit changes via API" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" SUDO_LOG="$SUDO_LOG" REPO=owner/fork BRANCH="${COMMIT_BRANCH:-main}" GH_REF="${GH_REF:-main}" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" GH_TREE_CUT="${GH_TREE_CUT:-}" GH_NEW_TREE_CUT="${GH_NEW_TREE_CUT:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
     GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" GH_TREE_KEEPS="${GH_TREE_KEEPS:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     RESULTS="$BATS_TEST_TMPDIR/results" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -4835,7 +4836,7 @@ run_defer_step() {
   ln -sfn "$BATS_TEST_DIRNAME/.." "$ws/aurtomator"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" REPO=owner/fork BRANCH="${DEFER_BRANCH:-main}" GH_REF="${GH_REF:-main}" DATA="$data" \
     GH_BLOBS="$BATS_TEST_TMPDIR/blobs" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" GH_TREE_CUT="${GH_TREE_CUT:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4913,6 +4914,16 @@ deferred() {
   [ -f "$prepared/foo/PKGBUILD" ]
   [ ! -e "$prepared/bar" ]
   [ "$(deferred)" = bar ]
+}
+
+@test "check-updates: publish defers every package on a cut listing of the tree of the branch" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared"
+  make_commit_repo
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree README.md)" GH_TREE_CUT=1 run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ ! -e "$prepared/bar" ]
+  [ "$(sort "$BATS_TEST_TMPDIR/data/handoff/status/_unverified")" = $'bar\nfoo' ]
 }
 
 @test "check-updates: publish defers nothing when the branch kept the YAMLs of the run" {
@@ -5167,6 +5178,22 @@ deferred() {
   GH_HEAD=$MOVED GH_TREE_FAIL=1 run_commit_step
   [ "$status" -ne 0 ]
   no_commit
+}
+
+# GitHub cuts the recursive listing of a tree past 100,000 entries or 7 MB
+@test "check-updates: the commit step fails on a cut listing of the tree of a moved head" {
+  make_commit_repo README.md="new table"
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/bar.yml)" GH_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  no_commit
+}
+
+@test "check-updates: the commit step stops on a cut listing of the new tree" {
+  make_commit_repo README.md="new table"
+  GH_NEW_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
 }
 
 @test "check-updates: the commit step adds the files of stats/ the checkout does not have yet" {

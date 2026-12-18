@@ -853,13 +853,17 @@ jobs:
           git_ws() { git -c safe.directory="$PWD" "$@"; }
           [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]] || exit 0
           BASE_TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.tree.sha')
+          # Entries print as path and sha, so the word truncated alone marks a listing that GitHub cut
           remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
-            --jq '.tree[] | select(.type == "blob" or .path == "maintainers") | .path + " " + .sha')
-          keys_moved=""
+            --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob" or .path == "maintainers") | .path + " " + .sha) end')
+          all_wait=""
+          if [[ "$remote" == truncated ]]; then
+            all_wait=1
+            echo "::notice::GitHub cut the listing of the tree of $BRANCH, so every package waits for the next run"
           # The id of a tree covers the names and the contents of all its files, which git lists quoted
-          if [[ "$(git_ws rev-parse -q --verify HEAD:maintainers || true)" != \
+          elif [[ "$(git_ws rev-parse -q --verify HEAD:maintainers || true)" != \
             "$(awk 'NF == 2 && $1 == "maintainers" { print $2 }' <<<"$remote")" ]]; then
-            keys_moved=1
+            all_wait=1
             echo "::notice::maintainers/ changed on $BRANCH during the run, so every package waits for the next run"
           fi
           mkdir -p "$DATA/handoff/status"
@@ -868,7 +872,7 @@ jobs:
             name=${name##*/}
             [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]] || continue
             file="packages/$name.yml"
-            if [[ -z "$keys_moved" ]]; then
+            if [[ -z "$all_wait" ]]; then
               grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file" 2>/dev/null)" <<<"$remote" && continue
               # The YAML commit of an earlier attempt of this run writes the state of its pushes alone
               blob=$(awk -v f="$file" '$1 == f { print $2 }' <<<"$remote")
@@ -1192,8 +1196,13 @@ jobs:
           # The new tree replaces each changed file whole. When a commit pushed during the run
           # changed one of them, this run commits nothing and the next run starts from the new head.
           if [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]]; then
+            # Entries print as path and sha, so the word truncated alone marks a listing that GitHub cut
             remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
-              --jq '.tree[] | select(.type == "blob") | .path + " " + .sha')
+              --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob") | .path + " " + .sha) end')
+            if [[ "$remote" == truncated ]]; then
+              echo "::error::GitHub cut the listing of the tree of $BRANCH, so the statuses of this run are not committed"
+              exit 1
+            fi
             for file in "${changed[@]}"; do
               if [[ -e "$file" ]]; then
                 grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file")" <<<"$remote" && continue
@@ -1236,7 +1245,7 @@ jobs:
                 '{path: $path, mode: $mode, type: "blob", sha: $sha}' >>"$entries"
             done
           }
-          # Set TREE_SHA to the tree of $entries, and fail when GitHub refuses it or a path of the tree
+          # Set TREE_SHA to the tree of $entries, and fail when GitHub refuses it or cuts its listing, or a path of the tree
           # differs from its file; jq reads bytes that are no UTF-8 as other characters
           make_tree() {
             local listing file
@@ -1244,7 +1253,8 @@ jobs:
               gh api "repos/$REPO/git/trees" --jq '.sha' --method POST -H "Content-Type: application/json" --input -) ||
               return 1
             listing=$(gh api "repos/$REPO/git/trees/$TREE_SHA?recursive=1" \
-              --jq '.tree[] | select(.type == "blob") | .path + " " + .sha') || return 1
+              --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob") | .path + " " + .sha) end') || return 1
+            [[ "$listing" != truncated ]] || return 1
             for file in "${changed[@]}"; do
               if [[ -n "${removed[$file]:-}" ]]; then
                 ! grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$listing") || return 1
