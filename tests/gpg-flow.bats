@@ -981,3 +981,11 @@ EOF
   run aur_own_commit "$AUR_DIR" "HEAD^{tree}" ""
   [ "$status" -eq 1 ]
 }
+
+@test "aur_own_commit: fails when git log fails on the authors of the AUR clone" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  stage_aur_update
+  fail_git '--format=%H%x00%an%x00%ae'
+  run aur_own_commit "$AUR_DIR" HEAD ""
+  [ "$status" -eq 1 ]
+}

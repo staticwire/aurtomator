@@ -2518,6 +2518,16 @@ alerts:
   [[ "$output" == *"'alerts[0].note' must be one line of text: put 2024 in quotes"* ]]
 }
 
+@test "lib.sh: fired_alerts fails when yq fails on the number of alerts" {
+  create_test_package "pkg" "github-release" "alerts:
+  - match: '^29\\+'
+    hold: true
+    note: Raise makedepends java-environment to 28"
+  refuse_yq '.alerts | length'
+  run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" 28+25 29+1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 1 ]
+}
+
 # === pep440.sh ===
 
 # Helper: checks pep440_cmp on lines of "a b order" in one shell, and prints the lines that fail
@@ -9865,6 +9875,24 @@ current: '2026.10.01'"
   [ "$status" -eq 1 ]
 }
 
+@test "fixed_tag: exits 2 when yq fails, and source_record_write writes nothing" {
+  local c a yml="$TEST_TMPDIR/packages/pkg.yml"
+  c=$(printf 'c%.0s' {1..40})
+  a=$(printf 'a%.0s' {1..64})
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: models"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.upstream.tag // ""'
+  run bash -c 'source "$0/scripts/lib.sh" && fixed_tag "$1"' "$TEST_TMPDIR" "$yml"
+  [ "$status" -eq 2 ]
+  run bash -c 'source "$0/scripts/lib.sh" && fixed_tag_used "$1"' "$TEST_TMPDIR" "$yml"
+  [ "$status" -eq 1 ]
+  run bash -c 'source "$0/scripts/lib.sh" && source_record_write "$1" "$2" "$3" /dev/null ""' "$TEST_TMPDIR" "$yml" "$c" "$a"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+}
+
 # GitHub redirects www, latest/download and the old names of a renamed project to the assets of a release
 @test "release_assets_used: finds the assets of the release by file name in every GitHub URL form" {
   local srcinfo="$BATS_TEST_TMPDIR/.SRCINFO" url
@@ -10513,6 +10541,29 @@ moved_package() {
   project: owner/repo
 current: '1.0.0'
 ${1:-}"
+}
+
+@test "check-all: fails, and writes no rebuild, when yq fails on accept_moved" {
+  moved_package "accept_moved:
+  commit: $(repeat_char e 40)"
+  stand_in_source "$(repeat_char f 40)" ""
+  refuse_yq '.accept_moved.commit // ""'
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 1 ]
+  run ! grep -q new_build "$TEST_TMPDIR/.status/pkg"
+}
+
+@test "state-only.sh: fails when yq fails on accept_moved or on the keys of a push" {
+  local e
+  e=$(repeat_char e 40)
+  printf '%s\n' 'name: foo' "current: '1.0'" >"$TEST_TMPDIR/plain.yml"
+  printf '%s\n' 'name: foo' "current: '1.0'" 'accept_moved:' "  commit: $e" >"$TEST_TMPDIR/accept.yml"
+  refuse_yq 'has("accept_moved")'
+  run "$TEST_TMPDIR/scripts/state-only.sh" "$TEST_TMPDIR/accept.yml" "$TEST_TMPDIR/plain.yml"
+  [ "$status" -ne 0 ]
+  refuse_yq "current_source] $TEST_TMPDIR/plain.yml"
+  run "$TEST_TMPDIR/scripts/state-only.sh" --branch "$TEST_TMPDIR/plain.yml" "$TEST_TMPDIR/accept.yml"
+  [ "$status" -ne 0 ]
 }
 
 @test "check-all: keeps a package up to date while upstream gives the sources of current_source" {

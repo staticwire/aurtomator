@@ -30,7 +30,9 @@ MAX_ANSWER_MB=$(answer_mb_from "$max_mb") || exit 1
 api="https://api.github.com/repos/${project}"
 tag="" commit="" release="" twins=()
 # Fixed tags give no version
-fixed_name=$(fixed_tag "$PKG_FILE") || fixed_name=""
+fixed_rc=0
+fixed_name=$(fixed_tag "$PKG_FILE") || fixed_rc=$?
+((fixed_rc < 2)) || exit 1
 
 # github_prefetch keeps the latest release of github-release packages with the commit of its tag
 if [[ -z "$fixed_name" && -z "$GIVEN_TAG" && -n "${AURTOMATOR_RUN_CACHE:-}" && -f "$(_github_cached "${api}/releases/latest")" ]]; then

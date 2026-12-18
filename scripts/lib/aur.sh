@@ -144,7 +144,10 @@ aur_own_commit() {
   local -a list chunk
   local i j found own="" named="" signed=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
-  mapfile -d '' list < <(pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  nul_fields list pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2" || {
+    log_err "'git log' failed with exit code $? on the authors of the AUR clone"
+    return 1
+  }
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
     [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
       named=${list[i]}

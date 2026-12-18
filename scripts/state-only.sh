@@ -12,9 +12,15 @@ fi
 drop='del(.current, .current_asset, .current_source, .last_updated, .arch_wait, .arch_out)'
 pushed='[.current, .current_source]'
 # Removals of accept_moved on the branch alone are the maintainer taking the accept back
-if [[ "$(yq 'has("accept_moved")' "$1")" != true ]] &&
-  [[ -z "$branch" || "$(yq -o json -I0 "$pushed" "$1")" != "$(yq -o json -I0 "$pushed" "$2")" ]]; then
-  drop+=' | del(.accept_moved)'
+has_accept=$(yq 'has("accept_moved")' "$1")
+if [[ "$has_accept" != true ]]; then
+  new_pushed=""
+  old_pushed=""
+  if [[ -n "$branch" ]]; then
+    new_pushed=$(yq -o json -I0 "$pushed" "$1")
+    old_pushed=$(yq -o json -I0 "$pushed" "$2")
+  fi
+  [[ -n "$branch" && "$new_pushed" == "$old_pushed" ]] || drop+=' | del(.accept_moved)'
 fi
 new=$(yq "$drop | ... comments=\"\"" "$1")
 old=$(yq "$drop | ... comments=\"\"" "$2")

@@ -62,6 +62,20 @@ usage_line() {
   fi
 }
 
+# Set array $1 to the fields that command $2 with its arguments prints, each ended by a NUL; fails as the
+# command fails: variables hold no NUL, and process substitutions drop the exit code
+nul_fields() {
+  local -n nul_fields_out=$1
+  local nul_fields_file nul_fields_rc=0
+  nul_fields_out=()
+  nul_fields_file=$(mktemp) || return 1
+  "${@:2}" >"$nul_fields_file" || nul_fields_rc=$?
+  # shellcheck disable=SC2034 # the caller reads the array that the name refers to
+  ((nul_fields_rc != 0)) || mapfile -d '' nul_fields_out <"$nul_fields_file"
+  rm -f -- "$nul_fields_file"
+  return "$nul_fields_rc"
+}
+
 # === YAML (via yq) ===
 
 # Read a field of a YAML file

@@ -1606,6 +1606,54 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
+@test "publish-pkg: pushes nothing when yq fails on current" {
+  setup_publish
+  refuse_yq '.current // ""'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "publish-pkg: fails when git fails on the tree of the AUR head past base" {
+  local head
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  fail_git "$head^{tree}"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+}
+
+@test "publish-pkg: writes nothing at the version on the AUR when yq fails on a key of its state" {
+  local query yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  for query in '.current // ""' '.arch_wait.version // ""'; do
+    refuse_yq "$query"
+    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+    [ "$status" -eq 1 ]
+    cmp "$yml" "$TEST_TMPDIR/yml.before"
+  done
+}
+
+@test "publish-pkg: writes nothing when git log fails on the authors of its own head once" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  yq -i '.current = "1.0.0" | .last_updated = "2001-01-01"' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  fail_git '--format=%H%x00%an%x00%ae' once
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+}
+
 # The run that pushed can end before its YAML commit and its notice, so the sync reports the push
 @test "publish-pkg: lists the commits of others under its own head when the YAML lags the AUR" {
   local work="$TEST_TMPDIR/aur-work-demo" other
@@ -3260,14 +3308,6 @@ setup_lost_push() {
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
-}
-
-# Helper: yq that refuses the writes whose expression holds $1 and runs the real yq for the rest
-refuse_yq() {
-  local real
-  real=$(command -v yq)
-  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$1" "$real" >"$TEST_TMPDIR/mock-bin/yq"
-  chmod +x "$TEST_TMPDIR/mock-bin/yq"
 }
 
 # The YAML of a push takes all of its writes or none, so the next run finds the push
@@ -9514,6 +9554,35 @@ write_srcinfo_archs() {
   [[ "$output" == *"puts aarch64 back with source_aarch64 = https://example.com/demo-1.1-aarch64.tar.gz in pkgbase = demo, expected source_aarch64 = $url in pkgbase = demo"* ]]
 }
 
+@test "arch state: fails and writes nothing when yq fails on arch_out or arch_wait" {
+  local a b yml="$TEST_TMPDIR/packages/demo.yml"
+  a=$(printf 'a%.0s' {1..40})
+  b=$(printf 'b%.0s' {1..40})
+  create_test_package demo github-release "current: '1.0.0'
+arch_out:
+  aarch64: $a
+arch_wait:
+  version: 1.0.0
+  since: '2026-01-01'
+  commit: $a
+  arches: aarch64"
+  write_pkgbuild "$TEST_TMPDIR/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.arch_out // {} | keys'
+  run arches_back "$yml" ""
+  [ "$status" -eq 1 ]
+  run arch_state_after "$yml" "x86_64" "" "" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.arch_wait.since // ""'
+  run set_arch_wait "$yml" 1.0.0 2026-01-01 "$b" riscv64
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.arch_wait.commit // ""'
+  run wait_out "$yml" "$TEST_TMPDIR" "x86_64" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+}
+
 # Arch names without a letter could equal a version, and then the old version would stay
 @test "_bump_version: takes no arch name without a letter" {
   run _bump_version "https://example.com/64/app-64.tar.gz" 64 65 "" "" "x86_64 64"
@@ -10350,6 +10419,26 @@ publish_skip_rebuild() {
   publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+}
+
+@test "publish-pkg --rebuild: pushes nothing on the own rebuild when yq fails on accept_moved" {
+  setup_skip_rebuild
+  refuse_yq '.accept_moved.aur // ""'
+  publish_skip_rebuild --rebuild
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
+}
+
+@test "publish-pkg --rebuild: pushes nothing on the own rebuild when git log fails on its authors once" {
+  setup_skip_rebuild
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | sed $'s/^\tpkgrel = .*/\tpkgrel = 4/' >"$TEST_TMPDIR/rebuild.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$TEST_TMPDIR/head.before"
+  fail_git '--format=%H%x00%an%x00%ae' once
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
 }
 
 @test "publish-pkg --rebuild: pushes the rebuild on top of a rebuild of another author" {

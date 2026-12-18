@@ -69,14 +69,14 @@ _fired_alerts() {
   local file="$1" current="$2" latest="$3" offline="${4:-}" count i kind value rc action note change hold
   local -A listed=()
   PY_STATE=""
-  count=$(pkg_get "$file" '.alerts | length')
+  count=$(pkg_get "$file" '.alerts | length') || return 1
   for ((i = 0; i < count; i++)); do
-    kind=$(pkg_get "$file" ".alerts[$i] | [keys[] | select(. == \"when\" or . == \"from\" or . == \"match\" or . == \"requires\")] | join(\" \")")
+    kind=$(pkg_get "$file" ".alerts[$i] | [keys[] | select(. == \"when\" or . == \"from\" or . == \"match\" or . == \"requires\")] | join(\" \")") || return 1
     if [[ ! "$kind" =~ ^(when|from|match|requires)$ ]]; then
       log_err "'alerts[$i]' must hold exactly one of 'when', 'from', 'match', 'requires'"
       return 1
     fi
-    value=$(pkg_get "$file" ".alerts[$i].$kind")
+    value=$(pkg_get "$file" ".alerts[$i].$kind") || return 1
     hold=$(pkg_bool "$file" ".alerts[$i].hold") || return 1
     if [[ "$kind" == when && "$value" != major ]]; then
       log_err "'alerts[$i].when' must be 'major', got '$value'"

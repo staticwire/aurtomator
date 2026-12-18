@@ -290,7 +290,10 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
     cat "${tmp_dir}/PKGBUILD.sums" >"${aur_dir}/PKGBUILD"
   fi
   # Fixed tags rebuild for new assets, and a SKIP takes each asset as it is
-  [[ -z "$REBUILD" ]] || ! fixed_tag "$PKG_FILE" >/dev/null || same_rebuild
+  if [[ -n "$REBUILD" ]]; then
+    tag_fixed=$(fixed_tag_used "$PKG_FILE") || exit 1
+    [[ "$tag_fixed" != yes ]] || same_rebuild
+  fi
   # makepkg checks no source here, so the signed git tags of validpgpkeys are checked alone
   read_signers
   mapfile -t signed_sources < <(pgp_signed_sources "${tmp_dir}/signers.SRCINFO")
@@ -317,8 +320,11 @@ else
   }
   # Rebuilds whose sources all keep the real checksums of the AUR change pkgrel alone; fixed tags
   # rebuild for new assets, whose checksums are real beside a SKIP
-  if [[ -n "$REBUILD" ]] && { ! has_skip_checksums "${aur_dir}/PKGBUILD" || fixed_tag "$PKG_FILE" >/dev/null; }; then
-    same_rebuild
+  if [[ -n "$REBUILD" ]]; then
+    tag_fixed=$(fixed_tag_used "$PKG_FILE") || exit 1
+    if ! has_skip_checksums "${aur_dir}/PKGBUILD" || [[ "$tag_fixed" == yes ]]; then
+      same_rebuild
+    fi
   fi
   read_signers
   if ((${#pgp_keys[@]} == 0)); then

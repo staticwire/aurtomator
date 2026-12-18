@@ -746,10 +746,13 @@ find_asset() {
 
 # Succeeds for package file $1 of a strategy whose versions are GitHub tags, or the assets of a fixed one
 source_strategy() {
-  case "$(pkg_get "$1" '.strategy // ""')" in
+  local strategy fixed
+  strategy=$(pkg_get "$1" '.strategy // ""') || exit 1
+  case "$strategy" in
     github-release | github-tag) return 0 ;;
   esac
-  fixed_tag "$1" >/dev/null
+  fixed=$(fixed_tag_used "$1") || exit 1
+  [[ "$fixed" == yes ]]
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS, SOURCE_TAG and SOURCE_NAMES to what check-source.sh reads for version $2 of
@@ -773,12 +776,12 @@ observe_source() {
 # Print field<TAB>value for each field of map $2 of package file $1, or of map $3, whose value in $2 is
 # not what upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
 source_map_diff() {
-  local field value observed
+  local field value other observed
   for field in commit assets; do
-    value=$(pkg_get "$1" ".$2.$field // \"\"")
-    if [[ -z "$value" ]] && [[ -z "${3:-}" || -z "$(pkg_get "$1" ".$3.$field // \"\"")" ]]; then
-      continue
-    fi
+    value=$(pkg_get "$1" ".$2.$field // \"\"") || return 1
+    other=""
+    [[ -n "$value" || -z "${3:-}" ]] || other=$(pkg_get "$1" ".$3.$field // \"\"") || return 1
+    [[ -n "$value" || -n "$other" ]] || continue
     observed=$SOURCE_COMMIT
     [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
     [[ "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
@@ -788,7 +791,7 @@ source_map_diff() {
 # Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream gives,
 # check for a current_source of other sources or none in the first checks of the run with SOURCE_FIRST, else nothing
 source_current() {
-  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed
+  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed fixed
   SOURCE_FLAG="" SOURCE_FIRST=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
@@ -798,7 +801,7 @@ source_current() {
   observe_source "$pkg" "$version"
   [[ -n "$SOURCE_COMMIT" ]] || return 0
   if [[ "$accept" == true ]]; then
-    diff=$(source_map_diff "$file" accept_moved current_source)
+    diff=$(source_map_diff "$file" accept_moved current_source) || return 1
     if [[ -z "$diff" ]]; then
       SOURCE_FLAG=accept
       return 0
@@ -810,12 +813,16 @@ source_current() {
     done <<<"$diff"
   fi
   if [[ "$record" == true ]]; then
-    [[ -z "$(source_map_diff "$file" current_source)" ]] || SOURCE_FLAG=check
+    diff=$(source_map_diff "$file" current_source) || return 1
+    [[ -z "$diff" ]] || SOURCE_FLAG=check
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
     SOURCE_FLAG=check SOURCE_FIRST=true
   fi
   # Upstream uploads the assets of fixed tags anew, and prepare hands over the files of the AUR when their checksums stay
-  [[ "$SOURCE_FLAG" != check ]] || ! fixed_tag "$file" >/dev/null || SOURCE_FLAG=accept
+  if [[ "$SOURCE_FLAG" == check ]]; then
+    fixed=$(fixed_tag_used "$file") || return 1
+    [[ "$fixed" != yes ]] || SOURCE_FLAG=accept
+  fi
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
@@ -966,7 +973,10 @@ find_arches() {
     ARCH_OUT=$first
     ARCH_RECORD=1
     printf '%s\n' "$line" >>"${STATUS_DIR}/_arches"
-    keep_arch_wait "$1" "$line" "$3"
+    if ! keep_arch_wait "$1" "$line" "$3"; then
+      echo "check_failed: arch_wait of packages/${1##*/} stays unwritten" >"${STATUS_DIR}/$2"
+      return 1
+    fi
     return 0
   fi
   [[ "$MODE" == check ]] || return 0
@@ -1019,7 +1029,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines synced
+  local stem yaml_name host rules_lines="" held_lines synced source_diff
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1199,9 +1209,9 @@ run_package() {
       return
     fi
     # Upstream can move the tag back to the sources of current_source, and the close step closes the issue for this line
-    if [[ -z "$SOURCE_FLAG" && -n "$SOURCE_COMMIT" ]] && moved_open "$pkg_name" && source_map_ok "$pkg_file" current_source &&
-      [[ -z "$(source_map_diff "$pkg_file" current_source)" ]]; then
-      record_source "$pkg_name" "$pkg_file"
+    if [[ -z "$SOURCE_FLAG" && -n "$SOURCE_COMMIT" ]] && moved_open "$pkg_name" && source_map_ok "$pkg_file" current_source; then
+      source_diff=$(source_map_diff "$pkg_file" current_source) || return 1
+      [[ -n "$source_diff" ]] || record_source "$pkg_name" "$pkg_file"
     fi
     if [[ "$SOURCE_FLAG" == accept ]]; then
       latest="$current"
@@ -1319,9 +1329,9 @@ run_package() {
   # of them turns the version the AUR has into a rebuild
   if [[ "$MODE" == check && -z "$SOURCE_SEEN" ]] && source_strategy "$pkg_file" && check_time_left; then
     observe_source "$pkg_name" "$latest"
-    if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved &&
-      [[ -z "$(source_map_diff "$pkg_file" accept_moved current_source)" ]]; then
-      SOURCE_FLAG=accept
+    if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved; then
+      source_diff=$(source_map_diff "$pkg_file" accept_moved current_source) || return 1
+      [[ -n "$source_diff" ]] || SOURCE_FLAG=accept
     fi
   elif [[ "$MODE" == prepare || "$MODE" == publish ]]; then
     handed_source "$pkg_name"

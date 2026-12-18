@@ -86,15 +86,17 @@ release_assets_used() {
 }
 
 # Print the tag that holds every version of package file $1, of github-asset and of github-nightly
-# on a fixed tag, or fail for other packages
+# on a fixed tag; exit code 1 for other packages, and 2 when yq fails
 fixed_tag() {
-  local tag
-  case "$(pkg_get "$1" '.strategy // ""')" in
-    github-asset) tag=$(pkg_get "$1" '.upstream.tag // ""') ;;
+  local tag strategy regex channel
+  strategy=$(pkg_get "$1" '.strategy // ""') || return 2
+  case "$strategy" in
+    github-asset) tag=$(pkg_get "$1" '.upstream.tag // ""') || return 2 ;;
     github-nightly)
-      [[ -z "$(pkg_get "$1" '.upstream.nightly_tag_regex // ""')" && -z "$(pkg_get "$1" '.upstream.channel // ""')" ]] ||
-        return 1
-      tag=$(pkg_get "$1" '.upstream.nightly_tag // "nightly"')
+      regex=$(pkg_get "$1" '.upstream.nightly_tag_regex // ""') || return 2
+      channel=$(pkg_get "$1" '.upstream.channel // ""') || return 2
+      [[ -z "$regex" && -z "$channel" ]] || return 1
+      tag=$(pkg_get "$1" '.upstream.nightly_tag // "nightly"') || return 2
       [[ "$tag" != latest && "$tag" != *-* ]] || return 1
       ;;
     *) return 1 ;;
@@ -103,11 +105,23 @@ fixed_tag() {
   printf '%s\n' "$tag"
 }
 
+# Print yes when package file $1 keeps its versions on a fixed tag, and no otherwise; fails when yq fails
+fixed_tag_used() {
+  local rc=0
+  fixed_tag "$1" >/dev/null || rc=$?
+  case $rc in
+    0) echo yes ;;
+    1) echo no ;;
+    *) return 1 ;;
+  esac
+}
+
 # Write current_source of package file $1 with commit $2, and with assets $3 where .SRCINFO $4 downloads
 # one of the release assets of names $5; fixed tags move with each upload
 source_record_write() {
-  local commit=$2 assets=""
-  if [[ -n "$3" ]] && fixed_tag "$1" >/dev/null; then
+  local commit=$2 assets="" fixed=no
+  [[ -z "$3" ]] || fixed=$(fixed_tag_used "$1") || return 1
+  if [[ "$fixed" == yes ]]; then
     commit="" assets=$3
   elif release_assets_used "$4" "$5"; then
     assets=$3

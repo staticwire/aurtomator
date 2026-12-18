@@ -57,15 +57,17 @@ arch_minus() {
 # Write arch_wait of package file $1 for version $2 since $3, with the AUR commit $4 and the
 # arches $5 it waits for when given; a later run of that wait adds the arches it finds missing
 set_arch_wait() {
-  local commit="${4:-}" waits="${5:-}" waited added
-  if [[ "$(pkg_get "$1" '.arch_wait.version // ""')" == "$2" && "$(pkg_get "$1" '.arch_wait.since // ""')" == "$3" ]]; then
+  local commit="${4:-}" waits="${5:-}" waited added version since
+  version=$(pkg_get "$1" '.arch_wait.version // ""') || return 1
+  since=$(pkg_get "$1" '.arch_wait.since // ""') || return 1
+  if [[ "$version" == "$2" && "$since" == "$3" ]]; then
     [[ -n "$commit" && -n "$waits" ]] || return 0
-    waited=$(pkg_get "$1" '.arch_wait.arches // ""')
+    waited=$(pkg_get "$1" '.arch_wait.arches // ""') || return 1
     added=$(arch_minus "$waits" "$waited")
     [[ -n "$added" ]] || return 0
     waits="$waited${waited:+ }$added"
     # The commit stays that of the AUR head at the start of the wait
-    commit=$(pkg_get "$1" '.arch_wait.commit // ""')
+    commit=$(pkg_get "$1" '.arch_wait.commit // ""') || return 1
     commit="${commit:-$4}"
   fi
   if [[ -n "$commit" && -n "$waits" ]]; then
@@ -86,9 +88,10 @@ pkgbuild_assigns_source() {
 # Write the arch state of package file $1 after an update to the arch words $2 that leaves out
 # the arches $3 of AUR commit $4, with PKGBUILD $5; a published version needs no wait, unless $6 keeps it
 arch_state_after() {
-  local arch
-  local -a keys out_arches
-  mapfile -t keys < <(pkg_get "$1" '.arch_out // {} | keys | .[]')
+  local arch listed empty has_wait
+  local -a keys=() out_arches
+  listed=$(pkg_get "$1" '.arch_out // {} | keys | .[]') || return 1
+  [[ -z "$listed" ]] || mapfile -t keys <<<"$listed"
   for arch in "${keys[@]}"; do
     [[ "$arch" =~ ^[a-z0-9_]+$ ]] || continue
     # Arches out that the PKGBUILD has no source_<arch> for can no longer come back
@@ -100,22 +103,22 @@ arch_state_after() {
   for arch in "${out_arches[@]}"; do
     ARCH="$arch" COMMIT="$4" yq -i '.arch_out[strenv(ARCH)] = strenv(COMMIT)' "$1"
   done
-  if [[ "$(pkg_get "$1" 'has("arch_out") and (.arch_out | length) == 0')" == true ]]; then
-    yq -i 'del(.arch_out)' "$1"
-  fi
-  if [[ -z "${6:-}" && "$(pkg_get "$1" 'has("arch_wait")')" == true ]]; then
-    yq -i 'del(.arch_wait)' "$1"
-  fi
+  empty=$(pkg_get "$1" 'has("arch_out") and (.arch_out | length) == 0') || return 1
+  [[ "$empty" != true ]] || yq -i 'del(.arch_out)' "$1"
+  [[ -z "${6:-}" ]] || return 0
+  has_wait=$(pkg_get "$1" 'has("arch_wait")') || return 1
+  [[ "$has_wait" != true ]] || yq -i 'del(.arch_wait)' "$1"
 }
 
 # Print the arches of arch_out of package file $1 that the arches $2 do not
 # name, separated by spaces
 arches_back() {
-  local arch back=""
+  local arch back="" listed
+  listed=$(pkg_get "$1" '.arch_out // {} | keys | .[]') || return 1
   while IFS= read -r arch; do
     [[ -n "$arch" && " $2 " != *" $arch "* ]] || continue
     back+="${back:+ }$arch"
-  done < <(pkg_get "$1" '.arch_out // {} | keys | .[]')
+  done <<<"$listed"
   printf '%s\n' "$back"
 }
 
@@ -143,8 +146,8 @@ wait_out() {
   local -x LC_ALL=C
   local commit arches out arch kept=""
   local -a built
-  commit=$(pkg_get "$1" '.arch_wait.commit // ""')
-  arches=$(pkg_get "$1" '.arch_wait.arches // ""')
+  commit=$(pkg_get "$1" '.arch_wait.commit // ""') || return 1
+  arches=$(pkg_get "$1" '.arch_wait.arches // ""') || return 1
   if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] || ! arch_list_ok "$arches" ||
     ! git -C "$2" cat-file -e "${commit}^{commit}" 2>/dev/null; then
     return 0
@@ -246,9 +249,10 @@ arch_order() {
 # Print the arches of arch_out of package file $3 that $2 and $4 do not name,
 # and write the PKGBUILD and .SRCINFO of each commit in repo $1 to $5/<arch>/
 arch_refs() {
-  local arch commit back=""
+  local arch commit back="" listed
   local -a out_arches
-  read -ra out_arches <<<"$(arches_back "$3" "$4")"
+  listed=$(arches_back "$3" "$4") || return 1
+  read -ra out_arches <<<"$listed"
   for arch in "${out_arches[@]}"; do
     [[ " $2 " != *" $arch "* ]] || continue
     commit=$(ARCH="$arch" yq -r '.arch_out[strenv(ARCH)]' "$3")
