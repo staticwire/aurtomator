@@ -8752,11 +8752,11 @@ write_srcinfo_lookalike() {
   local key
   for key in source source_x86_64; do
     echo "$key"
-    write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0 "$key = git+https://example.com/demo.git#tag=v2.0"
-    write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1 "$key = git+https://example.com/demo.git#tag=v2.1"
-    run check_prepared_srcinfo "$key=('git+https://example.com/demo.git#tag=v2.0')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1
+    write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0 "$key = git+https://example.com/demo.git#tag=stable"
+    write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1 "$key = git+https://example.com/demo.git#tag=next"
+    run check_prepared_srcinfo "$key=('git+https://example.com/demo.git#tag=stable')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1
     [ "$status" -eq 1 ]
-    [[ "$output" == *"line 4 changes a value the 'PKGBUILD' holds as text: $key = git+https://example.com/demo.git#tag=v2.1, expected $key = git+https://example.com/demo.git#tag=v2.0"* ]]
+    [[ "$output" == *"line 4 changes a value the 'PKGBUILD' holds as text: $key = git+https://example.com/demo.git#tag=next, expected $key = git+https://example.com/demo.git#tag=stable"* ]]
   done
 }
 
@@ -8777,6 +8777,25 @@ write_srcinfo_lookalike() {
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.1.0"
   run check_prepared_srcinfo "depends=('glibc>=2.0.1')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 0 ]
+}
+
+# Sources that hold the old version as text download the old file at every update
+@test "check_prepared_srcinfo: stops at a source of the PKGBUILD that holds the old version" {
+  # shellcheck disable=SC2016
+  local text='source=("https://example.com/demo-${pkgver}.tar.gz"
+        "https://example.com/data-2.0.1.tar.gz")'
+  local data=$'\n\t''source = https://example.com/data-2.0.1.tar.gz'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = https://example.com/demo-2.0.1.tar.gz$data"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = https://example.com/demo-2.1.0.tar.gz$data"
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
+  # Other values leave a line only where they stand whole, not inside the URL of a source
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = https://example.com/demo-2.0.1.tar.gz$data"$'\n\t''noextract = data-2.0.1.tar.gz'
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = https://example.com/demo-2.1.0.tar.gz$data"$'\n\t''noextract = data-2.0.1.tar.gz'
+  run check_prepared_srcinfo "$text"$'\nnoextract=("data-2.0.1.tar.gz")' "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
 }
 
 @test "check_prepared_srcinfo: a line the PKGBUILD derives follows the version" {

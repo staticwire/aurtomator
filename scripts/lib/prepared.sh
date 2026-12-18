@@ -733,14 +733,32 @@ _moves_version() {
   [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
 }
 
+# Print line $1 without each copy of value $2 that stands whole: after the start, a quote, a blank, ( or =,
+# and before the end, a quote, a blank or )
+_drop_whole() {
+  local rest="$1" out="" before left='^$|['\''"[:blank:](=]$' right='^$|^['\''"[:blank:])]'
+  while [[ "$rest" == *"$2"* ]]; do
+    before=${rest%%"$2"*}
+    rest=${rest:${#before}+${#2}}
+    if [[ "$before" =~ $left && "$rest" =~ $right ]]; then
+      out+=$before
+    else
+      out+=$before$2
+    fi
+  done
+  printf '%s' "$out$rest"
+}
+
 # Print the first line of PKGBUILD text $1 where _moves_version finds old version $3, with $4 to $10 as its
-# $3 to $9, once the values of AUR .SRCINFO $2 where it finds it, but pkgver and pkgrel, leave the line
+# $3 to $9, once the values of AUR .SRCINFO $2 where it finds it, but pkgver, pkgrel and sources, leave it
 _held_version_line() {
   local line rest value
   local -a all values=()
   mapfile -t all < <(awk -F' = ' '
       { key = $1; sub(/^[ \t]+/, "", key) }
-      NF > 1 && key != "pkgver" && key != "pkgrel" { value = substr($0, index($0, " = ") + 3); print length(value) "\t" value }
+      NF > 1 && key != "pkgver" && key != "pkgrel" && key !~ /^source(_|$)/ {
+        value = substr($0, index($0, " = ") + 3); print length(value) "\t" value
+      }
     ' "$2" | LC_ALL=C sort -rn | cut -f2-)
   for value in "${all[@]}"; do
     ! _moves_version "$value" "${@:3}" || values+=("$value")
@@ -748,7 +766,7 @@ _held_version_line() {
   while IFS= read -r line; do
     rest="$line"
     for value in "${values[@]}"; do
-      rest="${rest//"$value"/}"
+      [[ "$rest" != *"$value"* ]] || rest=$(_drop_whole "$rest" "$value")
     done
     if _moves_version "$rest" "${@:3}"; then
       printf '%s\n' "$line"
