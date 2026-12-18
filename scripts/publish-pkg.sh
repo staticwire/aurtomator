@@ -136,19 +136,8 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-YML=""
+# Failed writes of the YAML leave it unchanged, so the next run finds the push
 trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
-
-# Runs write a copy beside the YAML and rename it over the YAML once every write succeeds, so failed
-# writes leave the YAML unchanged and the next run finds the push
-yml_begin() {
-  YML=$(mktemp "${PKG_FILE%/*}/.${PKG_NAME}.XXXXXX") || return 1
-  cp -p -- "$PKG_FILE" "$YML"
-}
-yml_end() {
-  mv -f -- "$YML" "$PKG_FILE"
-  YML=""
-}
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"

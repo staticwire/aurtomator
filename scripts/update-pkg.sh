@@ -90,7 +90,7 @@ load_config
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # Prepared and dry runs push nothing, and the job that prepares an update has no SSH key
@@ -135,12 +135,15 @@ already_on_aur() {
   if [[ -n "$PREPARE_DIR" ]]; then
     hand_over
   elif [[ -z "$DRY_RUN" ]]; then
+    yml_begin || exit 1
     # The AUR holds this version without a commit of this YAML, so the cooldown of the
     # next version starts today
-    if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$NEW_VERSION" ]]; then
-      pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
+    yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
+    if [[ "$yml_current" != "$NEW_VERSION" ]]; then
+      pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)" || exit 1
     fi
-    pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
+    pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
+    yml_end
   fi
   exit 2
 }
@@ -429,9 +432,11 @@ aur_commit_push "$aur_dir" "$NEW_VERSION" "$strategy" "$pkgrel" || exit 1
 log_ok "Pushed $PKG_NAME $NEW_VERSION to AUR"
 
 log_info "Updating package YAML"
-pkg_set_current "$PKG_FILE" "$NEW_VERSION" "$ASSET"
+yml_begin || exit 1
+pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
 # The record of the sources and the accept of a moved source belong to the version before; the next check
 # writes the record of the pushed sources
-yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
-pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
+yq -i 'del(.current_source) | del(.accept_moved)' "$YML" || exit 1
+pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)" || exit 1
+yml_end
 log_ok "Updated $PKG_FILE with current: $NEW_VERSION"

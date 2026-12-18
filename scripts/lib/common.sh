@@ -78,6 +78,18 @@ nul_fields() {
 
 # === YAML (via yq) ===
 
+# Runs write a copy YML beside package YAML PKG_FILE of PKG_NAME and rename it over the YAML once every
+# write succeeds, so failed writes leave the YAML unchanged; the trap of the script removes a copy left in YML
+YML=""
+yml_begin() {
+  YML=$(mktemp "${PKG_FILE%/*}/.${PKG_NAME}.XXXXXX") || return 1
+  cp -p -- "$PKG_FILE" "$YML"
+}
+yml_end() {
+  mv -f -- "$YML" "$PKG_FILE"
+  YML=""
+}
+
 # Read a field of a YAML file
 # Usage: pkg_get packages/my-package.yml .upstream.type
 pkg_get() {
@@ -145,7 +157,7 @@ pkg_set() {
 # Write current and, when an asset value is given, current_asset
 # Usage: pkg_set_current packages/my-package.yml 2.5.0 [asset value]
 pkg_set_current() {
-  pkg_set "$1" .current "$2"
+  pkg_set "$1" .current "$2" || return 1
   [[ -z "${3:-}" ]] || pkg_set "$1" .current_asset "$3"
 }
 

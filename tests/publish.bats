@@ -10643,6 +10643,37 @@ publish_skip_rebuild() {
   [ "$(yq 'has("current_source") or has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
 }
 
+@test "update-pkg: failed writes after the push leave the YAML unchanged" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_asset_package 2.4.6 "$V246_3" 1 2.5.0rc1 "$V250" 1
+  yq -i ".current_source.commit = \"$(printf 'c%.0s' {1..40})\" | .accept_moved.commit = \"$(printf 'e%.0s' {1..40})\"" "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.last_updated = '
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.5.0rc1 release from github-tag" ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
+}
+
+@test "update-pkg: failed writes of a sync with the AUR version leave the YAML unchanged" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq '.current = '
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
+}
+
 @test "update-pkg: writes current_asset when the AUR already has the asset value" {
   setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 2
   yq -i ".current_asset = \"$V246_2\"" "$TEST_TMPDIR/packages/demo.yml"
