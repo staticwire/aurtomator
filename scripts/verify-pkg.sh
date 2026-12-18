@@ -158,6 +158,9 @@ if [[ -n "$SOURCES" ]]; then
   exit 1
 fi
 
+# The PKGBUILD code that prepare runs can write the prepared files, so the rules of the update compare
+# with the AUR pkgver again, without the requires rules, which download and parse releases
+aur_version_ok "$PKG_NAME" "$PKG_FILE" "$aur_files/.SRCINFO" "$VERSION" offline || exit 1
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 prepared_keys "$aur_dir" "$PREPARED" "$key_dir" || exit 1

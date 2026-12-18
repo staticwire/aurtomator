@@ -293,6 +293,8 @@ if [[ "$prepared_ver" != "$VERSION" ]]; then
   log_err "Prepared 'PKGBUILD' has pkgver=${prepared_ver}, expected ${VERSION}"
   exit 1
 fi
+# As in verify-pkg.sh, the rules of the update compare with the AUR pkgver again
+aur_version_ok "$PKG_NAME" "$PKG_FILE" "$aur_files/.SRCINFO" "$VERSION" offline || exit 1
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 

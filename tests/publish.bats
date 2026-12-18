@@ -2122,6 +2122,32 @@ provides_from_pkgver() {
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tconflicts = demo-legacy<1.0.0'
 }
 
+@test "publish-pkg: refuses a downgrade, a version jump and a held alert against the AUR" {
+  local pkg="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  # Runs publish-pkg.sh for prepared files of version $1
+  publish_version() {
+    write_pkgbuild "$PREPARED/PKGBUILD" "$1" 1 "sha256sums=('$H3' '$H4')"
+    write_srcinfo "$PREPARED/.SRCINFO" "$1" 1 "$H3" "$H4"
+    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo "$1" "$PREPARED"
+  }
+  publish_version 0.9.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 0.9.0 is below it"* ]]
+  publish_version 2026111600
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 1.0.0 to 2026111600 is a version jump"* ]]
+  yq -i '.alerts = [{"when": "major", "hold": true, "note": "Hand edit"}]' "$pkg"
+  publish_version 2.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and an alert holds 1.0.0 to 2.0.0: Hand edit"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  yq -i 'del(.alerts) | .allow_downgrade = true' "$pkg"
+  publish_version 0.9.0
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 0.9.0'
+}
+
 @test "publish-pkg: --dry-run pushes nothing" {
   setup_publish
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --dry-run
@@ -2198,6 +2224,33 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+}
+
+# Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
+@test "verify-pkg: refuses a downgrade, a version jump and a held alert against the AUR" {
+  local pkg="$TEST_TMPDIR/packages/demo.yml"
+  setup_verify
+  # Runs verify-pkg.sh for prepared files of version $1 with the checksums of its sources
+  verify_version() {
+    local sum
+    sum=$(printf 'source of %s\n' "https://example.com/demo-$1.tar.gz" | sha256sum | cut -d' ' -f1)
+    write_pkgbuild "$PREPARED/PKGBUILD" "$1" 1 "sha256sums=('$sum' '$SUM_LOCAL')"
+    write_srcinfo "$PREPARED/.SRCINFO" "$1" 1 "$sum" "$SUM_LOCAL"
+    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo "$1" "$PREPARED"
+  }
+  verify_version 0.9.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 0.9.0 is below it"* ]]
+  verify_version 2026111600
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 1.0.0 to 2026111600 is a version jump"* ]]
+  yq -i '.alerts = [{"when": "major", "hold": true, "note": "Hand edit"}]' "$pkg"
+  verify_version 2.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and an alert holds 1.0.0 to 2.0.0: Hand edit"* ]]
+  yq -i 'del(.alerts) | .allow_downgrade = true' "$pkg"
+  verify_version 0.9.0
+  [ "$status" -eq 0 ]
 }
 
 @test "verify-pkg: accepts checksums that match the sources" {

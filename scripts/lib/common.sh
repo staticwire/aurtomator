@@ -979,6 +979,38 @@ version_jump() {
   ((${#new} >= ${#old} + 2))
 }
 
+# Fails when version $4 of package $1 with file $2 goes below the pkgver of AUR .SRCINFO $3 without
+# allow_downgrade, jumps from it without allow_version_jump, or an alert holds it, as fired_alerts mode $5 finds
+aur_version_ok() {
+  local aur_pkgver allow_downgrade allow_version_jump alerts held
+  aur_pkgver=$(srcinfo_pkgver "$3" 2>/dev/null || true)
+  allow_downgrade=$(pkg_bool "$2" .allow_downgrade) || return 1
+  allow_version_jump=$(pkg_bool "$2" .allow_version_jump) || return 1
+  if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
+    if [[ -z "$(pkg_get "$2" '.current // ""')" ]]; then
+      log_err "$1 has no 'current', and the AUR '.SRCINFO' holds no 'pkgver' to compare $4 with"
+      return 1
+    fi
+    log_warn "The AUR '.SRCINFO' of $1 holds no 'pkgver' to compare $4 with, so only 'current' counts"
+    return 0
+  fi
+  [[ "$aur_pkgver" != "$4" ]] || return 0
+  if [[ "$(vercmp "$aur_pkgver" "$4")" -gt 0 && "$allow_downgrade" != true ]]; then
+    log_err "$1 has $aur_pkgver on the AUR, and $4 is below it"
+    return 1
+  fi
+  if version_jump "$aur_pkgver" "$4" && [[ "$allow_version_jump" != true ]]; then
+    log_err "$1 has $aur_pkgver on the AUR, and $aur_pkgver to $4 is a version jump"
+    return 1
+  fi
+  alerts=$(fired_alerts "$2" "$aur_pkgver" "$4" "$5") || return 1
+  held=$(awk -F'\t' '$1 == "hold" { print $2; exit }' <<<"$alerts")
+  if [[ -n "$held" ]]; then
+    log_err "$1 has $aur_pkgver on the AUR, and an alert holds $aur_pkgver to $4: $held"
+    return 1
+  fi
+}
+
 # Succeeds when $1 is a real date in the form YYYY-MM-DD
 valid_date() {
   [[ "$(date -u -d "$1" +%F 2>/dev/null)" == "$1" ]]
