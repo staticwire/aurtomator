@@ -328,6 +328,26 @@ uid_signers() {
   [ "$(cat "$OUT/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
 }
 
+@test "pgp: names a key as missing when the keyring holds its fingerprint as a subkey of another key" {
+  _pgp_ring "$RING"
+  gpg --homedir "$RING" --batch --quiet --import "$KEYS/c-holds-a.asc" 2>/dev/null
+  run pgp_missing "$RING" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$A_FPR" ]
+}
+
+# The gpg stub exits 0 on an import into the keyring and imports nothing
+@test "pgp: refuses a key that the import into the keyring leaves out" {
+  _pgp_ring "$RING"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[[ \" \$* \" != *\" --homedir $RING \"*\" --import \"* ]] || { cat >/dev/null; exit 0; }" \
+    'exec /usr/bin/gpg "$@"' >"$MOCK_DIR/gpg"
+  chmod +x "$MOCK_DIR/gpg"
+  run pgp_take "$RING" "$A_FPR" "$KEYS/a-new.asc" "$RING.scratch"
+  [ "$status" -eq 1 ]
+  [ -z "$(ring_keys "$RING")" ]
+}
+
 @test "pgp: refuses a key without user IDs" {
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/nouid.asc"
   serve openpgp.circl.lu "$A_FPR" "$KEYS/a-new.asc"
