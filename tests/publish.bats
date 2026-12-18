@@ -3266,6 +3266,30 @@ refuse_yq() {
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
 
+@test "publish-pkg: failed writes of a sync with the AUR version leave the YAML unchanged" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 "$H1" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  PREPARED="$TEST_TMPDIR/out/demo"
+  mkdir -p "$PREPARED"
+  cp "$OLD" "$PREPARED/PKGBUILD"
+  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
+  echo "$AUR_BASE" >"$PREPARED/base"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  # last_updated and current take their values first, then current_source fails
+  refuse_yq '.current_source = '
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED" --source "$c" ""
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
+}
+
 @test "publish-pkg: takes the state of a lost push for a YAML without current" {
   setup_lost_push
   yq -i 'del(.current)' "$TEST_TMPDIR/packages/demo.yml"
@@ -8798,6 +8822,16 @@ write_srcinfo_lookalike() {
   [[ "$output" == *"holds the old version in a line the update keeps"* ]]
 }
 
+# Values without quotes stand whole between (, ), = and the ends of a line
+@test "check_prepared_srcinfo: keeps values without quotes that hold the old version" {
+  local lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$lines"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$lines"
+  run check_prepared_srcinfo $'pkgdesc=Tool-2.0.1\ndepends=(glibc>=2.0.1)\nmakedepends=(\nglibc>=2.0.1\n)' \
+    "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 0 ]
+}
+
 @test "check_prepared_srcinfo: a line the PKGBUILD derives follows the version" {
   # shellcheck disable=SC2016
   local text='provides=("tool=${pkgver}")'
@@ -10198,6 +10232,19 @@ publish_skip_rebuild() {
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+@test "publish-pkg --rebuild: failed writes on the own rebuild leave the YAML unchanged" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  setup_skip_rebuild
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  # current_source takes the sources first, then the removal of accept_moved fails
+  refuse_yq 'del(.accept_moved)'
+  publish_skip_rebuild --rebuild --source "$c" ""
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
 }
 
 # The job of the push sets the author of the runs from AUR_GIT_NAME
