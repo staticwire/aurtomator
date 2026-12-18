@@ -43,7 +43,7 @@ check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --
 11. With `--dry-run`, print the PKGBUILD diff and stop.
 12. Put the checked `PKGBUILD` and `.SRCINFO` into the index byte for byte, as step 6 of publish does, with the keys of step 7 that are new or add to their AUR copy as `keys/pgp/<fingerprint>.asc`, and commit them as `<new-version> release from <strategy>`, or `<new-version>-<pkgrel> release from <strategy>` for rebuilds, authored by `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`, by default `aurtomator` and `aurtomator@users.noreply.github.com`. With `GPG_KEY_ID`, sign the commit, and push nothing when signing fails.
 13. Push, with up to 3 attempts 5 seconds apart.
-14. Write `current`, `current_asset` and `last_updated` to the package YAML. Publish also writes `current_source` from `--source`, or removes it without that option, and removes `accept_moved`, see [Moved sources](/features/moved-sources/).
+14. Write `current`, `current_asset` and `last_updated` to the package YAML. Publish also writes `current_source` from `--source`, or removes it without that option, and removes `accept_moved`, see [Moved sources](/features/moved-sources/). Publish writes them to a copy beside the YAML and renames the copy over the YAML once every write succeeds. Failed writes leave the YAML unchanged, and the next run takes the push with exit code 5, as step 3 of publish describes.
 
 `AURTOMATOR_RETRY_DELAY` changes the 5 seconds.
 

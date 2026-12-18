@@ -3233,6 +3233,39 @@ setup_lost_push() {
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
 }
 
+# Helper: yq that refuses the writes whose expression holds $1 and runs the real yq for the rest
+refuse_yq() {
+  local real
+  real=$(command -v yq)
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$1" "$real" >"$TEST_TMPDIR/mock-bin/yq"
+  chmod +x "$TEST_TMPDIR/mock-bin/yq"
+}
+
+# The YAML of a push takes all of its writes or none, so the next run finds the push
+@test "publish-pkg: failed writes after the push leave the YAML unchanged" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  yq -i '.last_updated = "2001-01-01" | .accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq 'del(.accept_moved)'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 1.1.0'
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
+  # The sync of the next run takes the push, and its own failed writes leave the YAML as well
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  rm "$TEST_TMPDIR/mock-bin/yq"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 @test "publish-pkg: takes the state of a lost push for a YAML without current" {
   setup_lost_push
   yq -i 'del(.current)' "$TEST_TMPDIR/packages/demo.yml"
