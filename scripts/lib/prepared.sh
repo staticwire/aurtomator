@@ -718,6 +718,43 @@ _bumped_any_rel() {
   fi
 }
 
+# Succeeds when line $1 holds old version $2 in a form the check of a line moves to version $3: $4 and $5
+# are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
+_moves_version() {
+  local line="$1"
+  [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
+  if [[ "$line" == *"${2:0:1}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]] &&
+    [[ "$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")" != "$line" ]]; then
+    return 0
+  fi
+  [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
+}
+
+# Print the first line of PKGBUILD text $1 where _moves_version finds old version $3, with $4 to $10 as its
+# $3 to $9, once the values of AUR .SRCINFO $2 where it finds it, but pkgver and pkgrel, leave the line
+_held_version_line() {
+  local line rest value
+  local -a all values=()
+  mapfile -t all < <(awk -F' = ' '
+      { key = $1; sub(/^[ \t]+/, "", key) }
+      NF > 1 && key != "pkgver" && key != "pkgrel" { value = substr($0, index($0, " = ") + 3); print length(value) "\t" value }
+    ' "$2" | LC_ALL=C sort -rn | cut -f2-)
+  for value in "${all[@]}"; do
+    ! _moves_version "$value" "${@:3}" || values+=("$value")
+  done
+  while IFS= read -r line; do
+    rest="$line"
+    for value in "${values[@]}"; do
+      rest="${rest//"$value"/}"
+    done
+    if _moves_version "$rest" "${@:3}"; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+  done <<<"$1"
+  return 1
+}
+
 # Print "SKIP <arch suffix>:<index>" for each source of .SRCINFO $1 that is SKIP in every
 # checksum array of its arch suffix, and "HASH <arch suffix>:<index>" for every other one
 _source_checksums() {
@@ -818,8 +855,12 @@ check_prepared_srcinfo() {
     old_up=$(_unformat_version "$old_ver" "$format")
     new_up=$(_unformat_version "$version" "$format")
   fi
-  local arch_words
+  local arch_words held
   arch_words="$(_srcinfo_arch_words "$1") ${9:-} ${10:-}"
+  if held=$(_held_version_line "$text" "$1" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$arch_words"); then
+    log_err "The AUR 'PKGBUILD' holds the old version in a line the update keeps: $(_shown_line "$held"). The update writes only 'pkgver=', 'pkgrel=', the asset line and the checksums, see https://aurtomator.dev/supported-packages/#sources-that-do-not-follow-pkgver-blocked"
+    return 1
+  fi
 
   local -A skip_sources=() hashed_sources=() source_counts=()
   local checksum entry
@@ -890,7 +931,12 @@ check_prepared_srcinfo() {
         n="${source_counts[$key]:-0}"
         source_counts[$key]=$((n + 1))
         expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
-        if ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
+        if [[ "$text" == *"$old_val"* ]]; then
+          if [[ "$new" != "$old" ]]; then
+            log_err "Prepared '.SRCINFO' line $((i + 1)) changes a value the 'PKGBUILD' holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"
+            return 1
+          fi
+        elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
           ! { [[ -n "${skip_sources["${key#source}:$n"]:-}" ]] &&
             _name_differs_in_digits "$expected" "$new"; }; then
           log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"

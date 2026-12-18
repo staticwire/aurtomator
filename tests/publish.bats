@@ -8652,6 +8652,37 @@ write_srcinfo_lookalike() {
   [[ "$output" == *"Prepared '.SRCINFO' line 4 changes a value the 'PKGBUILD' holds as text: license = Apache-2.1, expected license = Apache-2.0"* ]]
 }
 
+@test "check_prepared_srcinfo: keeps a source line the PKGBUILD holds as text" {
+  local key
+  for key in source source_x86_64; do
+    echo "$key"
+    write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0 "$key = git+https://example.com/demo.git#tag=v2.0"
+    write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1 "$key = git+https://example.com/demo.git#tag=v2.1"
+    run check_prepared_srcinfo "$key=('git+https://example.com/demo.git#tag=v2.0')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"line 4 changes a value the 'PKGBUILD' holds as text: $key = git+https://example.com/demo.git#tag=v2.1, expected $key = git+https://example.com/demo.git#tag=v2.0"* ]]
+  done
+}
+
+# Lines of the PKGBUILD outside pkgver=, pkgrel=, the asset line and the checksums keep their text at
+# each update, so a version form there stays the old one wherever the PKGBUILD expands that line
+@test "check_prepared_srcinfo: stops at a line of the PKGBUILD that holds the old version" {
+  local case text dash asset
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = git+https://example.com/demo.git#tag=v2.0.1"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = git+https://example.com/demo.git#tag=v2.1.0"
+  for case in "_tag=v2.0.1::" "_tag=v2_0_1::" "_major=2.0::" "_tag=v2-0-1:.:" "_file=demo-a1.tar.gz::demo-a1"; do
+    IFS=: read -r text dash asset <<<"$case"
+    echo "$case"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$dash" "" 1 "$asset" "${asset:+demo-a2}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.0.1"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.1.0"
+  run check_prepared_srcinfo "depends=('glibc>=2.0.1')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 0 ]
+}
+
 @test "check_prepared_srcinfo: a line the PKGBUILD derives follows the version" {
   # shellcheck disable=SC2016
   local text='provides=("tool=${pkgver}")'
@@ -9229,6 +9260,20 @@ write_srcinfo_archs() {
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
   [ "$status" -eq 1 ]
   [[ "$output" == *"puts aarch64 back with depends_aarch64 = foo>=1.1 in pkgbase = demo, expected depends_aarch64 = foo>=1.0 in pkgbase = demo"* ]]
+}
+
+@test "check_arches_back: keeps a source line whose value the PKGBUILD of the commit holds as text" {
+  local url=https://example.com/demo-1.0-aarch64.tar.gz
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf "pkgname=demo\nsource_aarch64=('%s')\nsha256sums_aarch64=(SKIP)\n" "$url" >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tsource_aarch64 = '"$url" $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" \
+    >"$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  sed 's/pkgver = 1.0/pkgver = 1.1/; s/demo-1.0-/demo-1.1-/' "$TEST_TMPDIR/arches/aarch64/.SRCINFO" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"puts aarch64 back with source_aarch64 = https://example.com/demo-1.1-aarch64.tar.gz in pkgbase = demo, expected source_aarch64 = $url in pkgbase = demo"* ]]
 }
 
 # Arch names without a letter could equal a version, and then the old version would stay
