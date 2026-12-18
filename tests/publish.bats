@@ -1558,6 +1558,21 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+# Retries that find the push of an earlier attempt write to the YAML what that push writes
+@test "publish-pkg: a retry on its own push drops accept_moved and current_source" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  # The commit of the YAML of that run is lost
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 @test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
   local work="$TEST_TMPDIR/aur-work-demo" other
   setup_publish
