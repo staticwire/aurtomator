@@ -328,6 +328,7 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
   yq -i 'del(.accept_moved)' "$YML"
+  date_by_head || exit 1
   yml_end
   exit 2
 fi

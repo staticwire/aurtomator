@@ -10427,6 +10427,15 @@ publish_skip_rebuild() {
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
 }
 
+# The cooldown of the next version counts from the day of the rebuild
+@test "publish-pkg --rebuild: writes the day of the own rebuild to last_updated" {
+  GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 setup_skip_rebuild
+  yq -i '.last_updated = "2001-01-01"' "$TEST_TMPDIR/packages/demo.yml"
+  publish_skip_rebuild --rebuild
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = 2026-12-10 ]
+}
+
 @test "publish-pkg --rebuild: failed writes on the own rebuild leave the YAML unchanged" {
   local c yml="$TEST_TMPDIR/packages/demo.yml"
   c=$(printf 'c%.0s' {1..40})
