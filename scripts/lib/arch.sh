@@ -347,7 +347,7 @@ check_arches_back() {
           [[ "$new_val" =~ ^[0-9a-fA-F]+$ && "$old_val" != SKIP ]]; }; then
           ok=false
         fi
-      elif [[ "$key" != source_* && "$text" == *"$old_val"* ]]; then
+      elif [[ "$text" == *"$old_val"* ]]; then
         [[ "$new" == "$old" ]] || ok=false
       else
         want=$(_bump_version "$old" "$old_ver" "$4" "$old_up" "$new_up" "$arch_words")

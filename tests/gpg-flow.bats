@@ -287,6 +287,30 @@ EOF
   gpgconf --kill gpg-agent
 }
 
+# The commit carries a signature of the subkey that a new signing subkey replaces
+@test "setup gpg secrets: the secret checks the signatures of earlier subkeys" {
+  local verify="$TEST_TMPDIR/verify" sub
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release" "$NOPASS_SUBKEY_ID!"
+  sub=$(add_subkey nopass@test ed25519 sign)
+  cat >"$MOCK_DIR/gh" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  auth) exit 0 ;;
+  secret) [[ "\$2" != set ]] || cat >"$TEST_TMPDIR/secret-\$3" ;;
+esac
+exit 0
+EOF
+  chmod +x "$MOCK_DIR/gh"
+  ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" gpg secrets \
+    --gpg-key "$sub" --ssh-key "$TEST_TMPDIR/aur" < <(printf 'y\ny\n')
+  [ "$status" -eq 0 ]
+  mkdir -m 0700 "$verify"
+  gpg --homedir "$verify" --batch --import "$TEST_TMPDIR/secret-GPG_SIGNING_KEY"
+  [[ "$(GNUPGHOME="$verify" git -C "$TEST_TMPDIR/others" log -1 --format=%G?)" == [GU] ]]
+  end_ring "$verify"
+}
+
 # === aur_commit_push with GPG_KEY_ID ===
 
 # Helper: a bare remote for $AUR_DIR at $TEST_TMPDIR/aur-remote.git, and a
@@ -428,6 +452,64 @@ lines_of() {
   run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+# Helper: key $1 of keyring $TEST_TMPDIR/expired, made ten days ago with a signing subkey of one day, whose gpg
+# signs inside that day; prints the fingerprint of the key
+expired_subkey() {
+  local exp="$TEST_TMPDIR/expired" past fpr
+  past=$(($(date +%s) - 10 * 86400))
+  mkdir -m 0700 "$exp"
+  gpg --homedir "$exp" --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-gen-key "$1" ed25519 cert never 2>/dev/null
+  fpr=$(gpg --homedir "$exp" --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  gpg --homedir "$exp" --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-add-key "$fpr" ed25519 sign 1d 2>/dev/null
+  printf 'faked-system-time %s\n' "$((past + 3600))" >"$exp/gpg.conf"
+  printf '%s\n' "$fpr"
+}
+
+@test "aur_others: takes a commit of an expired subkey of GPG_KEY_ID as own" {
+  local fpr
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  fpr=$(expired_subkey 'Test Own <own@test>')
+  GNUPGHOME="$TEST_TMPDIR/expired" sig_commit aurtomator aurtomator@users.noreply.github.com \
+    "1.0.0 release from github-release" "$fpr"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.5 release from github-release"
+  gpg --homedir "$TEST_TMPDIR/expired" --batch --armor --export "$fpr" | gpg --batch --quiet --import 2>/dev/null
+  GPG_KEY_ID="$fpr" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+@test "aur_others: marks a commit of an expired subkey of a key of maintainers/ as expired" {
+  local fpr sub
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  fpr=$(expired_subkey 'Test Old <old@test>')
+  sub=$(gpg --homedir "$TEST_TMPDIR/expired" --batch --with-colons --list-keys "$fpr" | awk -F: '$1 == "sub" { print $5 }')
+  GNUPGHOME="$TEST_TMPDIR/expired" sig_commit "Tess Old" old@test "Add a patch" "$fpr"
+  mkdir "$TEST_TMPDIR/maintainers"
+  gpg --homedir "$TEST_TMPDIR/expired" --batch --armor --export "$fpr" >"$TEST_TMPDIR/maintainers/$fpr.asc"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD "key $sub expired")" ]
+}
+
+@test "aur_others: lists every commit when revoked subkeys of GPG_KEY_ID made all its signatures" {
+  local fpr sub
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 cert never 2>/dev/null
+  fpr=$(key_fpr own@test)
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$fpr" ed25519 sign never 2>/dev/null
+  sub=$(gpg --batch --with-colons --list-keys "$fpr" | awk -F: '$1 == "sub" { print $5 }')
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release" "$fpr"
+  sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.5 release from github-release"
+  printf '%s\n' 'key 1' revkey y 0 '' y save |
+    gpg --batch --passphrase '' --pinentry-mode loopback --command-fd 0 --edit-key "$fpr" 2>/dev/null
+  GPG_KEY_ID="$fpr" run publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned HEAD~1 "key $sub revoked")" ]
 }
 
 @test "aur_others: trusts the keys of maintainers/ without GPG_KEY_ID" {

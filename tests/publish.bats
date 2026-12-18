@@ -1558,6 +1558,21 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+# Retries that find the push of an earlier attempt write to the YAML what that push writes
+@test "publish-pkg: a retry on its own push drops accept_moved and current_source" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  # The commit of the YAML of that run is lost
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 @test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
   local work="$TEST_TMPDIR/aur-work-demo" other
   setup_publish
@@ -2122,6 +2137,32 @@ provides_from_pkgver() {
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tconflicts = demo-legacy<1.0.0'
 }
 
+@test "publish-pkg: refuses a downgrade, a version jump and a held alert against the AUR" {
+  local pkg="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  # Runs publish-pkg.sh for prepared files of version $1
+  publish_version() {
+    write_pkgbuild "$PREPARED/PKGBUILD" "$1" 1 "sha256sums=('$H3' '$H4')"
+    write_srcinfo "$PREPARED/.SRCINFO" "$1" 1 "$H3" "$H4"
+    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo "$1" "$PREPARED"
+  }
+  publish_version 0.9.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 0.9.0 is below it"* ]]
+  publish_version 2026111600
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 1.0.0 to 2026111600 is a version jump"* ]]
+  yq -i '.alerts = [{"when": "major", "hold": true, "note": "Hand edit"}]' "$pkg"
+  publish_version 2.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and an alert holds 1.0.0 to 2.0.0: Hand edit"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  yq -i 'del(.alerts) | .allow_downgrade = true' "$pkg"
+  publish_version 0.9.0
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 0.9.0'
+}
+
 @test "publish-pkg: --dry-run pushes nothing" {
   setup_publish
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --dry-run
@@ -2198,6 +2239,33 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+}
+
+# Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
+@test "verify-pkg: refuses a downgrade, a version jump and a held alert against the AUR" {
+  local pkg="$TEST_TMPDIR/packages/demo.yml"
+  setup_verify
+  # Runs verify-pkg.sh for prepared files of version $1 with the checksums of its sources
+  verify_version() {
+    local sum
+    sum=$(printf 'source of %s\n' "https://example.com/demo-$1.tar.gz" | sha256sum | cut -d' ' -f1)
+    write_pkgbuild "$PREPARED/PKGBUILD" "$1" 1 "sha256sums=('$sum' '$SUM_LOCAL')"
+    write_srcinfo "$PREPARED/.SRCINFO" "$1" 1 "$sum" "$SUM_LOCAL"
+    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo "$1" "$PREPARED"
+  }
+  verify_version 0.9.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 0.9.0 is below it"* ]]
+  verify_version 2026111600
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and 1.0.0 to 2026111600 is a version jump"* ]]
+  yq -i '.alerts = [{"when": "major", "hold": true, "note": "Hand edit"}]' "$pkg"
+  verify_version 2.0.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo has 1.0.0 on the AUR, and an alert holds 1.0.0 to 2.0.0: Hand edit"* ]]
+  yq -i 'del(.alerts) | .allow_downgrade = true' "$pkg"
+  verify_version 0.9.0
+  [ "$status" -eq 0 ]
 }
 
 @test "verify-pkg: accepts checksums that match the sources" {
@@ -3178,6 +3246,63 @@ setup_lost_push() {
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+}
+
+# Helper: yq that refuses the writes whose expression holds $1 and runs the real yq for the rest
+refuse_yq() {
+  local real
+  real=$(command -v yq)
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$1" "$real" >"$TEST_TMPDIR/mock-bin/yq"
+  chmod +x "$TEST_TMPDIR/mock-bin/yq"
+}
+
+# The YAML of a push takes all of its writes or none, so the next run finds the push
+@test "publish-pkg: failed writes after the push leave the YAML unchanged" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  yq -i '.last_updated = "2001-01-01" | .accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_yq 'del(.accept_moved)'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 1.1.0'
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
+  # The sync of the next run takes the push, and its own failed writes leave the YAML as well
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  rm "$TEST_TMPDIR/mock-bin/yq"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
+@test "publish-pkg: failed writes of a sync with the AUR version leave the YAML unchanged" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 "$H1" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  PREPARED="$TEST_TMPDIR/out/demo"
+  mkdir -p "$PREPARED"
+  cp "$OLD" "$PREPARED/PKGBUILD"
+  cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
+  echo "$AUR_BASE" >"$PREPARED/base"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  # last_updated and current take their values first, then current_source fails
+  refuse_yq '.current_source = '
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED" --source "$c" ""
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
 }
 
 @test "publish-pkg: takes the state of a lost push for a YAML without current" {
@@ -8518,6 +8643,16 @@ write_srcinfo_line() {
   [ "$status" -eq 0 ]
 }
 
+# 1.2 of 1.2.3 followed by a dot and a digit is part of another version
+@test "check_prepared_srcinfo: keeps another version of the same major.minor" {
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 1.2.3 "source = https://example.com/dep-1.2.9.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 1.3.0 "source = https://example.com/dep-1.2.9.tar.gz"
+  run check_prepared_srcinfo "_dep=dep-1.2.9" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.3.0
+  [ "$status" -eq 0 ]
+  run _bump_version "https://example.com/1.2/demo-1.2.3/dep-1.2.9/1.2.3.tar.gz" 1.2.3 1.3.0 "" "" ""
+  [ "$output" = "https://example.com/1.3/demo-1.3.0/dep-1.2.9/1.3.0.tar.gz" ]
+}
+
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
   write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.13.0+dev+1853+g6edb38ca98 "provides = neovim=0.13.0"
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.14.0+dev+5+gabcdef0 "provides = neovim=0.14.0"
@@ -8650,6 +8785,66 @@ write_srcinfo_lookalike() {
   run check_prepared_srcinfo "license=('Apache-2.0')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared '.SRCINFO' line 4 changes a value the 'PKGBUILD' holds as text: license = Apache-2.1, expected license = Apache-2.0"* ]]
+}
+
+@test "check_prepared_srcinfo: keeps a source line the PKGBUILD holds as text" {
+  local key
+  for key in source source_x86_64; do
+    echo "$key"
+    write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0 "$key = git+https://example.com/demo.git#tag=stable"
+    write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1 "$key = git+https://example.com/demo.git#tag=next"
+    run check_prepared_srcinfo "$key=('git+https://example.com/demo.git#tag=stable')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"line 4 changes a value the 'PKGBUILD' holds as text: $key = git+https://example.com/demo.git#tag=next, expected $key = git+https://example.com/demo.git#tag=stable"* ]]
+  done
+}
+
+# Lines of the PKGBUILD outside pkgver=, pkgrel=, the asset line and the checksums keep their text at
+# each update, so a version form there stays the old one wherever the PKGBUILD expands that line
+@test "check_prepared_srcinfo: stops at a line of the PKGBUILD that holds the old version" {
+  local case text dash asset
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = git+https://example.com/demo.git#tag=v2.0.1"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = git+https://example.com/demo.git#tag=v2.1.0"
+  for case in "_tag=v2.0.1::" "_tag=v2_0_1::" "_major=2.0::" "_tag=v2-0-1:.:" "_file=demo-a1.tar.gz::demo-a1"; do
+    IFS=: read -r text dash asset <<<"$case"
+    echo "$case"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$dash" "" 1 "$asset" "${asset:+demo-a2}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.0.1"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.1.0"
+  run check_prepared_srcinfo "depends=('glibc>=2.0.1')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 0 ]
+}
+
+# Sources that hold the old version as text download the old file at every update
+@test "check_prepared_srcinfo: stops at a source of the PKGBUILD that holds the old version" {
+  # shellcheck disable=SC2016
+  local text='source=("https://example.com/demo-${pkgver}.tar.gz"
+        "https://example.com/data-2.0.1.tar.gz")'
+  local data=$'\n\t''source = https://example.com/data-2.0.1.tar.gz'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = https://example.com/demo-2.0.1.tar.gz$data"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = https://example.com/demo-2.1.0.tar.gz$data"
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
+  # Other values leave a line only where they stand whole, not inside the URL of a source
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "source = https://example.com/demo-2.0.1.tar.gz$data"$'\n\t''noextract = data-2.0.1.tar.gz'
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "source = https://example.com/demo-2.1.0.tar.gz$data"$'\n\t''noextract = data-2.0.1.tar.gz'
+  run check_prepared_srcinfo "$text"$'\nnoextract=("data-2.0.1.tar.gz")' "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
+}
+
+# Values without quotes stand whole between (, ), = and the ends of a line
+@test "check_prepared_srcinfo: keeps values without quotes that hold the old version" {
+  local lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$lines"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$lines"
+  run check_prepared_srcinfo $'pkgdesc=Tool-2.0.1\ndepends=(glibc>=2.0.1)\nmakedepends=(\nglibc>=2.0.1\n)' \
+    "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
+  [ "$status" -eq 0 ]
 }
 
 @test "check_prepared_srcinfo: a line the PKGBUILD derives follows the version" {
@@ -9229,6 +9424,20 @@ write_srcinfo_archs() {
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
   [ "$status" -eq 1 ]
   [[ "$output" == *"puts aarch64 back with depends_aarch64 = foo>=1.1 in pkgbase = demo, expected depends_aarch64 = foo>=1.0 in pkgbase = demo"* ]]
+}
+
+@test "check_arches_back: keeps a source line whose value the PKGBUILD of the commit holds as text" {
+  local url=https://example.com/demo-1.0-aarch64.tar.gz
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf "pkgname=demo\nsource_aarch64=('%s')\nsha256sums_aarch64=(SKIP)\n" "$url" >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tsource_aarch64 = '"$url" $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" \
+    >"$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  sed 's/pkgver = 1.0/pkgver = 1.1/; s/demo-1.0-/demo-1.1-/' "$TEST_TMPDIR/arches/aarch64/.SRCINFO" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"puts aarch64 back with source_aarch64 = https://example.com/demo-1.1-aarch64.tar.gz in pkgbase = demo, expected source_aarch64 = $url in pkgbase = demo"* ]]
 }
 
 # Arch names without a letter could equal a version, and then the old version would stay
@@ -10038,6 +10247,19 @@ publish_skip_rebuild() {
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+@test "publish-pkg --rebuild: failed writes on the own rebuild leave the YAML unchanged" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  setup_skip_rebuild
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  # current_source takes the sources first, then the removal of accept_moved fails
+  refuse_yq 'del(.accept_moved)'
+  publish_skip_rebuild --rebuild --source "$c" ""
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
 }
 
 # The job of the push sets the author of the runs from AUR_GIT_NAME

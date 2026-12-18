@@ -83,7 +83,7 @@ aur_maintainer_key() {
   elif ! LC_ALL=C awk 'NR == 1 { ok = $0 == "-----BEGIN PGP PUBLIC KEY BLOCK-----" } /^-----/ { marks++ } { last = $0 }
     END { exit !(ok && marks == 2 && last == "-----END PGP PUBLIC KEY BLOCK-----") }' "$2"; then
     echo "not one armored public key block"
-  elif ! pgp_take "$1" "${name%.asc}" "$2" "$1.scratch"; then
+  elif ! pgp_take "$1" "${name%.asc}" "$2" "$1.scratch" export-clean; then
     echo "not the key ${name%.asc} alone"
   else
     return 0
@@ -130,19 +130,19 @@ aur_signers() {
     awk -F: '$1 == "pub" { keys++; want = 1; next } $1 == "fpr" && want { fpr = $10; want = 0 }
       END { if (keys == 1) print fpr }')
   if [[ -z "$own" ]] || ! gpg --batch --no-tty --armor --export -- "$own" >"$1.own" ||
-    ! pgp_take "$1" "$own" "$1.own" "$1.scratch"; then
+    ! pgp_take "$1" "$own" "$1.own" "$1.scratch" export-clean; then
     log_warn "The keyring holds no one public key of GPG_KEY_ID $GPG_KEY_ID, so the AUR author marks own commits"
     return 0
   fi
   printf '%s\n' "$own"
 }
 
-# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3,
-# else the first of the AUR author; gpg reads the signatures 16 commits at a time
+# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3, expired keys
+# too, else in a log without signatures of $3 the first of the AUR author; exit code 2 when revoked keys made them all
 aur_own_commit() {
   local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
   local -a list chunk
-  local i j own="" named=""
+  local i j found own="" named="" signed=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
   mapfile -d '' list < <(pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
@@ -156,15 +156,21 @@ aur_own_commit() {
     for ((j = i; j < i + 48 && j < ${#list[@]}; j += 3)); do
       chunk+=("${list[j]}")
     done
-    own=$(pgp_git -C "$1" log -z --no-walk=unsorted --format='%H%x00%G?%x00%GP' "${chunk[@]}" |
+    found=$(pgp_git -C "$1" log -z --no-walk=unsorted --format='%H%x00%G?%x00%GP' "${chunk[@]}" |
       KEY="$3" LC_ALL=C awk -v RS='\0' '{ field[NR % 3] = $0 }
-        NR % 3 == 0 && own == "" && field[2] ~ /^[GU]$/ && field[0] "" == ENVIRON["KEY"] "" { own = field[1] }
-        END { print own }') || {
+        NR % 3 == 0 && field[0] "" == ENVIRON["KEY"] "" {
+          signed = 1
+          if (own == "" && field[2] ~ /^[GUXY]$/) own = field[1]
+        }
+        END { print signed + 0, own }') || {
       log_err "'git log' failed with exit code $? on the signatures of the AUR clone"
       return 1
     }
+    [[ "$found" != 1* ]] || signed=1
+    own=${found#* }
     [[ -z "$own" ]] || break
   done
+  [[ -n "$own" || -z "$signed" ]] || return 2
   own=${own:-$named}
   [[ -z "$own" ]] || printf '%s\n' "$own"
 }
@@ -174,14 +180,17 @@ aur_commit_time() {
   TZ=UTC0 pgp_git -C "$1" log -1 --format=%cd --date="format-local:$3" "$2"
 }
 
-# Print the commits of others from $2 of AUR clone $1 that the newest own commit lacks: commit, author,
-# signature mark, subject. Good signatures on keyring $3 are own for fingerprint $4, else trusted.
+# Print the commits of others from $2 of AUR clone $1 above the newest own commit, or all when revoked keys made every
+# signature of fingerprint $4: commit, author, signature mark, subject; good signatures on keyring $3 are trusted
 aur_others() {
-  local own
+  local own rc=0
+  local -a not=()
   [[ -z "${3:-}" ]] || local -x GNUPGHOME="$3"
-  own=$(aur_own_commit "$1" "${2:-HEAD}" "${4:-}") || return 1
-  [[ -n "$own" ]] || return 0
-  pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" --not "$own" |
+  own=$(aur_own_commit "$1" "${2:-HEAD}" "${4:-}") || rc=$?
+  ((rc == 0 || rc == 2)) || return 1
+  [[ -n "$own" || rc -eq 2 ]] || return 0
+  [[ -z "$own" ]] || not=(--not "$own")
+  pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" "${not[@]}" |
     LC_ALL=C awk -v RS='\0' '
       BEGIN {
         # Controls, and the format characters and separators of Unicode, such as U+202E and U+2028

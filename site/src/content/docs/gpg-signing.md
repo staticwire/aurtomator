@@ -2,7 +2,7 @@
 title: GPG signing
 ---
 
-GPG is optional. With it, aurtomator signs every AUR commit with your key, and AUR users can check the signature with `git log --show-signature`. `publish` then takes only commits with that signature as its own, so commits that others write under the name and email of aurtomator open the notice of [commits of others](/features/issues/#commits-of-others-in-the-aur). The key lives in CI secrets, and leaked CI secrets expose it. Dedicated signing subkeys limit the damage: you revoke the subkey and keep your master key. The setup script refuses master keys and subkeys that cannot sign, so pass the ID of the subkey marked `[S]`.
+GPG is optional. With it, aurtomator signs every AUR commit with your key, and AUR users can check the signature with `git log --show-signature`. `publish` then takes only commits with a good signature of that key as its own, signatures of its expired subkeys included, so commits that others write under the name and email of aurtomator open the notice of [commits of others](/features/issues/#commits-of-others-in-the-aur). The key lives in CI secrets, and leaked CI secrets expose it. Dedicated signing subkeys limit the damage: you revoke the subkey and keep your master key. The setup script refuses master keys and subkeys that cannot sign, so pass the ID of the subkey marked `[S]`.
 
 ## Create a signing subkey
 
@@ -23,9 +23,10 @@ With `gh`, the setup script exports the key. By hand, for keys without a passphr
 
 ```bash
 gpg --export-secret-subkeys --armor '<subkey-id>!'
+gpg --export --armor --export-options export-clean '<subkey-id>'
 ```
 
-The `!` exports that subkey alone. Without it, gpg exports every secret subkey of the key, encryption subkeys included. Paste the whole output, the `-----BEGIN PGP PRIVATE KEY BLOCK-----` and `-----END PGP PRIVATE KEY BLOCK-----` lines included, as the secret `GPG_SIGNING_KEY`.
+The `!` exports that subkey alone. Without it, gpg exports every secret subkey of the key, encryption subkeys included. The second command exports the public key with every subkey, expired and revoked ones too, which `publish` needs to check the signatures of earlier subkeys. Paste the whole output of both, a private and a public key block with their `-----BEGIN` and `-----END` lines, as the secret `GPG_SIGNING_KEY`.
 
 ## Configure in setup
 
@@ -74,6 +75,16 @@ Subkeys sign only while their primary key is valid. When the primary key ends fi
 gpg --quick-set-expire <master-key-fingerprint> 1y
 ./aurtomator.sh setup gpg secrets
 ```
+
+## Replace the subkey
+
+Make the new signing subkey as [Create a signing subkey](#create-a-signing-subkey) shows, then set the secret with its ID:
+
+```bash
+./aurtomator.sh setup --gpg-key <new-subkey-id> gpg secrets
+```
+
+The secret holds the public key with every subkey, so the AUR commits of earlier subkeys stay own, those of expired subkeys too. Commits of revoked subkeys are no own commits: in an AUR log whose signatures of your key all come from revoked subkeys, the next push of that package lists every commit of the log in the notice of [commits of others](/features/issues/#commits-of-others-in-the-aur). Expired subkeys sign own commits for anyone who holds them, so leaked subkeys need a revocation, see [When a secret leaks](/project/security-model/#when-a-secret-leaks). Secrets without the public key check no signature of an earlier subkey, so `publish` takes the commits of the AUR author as its own until each package gets its next push.
 
 ## Keys of co-maintainers
 

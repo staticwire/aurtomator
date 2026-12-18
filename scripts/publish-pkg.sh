@@ -125,7 +125,19 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
+YML=""
+trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
+
+# Runs write a copy beside the YAML and rename it over the YAML once every write succeeds, so failed
+# writes leave the YAML unchanged and the next run finds the push
+yml_begin() {
+  YML=$(mktemp "${PKG_FILE%/*}/.${PKG_NAME}.XXXXXX") || return 1
+  cp -p -- "$PKG_FILE" "$YML"
+}
+yml_end() {
+  mv -f -- "$YML" "$PKG_FILE"
+  YML=""
+}
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -175,29 +187,30 @@ date_by_head() {
     day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
     [[ "$day" < "$today" ]] || day=$today
   fi
-  pkg_set "$PKG_FILE" .last_updated "$day"
+  pkg_set "$YML" .last_updated "$day"
 }
 if ((handed_rc == 0)); then
   log_ok "$PKG_NAME already at $VERSION on AUR, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
+  yml_begin || exit 1
   # The AUR holds this version without a commit of this YAML
   lags=""
-  if [[ "$(pkg_get "$PKG_FILE" '.current // ""')" != "$VERSION" ]]; then
+  if [[ "$(pkg_get "$YML" '.current // ""')" != "$VERSION" ]]; then
     lags=1
     date_by_head || exit 1
   fi
-  pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
-  [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+  pkg_set_current "$YML" "$VERSION" "$ASSET"
+  [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
   # Verify found the sources of the rebuild behind the checksums of the AUR
-  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$PKG_FILE"
+  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$YML"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()
-  if [[ -n "$final_words" && "$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')" == "$VERSION" ]]; then
-    mapfile -t lost_out < <(wait_out "$PKG_FILE" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD")
+  if [[ -n "$final_words" && "$(pkg_get "$YML" '.arch_wait.version // ""')" == "$VERSION" ]]; then
+    mapfile -t lost_out < <(wait_out "$YML" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD")
   fi
-  arch_state_after "$PKG_FILE" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
+  arch_state_after "$YML" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
   if [[ "$head" == "$base" ]]; then
     # The run of an own push on the head can end before its YAML commit and its notice, so
     # the sync reports that push, as exit code 4 reports the push of an earlier attempt
@@ -205,16 +218,19 @@ if ((handed_rc == 0)); then
     if [[ -n "$own_head" ]]; then
       # The notice of the run of that push, created after its commit, holds back the notice of the sync
       aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
+      yml_end
       exit 4
     fi
+    yml_end
     exit 2
   fi
   # Heads past base hold the push of an earlier attempt, whose status job may not have run, so the
   # YAML takes what the push writes
-  [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$PKG_FILE"
-  yq -i 'del(.accept_moved)' "$PKG_FILE"
+  [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$YML"
+  yq -i 'del(.accept_moved)' "$YML"
   [[ -z "$REBUILD" ]] || date_by_head || exit 1
   write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
+  yml_end
   exit 4
 fi
 ((handed_rc == 2)) || exit 1
@@ -228,21 +244,21 @@ sync_lost_push() {
     asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR")
     validate_asset_value "$asset" 2>/dev/null || asset=""
   fi
-  pkg_set_current "$PKG_FILE" "$1" "$asset"
-  [[ -n "$asset" ]] || yq -i 'del(.current_asset)' "$PKG_FILE"
+  pkg_set_current "$YML" "$1" "$asset"
+  [[ -n "$asset" ]] || yq -i 'del(.current_asset)' "$YML"
   # The run read no sources of the version of that push
   date_by_head || return 1
-  yq -i 'del(.current_source) | del(.accept_moved)' "$PKG_FILE"
+  yq -i 'del(.current_source) | del(.accept_moved)' "$YML"
   words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
-  wait_version=$(pkg_get "$PKG_FILE" '.arch_wait.version // ""')
+  wait_version=$(pkg_get "$YML" '.arch_wait.version // ""')
   if [[ -n "$words" && "$wait_version" == "$1" ]]; then
-    mapfile -t lost_out < <(wait_out "$PKG_FILE" "$aur_dir" "$words" "$aur_files/PKGBUILD")
+    mapfile -t lost_out < <(wait_out "$YML" "$aur_dir" "$words" "$aur_files/PKGBUILD")
   fi
   # Later runs can start the wait of a later version
   if [[ -n "$wait_version" ]] && validate_pkgver "$wait_version" 2>/dev/null && (($(vercmp "$wait_version" "$1") > 0)); then
     keep=1
   fi
-  arch_state_after "$PKG_FILE" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
+  arch_state_after "$YML" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
 }
 
 # Own heads at a version other than current hold a push whose YAML commit is missing. The YAML takes the
@@ -257,9 +273,11 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pk
       log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
       exit 1
     fi
+    yml_begin || exit 1
     sync_lost_push "$aur_version"
     log_warn "The AUR has the push of $PKG_NAME $aur_version without its YAML commit, so the YAML takes it, and the next run checks $VERSION against it"
     aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
+    yml_end
     exit 5
   fi
 fi
@@ -282,9 +300,11 @@ rebuild_pushed() {
 if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   log_ok "The AUR head of $PKG_NAME is the rebuild of the move that accept_moved names, nothing to do"
   [[ "$DRY_RUN" != "--dry-run" ]] || exit 2
-  [[ -z "$SOURCE" ]] || source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+  yml_begin || exit 1
+  [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
-  yq -i 'del(.accept_moved)' "$PKG_FILE"
+  yq -i 'del(.accept_moved)' "$YML"
+  yml_end
   exit 2
 fi
 
@@ -293,6 +313,8 @@ if [[ "$prepared_ver" != "$VERSION" ]]; then
   log_err "Prepared 'PKGBUILD' has pkgver=${prepared_ver}, expected ${VERSION}"
   exit 1
 fi
+# As in verify-pkg.sh, the rules of the update compare with the AUR pkgver again
+aur_version_ok "$PKG_NAME" "$PKG_FILE" "$aur_files/.SRCINFO" "$VERSION" offline || exit 1
 check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
   "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 
@@ -328,18 +350,20 @@ fi
 # or to the AUR pkgrel for arches put back
 pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
 write_others "$pkgrel" || exit 1
+yml_begin || exit 1
 aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$pkgrel" "$put_back" || exit 1
 log_ok "Pushed $PKG_NAME $VERSION to AUR"
 
-pkg_set_current "$PKG_FILE" "$VERSION" "$ASSET"
-# A push of other sources ends the record of the old ones, and the accept of a moved source with it
+pkg_set_current "$YML" "$VERSION" "$ASSET"
+# Pushes of other sources end the record of the old ones, and the accept of a moved source with it
 if [[ -n "$SOURCE" ]]; then
-  source_record_write "$PKG_FILE" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
+  source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
 else
-  yq -i 'del(.current_source)' "$PKG_FILE"
+  yq -i 'del(.current_source)' "$YML"
 fi
-yq -i 'del(.accept_moved)' "$PKG_FILE"
-[[ -n "$put_back" ]] || pkg_set "$PKG_FILE" .last_updated "$(date -u +%Y-%m-%d)"
-arch_state_after "$PKG_FILE" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
+yq -i 'del(.accept_moved)' "$YML"
+[[ -n "$put_back" ]] || pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)"
+arch_state_after "$YML" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
+yml_end
 log_ok "Updated $PKG_FILE with current: $VERSION"

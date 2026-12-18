@@ -6813,6 +6813,27 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = "key-expires=never" ]
 }
 
+# setup.sh puts the public key with every subkey beside the secret subkey, here with an expired earlier one
+@test "check-updates: Setup GPG signs with the secret subkey beside the public key of earlier subkeys" {
+  local dir="$BATS_TEST_TMPDIR/keys-replaced" fpr sub ends key
+  mkdir -m 0700 "$dir"
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --faked-system-time 20200101T000000 \
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert never >/dev/null 2>&1
+  fpr=$(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --faked-system-time 20200101T000000 \
+    --quick-add-key "$fpr" ed25519 sign 1d >/dev/null 2>&1
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$fpr" ed25519 sign 60d >/dev/null 2>&1
+  read -r sub ends < <(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys "$fpr" |
+    awk -F: '$1 == "sub" { e = $7 } $1 == "fpr" { last = $10 " " e } END { print last }')
+  key=$(GNUPGHOME="$dir" gpg --batch --armor --export-secret-subkeys "$sub!" &&
+    GNUPGHOME="$dir" gpg --batch --armor --export --export-options export-clean "$fpr")
+  end_gpg_agent "$dir"
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"::warning::"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$(date -u -d "@$ends" +%F)"$'\nkey-ending=subkey' ]
+}
+
 # gpg --quick-gen-key makes a primary key that signs, and the secret holds it without its secret part
 @test "check-updates: Setup GPG names the day an expired signing key ended" {
   local key usage
