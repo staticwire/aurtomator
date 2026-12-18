@@ -49,19 +49,20 @@ _pgp_only() {
       $1 == "fpr" && want { if ($10 == f) found = 1; want = 0 } END { exit !(found && keys == 1) }'
 }
 
-# Print the export of the key of fingerprint $2 from keyring $1, as export-pkgbuild-keys writes it
+# Print the export of the key of fingerprint $2 from keyring $1, as export-pkgbuild-keys writes it,
+# or with export options $3
 _pgp_export() {
-  _pgp_gpg "$1" --armor --export --export-options export-minimal "$2"
+  _pgp_gpg "$1" --armor --export --export-options "${3:-export-minimal}" "$2"
 }
 
-# Import into keyring $1 the key of fingerprint $2 from file $3 alone, through scratch keyring $4:
-# self-signatures only, as an export-minimal export. Fails unless $3 holds that key and no other.
+# Import into keyring $1 the key of fingerprint $2 from file $3 alone, through scratch keyring $4: self-signatures
+# only, exported with options $5, export-minimal by default. Fails unless $3 holds that key and no other.
 pgp_take() {
   rm -rf -- "$4"
   _pgp_ring "$4" || return 1
   _pgp_gpg "$4" --import-options self-sigs-only --import "$3" 2>/dev/null || true
   _pgp_only "$4" "$2" || return 1
-  _pgp_export "$4" "$2" | _pgp_gpg "$1" --import-options self-sigs-only --import 2>/dev/null &&
+  _pgp_export "$4" "$2" "${5:-}" | _pgp_gpg "$1" --import-options self-sigs-only --import 2>/dev/null &&
     _pgp_has "$1" "$2"
 }
 

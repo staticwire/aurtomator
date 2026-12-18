@@ -21,6 +21,10 @@ if [[ "$*" == *"--list-packets"* ]]; then
   fi
   exit 0
 fi
+if [[ "$*" == *"--export --export-options export-clean"* ]]; then
+  printf '%s\n' "-----BEGIN PGP PUBLIC KEY BLOCK-----" "mocked-public ${*: -1}" "-----END PGP PUBLIC KEY BLOCK-----"
+  exit 0
+fi
 for arg in "$@"; do
   case "$arg" in
     600D000000000123|5B00000000000002|600D000000000123!|5B00000000000002!)
@@ -249,6 +253,7 @@ case "$*" in
     echo "ssb   ed25519/9A55000000000003 2026-01-01 [S]"
     echo "      Keygrip = 0123456789ABCDEF0123456789ABCDEF01234567"
     ;;
+  *"--export --export-options export-clean"*) printf '%s\n' "-----BEGIN PGP PUBLIC KEY BLOCK-----" mocked-public "-----END PGP PUBLIC KEY BLOCK-----" ;;
   *--homedir*--export-secret-subkeys*)
     echo "-----BEGIN PGP PRIVATE KEY BLOCK-----"
     echo "mocked-passphrase-free"
@@ -854,6 +859,37 @@ EOF
   grep -q -- '--export-secret-subkeys --armor 600D000000000123!$' "$TEST_TMPDIR/gpg.args"
 }
 
+# gpg exports every key that answers to an ID, short IDs of keys from a keyserver too
+@test "setup secrets: gh stores the public key of the key that holds the subkey alone" {
+  write_full_config "600D000000000123"
+  cat >"$TEST_TMPDIR/mock-bin/gh" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  api) echo "testuser" ;;
+  secret) cat >"$TEST_TMPDIR/secret-\$3" ;;
+esac
+exit 0
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gh"
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^mocked-public' "$TEST_TMPDIR/secret-GPG_SIGNING_KEY")" -eq 1 ]
+  grep -qx 'mocked-public FFFFFFFFFFFFFFFFFFFFFFFFABCDEF1234567890' "$TEST_TMPDIR/secret-GPG_SIGNING_KEY"
+  # A second secret key that answers to the ID leaves the key unknown
+  mv "$TEST_TMPDIR/mock-bin/gpg" "$TEST_TMPDIR/mock-bin/gpg-main"
+  cat >"$TEST_TMPDIR/mock-bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+"$0-main" "$@" || exit
+[[ "$*" != *--list-secret-keys* || "$*" != *--with-colons* ]] ||
+  printf '%s\n' "sec:u:255:22:0000000000000777:1767225600:::u:::scESC:::+::ed25519:::0:" "fpr:::::::::FFFFFFFFFFFFFFFFFFFFFFFF0000000000000777:"
+EOF
+  chmod +x "$TEST_TMPDIR/mock-bin/gpg"
+  rm "$TEST_TMPDIR/secret-GPG_SIGNING_KEY"
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/secret-GPG_SIGNING_KEY" ]
+}
+
 @test "setup secrets: stores no empty GPG_SIGNING_KEY" {
   write_full_config "600D000000000123"
   # gpg that signs, so the key has no passphrase, and exports nothing
@@ -1369,6 +1405,7 @@ case "$*" in
     echo "ssb   ed25519/9A55000000000003 2026-01-01 [S]"
     echo "      Keygrip = 0123456789ABCDEF0123456789ABCDEF01234567"
     ;;
+  *"--export --export-options export-clean"*) printf '%s\n' "-----BEGIN PGP PUBLIC KEY BLOCK-----" mocked-public "-----END PGP PUBLIC KEY BLOCK-----" ;;
   *--homedir*--export-secret-subkeys*)
     [[ "$fail" == clean ]] && exit 0
     echo "-----BEGIN PGP PRIVATE KEY BLOCK-----"

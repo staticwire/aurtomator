@@ -254,6 +254,20 @@ gpg_export_is_subkey() {
     END { close_packet(); exit !(secrets["sub"] == 1 && secrets["key"] == 0) }'
 }
 
+# Print GPG_SIGNING_KEY for the export $1 of the secret of GPG_KEY_ID: the export and the public key with every
+# subkey, by the fingerprint of the one secret key that answers to the ID; CI checks earlier AUR commits with it
+gpg_signing_secret() {
+  local fpr public
+  fpr=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null | awk -F: '
+    $1 == "sec" { keys++; want = 1; next }
+    $1 == "fpr" && want { fpr = $10; want = 0 }
+    END { if (keys == 1) print fpr }')
+  [[ "$fpr" =~ ^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$ ]] || return 1
+  public=$(gpg --batch --armor --export --export-options export-clean -- "$fpr" 2>/dev/null) || return 1
+  [[ -n "$1" && -n "$public" ]] || return 1
+  printf '%s\n%s\n' "$1" "$public"
+}
+
 # Key IDs, long or short, and fingerprints name the primary key when the fingerprint of the
 # primary key ends with them, or starts with them for v5 keys, whose fingerprints have 64 digits
 # Args: $1=key id
@@ -443,6 +457,12 @@ setup_gpg() {
       GPG_KEY_ID=""
       return 0
     fi
+    if ! GPG_CLEAN_KEY=$(gpg_signing_secret "$GPG_CLEAN_KEY"); then
+      fail "Failed to export the public key of $GPG_KEY_ID"
+      GPG_CLEAN_KEY=""
+      GPG_KEY_ID=""
+      return 0
+    fi
 
     ok "GPG key: $GPG_KEY_ID (passphrase-free copy created for CI)"
   fi
@@ -547,7 +567,8 @@ setup_secrets() {
       if [[ -n "$signing_key" ]] && ! gpg_export_is_subkey <<<"$signing_key"; then
         fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone"
         failed=true
-      elif [[ -n "$signing_key" ]] && echo "$signing_key" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
+      elif signing_key=$(gpg_signing_secret "$signing_key") &&
+        echo "$signing_key" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
         ok "GPG_SIGNING_KEY"
       else
         fail "GPG_SIGNING_KEY"
@@ -569,15 +590,17 @@ setup_secrets() {
 
     # The key goes to a file that only the user reads, never to the terminal and its scrollback
     if [[ -n "$gpg_source" ]]; then
-      local key_file
+      local key_file signing_key
       key_file=$(mktemp -t GPG_SIGNING_KEY.XXXXXX) || return 1
       if [[ "$gpg_source" == "copy" ]]; then
         printf '%s\n' "$GPG_CLEAN_KEY" >"$key_file"
-      elif ! gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" >"$key_file" 2>/dev/null || [[ ! -s "$key_file" ]] ||
-        ! gpg_export_is_subkey <"$key_file"; then
+      elif ! signing_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) ||
+        ! gpg_export_is_subkey <<<"$signing_key" || ! signing_key=$(gpg_signing_secret "$signing_key"); then
         rm -f "$key_file"
         fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone"
         return 1
+      else
+        printf '%s\n' "$signing_key" >"$key_file"
       fi
       printf "  %sGPG_SIGNING_KEY%s\n" "$BOLD" "$RESET"
       printf "    Contents of: %s, BEGIN and END lines included; delete the file once the secret is set\n\n" "$key_file"

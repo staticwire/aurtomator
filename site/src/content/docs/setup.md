@@ -252,7 +252,7 @@ In your repository, open Settings > Secrets and variables > Actions > New reposi
 | `AUR_GIT_NAME` | your name, as `Jane Doe` |
 | `AUR_GIT_EMAIL` | your email, as `jane@example.com` |
 | `AUR_SSH_KEY` | whole private key, `~/.ssh/aur_ed25519` |
-| `GPG_SIGNING_KEY` | with GPG signing: the output of `gpg --export-secret-subkeys --armor '<subkey-id>!'` |
+| `GPG_SIGNING_KEY` | with GPG signing: the output of the two commands of [Export for CI](/gpg-signing/#export-for-ci) |
 | `GITLAB_TOKEN_GITLAB_COM` | optional, for `gitlab-tag` packages on gitlab.com |
 | `GITLAB_TOKEN_GITLAB_GNOME_ORG` | optional, for `gitlab-tag` packages on gitlab.gnome.org |
 | `GITLAB_TOKEN_GITLAB_FREEDESKTOP_ORG` | optional, for `gitlab-tag` packages on gitlab.freedesktop.org |
