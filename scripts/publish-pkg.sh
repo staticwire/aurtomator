@@ -216,8 +216,10 @@ if ((handed_rc == 0)); then
   pkg_set_current "$YML" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
-  # Verify found the sources of the rebuild behind the checksums of the AUR
-  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$YML"
+  # Versions other than current end the record of its sources and the accept of its moved source, as a push
+  # does, and verify found the sources of the rebuild behind the checksums of the AUR
+  [[ -n "$SOURCE" || -z "$lags" ]] || yq -i 'del(.current_source)' "$YML"
+  [[ -z "$REBUILD$lags" ]] || yq -i 'del(.accept_moved)' "$YML"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()

@@ -1681,6 +1681,41 @@ current: '1.0.0'"
   [ ! -e "$PREPARED/others" ]
 }
 
+@test "publish-pkg: a sync of its own push ends the sources and the accept of the old version" {
+  local yml="$TEST_TMPDIR/packages/demo.yml" c d e
+  c=$(printf 'c%.0s' {1..40})
+  d=$(printf 'd%.0s' {1..40})
+  e=$(printf 'e%.0s' {1..40})
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  C=$c E=$e yq -i '.current = "1.0.0" | .current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, has("current_source"), has("accept_moved")] | join(" ")')" = "1.1.0 false false" ]
+  C=$c E=$e yq -i '.current = "1.0.0" | .current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$d" ""
+  [ "$status" -eq 4 ]
+  [ "$(yq -o json -I0 .current_source "$yml")" = "{\"commit\":\"$d\"}" ]
+  [ "$(pkg_get "$yml" 'has("accept_moved")')" = false ]
+}
+
+@test "publish-pkg: a sync of the version others pushed ends the sources and the accept of the old version" {
+  local yml="$TEST_TMPDIR/packages/demo.yml" work="$TEST_TMPDIR/aur-work-demo" c e
+  c=$(printf 'c%.0s' {1..40})
+  e=$(printf 'e%.0s' {1..40})
+  setup_publish
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false commit -qam 1.1.0-1
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
+  C=$c E=$e yq -i '.current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$yml" '[.current, has("current_source"), has("accept_moved")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 # The notice of that run holds back the notice of the sync
 @test "publish-pkg: hands over the commit time of its own head when the YAML lags the AUR" {
   setup_publish
