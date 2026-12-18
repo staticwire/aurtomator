@@ -833,6 +833,22 @@ handed_source() {
   SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
+# Print yes when package file $1 accepts SOURCE_COMMIT and SOURCE_ASSETS at version $2: accept_moved names
+# them, or the package keeps its versions on a fixed tag and $2 is its current $3; no otherwise; fails when yq fails
+accept_named() {
+  local diff fixed
+  if source_map_ok "$1" accept_moved; then
+    diff=$(source_map_diff "$1" accept_moved current_source) || return 1
+    if [[ -z "$diff" ]]; then
+      echo yes
+      return 0
+    fi
+  fi
+  fixed=no
+  [[ "$2" != "$3" ]] || fixed=$(fixed_tag_used "$1") || return 1
+  echo "$fixed"
+}
+
 # Commit and assets of the accept_moved block, empty without one, and the head of the AUR in the hidden line of each
 # open issue of a moved source, by package, split by commas: read joins the tabs around an empty field
 MOVED_READ=""
@@ -1029,7 +1045,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines synced source_diff
+  local stem yaml_name host rules_lines="" held_lines synced source_diff accepted
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1174,6 +1190,12 @@ run_package() {
   if [[ -z "$latest" && -n "$asset_regex" && "$MODE" != "prepare" && "$MODE" != "publish" ]]; then
     find_asset "$pkg_file" "$pkg_name" "$current" "$pass" || return 0
     [[ "$ASSET_VALUE" == "$(pkg_get "$pkg_file" '.current_asset // ""')" ]] || latest="$current"
+  fi
+  # Arches back and checks of the sources hold the version of current alone, and wait for no cooldown
+  if [[ "$MODE" == publish && "$latest" != "$current" ]] &&
+    [[ "${CHECKED[$pkg_name]:-}" == "arch_back: "* || "${CHECKED[$pkg_name]:-}" == "source_check: "* ]]; then
+    echo "check_failed: invalid status from the check run" >"${STATUS_DIR}/${pkg_name}"
+    return
   fi
 
   # Arches out whose archive answers again come back at the AUR version;
@@ -1335,6 +1357,15 @@ run_package() {
     fi
   elif [[ "$MODE" == prepare || "$MODE" == publish ]]; then
     handed_source "$pkg_name"
+    # The job with the AUR key checks the accept of the check run against the YAML again
+    if [[ "$MODE" == publish && "$SOURCE_FLAG" == accept ]]; then
+      accepted=$(accept_named "$pkg_file" "$latest" "$current") || return 1
+      if [[ "$accepted" != yes ]]; then
+        log_err "Failed to check $pkg_name: the check run accepts sources that 'accept_moved' does not name"
+        echo "check_failed: the check run accepts sources that 'accept_moved' does not name" >"${STATUS_DIR}/${pkg_name}"
+        return
+      fi
+    fi
   fi
 
   # Checks of the sources push nothing, because verify takes the files of the AUR alone

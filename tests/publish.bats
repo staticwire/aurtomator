@@ -6409,7 +6409,9 @@ last_updated: '$(date -u +%F)'"
   c=$(printf 'c%.0s' {1..40})
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
-current: '1.0.0'"
+current: '1.0.0'
+accept_moved:
+  commit: $c"
   checked_status pkg "new_build: 1.0.0"
   printf 'pkg\t%s\t\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
   stub_script check-update.sh 1 "strategy ran"
@@ -6429,6 +6431,67 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $c " ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "rebuilt: 1.0.0" ]
+}
+
+@test "check-all --publish: fails an accept of the check run for sources that accept_moved does not name" {
+  local c e block
+  c=$(printf 'c%.0s' {1..40})
+  e=$(printf 'e%.0s' {1..40})
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script check-update.sh 1 "strategy ran"
+  stub_script publish-pkg.sh 0
+  for block in "" "accept_moved:
+  commit: $e" "accept_moved:
+  commit: $c
+  assets: $(printf 'a%.0s' {1..64})"; do
+    create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'
+$block"
+    for version in 1.0.0 2.0.0; do
+      checked_status pkg "new_build: $version"
+      printf 'pkg\t%s\t\taccept\tv%s\towner/repo\t\t\t\n' "$c" "$version" >"$TEST_TMPDIR/.status/_sources"
+      run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+      [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "check_failed: the check run accepts sources that 'accept_moved' does not name" ]
+    done
+  done
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+}
+
+# Fixed tags take the assets of each upload at the version of the AUR
+@test "check-all --publish: takes an accept of a fixed tag at current alone" {
+  local a
+  a=$(printf 'a%.0s' {1..64})
+  create_test_package "pkg" "github-asset" "upstream:
+  project: owner/repo
+  tag: models
+current: '1.0.0'"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script check-update.sh 1 "strategy ran"
+  stub_script publish-pkg.sh 0
+  checked_status pkg "new_build: 2.0.0"
+  printf 'pkg\t%s\t%s\taccept\tmodels\towner/repo\t\t\t\n' "$(printf 'c%.0s' {1..40})" "$a" >"$TEST_TMPDIR/.status/_sources"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "check_failed: the check run accepts sources that 'accept_moved' does not name" ]
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  checked_status pkg "new_build: 1.0.0"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/publish-pkg.sh.args")" = "pkg 1.0.0 $TEST_TMPDIR/out/prepared/pkg --rebuild --source $(printf 'c%.0s' {1..40}) $a" ]
+}
+
+# Arch and source checks give no new version, so they wait for no cooldown
+@test "check-all --publish: fails an arch or source check of the check run at a version other than current" {
+  local found
+  for found in "arch_back: 2.0.0 aarch64" "source_check: 2.0.0"; do
+    checked_arch_package 1.0.0 "$found" $'pkg\t2.0.0\t\t'
+    yq -i ".last_updated = \"$(date -u +%F)\" | .cooldown_days = 7" "$TEST_TMPDIR/packages/pkg.yml"
+    mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+    stub_script publish-pkg.sh 0
+    run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+    [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "check_failed: invalid status from the check run" ]
+    [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  done
 }
 
 @test "check-all --publish: keeps moved of verify and its line of _moved" {
