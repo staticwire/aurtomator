@@ -443,6 +443,62 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/checked.bash")" = "echo bash" ]
 }
 
+# Runs the lint step that refuses outputs whose exit code bash drops in workspace $1, with a docker
+# that hands over shfmt $2 from /bin/shfmt of the container it creates
+run_dropped_codes() {
+  local bin="$BATS_TEST_TMPDIR/bin" runner
+  mkdir -p "$bin"
+  runner=$(mktemp -d "$BATS_TEST_TMPDIR/runner.XXXX")
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  create) echo c0ffee ;;
+  cp) [[ "$2" == c0ffee:/bin/shfmt ]] && cp -- "$SHFMT_BIN" "$3" ;;
+  rm) [[ "$2" == c0ffee ]] ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "Refuse outputs whose exit code bash drops") | .run' \
+    "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$1" PATH="$bin:$PATH" SHFMT_BIN="$2" RUNNER_TEMP="$runner" IMAGE=shfmt \
+    bash -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+@test "ci: the lint job names each \$() in [[ ]], case and <<<, and each <() and >(), of scripts and run blocks" {
+  local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
+  shfmt_bin=$(command -v shfmt)
+  mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
+  # Outputs read into variables, and $() as a word of a command, keep the exit code
+  printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
+  printf '%s\n' 'read -r a <<<"$(date)"' >"$ws/scripts/a.sh"
+  printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
+  printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
+  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
+    '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' >"$ws/.github/workflows/w.yml"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - name: Write' '      shell: sh' \
+    '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 1 ]
+  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $() in <<<' \
+    '::error::scripts/lib/b.sh:2: $() in [[ ]]' '::error::strategies/c.sh:1: $() in case' \
+    '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
+    '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
+  for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
+    echo 'x=$(date)' >"$ws/$file"
+  done
+  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - run: echo "$(date)"' >"$ws/.github/workflows/w.yml"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - shell: sh' '      run: echo "$(date)"' \
+    >"$ws/.github/actions/one/action.yml"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  printf '%s\n' 'if then' >"$ws/scripts/d.sh"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::shfmt cannot parse scripts/d.sh"* ]]
+}
+
 # The lint steps check only the files they name: shellcheck -x reads a
 # sourced file but reports nothing in it, and shfmt does not read it
 @test "ci: shellcheck and shfmt check every script in scripts and strategies" {
