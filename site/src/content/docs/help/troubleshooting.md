@@ -113,10 +113,11 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 **Causes:**
 
 1. `unknown public key`, with `No source holds the key <fingerprint> of validpgpkeys`: neither `keys/pgp/` of the AUR repository nor a keyserver holds the key. `gpg --armor --export --export-options export-minimal <fingerprint> > keys/pgp/<fingerprint>.asc` or `export-pkgbuild-keys` of devtools writes the file; commit it to the AUR repository and push.
-2. `invalid public key <fingerprint>`: a key outside `validpgpkeys` signed the release. Ask upstream about the key, and add its fingerprint to `validpgpkeys` of the PKGBUILD once upstream confirms it.
-3. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
-4. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
-5. `no signature found`: the tag of a `?signed` source carries no signature.
-6. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+2. `unknown public key`, with `gpg <version> reads no key <fingerprint> alone from keys/pgp/<fingerprint>.asc of the AUR repository of <package>`: the file is there, and the gpg of the run reads no key of that fingerprint from it, or reads another key beside it. Export the key again as in cause 1, and check its version: gpg 2.4.9 refuses v6 keys, see [Sources with a signature](/supported-packages/#sources-with-a-signature).
+3. `invalid public key <fingerprint>`: a key outside `validpgpkeys` signed the release. Ask upstream about the key, and add its fingerprint to `validpgpkeys` of the PKGBUILD once upstream confirms it.
+4. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
+5. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
+6. `no signature found`: the tag of a `?signed` source carries no signature.
+7. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
 
 Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so the update of this package asks it nothing more` name a keyserver that times out or fails, and the update asks the others.
