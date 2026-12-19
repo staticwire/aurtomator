@@ -468,6 +468,15 @@ lines_of() {
   [ "$output" = "$(lines_of HEAD unsigned)" ]
 }
 
+@test "aur_others: takes the commits of an AUR author whose ends git drops as own" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit 'Jane Doe ' '<jane@example.invalid>' "1.0.0 release from github-release"
+  sig_commit Mallory mallory@example.invalid "Fix the desktop file"
+  GIT_AUTHOR_NAME='Jane Doe ' GIT_AUTHOR_EMAIL='<jane@example.invalid>' run aur_others "$TEST_TMPDIR/others" HEAD "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
 # Helper: key $1 of keyring $TEST_TMPDIR/expired, made ten days ago with a signing subkey of one day, whose gpg
 # signs inside that day; prints the fingerprint of the key
 expired_subkey() {

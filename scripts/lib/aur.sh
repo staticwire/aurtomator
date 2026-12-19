@@ -143,10 +143,20 @@ aur_signers() {
 # Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3, expired keys
 # too, else in a log without signatures of $3 the first of the AUR author; exit code 2 when revoked keys made them all
 aur_own_commit() {
-  local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  local name email ident
   local -a list chunk
   local i j found own="" named="" signed=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+  # git drops blanks, <, > and some punctuation at the ends of the author it writes in a commit
+  ident=$(GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}" \
+    git -C "$1" var GIT_AUTHOR_IDENT) || {
+    log_err "'git var' failed with exit code $? on the author of the AUR pushes"
+    return 1
+  }
+  ident=${ident% * *}
+  name=${ident%% <*}
+  email=${ident#*<}
+  email=${email%>}
   nul_fields list pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2" || {
     log_err "'git log' failed with exit code $? on the authors of the AUR clone"
     return 1
