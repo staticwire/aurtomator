@@ -322,7 +322,8 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      # The Git Data API commits the files without a push, so the token stays out of git
+      # The Git Data API commits the files without a push, so the token stays out of git. GitHub merges
+      # the pull request once the checks that the rules of the template require pass
       - name: Open the pull request of the template
         working-directory: seed
         env:
@@ -337,9 +338,15 @@ jobs:
           fi
           mapfile -t files <<<"$changed"
           branch="chore/bump-$TAG"
-          open=$(gh pr list -R "$SEED" --head "$branch" --state open --json url --jq '.[0].url // ""')
+          # --head finds the pull requests of forks from a branch of that name too
+          open=$(gh pr list -R "$SEED" --head "$branch" --state open --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].url // ""')
           if [[ -n "$open" ]]; then
             echo "$open moves the template to $TAG"
+            off=$(gh pr view -R "$SEED" "$open" --json autoMergeRequest --jq '.autoMergeRequest == null')
+            if [[ "$off" == true ]]; then
+              gh pr merge -R "$SEED" --auto --squash "$open"
+            fi
             exit 0
           fi
           base=$(git rev-parse HEAD)
@@ -357,4 +364,5 @@ jobs:
           else
             gh api "repos/$SEED/git/refs" -f ref="refs/heads/$branch" -f sha="$commit" --silent
           fi
-          gh pr create -R "$SEED" --base main --head "$branch" --title "chore: bump $TAG" --body "\`aurtomator.sh\` is the copy from release $TAG."
+          url=$(gh pr create -R "$SEED" --base main --head "$branch" --title "chore: bump $TAG" --body "\`aurtomator.sh\` is the copy from release $TAG.")
+          gh pr merge -R "$SEED" --auto --squash "$url"

@@ -1238,7 +1238,8 @@ make_seed() {
 }
 
 # Runs the step that opens the pull request of the template in $SEED_DIR for v0.21.0, with a gh
-# that prints $OPEN_PR for the open pull requests of the branch and finds the branch when $BRANCH is set
+# that applies --jq to $PRS for the open pull requests of the branch, finds the branch when $BRANCH
+# is set, finds auto-merge on when $AUTO_ON is set and refuses auto-merge when $MERGE_FAIL is set
 run_template_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/temp"
@@ -1246,7 +1247,10 @@ run_template_step() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 case "$*" in
-  "pr list "*) printf '%s\n' "${OPEN_PR:-}" ;;
+  "pr list "*) while (($#)) && [[ "$1" != --jq ]]; do shift; done; jq -r "$2" <<<"${PRS:-[]}" ;;
+  "pr view "*) if [[ -n "${AUTO_ON:-}" ]]; then echo false; else echo true; fi ;;
+  "pr create "*) echo https://github.com/owner/seed/pull/9 ;;
+  "pr merge "*) [[ -z "${MERGE_FAIL:-}" ]] ;;
   "api repos/owner/seed/git/trees "*) echo tree123 ;;
   "api repos/owner/seed/git/commits "*) echo commit456 ;;
   "api repos/owner/seed/git/ref/heads/"*) [[ -n "${BRANCH:-}" ]] ;;
@@ -1257,8 +1261,8 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   cd "$SEED_DIR"
-  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" SEED=owner/seed TAG=v0.21.0 OPEN_PR="${OPEN_PR:-}" \
-    BRANCH="${BRANCH:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/temp" bash -e "$BATS_TEST_TMPDIR/step.sh"
+  run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" SEED=owner/seed TAG=v0.21.0 PRS="${PRS:-[]}" \
+    BRANCH="${BRANCH:-}" AUTO_ON="${AUTO_ON:-}" MERGE_FAIL="${MERGE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/temp" bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
 # Reruns of the release run, and releases synced by hand, reach a template that holds the release
@@ -1269,12 +1273,56 @@ EOF
   [ ! -s "$GH_LOG" ]
 }
 
-@test "release-please: template leaves the open pull request of the release" {
+@test "release-please: template turns on auto-merge of the open pull request of the release" {
   make_seed
   echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
-  OPEN_PR=https://github.com/owner/seed/pull/8 run_template_step
+  PRS='[{"url": "https://github.com/owner/seed/pull/8", "isCrossRepository": false}]' run_template_step
   [ "$status" -eq 0 ]
-  [ "$(<"$GH_LOG")" = 'pr list -R owner/seed --head chore/bump-v0.21.0 --state open --json url --jq .[0].url // ""' ]
+  [ "$(<"$GH_LOG")" = "$(printf '%s\n' \
+    'pr list -R owner/seed --head chore/bump-v0.21.0 --state open --json url,isCrossRepository --jq map(select(.isCrossRepository | not))[0].url // ""' \
+    'pr view -R owner/seed https://github.com/owner/seed/pull/8 --json autoMergeRequest --jq .autoMergeRequest == null' \
+    'pr merge -R owner/seed --auto --squash https://github.com/owner/seed/pull/8')" ]
+}
+
+@test "release-please: template leaves the open pull request of the release with auto-merge on" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  AUTO_ON=1 PRS='[{"url": "https://github.com/owner/seed/pull/8", "isCrossRepository": false}]' run_template_step
+  [ "$status" -eq 0 ]
+  run grep -c '^pr merge ' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+# Anyone can open a pull request from a fork whose branch has the name of the release branch
+@test "release-please: template opens its own pull request beside an open pull request of a fork" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  PRS='[{"url": "https://github.com/owner/seed/pull/7", "isCrossRepository": true}]' run_template_step
+  [ "$status" -eq 0 ]
+  run grep -c 'pull/7' "$GH_LOG"
+  [ "$output" = "0" ]
+  run tail -n 2 "$GH_LOG"
+  [[ "${lines[0]}" == 'pr create -R owner/seed --base main --head chore/bump-v0.21.0 '* ]]
+  [ "${lines[1]}" = 'pr merge -R owner/seed --auto --squash https://github.com/owner/seed/pull/9' ]
+}
+
+# GitHub merges the pull request once the required checks of the template pass
+@test "release-please: template turns on auto-merge of the pull request it opens" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  run_template_step
+  [ "$status" -eq 0 ]
+  run tail -n 2 "$GH_LOG"
+  [ "${lines[0]%% --body *}" = 'pr create -R owner/seed --base main --head chore/bump-v0.21.0 --title chore: bump v0.21.0' ]
+  [ "${lines[1]}" = 'pr merge -R owner/seed --auto --squash https://github.com/owner/seed/pull/9' ]
+}
+
+@test "release-please: template fails when GitHub refuses auto-merge" {
+  make_seed
+  echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
+  MERGE_FAIL=1 run_template_step
+  [ "$status" -ne 0 ]
+  grep -q '^pr merge ' "$GH_LOG"
 }
 
 # One commit holds the pins and the copy, since a new repository commits the aurtomator.sh of its pins
@@ -1298,8 +1346,7 @@ EOF
     "api repos/owner/seed/git/commits -f message=chore: bump v0.21.0 -f tree=tree123 -f parents[]=$base --jq .sha" \
     'api repos/owner/seed/git/ref/heads/chore/bump-v0.21.0 --silent' \
     'api repos/owner/seed/git/refs -f ref=refs/heads/chore/bump-v0.21.0 -f sha=commit456 --silent')" ]
-  run tail -n 1 "$GH_LOG"
-  [[ "$output" == "pr create -R owner/seed --base main --head chore/bump-v0.21.0 --title chore: bump v0.21.0 --body "* ]]
+  grep -q '^pr create -R owner/seed --base main --head chore/bump-v0.21.0 --title chore: bump v0.21.0 --body ' "$GH_LOG"
 }
 
 @test "release-please: template moves the branch of a stopped run" {
