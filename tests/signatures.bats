@@ -441,11 +441,12 @@ $(hkp openpgp.circl.lu "$A_FPR")" ]
   [ ! -e "$KS_DIR/requests" ]
 }
 
-@test "pgp: takes the key of a 64-digit fingerprint from keys/pgp" {
+@test "pgp: takes the key of a 64-digit fingerprint from keys/pgp alone" {
   cp "$KEYS/v.asc" "$AUR/keys/pgp/$V_FPR.asc"
   run pgp_collect "$RING" "$AUR" "$OUT" "$V_FPR"
   [ "$status" -eq 0 ]
   [ "$(ring_keys "$RING")" = "$V_FPR" ]
+  [ ! -e "$KS_DIR/requests" ]
   [ -z "$(ls -A "$OUT")" ]
 }
 

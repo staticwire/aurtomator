@@ -115,7 +115,9 @@ pgp_collect() {
     if [[ -n "$copy" ]] && pgp_take "$ring" "$fpr" "$copy" "$work/scratch"; then
       found=yes
     fi
-    if pgp_fetch "$ring" "$fpr" "$work"; then
+    if ((${#fpr} == 64)); then
+      log_info "Keyservers hold no keys of 64-digit fingerprints, so the key $fpr comes from keys/pgp alone"
+    elif pgp_fetch "$ring" "$fpr" "$work"; then
       found=yes
     fi
     if [[ "$found" != yes ]]; then
