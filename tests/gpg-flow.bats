@@ -165,7 +165,7 @@ teardown() {
     [[ ! -d "$dir" || "$(gpgconf --homedir "$dir" --list-dirs socketdir)" == "$dir" ]] ||
       gpgconf --homedir "$dir" --remove-socketdir 2>/dev/null || true
   done
-  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
+  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/sigexp" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
     [[ ! -d "$dir" ]] || end_ring "$dir"
   done
   unset GNUPGHOME
