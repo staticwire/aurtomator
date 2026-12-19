@@ -8,9 +8,9 @@
 # version meets it and current does not, and without current nothing fires
 # Args: $1=when, from or match, $2=its value, $3=current, $4=new version
 # Returns: 0=fires, 1=does not, 2=an unknown condition or a match bash cannot compile, with or
-#          without current
+#          without current, 3=vercmp failed
 alert_fires() {
-  local kind="$1" value="$2" current="$3" latest="$4" old new
+  local kind="$1" value="$2" current="$3" latest="$4" old new order
   [[ "$kind" =~ ^(when|from|match)$ ]] || return 2
   [[ "$kind" != match ]] || ere_valid "$value" || return 2
   [[ -n "$current" ]] || return 1
@@ -20,10 +20,14 @@ alert_fires() {
       old="${BASH_REMATCH[0]}"
       [[ "$latest" =~ [0-9]+ ]] || return 1
       new="${BASH_REMATCH[0]}"
-      (($(vercmp "$new" "$old") > 0))
+      order=$(vercmp "$new" "$old") || return 3
+      ((order > 0))
       ;;
     from)
-      (($(vercmp "$current" "$value") < 0 && $(vercmp "$latest" "$value") >= 0))
+      order=$(vercmp "$current" "$value") || return 3
+      ((order < 0)) || return 1
+      order=$(vercmp "$latest" "$value") || return 3
+      ((order >= 0))
       ;;
     *) [[ "$latest" =~ $value && ! "$current" =~ $value ]] ;;
   esac
@@ -117,6 +121,7 @@ _fired_alerts() {
       log_err "'alerts[$i].match' must be a non-empty ERE that bash accepts: $value"
       return 1
     fi
+    ((rc != 3)) || return 1
     ((rc == 0)) && [[ "$offline" != requires ]] || continue
     action=notice
     [[ "$hold" != true ]] || action=hold

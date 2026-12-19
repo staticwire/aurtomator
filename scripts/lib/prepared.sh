@@ -338,9 +338,8 @@ aur_srcinfo_current() {
   [[ -n "$srcinfo_ver" ]] || return 0
   ver=$(_plain_value "$1/PKGBUILD" pkgver)
   rel=$(_plain_value "$1/PKGBUILD" pkgrel)
-  # Values with characters that bash takes as quotes, operators or expansions are no version to
-  # compare, and the update writes a literal there
-  [[ "$ver$rel" != *[\$\`\'\"\\\;\&\|\(\)\<\>~]* ]] || return 0
+  # Values that are no literal are no version to compare, and the update writes a literal there
+  _plain_literal "$ver$rel" || return 0
   srcinfo_rel=$(srcinfo_value "$1/.SRCINFO" pkgrel)
   [[ "$ver-$rel" != "$srcinfo_ver-$srcinfo_rel" ]] || return 0
   log_err "The AUR 'PKGBUILD' has $(_shown_line "$ver-$rel") and its '.SRCINFO' $(_shown_line "$srcinfo_ver-$srcinfo_rel"), which the AUR shows; run 'makepkg --printsrcinfo > .SRCINFO' in the AUR repo and push it"
@@ -494,6 +493,24 @@ _plain_value() {
     value="${BASH_REMATCH[1]}"
   fi
   printf '%s\n' "$value"
+}
+
+# Succeeds for a value of _plain_value without characters that bash takes as quotes,
+# operators or expansions, whose text is then the value bash reads
+_plain_literal() {
+  [[ "$1" != *[\$\`\'\"\\\;\&\|\(\)\<\>~]* ]]
+}
+
+# Fails for an update to version $2 at the pkgver of the .SRCINFO of AUR copy $1 when its PKGBUILD
+# builds pkgver: the pkgrel rules find the AUR pkgrel only beside a literal pkgver
+aur_pkgver_literal() {
+  local ver srcinfo_ver
+  srcinfo_ver=$(srcinfo_pkgver "$1/.SRCINFO" 2>/dev/null) || srcinfo_ver=""
+  [[ "$srcinfo_ver" == "$2" ]] || return 0
+  ver=$(_plain_value "$1/PKGBUILD" pkgver) || return 1
+  ! _plain_literal "$ver" || return 0
+  log_err "The AUR 'PKGBUILD' sets 'pkgver' to $(_shown_line "$ver"), and updates at its version $2 need a literal 'pkgver' to keep the AUR 'pkgrel', see https://aurtomator.dev/supported-packages/#sources-that-do-not-follow-pkgver-blocked"
+  return 1
 }
 
 # Print the pkgrel of an update of AUR PKGBUILD $1 to version $2: the AUR

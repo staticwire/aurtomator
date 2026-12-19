@@ -58,6 +58,13 @@ CHECK_SPENT=$(env_seconds AURTOMATOR_CHECK_SPENT 0) || exit 1
 # Time budget of the publish loop, in seconds: no publish starts after it,
 # so the publish job ends within its 30 minutes
 PUBLISH_BUDGET=$(env_seconds AURTOMATOR_PUBLISH_BUDGET 1200) || exit 1
+# Epoch second of the workflow by which each publish ends with its bound, so update-readme.sh and the
+# steps after this script end within the 30 minutes of the job; empty outside the workflow
+PUBLISH_DEADLINE=${AURTOMATOR_PUBLISH_DEADLINE:-}
+if [[ -n "$PUBLISH_DEADLINE" ]] && ! (LC_ALL=C && [[ "$PUBLISH_DEADLINE" =~ ^[1-9][0-9]{0,11}$ ]]); then
+  log_err "'AURTOMATOR_PUBLISH_DEADLINE' must be an epoch second: ${PUBLISH_DEADLINE@Q}"
+  exit 1
+fi
 
 # Seconds of the budgets of check and publish that update-readme.sh takes after this script, and that
 # the list of the packages that miss a key takes after the loop of --rules-later
@@ -279,7 +286,8 @@ if [[ "$MODE" == "verify" ]]; then
   if ((${#verify_files[@]} > 0)) && (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
     verify_start=$(loop_start "${#verify_files[@]}" "$GITHUB_RUN_NUMBER")
   elif ((${#verify_files[@]} > 0)); then
-    verify_start=$(loop_start "${#verify_files[@]}" "$(($(date -u +%s) / 3600))")
+    epoch=$(date -u +%s)
+    verify_start=$(loop_start "${#verify_files[@]}" "$((epoch / 3600))")
   fi
   # Packages on this list keep the status of the check run in publish, so only this loop writes it
   rm -f "${WORK_DIR}/status/_unverified"
@@ -1125,6 +1133,12 @@ run_package() {
           printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           return
         fi
+        # timeout ends a publish within UPDATE_TIMEOUT and the 30 s of --kill-after
+        if [[ -n "$PUBLISH_DEADLINE" ]] && ((EPOCHSECONDS + UPDATE_TIMEOUT + 30 > PUBLISH_DEADLINE)); then
+          log_warn "$pkg_name: 'publish' ran out of the time of its job in this run"
+          printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
+          return
+        fi
         ;;
       up_to_date | check_failed:* | unchecked:*)
         printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
@@ -1481,7 +1495,9 @@ run_package() {
       # Exit code 5: the YAML took an own push of another version, whose notice and event come from the status of
       # that push, and the next run checks this one again
       synced=$(pkg_get "$pkg_file" '.current // ""')
-      if [[ -n "$current" ]] && (($(vercmp "$synced" "$current") < 0)); then
+      cmp=0
+      [[ -z "$current" ]] || cmp=$(vercmp "$synced" "$current")
+      if ((cmp < 0)); then
         echo "downgrade: $synced" >"${STATUS_DIR}/${pkg_name}"
       else
         echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
@@ -1503,7 +1519,10 @@ run_package() {
 
 # Succeeds while a check run has time left for a check
 check_time_left() {
-  [[ "$MODE" != check ]] || (($(date -u +%s) < CHECK_END))
+  local now
+  [[ "$MODE" == check ]] || return 0
+  now=$(date -u +%s) || exit 1
+  ((now < CHECK_END))
 }
 
 # Gives status unchecked to package $1, which the check run did not reach or did not finish.
@@ -1528,7 +1547,8 @@ for pkg_file in "${AURTOMATOR_DATA_DIR}"/packages/*.yml; do
 done
 # The budget of the loop holds the GraphQL fetch, which starts no request after CHECK_END. The work after
 # the loop ends by TAIL_END, and the README takes the rest of the budget.
-TAIL_END=$(($(date -u +%s) + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
+epoch=$(date -u +%s)
+TAIL_END=$((epoch + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
 CHECK_END=$TAIL_END
 [[ -z "$RULES_LATER" ]] || CHECK_END=$((TAIL_END - REQUIREMENTS_BUDGET))
 
@@ -1615,7 +1635,8 @@ if [[ "$MODE" == check ]]; then
   fi
   if ((${#repology_files[@]} > budget)); then
     # Runs by hand take the hour in place of the run number, as verify does
-    run_number=$(($(date -u +%s) / 3600))
+    epoch=$(date -u +%s)
+    run_number=$((epoch / 3600))
     ! (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]) || run_number=$GITHUB_RUN_NUMBER
     offset=$((run_number * budget % ${#repology_files[@]}))
     for ((i = budget; i < ${#repology_files[@]}; i++)); do
@@ -1729,7 +1750,8 @@ fi
 # The issues job keeps one issue for the packages whose next version fails its check for a missing key;
 # a run that cannot tell writes no list, and the issue stays as it is
 if [[ -n "$RULES_LATER" ]]; then
-  tail_left=$((TAIL_END - $(date -u +%s)))
+  epoch=$(date -u +%s)
+  tail_left=$((TAIL_END - epoch))
   list_rc=124
   if ((tail_left > 0)); then
     list_rc=0

@@ -1144,6 +1144,42 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "update-pkg: refuses an update at the AUR version of a pkgver built from a variable" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '_pkgver=1.0' 'pkgver=${_pkgver}' 'https://example.com/demo-$pkgver.tar.gz'
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.0 "https://example.com/demo-1.0.tar.gz" "$H1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/old.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#sources-that-do-not-follow-pkgver-blocked"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: pushes a new version of a pkgver built from variables the sources do not use" {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.2'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" $'_major=1\n_minor=2' 'pkgver=${_major}.${_minor}' \
+    'https://example.com/demo-$pkgver.tar.gz'
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.2 "https://example.com/demo-1.2.tar.gz" "$H1"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.3 "https://example.com/demo-1.3.tar.gz" "$H1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.3
+  [ "$status" -eq 0 ]
+  run git -C "$AUR_REMOTE" show HEAD:PKGBUILD
+  [[ "$output" == *$'\npkgver=1.3\npkgrel=1\n'* ]]
+}
+
 # Helper: split PKGBUILD in the shape of liblinear, with the checksum <sum>
 # Usage: write_split_pkgbuild <path> <pkgver> <pkgrel> <sum>
 write_split_pkgbuild() {
@@ -2815,6 +2851,18 @@ use_source() {
   grep -q -- ' fetch -q --depth 1 --no-tags https://example.com/demo.git refs/tags/v1.1.0:refs/tags/v1.1.0$' "$TEST_TMPDIR/git-fetch-args"
 }
 
+# makepkg archives a git source with GIT_CONFIG_GLOBAL=/dev/null and its own system config
+@test "verify-pkg: checks a git source at a tag without the git config of the user" {
+  setup_verify
+  make_upstream
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  git config --file "$GIT_CONFIG_GLOBAL" tar.umask 0077
+  printf '[tar]\n\tumask = 0077\n' >"$TEST_TMPDIR/system-gitconfig"
+  GIT_CONFIG_SYSTEM="$TEST_TMPDIR/system-gitconfig" run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+}
+
 @test "verify-pkg: checks a git source at a commit as makepkg does" {
   setup_verify
   make_upstream
@@ -3404,6 +3452,23 @@ last_updated: '2020-01-01'"
 
 @test "publish-pkg: takes today for a lost push with a commit time ahead of the clock" {
   GIT_COMMITTER_DATE=2099-01-01T00:00:00+00:00 setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
+}
+
+@test "publish-pkg: a failing vercmp on a lost push leaves the YAML unchanged" {
+  setup_lost_push
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/vercmp"
+  chmod +x "$MOCK_DIR/vercmp"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+}
+
+@test "publish-pkg: takes today for a lost push with a commit time of a five-digit year" {
+  GIT_COMMITTER_DATE='@253402300800 +0000' setup_lost_push
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
@@ -5306,6 +5371,26 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+}
+
+@test "check-all --publish: keeps the new version of a package whose bound ends past the deadline of the job" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 0
+  # 100 s and the 30 s of --kill-after end past a deadline 129 s ahead
+  run env AURTOMATOR_UPDATE_TIMEOUT=100 AURTOMATOR_PUBLISH_DEADLINE=$((EPOCHSECONDS + 129)) \
+    "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
+  run env AURTOMATOR_UPDATE_TIMEOUT=100 AURTOMATOR_PUBLISH_DEADLINE=$((EPOCHSECONDS + 200)) \
+    "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 
 @test "check-all --publish: keeps the update failure the prepare run recorded" {

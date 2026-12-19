@@ -134,7 +134,7 @@ setup() {
 teardown() {
   local home
   pgp_end "$RING"
-  for home in "$TEST_TMPDIR"/ref-* "${SIG_DIR:-/nonexistent}/ring"; do
+  for home in "$TEST_TMPDIR"/ref-* "${SIG_DIR:-/nonexistent}"/ring*; do
     [[ ! -d "$home" ]] || end_agent "$home"
   done
   [[ -z "${SIG_DIR:-}" ]] || rm -rf "$SIG_DIR"

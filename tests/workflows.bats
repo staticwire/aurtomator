@@ -465,13 +465,13 @@ EOF
     bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-@test "ci: the lint job names each \$() in [[ ]], case and <<<, and each <() and >(), of scripts and run blocks" {
+@test "ci: the lint job names each \$() in [[ ]], case, (( )), \$(( )) and <<<, and each <() and >(), of scripts and run blocks" {
   local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
   shfmt_bin=$(command -v shfmt)
   mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
   # Outputs read into variables, and $() as a word of a command, keep the exit code
   printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
-  printf '%s\n' 'read -r a <<<"$(date)"' >"$ws/scripts/a.sh"
+  printf '%s\n' 'read -r a <<<"$(date)"' '(( $(date) > 1 ))' 'echo $(( $(date) ))' >"$ws/scripts/a.sh"
   printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
   printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
   printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
@@ -480,8 +480,9 @@ EOF
     '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
   run_dropped_codes "$ws" "$shfmt_bin"
   [ "$status" -eq 1 ]
-  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $() in <<<' \
-    '::error::scripts/lib/b.sh:2: $() in [[ ]]' '::error::strategies/c.sh:1: $() in case' \
+  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $(...) in <<<' \
+    '::error::scripts/a.sh:2: $(...) in (( ))' '::error::scripts/a.sh:3: $(...) in $(( ))' \
+    '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
     '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
     '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
   for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
@@ -1416,6 +1417,28 @@ action_run() {
   done
 }
 
+# publish runs with work after skipped or failed jobs of prepare, verify and rules, and never after a cancel
+@test "check-updates: publish runs with work after the jobs it needs unless the run is canceled" {
+  local condition
+  condition=$(yq '.jobs.publish.if' "$CHECK_UPDATES")
+  [[ "$condition" == '!cancelled() && '* ]]
+  [[ "$condition" == *"needs.check.outputs.work == 'true'"* ]]
+}
+
+@test "check-updates: publish hands check-all.sh a deadline 21 minutes after its first step" {
+  local now deadline
+  [ "$(yq '.jobs.publish.steps[0] | [.name, .id] | join(" ")' "$CHECK_UPDATES")" = "Start start" ]
+  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env.AURTOMATOR_PUBLISH_DEADLINE' "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.start.outputs.deadline }}' ]
+  step_run publish Start >"$BATS_TEST_TMPDIR/step.sh"
+  now=$EPOCHSECONDS
+  run env GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  deadline=$(sed -n 's/^deadline=//p' "$BATS_TEST_TMPDIR/output")
+  [ "$((deadline - now))" -ge 1260 ]
+  [ "$((deadline - now))" -le 1262 ]
+}
+
 @test "check-updates: publish uploads its statuses only after Publish updates ran" {
   run yq -o=json -I=0 '[.jobs.publish.steps[] | select(.name == "Publish updates" or .name == "Upload statuses") | [.id, .if]]' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
@@ -1774,6 +1797,10 @@ decide_stats() {
   run env -C "$ws" ATTEMPT=3 DATA="$ws" sh -e "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 0 ]
   [ -z "$(ls -A "$ws/handoff-out")" ]
+  # Prepare updates can stop before it makes $DATA
+  run env -C "$ws" ATTEMPT=3 DATA="$ws/data" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$ws/data/handoff-out")" ]
 }
 
 # The packages of a batch run in the containers of prepare-batch.sh on the runner VM, so the job
@@ -2398,7 +2425,7 @@ sudo_commands() {
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
     "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
-    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
+    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
   )
   for entry in "${expected[@]}"; do
     IFS=$'\t' read -r job name want readme <<<"$entry"
@@ -2910,14 +2937,14 @@ make_builder_inputs() {
   done
 }
 
-# check requires a branch before it installs anything, and the action of Add builder comes with the
-# checkout of aurtomator
+# check requires a branch before it installs anything, publish takes its deadline, and the action of
+# Add builder comes with the checkout of aurtomator
 @test "check-updates: check, rules, verify and publish install first and check out before Add builder" {
   local job first
   for job in check rules verify publish; do
     echo "$job"
     first=0
-    [[ "$job" != check ]] || first=1
+    [[ "$job" != check && "$job" != publish ]] || first=1
     run yq ".jobs.$job.steps[$first].name" "$CHECK_UPDATES"
     [ "$output" = "Install dependencies" ]
     [ "$(step_index "$job" Checkout)" -lt "$(step_index "$job" "Add builder")" ]
@@ -5090,6 +5117,36 @@ deferred() {
   [ "$status" -ne 0 ]
 }
 
+# Writes to bin $1 a timeout that logs its arguments to $GH_LOG.timeout and runs the command after its limit
+write_logging_timeout() {
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >>"$GH_LOG.timeout"' 'shift' 'exec "$@"' >"$1/timeout"
+  chmod +x "$1/timeout"
+}
+
+# Succeeds when $GH_LOG lists calls of gh and $GH_LOG.timeout lists each of them after a limit of 60
+gh_bounded() {
+  local calls
+  calls=$(grep -v '^inputs: ' "$GH_LOG")
+  [ -n "$calls" ]
+  [ "$(sed 's/^60 gh //' "$GH_LOG.timeout")" = "$calls" ]
+}
+
+# gh sets no HTTP timeout
+@test "check-updates: the commit step and Defer bound each call of gh by 60 s" {
+  make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  run_commit_step
+  [ "$status" -eq 0 ]
+  gh_bounded
+  rm "$GH_LOG.timeout"
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml $'current: 2.0\nlast_updated: \'2026-12-17\'')" run_defer_step foo
+  [ "$status" -eq 0 ]
+  grep -q 'git/blobs/' "$GH_LOG"
+  gh_bounded
+}
+
 @test "check-updates: the commit step commits on the head it checked out" {
   make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
   run_commit_step
@@ -5599,6 +5656,16 @@ EOF
 }
 
 # GitHub lists the newest runs first, so runs that failed before publish can fill the first page
+@test "check-updates: Find newer runs bounds each call of gh by 60 s" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
+  GH_RUNS=$'43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  grep -q '/jobs?' "$GH_LOG"
+  gh_bounded
+}
+
 @test "check-updates: Find newer runs reads every page of the newer runs" {
   local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
   mkdir -p "$jobs"
@@ -7238,6 +7305,15 @@ EOF
   RUN_BRANCH='fix`@owner``' GH_JOBS=check run_notify_step
   [ "$status" -eq 0 ]
   grep -qF 'on ``` fix`@owner`` ``` failed in `check`' "$GH_LOG"
+}
+
+@test "notify-failure: bounds each call of gh by 60 s" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_JOBS=check run_notify_step
+  [ "$status" -eq 0 ]
+  grep -q '^issue create ' "$GH_LOG"
+  gh_bounded
 }
 
 @test "notify-failure: opens an issue that names the run and its failed jobs" {

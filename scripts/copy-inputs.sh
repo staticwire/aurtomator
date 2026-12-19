@@ -21,8 +21,10 @@ fi
 install -d -m 0700 "$WORK"
 # Copies $1 to $WORK/$2 when it is a regular file of at most $3 bytes, never a link
 take() {
+  local size
   [[ -f "$1" && ! -L "$1" ]] || return 0
-  if (($(stat -c %s -- "$1") > $3)); then
+  size=$(stat -c %s -- "$1") || return 1
+  if ((size > $3)); then
     echo "::warning::$2 is larger than $3 bytes, so 'builder' does not get it"
     return 0
   fi

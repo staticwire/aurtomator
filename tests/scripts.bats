@@ -299,7 +299,8 @@ write_pkgver_pkgbuild() {
   source "$TEST_TMPDIR/scripts/lib.sh"
   local body
   # shellcheck disable=SC2016
-  for body in $'  cd streamrip\n  printf "${pkgver//-/.}"' $'  cd "$srcdir/streamrip" || return\n  echo $pkgver' '  echo "${pkgver}"'; do
+  for body in $'  cd streamrip\n  printf "${pkgver//-/.}"' $'  cd "$srcdir/streamrip" || return\n  echo $pkgver' '  echo "${pkgver}"' \
+    $'  cd "${srcdir}/${_pkgname}"\n  cd kde-$_pkgfqn\n  echo "$pkgver"'; do
     write_pkgver_pkgbuild "$body"
     run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-tag"
     [ "$status" -eq 0 ]
@@ -311,7 +312,8 @@ write_pkgver_pkgbuild() {
   local body
   # shellcheck disable=SC2016
   for body in '  printf "${pkgver//_/.}"' '  echo "${pkgver}rc1"' $'  echo "$pkgver"\n  echo "$pkgver"' \
-    '  echo "$pkgver" | tr . _' $'  cd streamrip && git pull\n  echo "$pkgver"'; do
+    '  echo "$pkgver" | tr . _' $'  cd streamrip && git pull\n  echo "$pkgver"' $'  cd $((pkgver=2))\n  echo $pkgver' \
+    $'  cd "${pkgver:=2}"\n  echo $pkgver' $'  cd "$(git describe)"\n  echo $pkgver'; do
     write_pkgver_pkgbuild "$body"
     run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-tag"
     [ "$status" -eq 1 ]

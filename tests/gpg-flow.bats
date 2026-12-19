@@ -165,7 +165,7 @@ teardown() {
     [[ ! -d "$dir" || "$(gpgconf --homedir "$dir" --list-dirs socketdir)" == "$dir" ]] ||
       gpgconf --homedir "$dir" --remove-socketdir 2>/dev/null || true
   done
-  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
+  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/sigexp" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
     [[ ! -d "$dir" ]] || end_ring "$dir"
   done
   unset GNUPGHOME
@@ -464,6 +464,15 @@ lines_of() {
   own=$(GPG_KEY_ID="$NOPASS_SUBKEY_ID" aur_signers "$TEST_TMPDIR/signers")
   [ "${own: -16}" = "$NOPASS_MASTER_ID" ]
   run aur_others "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$own"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+@test "aur_others: takes the commits of an AUR author whose ends git drops as own" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit 'Jane Doe ' '<jane@example.invalid>' "1.0.0 release from github-release"
+  sig_commit Mallory mallory@example.invalid "Fix the desktop file"
+  GIT_AUTHOR_NAME='Jane Doe ' GIT_AUTHOR_EMAIL='<jane@example.invalid>' run aur_others "$TEST_TMPDIR/others" HEAD "" ""
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD unsigned)" ]
 }

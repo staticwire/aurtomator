@@ -289,7 +289,8 @@ _python_imports_read() {
   # The listing takes the members that the extraction takes, within 16 MiB, where an ignored SIGXFSZ
   # makes a write past it fail
   (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/archive" "${include[@]}" >"$work/list" 2>"$work/errors")
-  if _bsdtar_failed "$work/errors" || (($(stat -c %s "$work/list") >= 16384 * 1024)); then
+  size=$(stat -c %s "$work/list") || return 1
+  if _bsdtar_failed "$work/errors" || ((size >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list %s, not read\n' "$name"
     return 0
   fi
@@ -758,7 +759,7 @@ python_source() {
 # [project] table of that file in the first https archive of the sources, at the new version
 _python_pyproject() {
   local LC_ALL=C file=$1 path=$4 url="" line old new format dir top kind value name="" python="" has="" dynamic=""
-  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new fields
+  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new fields size
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
@@ -816,7 +817,8 @@ _python_pyproject() {
     log_err "$fail: $url holds no $top/$path"
     return 1
   fi
-  if (($(stat -c %s "$dir/pyproject.toml") > 256 * 1024)); then
+  size=$(stat -c %s "$dir/pyproject.toml") || return 1
+  if ((size > 256 * 1024)); then
     log_err "$fail: $top/$path holds more than 256 KiB"
     return 1
   fi

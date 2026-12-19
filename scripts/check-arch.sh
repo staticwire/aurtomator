@@ -190,7 +190,9 @@ if [[ "$wait_version" == "$VERSION" || -z "$still_out" ]]; then
   since=$(pkg_get "$PKG_FILE" '.arch_wait.since // ""')
   ! valid_time "$since" || [[ "$since" > "$now" ]] || start=$since
 fi
-if (($(date -u -d "$now" +%s) - $(date -u -d "$start" +%s) < ARCH_WAIT)); then
+now_epoch=$(date -u -d "$now" +%s)
+start_epoch=$(date -u -d "$start" +%s)
+if ((now_epoch - start_epoch < ARCH_WAIT)); then
   log_warn "$PKG_NAME $VERSION: no archive for ${leaving[*]}, pending for $((ARCH_WAIT / 3600)) h from $start"
   printf '%s\n%s\n%s\n' "$start" "${leaving[*]}" "$(git -C "$aur" rev-parse HEAD)"
   exit 3

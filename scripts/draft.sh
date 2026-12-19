@@ -54,7 +54,8 @@ if [[ -L "$info_file" || ! -f "$info_file" ]]; then
 fi
 
 # The AUR takes no blob above 256,000 bytes by default, and the checks below read the whole file
-if (($(stat -c %s "$info_file") > 1048576)); then
+info_size=$(stat -c %s "$info_file")
+if ((info_size > 1048576)); then
   log_err "The '.SRCINFO' of $NAME is larger than 1 MiB, so no YAML is written"
   exit 1
 fi

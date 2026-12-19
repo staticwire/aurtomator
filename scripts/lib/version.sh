@@ -29,11 +29,12 @@ latest_aurtomator_release() {
 # Print newer: <release> when the latest release is newer than VERSION, and current: <release>
 # otherwise; fails without VERSION or a release
 upstream_status() {
-  local version release
+  local version release order
   version=$(aurtomator_version)
   [[ -n "$version" ]] || return 1
   release=$(latest_aurtomator_release) || return 1
-  if (($(vercmp "$version" "$release") < 0)); then
+  order=$(vercmp "$version" "$release") || return 1
+  if ((order < 0)); then
     printf 'newer: %s\n' "$release"
   else
     printf 'current: %s\n' "$release"

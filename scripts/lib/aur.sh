@@ -76,10 +76,11 @@ aur_export() {
 # Take entry $2 of maintainers/ into keyring $1 when it is a regular file of at most 64 KiB named
 # <fingerprint>.asc that holds that key alone; prints the reason and fails otherwise
 aur_maintainer_key() {
-  local name="${2##*/}"
+  local name="${2##*/}" size=0
+  [[ -L "$2" || ! -f "$2" ]] || size=$(stat -c %s -- "$2") || return 1
   if [[ -L "$2" || ! -f "$2" || ! "$name" =~ ^${PGP_FPR_RE}\.asc$ ]]; then
     echo "no regular file named by a fingerprint of 40 or 64 uppercase hex digits"
-  elif (($(stat -c %s -- "$2") > 65536)); then
+  elif ((size > 65536)); then
     echo "larger than 64 KiB"
   # gpg imports a secret key and skips bytes around the armor, so the file is one public key block
   elif ! LC_ALL=C awk 'NR == 1 { ok = $0 == "-----BEGIN PGP PUBLIC KEY BLOCK-----" } /^-----/ { marks++ } { last = $0 }
@@ -143,10 +144,20 @@ aur_signers() {
 # Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3, expired keys
 # too, else in a log without signatures of $3 the first of the AUR author; exit code 2 when revoked keys made them all
 aur_own_commit() {
-  local name="${GIT_AUTHOR_NAME:-aurtomator}" email="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  local name email ident
   local -a list chunk
   local i j found own="" named="" signed=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+  # git drops blanks, <, > and some punctuation at the ends of the author it writes in a commit
+  ident=$(GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}" \
+    git -C "$1" var GIT_AUTHOR_IDENT) || {
+    log_err "'git var' failed with exit code $? on the author of the AUR pushes"
+    return 1
+  }
+  ident=${ident% * *}
+  name=${ident%% <*}
+  email=${ident#*<}
+  email=${email%>}
   nul_fields list pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2" || {
     log_err "'git log' failed with exit code $? on the authors of the AUR clone"
     return 1

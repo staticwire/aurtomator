@@ -457,7 +457,7 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DATA: ${{ runner.temp }}/data
         run: |
-          mkdir "$DATA/handoff-out"
+          mkdir -p "$DATA/handoff-out"
           # prepare-batch.sh makes the upload once the host passed its checks
           [ ! -d "$DATA/upload" ] || mv "$DATA/upload" "$DATA/handoff-out/$ATTEMPT"
 
@@ -676,7 +676,8 @@ jobs:
               for key in "$dir/keys/pgp"/*.asc; do
                 if [[ "${key##*/}" =~ ^([0-9A-F]{40}|[0-9A-F]{64})\.asc$ && -f "$key" && ! -L "$key" ]]; then
                   keys+=("prepared/$name/keys/pgp/${key##*/}")
-                  bytes=$((bytes + $(stat -c %s -- "$key")))
+                  size=$(stat -c %s -- "$key")
+                  bytes=$((bytes + size))
                 fi
               done
               if ((${#keys[@]} > 32 || bytes > 262144)); then
@@ -752,6 +753,12 @@ jobs:
       key-ending: ${{ steps.gpg.outputs.key-ending }}
 
     steps:
+      # Publishes start while their bound ends 21 minutes after this step, which leaves 9 minutes of the job
+      # to update-readme.sh, the stops, Hand over, Record statistics and the commit
+      - name: Start
+        id: start
+        run: echo "deadline=$((EPOCHSECONDS + 21 * 60))" >>"$GITHUB_OUTPUT"
+
       - name: Install dependencies
         run: |
           pacman-key --init
@@ -854,6 +861,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           DATA: /data
         run: |
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           prepared="$DATA/handoff/prepared"
           compgen -G "$prepared/*/" >/dev/null || exit 0
           # Branch names can hold # and %, which a URL path reads as a fragment and an escape
@@ -1052,7 +1062,9 @@ jobs:
           elif [[ "$ends" =~ ^[0-9]+$ ]]; then
             until=$(date -u -d "@$ends" +%F)
             # The issues job opens its issue from the same day on
-            if (($(date -u -d "$until" +%s) - $(date +%s) < 30 * 86400)); then
+            day=$(date -u -d "$until" +%s)
+            now=$(date +%s)
+            if ((day - now < 30 * 86400)); then
               key="signing key"
               [[ "$ending" != primary ]] || key="primary key"
               echo "::warning::The GPG $key of 'GPG_SIGNING_KEY' expires on $until"
@@ -1072,9 +1084,10 @@ jobs:
         env:
           GIT_AUTHOR_NAME: ${{ secrets.AUR_GIT_NAME || 'aurtomator' }}
           GIT_AUTHOR_EMAIL: ${{ secrets.AUR_GIT_EMAIL || 'aurtomator@users.noreply.github.com' }}
+          AURTOMATOR_PUBLISH_DEADLINE: ${{ steps.start.outputs.deadline }}
         with:
           args: --publish handoff
-          keep-env: GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL
+          keep-env: GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE
           readme: "true"
           statuses: /data/status
           handoff: /data/handoff
@@ -1141,6 +1154,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RESULTS: /results
         run: |
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           # The commit takes README.md, the package YAMLs and the pages of the package table from the
           # copies of Hand over, and stats/ from Record statistics
           changed=()
@@ -1392,6 +1408,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || exit 0
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '"\(.workflow_id) \(.created_at)"')
           read -r workflow created <<<"$run"
           [[ "$workflow" =~ ^[0-9]+$ && "$created" =~ ^[0-9T:Z-]+$ ]] || {
@@ -1989,7 +2008,7 @@ jobs:
           # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
           # names, and names the new ones in a comment, which reaches the subscribers of the issue
           host_open() {
-            local host="$1" pkg named counted body comment
+            local host="$1" pkg named counted body comment names
             local -a added=()
             shift
             read_host_issue "$host" || return 0
@@ -2009,13 +2028,14 @@ jobs:
               done
               return 0
             fi
+            names=$(grep -c . <<<"$named") || (($? == 1))
             if [[ -n "$counted" ]]; then
               # Bodies that count packages without names show changes of the count alone, in runs that checked
               # every package, because the count can hold one that the run left unchecked
               [[ -z "$unchecked" ]] || return 0
-              (($(grep -c . <<<"$named") + counted != $#)) || return 0
+              ((names + counted != $#)) || return 0
             else
-              ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
+              ((${#added[@]} > 0 || names != $#)) || return 0
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
             printf '%s' "$body" | lib issue_write issue edit "${host_number[$host]}" \
@@ -2308,7 +2328,8 @@ jobs:
           }
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           title=""
-          if [[ -n "$ends" ]] && ((ends - $(date +%s) < 30 * 86400)); then
+          now=$(date +%s)
+          if [[ -n "$ends" ]] && ((ends - now < 30 * 86400)); then
             title="⚠️ signing key expires on $KEY_EXPIRES"
           fi
           # sh -e loses the status of a command left of a pipe, so the list goes into a variable first

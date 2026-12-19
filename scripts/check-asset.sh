@@ -107,7 +107,7 @@ tag_date() {
 # Set START to date $1 of PKGVER, or to the earlier date of the oldest version after the newest one with
 # its asset that the strategy takes, as upstream can publish versions less than ASSET_WAIT apart
 wait_start() {
-  local current strategy regex="" taken pairs tag pkgver line newest releases release prerelease name date now dated=""
+  local current strategy regex="" taken pairs tag pkgver line newest releases release prerelease name date now dated="" cmp epoch
   local -a after=() rest names=()
   START=$1
   current=$(pkg_get "$PKG_FILE" '.current // ""') || return 1
@@ -121,8 +121,10 @@ wait_start() {
   pairs=$(tag_pkgvers "$PKG_FILE" <<<"$taken") || return 1
   while IFS=$'\t' read -r tag pkgver; do
     [[ -n "$pkgver" ]] || continue
-    (($(vercmp "$pkgver" "$current") > 0)) || continue
-    (($(vercmp "$pkgver" "$PKGVER") < 0)) || continue
+    cmp=$(vercmp "$pkgver" "$current") || return 1
+    ((cmp > 0)) || continue
+    cmp=$(vercmp "$pkgver" "$PKGVER") || return 1
+    ((cmp < 0)) || continue
     after+=("$tag"$'\t'"$pkgver")
   done <<<"$pairs"
   ((${#after[@]} > 0)) || return 0
@@ -136,7 +138,8 @@ wait_start() {
   while ((${#after[@]} > 0)); do
     newest=${after[0]}
     for line in "${after[@]}"; do
-      (($(vercmp "${line#*$'\t'}" "${newest#*$'\t'}") <= 0)) || newest=$line
+      cmp=$(vercmp "${line#*$'\t'}" "${newest#*$'\t'}") || return 1
+      ((cmp <= 0)) || newest=$line
     done
     rest=()
     for line in "${after[@]}"; do
@@ -168,7 +171,8 @@ wait_start() {
     fi
     [[ "$date" > "$START" ]] || START=$date
     # Older versions cannot shorten a wait that has run out
-    ((now - $(date -u -d "$date" +%s) < ASSET_WAIT)) || return 0
+    epoch=$(date -u -d "$date" +%s) || return 1
+    ((now - epoch < ASSET_WAIT)) || return 0
   done
 }
 

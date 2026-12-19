@@ -25,6 +25,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_BRANCH: ${{ github.ref_name }}
         run: |
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           title="❌ Check AUR Package Updates failed"
 
           has_issues=$(gh api "repos/$GH_REPO" --jq .has_issues)
