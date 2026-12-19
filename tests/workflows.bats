@@ -1796,6 +1796,10 @@ decide_stats() {
   run env -C "$ws" ATTEMPT=3 DATA="$ws" sh -e "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 0 ]
   [ -z "$(ls -A "$ws/handoff-out")" ]
+  # Prepare updates can stop before it makes $DATA
+  run env -C "$ws" ATTEMPT=3 DATA="$ws/data" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$ws/data/handoff-out")" ]
 }
 
 # The packages of a batch run in the containers of prepare-batch.sh on the runner VM, so the job

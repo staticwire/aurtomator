@@ -457,7 +457,7 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DATA: ${{ runner.temp }}/data
         run: |
-          mkdir "$DATA/handoff-out"
+          mkdir -p "$DATA/handoff-out"
           # prepare-batch.sh makes the upload once the host passed its checks
           [ ! -d "$DATA/upload" ] || mv "$DATA/upload" "$DATA/handoff-out/$ATTEMPT"
 
