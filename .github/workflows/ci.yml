@@ -119,15 +119,15 @@ jobs:
           id=$(docker create "$IMAGE")
           docker cp "$id:/bin/shfmt" "$RUNNER_TEMP/shfmt"
           docker rm "$id" >/dev/null
-          # shellcheck disable=SC2016 # $() is text of the messages
+          # shellcheck disable=SC2016 # $(...) is text of the messages
           filter='[.. | objects |
-            if .Type? == "TestClause" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in [[ ]]"}
-            elif .Type? == "CaseClause" then select(any(.Word | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in case"}
+            if .Type? == "TestClause" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in [[ ]]"}
+            elif .Type? == "CaseClause" then select(any(.Word | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in case"}
             elif .Type? == "ProcSubst" then {l: .Pos.Line, k: "process substitution"}
-            elif .Type? == "ArithmCmd" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in (( ))"}
-            elif .Type? == "ArithmExp" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in $(( ))"}
+            elif .Type? == "ArithmCmd" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in (( ))"}
+            elif .Type? == "ArithmExp" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in $(( ))"}
             elif has("Redirs") then .Redirs[]? | select(.Op == "<<<" and any(.Word | .. | objects; .Type? == "CmdSubst")) |
-              {l: .Word.Pos.Line, k: "$() in <<<"}
+              {l: .Word.Pos.Line, k: "$(...) in <<<"}
             else empty end] | unique_by(.l, .k) | .[] | "\(.l) \(.k)"'
           bad=0
           # Names each such output of the script on stdin, which $1 labels

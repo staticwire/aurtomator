@@ -480,8 +480,8 @@ EOF
     '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
   run_dropped_codes "$ws" "$shfmt_bin"
   [ "$status" -eq 1 ]
-  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $() in <<<' \
-    '::error::scripts/lib/b.sh:2: $() in [[ ]]' '::error::strategies/c.sh:1: $() in case' \
+  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $(...) in <<<' \
+    '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
     '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
     '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
   for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
