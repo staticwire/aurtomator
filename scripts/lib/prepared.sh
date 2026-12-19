@@ -1126,7 +1126,7 @@ head_holds_prepared() {
   for file in "$2/keys/pgp"/*; do
     [[ -e "$file" || -L "$file" ]] || continue
     name=${file##*/}
-    [[ ! -L "$file" && -f "$file" && "$name" =~ ^[0-9A-F]{40}\.asc$ ]] || return 1
+    [[ ! -L "$file" && -f "$file" && "$name" =~ ^${PGP_FPR_RE}\.asc$ ]] || return 1
     entry=$(git -C "$1" ls-tree HEAD -- "keys/pgp/$name") || return 1
     read -r mode type head_blob _ <<<"$entry"
     [[ "$mode" == 100* && "$type" == blob ]] || return 1
@@ -1174,8 +1174,8 @@ prepared_key_files() {
   for file in "$1/keys/pgp"/*; do
     [[ -e "$file" || -L "$file" ]] || continue
     name=${file##*/}
-    if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
-      log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 uppercase hex digits"
+    if [[ -L "$file" || ! -f "$file" || ! "$name" =~ ^${PGP_FPR_RE}\.asc$ ]]; then
+      log_err "The prepared keys/pgp/$name is no regular file named by a fingerprint of 40 or 64 uppercase hex digits"
       return 1
     fi
     if [[ " ${listed_keys[*]} " != *" ${name%.asc} "* ]]; then

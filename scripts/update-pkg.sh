@@ -175,11 +175,18 @@ read_signers() {
 
 # Name the keys of validpgpkeys that no source holds, after a failed check of signatures
 name_missing_keys() {
-  local fpr
+  local fpr version
   local -a fprs
   output_lines fprs pgp_missing "${tmp_dir}/pgp" "${pgp_keys[@]}" || return 1
   for fpr in "${fprs[@]}"; do
-    log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
+    if pgp_aur_key_file "$aur_dir" "$fpr" >/dev/null; then
+      version=$(pgp_version) || return 1
+      log_err "gpg $version reads no key $fpr alone from keys/pgp/$fpr.asc of the AUR repository of $PKG_NAME"
+    elif ((${#fpr} == 64)); then
+      log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME, since keyservers hold no keys of 64-digit fingerprints"
+    else
+      log_err "No source holds the key $fpr of validpgpkeys: add keys/pgp/$fpr.asc to the AUR repository of $PKG_NAME"
+    fi
   done
 }
 

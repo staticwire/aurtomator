@@ -58,6 +58,12 @@ PKGBUILDs with `validpgpkeys` get their signatures checked as makepkg checks the
 
 The keys come from `keys/pgp/<fingerprint>.asc` of the AUR repository, the file that `export-pkgbuild-keys` of devtools writes and the [PKGBUILD page of the Arch Wiki](https://wiki.archlinux.org/title/PKGBUILD#validpgpkeys) suggests, and from keyserver.ubuntu.com, keys.openpgp.org, openpgp.circl.lu and pgpkeys.eu, asked in this order until one holds the key. Each copy counts with the self-signatures of that key alone, copies that hold any other key count as none, and the copies merge, so a new subkey or a revocation on a keyserver reaches the check. Keyservers get 15 seconds and 1 MiB for an answer, and those that time out or fail get no more requests in the update of that package.
 
+Fingerprints in `validpgpkeys` have 40 or 64 hex digits in upper case. Keys of 64 digits are v5 keys of GnuPG and v6 keys of RFC 9580. The keyservers serve no such keys, so these keys come from `keys/pgp/<fingerprint>.asc` alone. The gpg of the run decides which keys it reads: gpg 2.4.9 reads v5 keys and refuses v6 keys. Each key file from which gpg reads no key of its name alone gets the warning `gpg <version> reads no key <fingerprint> alone from keys/pgp/<fingerprint>.asc of the AUR repository`, and when a signature needs that key, the update stops with the same words. `gpg --fingerprint` prints a v5 fingerprint cut to 50 digits in groups of five, and this command prints every digit of the fingerprint of a key:
+
+```bash
+gpg --with-colons --list-keys <key> | awk -F: '$1 == "fpr" { print $10; exit }'
+```
+
 When the keyservers add to the AUR copy, or the repository has no copy, the push of the update commits the key as `keys/pgp/<fingerprint>.asc`, merged with the AUR copy, so the file keeps every subkey and revocation it holds. Keys that no source holds stop nothing until a signature needs them, and then the update stops with `No source holds the key <fingerprint> of validpgpkeys: add keys/pgp/<fingerprint>.asc to the AUR repository of <package>`.
 
 Packages with `validpgpkeys` for which aurtomator skips `updpkgsums`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a clone of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.

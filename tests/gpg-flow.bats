@@ -68,6 +68,10 @@ GPGEOF
   OTHER_FPR=$(key_fpr other@test)
   TRUSTED_FPR=$(key_fpr trusted@test)
   REVOKED_FPR=$(key_fpr revoked@test)
+  # Vfive is a v5 key, which gpg makes under --compliance=gnupg alone
+  gpg --batch --compliance=gnupg --passphrase '' --pinentry-mode loopback \
+    --quick-gen-key 'Test Vfive <vfive@test>' ed25519/v5 sign never 2>/dev/null
+  VFIVE_FPR=$(key_fpr vfive@test)
   gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TRUSTED_FPR" ed25519 sign never 2>/dev/null
   TRUSTED_SUB=$(gpg --with-colons --list-keys "$TRUSTED_FPR" | awk -F: '$1 == "fpr" { n++ } n == 2 { print $10; exit }')
   mkdir -m 0700 "$rev"
@@ -84,7 +88,7 @@ GPGEOF
   gpg --homedir "$exp" --batch --armor --export "$EXPIRED_FPR" >"$BATS_FILE_TMPDIR/expired.asc"
   printf 'faked-system-time %s\n' "$((past + 3600))" >"$exp/gpg.conf"
   end_ring "$exp"
-  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR TRUSTED_FPR TRUSTED_SUB REVOKED_FPR EXPIRED_FPR
+  export NOPASS_SUBKEY_ID NOPASS_MASTER_ID WITHPASS_MASTER_ID WITHPASS_SUBKEY_ID OTHER_FPR TRUSTED_FPR TRUSTED_SUB REVOKED_FPR EXPIRED_FPR VFIVE_FPR
 
   end_ring "$GNUPGHOME"
   # Trusted with 30 user IDs of 2000 characters in trusted-big.asc, past the 64 KiB of a key file
@@ -437,6 +441,16 @@ lines_of() {
   sig_commit "Tess Trusted" trusted@test "Add a patch" "$TRUSTED_FPR"
   sig_commit "Tess Trusted" trusted@test "Drop the patch" "$TRUSTED_SUB"
   trust "$TRUSTED_FPR"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "aur_others: lists nothing when the v5 key of a file of maintainers/ signed the commits above the own one" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Vera Five" vfive@test "Add a patch" "$VFIVE_FPR"
+  trust "$VFIVE_FPR"
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run publish_others
   [ "$status" -eq 0 ]
   [ -z "$output" ]

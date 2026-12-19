@@ -2,7 +2,8 @@
 
 load helpers/setup.sh
 
-# Keys A, with a signing subkey of fingerprint SUB_A, and B for maintainers/, made once per file
+# Keys A, with a signing subkey of fingerprint SUB_A, B and the v5 key V for maintainers/, made once
+# per file
 setup_file() {
   local k="$BATS_FILE_TMPDIR/keys"
   mkdir -m 0700 "$k"
@@ -11,10 +12,13 @@ setup_file() {
   kgpg --quick-gen-key 'Key B <b@example.invalid>' ed25519 sign never 2>/dev/null
   KEY_A=$(kgpg --with-colons --list-keys a@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')
   KEY_B=$(kgpg --with-colons --list-keys b@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')
+  kgpg --compliance=gnupg --quick-gen-key 'Key V <v@example.invalid>' ed25519/v5 sign never 2>/dev/null
+  KEY_V=$(kgpg --with-colons --list-keys v@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')
   kgpg --quick-add-key "$KEY_A" ed25519 sign never 2>/dev/null
   SUB_A=$(kgpg --with-colons --list-keys "$KEY_A" | awk -F: '$1 == "fpr" { n++ } n == 2 { print $10; exit }')
   kgpg --armor --export "$KEY_A" >"$k/a.asc"
   kgpg --armor --export "$KEY_B" >"$k/b.asc"
+  kgpg --armor --export "$KEY_V" >"$k/v.asc"
   kgpg --armor --export-secret-keys "$KEY_A" >"$k/a-secret.asc"
   kgpg --export "$KEY_A" >"$k/a.gpg"
   # Key A with 30 user IDs of 2000 characters, past the 64 KiB of a key file
@@ -26,7 +30,7 @@ setup_file() {
   kgpg --armor --export "$KEY_A" >"$k/a-big.asc"
   gpgconf --homedir "$k" --kill all
   [[ "$(gpgconf --homedir "$k" --list-dirs socketdir)" == "$k" ]] || gpgconf --homedir "$k" --remove-socketdir
-  export KEYS="$k" KEY_A KEY_B SUB_A
+  export KEYS="$k" KEY_A KEY_B KEY_V SUB_A
 }
 
 setup() {
@@ -1905,6 +1909,7 @@ refused_entry() {
   [ "$status" -eq 0 ]
   mkdir "$TEST_TMPDIR/maintainers"
   cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
+  cp "$KEYS/v.asc" "$TEST_TMPDIR/maintainers/$KEY_V.asc"
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 0 ]
 }

@@ -42,7 +42,7 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
   list=$(mktemp) || exit 1
   (cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null) >"$list" || true
   while IFS=' ' read -r -d '' size f; do
-    [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
+    [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc$ ]] || continue
     name=${BASH_REMATCH[1]}
     key_count[$name]=$((${key_count[$name]:-0} + 1))
     key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
@@ -59,7 +59,7 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
   (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
     while IFS= read -r -d '' f; do
       # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
-      if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
+      if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
         [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
         # Packages of prepare hand over their own files alone
         [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue

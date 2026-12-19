@@ -88,7 +88,7 @@ The secret holds the public key with every subkey, so the AUR commits of earlier
 
 ## Keys of co-maintainers
 
-Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 hex digits in upper case as gpg prints them, and the file holds that key and no other, as one armored public key block with no bytes before or after it. Files of a secret key or of a binary export count as other entries. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:
+Commits that co-maintainers sign with their own keys open no notice of [commits of others](/features/issues/#commits-of-others-in-the-aur) when their public keys are in `maintainers/` at the root of your repository, beside `packages/`. Each key gets a regular file of at most 64 KiB named after the fingerprint of its primary key, 40 or 64 hex digits in upper case as the command in [Sources with a signature](/supported-packages/#sources-with-a-signature) prints them, and the file holds that key and no other, as one armored public key block with no bytes before or after it. Files of a secret key or of a binary export count as other entries. `export-minimal` leaves out the signatures of other keys, which can push a key past that size:
 
 ```bash
 mkdir -p maintainers

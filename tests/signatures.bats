@@ -26,7 +26,7 @@ end_agent() {
 }
 
 # Key A has a signing subkey that a-old.asc lacks, and a-revoked.asc carries its revocation;
-# nouid.asc is A without its user ID
+# nouid.asc is A without its user ID; key V is a v5 key, and keys M5 and M4 mix v4 and v5 parts
 setup_file() {
   local k="$BATS_FILE_TMPDIR"
   unset DISPLAY WAYLAND_DISPLAY
@@ -35,19 +35,35 @@ setup_file() {
   tgpg "$k/sign" --quick-gen-key 'Key B <b@example.invalid>' ed25519 sign never 2>/dev/null
   A_FPR=$(primary_fpr "$k/sign" a@example.invalid)
   B_FPR=$(primary_fpr "$k/sign" b@example.invalid)
+  # Key V is a v5 key; M5 has a v5 primary key and a v4 signing subkey, M4 a v4 primary key and
+  # a v5 signing subkey. gpg makes v5 keys under --compliance=gnupg alone.
+  tgpg "$k/sign" --compliance=gnupg --quick-gen-key 'Key V <v@example.invalid>' ed25519/v5 sign never 2>/dev/null
+  tgpg "$k/sign" --compliance=gnupg --quick-gen-key 'Key M5 <m5@example.invalid>' ed25519/v5 cert never 2>/dev/null
+  tgpg "$k/sign" --quick-gen-key 'Key M4 <m4@example.invalid>' ed25519 cert never 2>/dev/null
+  V_FPR=$(primary_fpr "$k/sign" v@example.invalid)
+  M5_FPR=$(primary_fpr "$k/sign" m5@example.invalid)
+  M4_FPR=$(primary_fpr "$k/sign" m4@example.invalid)
+  tgpg "$k/sign" --quick-add-key "$M5_FPR" ed25519 sign never 2>/dev/null
+  tgpg "$k/sign" --compliance=gnupg --quick-add-key "$M4_FPR" ed25519/v5 sign never 2>/dev/null
+  tgpg "$k/sign" --armor --export --export-options export-minimal "$V_FPR" >"$k/v.asc"
+  tgpg "$k/sign" --armor --export --export-options export-minimal "$M5_FPR" >"$k/m5.asc"
+  tgpg "$k/sign" --armor --export --export-options export-minimal "$M4_FPR" >"$k/m4.asc"
   tgpg "$k/sign" --armor --export --export-options export-minimal "$A_FPR" >"$k/a-old.asc"
   tgpg "$k/sign" --quick-add-key "$A_FPR" ed25519 sign never 2>/dev/null
   tgpg "$k/sign" --armor --export --export-options export-minimal "$A_FPR" >"$k/a-new.asc"
   tgpg "$k/sign" --armor --export --export-options export-minimal "$B_FPR" >"$k/b.asc"
   tgpg "$k/sign" --armor --export --export-options export-minimal \
     --export-filter keep-uid=uid=nobody "$A_FPR" >"$k/nouid.asc"
-  mkdir "$k/files" "$k/sig-a" "$k/sig-b"
+  mkdir "$k/files" "$k/sig-a" "$k/sig-b" "$k/sig-v" "$k/sig-m5" "$k/sig-m4"
   printf 'x86_64 build\n' >"$k/files/app-1.0-x86_64.tar"
   printf 'aarch64 build\n' >"$k/files/app-1.0-aarch64.tar"
   local file
   for file in app-1.0-x86_64.tar app-1.0-aarch64.tar; do
     tgpg "$k/sign" -u "$A_FPR" --detach-sign -o "$k/sig-a/$file.sig" "$k/files/$file"
     tgpg "$k/sign" -u "$B_FPR" --detach-sign -o "$k/sig-b/$file.sig" "$k/files/$file"
+    tgpg "$k/sign" -u "$V_FPR" --detach-sign -o "$k/sig-v/$file.sig" "$k/files/$file"
+    tgpg "$k/sign" -u "$M5_FPR" --detach-sign -o "$k/sig-m5/$file.sig" "$k/files/$file"
+    tgpg "$k/sign" -u "$M4_FPR" --detach-sign -o "$k/sig-m4/$file.sig" "$k/files/$file"
   done
   # Tags of the upstream repository: v1.1.0 signed by A, b-1.1.0 by B, unsigned-1.1.0 without
   # a signature, plain-1.1.0 a lightweight tag
@@ -100,7 +116,7 @@ setup_file() {
   end_agent "$k/adopt"
   end_agent "$k/certify"
   end_agent "$k/merge"
-  export A_FPR B_FPR KEYS="$k"
+  export A_FPR B_FPR V_FPR M5_FPR M4_FPR KEYS="$k"
 }
 
 setup() {
@@ -394,6 +410,19 @@ $(hkp openpgp.circl.lu "$A_FPR")" ]
   [ -z "$(ls -A "$OUT")" ]
 }
 
+@test "pgp: names a keys/pgp file from which gpg reads no key of its name alone" {
+  local file
+  printf 'no key\n' >"$TEST_TMPDIR/broken.asc"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  for file in "$TEST_TMPDIR/broken.asc" "$KEYS/b.asc"; do
+    cp "$file" "$AUR/keys/pgp/$A_FPR.asc"
+    run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"keys/pgp/$A_FPR.asc"* ]]
+    [ "$(ring_keys "$RING")" = "$A_FPR" ]
+  done
+}
+
 @test "pgp: skips a keys/pgp file that is a link or lies under one" {
   ln -s "$KEYS/a-new.asc" "$AUR/keys/pgp/$A_FPR.asc"
   run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
@@ -415,11 +444,23 @@ $(hkp openpgp.circl.lu "$A_FPR")" ]
   [ -z "$(ring_keys "$RING")" ]
 }
 
-@test "pgp: refuses a fingerprint other than 40 uppercase hex digits" {
-  run pgp_collect "$RING" "$AUR" "$OUT" "$B_FPR" "${A_FPR,,}"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"validpgpkeys holds '${A_FPR,,}', which is no fingerprint of 40 uppercase hex digits"* ]]
+@test "pgp: refuses a fingerprint other than 40 or 64 uppercase hex digits" {
+  local fpr
+  for fpr in "${A_FPR,,}" "${V_FPR:0:50}" "${V_FPR,,}"; do
+    run pgp_collect "$RING" "$AUR" "$OUT" "$B_FPR" "$fpr"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"validpgpkeys holds '$fpr', which is no fingerprint of 40 or 64 uppercase hex digits"* ]]
+  done
   [ ! -e "$KS_DIR/requests" ]
+}
+
+@test "pgp: takes the key of a 64-digit fingerprint from keys/pgp alone" {
+  cp "$KEYS/v.asc" "$AUR/keys/pgp/$V_FPR.asc"
+  run pgp_collect "$RING" "$AUR" "$OUT" "$V_FPR"
+  [ "$status" -eq 0 ]
+  [ "$(ring_keys "$RING")" = "$V_FPR" ]
+  [ ! -e "$KS_DIR/requests" ]
+  [ -z "$(ls -A "$OUT")" ]
 }
 
 @test "pgp: an answer above 1 MiB is skipped without dropping the server" {
@@ -454,6 +495,22 @@ $(vks "$B_FPR")" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
   [[ "$output" == *"app-1.0-aarch64.tar ... Passed"* ]]
+}
+
+@test "pgp: makepkg passes the signatures of a v5 key and of keys that mix v4 and v5 parts" {
+  local key fpr
+  use_real_makepkg
+  for key in V M5 M4; do
+    fpr=${key}_FPR
+    make_app "$SIG_DIR/app-$key" "$KEYS/sig-${key,,}" "${!fpr}"
+    make_ring "$SIG_DIR/ring-$key" "$KEYS/${key,,}.asc"
+  done
+  own_sig_dir
+  for key in V M5 M4; do
+    TMPDIR=/nonexistent run verify_sources "$SIG_DIR/app-$key" "$SIG_DIR/ring-$key" x86_64 aarch64
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"app-1.0-aarch64.tar ... Passed"* ]]
+  done
 }
 
 @test "pgp: makepkg fails a bad signature of the second arch" {
@@ -615,15 +672,37 @@ aur_commit_key() {
 }
 
 @test "update-pkg: names the keys that no source holds when the check fails" {
-  signed_demo x86_64 "$A_FPR $B_FPR"
+  signed_demo x86_64 "$A_FPR $B_FPR $V_FPR"
   serve keyserver.ubuntu.com "$B_FPR" "$KEYS/b.asc"
   export MAKEPKG_FAIL=1
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Checksum or signature verification failed, aborting"* ]]
   [[ "$output" == *"No source holds the key $A_FPR of validpgpkeys: add keys/pgp/$A_FPR.asc to the AUR repository of demo"* ]]
+  [[ "$output" == *"add keys/pgp/$V_FPR.asc to the AUR repository of demo"* ]]
   [[ "$output" != *"add keys/pgp/$B_FPR.asc"* ]]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: names the keys/pgp file from which gpg reads no key when the check fails" {
+  signed_demo x86_64 "$A_FPR"
+  printf 'no key\n' >"$TEST_TMPDIR/broken.asc"
+  aur_commit_key "$A_FPR" "$TEST_TMPDIR/broken.asc"
+  export MAKEPKG_FAIL=1
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"add keys/pgp/$A_FPR.asc"* ]]
+  grep -q "^❌ .*keys/pgp/$A_FPR\.asc" <<<"$output"
+}
+
+@test "update-pkg: checks the signatures with the key of a 64-digit fingerprint from keys/pgp" {
+  signed_demo x86_64 "$V_FPR"
+  aur_commit_key "$V_FPR" "$KEYS/v.asc"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" == *"--verifysource"* ]]
+  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" != *"--skippgpcheck"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo/keys" ]
 }
 
 @test "update-pkg --prepare: hands over the fetched key as keys/pgp/<fingerprint>.asc" {
@@ -943,7 +1022,7 @@ keys/pgp/$A_FPR.asc" ]
   mv "$keys/$A_FPR.asc" "$keys/${A_FPR,,}.asc"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"The prepared keys/pgp/${A_FPR,,}.asc is no regular file named by a fingerprint of 40 uppercase hex digits"* ]]
+  [[ "$output" == *"The prepared keys/pgp/${A_FPR,,}.asc is no regular file named by a fingerprint of 40 or 64 uppercase hex digits"* ]]
   rm "$keys/${A_FPR,,}.asc"
   ln -s "$TEST_TMPDIR/a.asc" "$keys/$A_FPR.asc"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -1037,6 +1116,22 @@ keys/pgp/$A_FPR.asc" ]
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [[ "$output" == *"The AUR repo of demo moved from"* ]]
+}
+
+# update-pkg hands over no key of 64 digits, since such keys come from keys/pgp alone
+@test "publish-pkg and verify-pkg: take a prepared key file of a 64-digit fingerprint" {
+  signed_demo x86_64 "$V_FPR"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  PREPARED="$TEST_TMPDIR/out/demo"
+  mkdir -p "$PREPARED/keys/pgp"
+  cp "$KEYS/v.asc" "$PREPARED/keys/pgp/$V_FPR.asc"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$V_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$V_FPR.asc")" ]
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [[ "$output" != *"moved from"* ]]
+  [[ "$output" == *"The AUR has demo 1.1.0 already"* ]]
 }
 
 @test "verify-pkg: sees no earlier attempt in prepared keys/ or keys/pgp/ that is a link" {
