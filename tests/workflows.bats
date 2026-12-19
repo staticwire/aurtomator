@@ -1416,6 +1416,14 @@ action_run() {
   done
 }
 
+# publish runs with work after skipped or failed jobs of prepare, verify and rules, and never after a cancel
+@test "check-updates: publish runs with work after the jobs it needs unless the run is canceled" {
+  local condition
+  condition=$(yq '.jobs.publish.if' "$CHECK_UPDATES")
+  [[ "$condition" == '!cancelled() && '* ]]
+  [[ "$condition" == *"needs.check.outputs.work == 'true'"* ]]
+}
+
 @test "check-updates: publish hands check-all.sh a deadline 21 minutes after its first step" {
   local now deadline
   [ "$(yq '.jobs.publish.steps[0] | [.name, .id] | join(" ")' "$CHECK_UPDATES")" = "Start start" ]
