@@ -60,15 +60,15 @@ has_remote_hash() {
 
 # === PKGBUILD AUDIT ===
 
-# Succeeds when pkgver() of PKGBUILD $1, as declare -f prints it, holds only cd lines and one
-# printf or echo of $pkgver, ${pkgver} or pkgver with its dash replaced, as streamrip has it
+# Succeeds when pkgver() of PKGBUILD $1, as declare -f prints it, holds only cd lines to a word of text, $name and
+# ${name}, and one printf or echo of $pkgver, ${pkgver} or pkgver with its dash replaced, as streamrip has it
 pkgver_prints_pkgver() {
   local body
   body=$(bash -c 'source "$1" 2>/dev/null; declare -f pkgver' -- "$1" 2>/dev/null) || return 1
   awk '
     NR <= 2 || /^}$/ { next }
     { sub(/^ +/, ""); sub(/;$/, "") }
-    /^cd [^;&|]+( \|\| (return|exit))?$/ { next }
+    /^cd ([A-Za-z0-9\/._+@:"-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+( \|\| (return|exit))?$/ { next }
     /^(printf|echo) "?\$(pkgver|\{pkgver(\/\/?-\/[^}]*)?\})"?$/ { prints++; next }
     { other = 1 }
     END { exit !(prints == 1 && !other) }

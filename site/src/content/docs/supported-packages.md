@@ -103,7 +103,7 @@ aurtomator detects these cases and blocks the update or warns.
 
 PKGBUILDs with a `pkgver()` function and a strategy other than `git-latest` or `github-nightly`, such as `github-release`.
 
-**Detection:** release and tag strategies report release versions, which do not match what `pkgver()` computes at build time. `pkgver()` functions that only print `pkgver` pass: `cd` lines and one `printf` or `echo` of `$pkgver`, `${pkgver}`, or `pkgver` with its dash replaced, as streamrip has `cd streamrip` and `printf "${pkgver//-/.}"`.
+**Detection:** release and tag strategies report release versions, which do not match what `pkgver()` computes at build time. `pkgver()` functions that only print `pkgver` pass: `cd` lines to a word of text, `$name` and `${name}`, such as `cd "$srcdir/${_pkgname}"`, and one `printf` or `echo` of `$pkgver`, `${pkgver}`, or `pkgver` with its dash replaced, as streamrip has `cd streamrip` and `printf "${pkgver//-/.}"`.
 
 **Correct approach:** packages built from a git checkout use `git-latest`. Binaries from a release tag that never moves drop `pkgver()`, set `pkgver` to a date and use `github-asset`, which reads the date of the newest listed asset. The URLs name the tag as text:
 
