@@ -676,7 +676,8 @@ jobs:
               for key in "$dir/keys/pgp"/*.asc; do
                 if [[ "${key##*/}" =~ ^([0-9A-F]{40}|[0-9A-F]{64})\.asc$ && -f "$key" && ! -L "$key" ]]; then
                   keys+=("prepared/$name/keys/pgp/${key##*/}")
-                  bytes=$((bytes + $(stat -c %s -- "$key")))
+                  size=$(stat -c %s -- "$key")
+                  bytes=$((bytes + size))
                 fi
               done
               if ((${#keys[@]} > 32 || bytes > 262144)); then
@@ -1052,7 +1053,9 @@ jobs:
           elif [[ "$ends" =~ ^[0-9]+$ ]]; then
             until=$(date -u -d "@$ends" +%F)
             # The issues job opens its issue from the same day on
-            if (($(date -u -d "$until" +%s) - $(date +%s) < 30 * 86400)); then
+            day=$(date -u -d "$until" +%s)
+            now=$(date +%s)
+            if ((day - now < 30 * 86400)); then
               key="signing key"
               [[ "$ending" != primary ]] || key="primary key"
               echo "::warning::The GPG $key of 'GPG_SIGNING_KEY' expires on $until"
@@ -1989,7 +1992,7 @@ jobs:
           # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
           # names, and names the new ones in a comment, which reaches the subscribers of the issue
           host_open() {
-            local host="$1" pkg named counted body comment
+            local host="$1" pkg named counted body comment names
             local -a added=()
             shift
             read_host_issue "$host" || return 0
@@ -2009,13 +2012,14 @@ jobs:
               done
               return 0
             fi
+            names=$(grep -c . <<<"$named") || (($? == 1))
             if [[ -n "$counted" ]]; then
               # Bodies that count packages without names show changes of the count alone, in runs that checked
               # every package, because the count can hold one that the run left unchecked
               [[ -z "$unchecked" ]] || return 0
-              (($(grep -c . <<<"$named") + counted != $#)) || return 0
+              ((names + counted != $#)) || return 0
             else
-              ((${#added[@]} > 0 || $(grep -c . <<<"$named") != $#)) || return 0
+              ((${#added[@]} > 0 || names != $#)) || return 0
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
             printf '%s' "$body" | lib issue_write issue edit "${host_number[$host]}" \
@@ -2308,7 +2312,8 @@ jobs:
           }
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           title=""
-          if [[ -n "$ends" ]] && ((ends - $(date +%s) < 30 * 86400)); then
+          now=$(date +%s)
+          if [[ -n "$ends" ]] && ((ends - now < 30 * 86400)); then
             title="⚠️ signing key expires on $KEY_EXPIRES"
           fi
           # sh -e loses the status of a command left of a pipe, so the list goes into a variable first

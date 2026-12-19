@@ -45,7 +45,7 @@ readonly PKG_END="<!-- PACKAGES:END -->"
 # Succeeds when the README holds markers $1 and $2 once each, on lines of their own, start first:
 # a missing end marker would drop the rest of the README, a second one copy it into itself
 check_markers() {
-  local marker count
+  local marker count first second
   for marker in "$1" "$2"; do
     count=$(grep -cxF -- "$marker" "$README" || true)
     if ((count == 0)); then
@@ -56,7 +56,9 @@ check_markers() {
       return 1
     fi
   done
-  if (($(grep -nxF -- "$2" "$README" | cut -d: -f1) < $(grep -nxF -- "$1" "$README" | cut -d: -f1))); then
+  first=$(grep -nxF -- "$1" "$README" | cut -d: -f1) || return 1
+  second=$(grep -nxF -- "$2" "$README" | cut -d: -f1) || return 1
+  if ((second < first)); then
     log_err "README.md has $2 above $1"
     return 1
   fi
@@ -82,7 +84,11 @@ if grep -qxF -- "$BADGES_START" "$README"; then
   has_badges=true
   # The badge rewrite drops the lines between its markers, so a marker of the table there would go
   line_of() { grep -nxF -- "$1" "$README" | cut -d: -f1; }
-  if (($(line_of "$BADGES_END") > $(line_of "$PKG_START") && $(line_of "$PKG_END") > $(line_of "$BADGES_START"))); then
+  badges_start=$(line_of "$BADGES_START")
+  badges_end=$(line_of "$BADGES_END")
+  pkg_start=$(line_of "$PKG_START")
+  pkg_end=$(line_of "$PKG_END")
+  if ((badges_end > pkg_start && pkg_end > badges_start)); then
     log_err "README.md has a marker of one pair between $BADGES_START and $BADGES_END or between $PKG_START and $PKG_END; keep the two pairs apart"
     exit 3
   fi
@@ -301,7 +307,8 @@ if [[ ! "$readme_max" =~ ^[1-9][0-9]{0,5}$ ]]; then
 fi
 write_readme "${CARD}"$'\n\n'"${table_header}${table_rows}"$'\n</table>'
 declare -A pages=()
-if (($(wc -c <"$new_readme") > readme_max * 1024)); then
+readme_size=$(wc -c <"$new_readme")
+if ((readme_size > readme_max * 1024)); then
   if [[ -L "$PAGES" || (-e "$PAGES" && ! -d "$PAGES") ]]; then
     log_err "table is a link or no directory, so the pages of the package table have no place"
     exit 1
@@ -340,7 +347,8 @@ if (($(wc -c <"$new_readme") > readme_max * 1024)); then
   if ((${#attention[@]} > 0)); then
     # Runs where most packages fail list most rows here, so the rows stop where the limit would pass
     write_readme "$block"$'\n\n'"$links"
-    room=$((readme_max * 1024 - $(wc -c <"$new_readme") - ${#table_header} - 200))
+    readme_size=$(wc -c <"$new_readme")
+    room=$((readme_max * 1024 - readme_size - ${#table_header} - 200))
     fit_attention
     block+=$'\n\nNeeds attention:\n\n'"${table_header}${rows}"$'\n</table>'
     ((kept == ${#attention[@]})) || block+=$'\n\n'"$((${#attention[@]} - kept)) more packages need attention, in the pages below"

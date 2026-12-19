@@ -419,7 +419,8 @@ _ruby_imports_read() {
     bindir="" exes=()
   fi
   (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/data.tar.gz" "${include[@]}" >"$work/list" 2>"$work/errors")
-  if _rb_bsdtar_failed "$work/errors" || (($(stat -c %s "$work/list") >= 16384 * 1024)); then
+  size=$(stat -c %s "$work/list") || return 1
+  if _rb_bsdtar_failed "$work/errors" || ((size >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list the files of %s, not read\n' "$name"
     return 0
   fi

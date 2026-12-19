@@ -3445,6 +3445,16 @@ last_updated: '2020-01-01'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
 
+@test "publish-pkg: a failing vercmp on a lost push leaves the YAML unchanged" {
+  setup_lost_push
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/vercmp"
+  chmod +x "$MOCK_DIR/vercmp"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+}
+
 @test "publish-pkg: takes today for a lost push with a commit time of a five-digit year" {
   GIT_COMMITTER_DATE='@253402300800 +0000' setup_lost_push
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"

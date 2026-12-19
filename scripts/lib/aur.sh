@@ -76,10 +76,11 @@ aur_export() {
 # Take entry $2 of maintainers/ into keyring $1 when it is a regular file of at most 64 KiB named
 # <fingerprint>.asc that holds that key alone; prints the reason and fails otherwise
 aur_maintainer_key() {
-  local name="${2##*/}"
+  local name="${2##*/}" size=0
+  [[ -L "$2" || ! -f "$2" ]] || size=$(stat -c %s -- "$2") || return 1
   if [[ -L "$2" || ! -f "$2" || ! "$name" =~ ^${PGP_FPR_RE}\.asc$ ]]; then
     echo "no regular file named by a fingerprint of 40 or 64 uppercase hex digits"
-  elif (($(stat -c %s -- "$2") > 65536)); then
+  elif ((size > 65536)); then
     echo "larger than 64 KiB"
   # gpg imports a secret key and skips bytes around the armor, so the file is one public key block
   elif ! LC_ALL=C awk 'NR == 1 { ok = $0 == "-----BEGIN PGP PUBLIC KEY BLOCK-----" } /^-----/ { marks++ } { last = $0 }

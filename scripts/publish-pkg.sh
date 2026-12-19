@@ -246,7 +246,7 @@ fi
 
 # Write the state of the own push of version $1 at the head, whose YAML commit is missing
 sync_lost_push() {
-  local asset="" words wait_version keep="" lost
+  local asset="" words wait_version keep="" lost order
   local -a lost_out=()
   # Pushers of the AUR repo write the asset line, so a value that no run writes leaves current_asset unset
   if [[ -n "$ASSET_VAR" ]]; then
@@ -265,8 +265,9 @@ sync_lost_push() {
     [[ -z "$lost" ]] || mapfile -t lost_out <<<"$lost"
   fi
   # Later runs can start the wait of a later version
-  if [[ -n "$wait_version" ]] && validate_pkgver "$wait_version" 2>/dev/null && (($(vercmp "$wait_version" "$1") > 0)); then
-    keep=1
+  if [[ -n "$wait_version" ]] && validate_pkgver "$wait_version" 2>/dev/null; then
+    order=$(vercmp "$wait_version" "$1") || return 1
+    ((order <= 0)) || keep=1
   fi
   arch_state_after "$YML" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
 }
@@ -280,7 +281,8 @@ if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$yml
   write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
     # Runs push the versions that upstream gives, so an own head above the update is a push of no run
-    if (($(vercmp "$aur_version" "$VERSION") > 0)); then
+    aur_order=$(vercmp "$aur_version" "$VERSION") || exit 1
+    if ((aur_order > 0)); then
       log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
       exit 1
     fi

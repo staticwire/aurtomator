@@ -326,7 +326,9 @@ jobs:
           # builder writes the results, so root reads at most 16 MiB of a regular file as builder and takes the names
           # it asked for alone. Pin moves warn of the packages they do not change, which met the rules of the release the base pins.
           results_max=16777216
-          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || (($(stat -c %s -- "$WORK/results") > results_max)); then
+          results_size=0
+          [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || results_size=$(stat -c %s -- "$WORK/results")
+          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || ((results_size > results_max)); then
             echo "::error::$WORK/results of builder is missing, a link, no regular file or larger than $results_max bytes"
             results="" fail=1
           elif ! results=$(sudo -u builder head -c "$results_max" -- "$WORK/results"); then
@@ -483,7 +485,9 @@ jobs:
           # builder writes the results, so root reads at most 16 MiB of a regular file as builder and takes the names
           # it asked for alone
           results_max=16777216
-          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || (($(stat -c %s -- "$WORK/results") > results_max)); then
+          results_size=0
+          [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || results_size=$(stat -c %s -- "$WORK/results")
+          if [[ ! -f "$WORK/results" || -L "$WORK/results" ]] || ((results_size > results_max)); then
             echo "::error::$WORK/results of builder is missing, a link, no regular file or larger than $results_max bytes"
             exit 1
           fi

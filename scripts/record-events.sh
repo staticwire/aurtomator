@@ -106,7 +106,7 @@ add_row() {
 # The rows of package $1 in the run. Pushes are always written, moves to
 # another class or to another version are, and nothing else
 record_package() {
-  local name="$1" before after mapped event version last class
+  local name="$1" before after mapped event version last class order
   before=$(current_of "${YAML[$name]}")
   after="$before"
   [[ ! -f "${ARG[after]}/$name.yml" ]] || after=$(current_of "${ARG[after]}/$name.yml")
@@ -133,7 +133,8 @@ record_package() {
     up_to_date)
       if [[ -n "$after" && -n "${CURRENT[$name]}" && "$after" != "${CURRENT[$name]}" ]]; then
         event=updated
-        (($(vercmp "$after" "${CURRENT[$name]}") >= 0)) || event=downgrade
+        order=$(vercmp "$after" "${CURRENT[$name]}") || return 1
+        ((order >= 0)) || event=downgrade
         add_row "$name" "$event" "$after" "${CURRENT[$name]}"
       elif [[ "$last" != ok || (-n "$after" && -z "${CURRENT[$name]}") ]]; then
         add_row "$name" up_to_date "$after" ""

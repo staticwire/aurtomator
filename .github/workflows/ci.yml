@@ -110,8 +110,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" aurtomator.sh
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHFMT" -d -i 2 -ci aurtomator.sh
-      # Bash drops the exit code of $() in [[ ]], case and <<<, and of <() and >(), so scripts and
-      # run blocks read each output into a variable first; shfmt prints the syntax tree that jq reads
+      # Bash keeps the exit code of $() only as the last one of an assignment and drops that of <() and >(), so
+      # scripts and run blocks read each output into a variable first; shfmt prints the syntax tree that jq reads
       - name: Refuse outputs whose exit code bash drops
         env:
           IMAGE: ${{ steps.images.outputs.shfmt }}
@@ -124,6 +124,8 @@ jobs:
             if .Type? == "TestClause" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in [[ ]]"}
             elif .Type? == "CaseClause" then select(any(.Word | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in case"}
             elif .Type? == "ProcSubst" then {l: .Pos.Line, k: "process substitution"}
+            elif .Type? == "ArithmCmd" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in (( ))"}
+            elif .Type? == "ArithmExp" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in $(( ))"}
             elif has("Redirs") then .Redirs[]? | select(.Op == "<<<" and any(.Word | .. | objects; .Type? == "CmdSubst")) |
               {l: .Word.Pos.Line, k: "$() in <<<"}
             else empty end] | unique_by(.l, .k) | .[] | "\(.l) \(.k)"'

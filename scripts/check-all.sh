@@ -279,7 +279,8 @@ if [[ "$MODE" == "verify" ]]; then
   if ((${#verify_files[@]} > 0)) && (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]); then
     verify_start=$(loop_start "${#verify_files[@]}" "$GITHUB_RUN_NUMBER")
   elif ((${#verify_files[@]} > 0)); then
-    verify_start=$(loop_start "${#verify_files[@]}" "$(($(date -u +%s) / 3600))")
+    epoch=$(date -u +%s)
+    verify_start=$(loop_start "${#verify_files[@]}" "$((epoch / 3600))")
   fi
   # Packages on this list keep the status of the check run in publish, so only this loop writes it
   rm -f "${WORK_DIR}/status/_unverified"
@@ -1481,7 +1482,9 @@ run_package() {
       # Exit code 5: the YAML took an own push of another version, whose notice and event come from the status of
       # that push, and the next run checks this one again
       synced=$(pkg_get "$pkg_file" '.current // ""')
-      if [[ -n "$current" ]] && (($(vercmp "$synced" "$current") < 0)); then
+      cmp=0
+      [[ -z "$current" ]] || cmp=$(vercmp "$synced" "$current")
+      if ((cmp < 0)); then
         echo "downgrade: $synced" >"${STATUS_DIR}/${pkg_name}"
       else
         echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
@@ -1503,7 +1506,10 @@ run_package() {
 
 # Succeeds while a check run has time left for a check
 check_time_left() {
-  [[ "$MODE" != check ]] || (($(date -u +%s) < CHECK_END))
+  local now
+  [[ "$MODE" == check ]] || return 0
+  now=$(date -u +%s) || exit 1
+  ((now < CHECK_END))
 }
 
 # Gives status unchecked to package $1, which the check run did not reach or did not finish.
@@ -1528,7 +1534,8 @@ for pkg_file in "${AURTOMATOR_DATA_DIR}"/packages/*.yml; do
 done
 # The budget of the loop holds the GraphQL fetch, which starts no request after CHECK_END. The work after
 # the loop ends by TAIL_END, and the README takes the rest of the budget.
-TAIL_END=$(($(date -u +%s) + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
+epoch=$(date -u +%s)
+TAIL_END=$((epoch + CHECK_BUDGET - CHECK_SPENT - README_BUDGET))
 CHECK_END=$TAIL_END
 [[ -z "$RULES_LATER" ]] || CHECK_END=$((TAIL_END - REQUIREMENTS_BUDGET))
 
@@ -1615,7 +1622,8 @@ if [[ "$MODE" == check ]]; then
   fi
   if ((${#repology_files[@]} > budget)); then
     # Runs by hand take the hour in place of the run number, as verify does
-    run_number=$(($(date -u +%s) / 3600))
+    epoch=$(date -u +%s)
+    run_number=$((epoch / 3600))
     ! (LC_ALL=C && [[ "${GITHUB_RUN_NUMBER:-}" =~ ^(0|[1-9][0-9]{0,8})$ ]]) || run_number=$GITHUB_RUN_NUMBER
     offset=$((run_number * budget % ${#repology_files[@]}))
     for ((i = budget; i < ${#repology_files[@]}; i++)); do
@@ -1729,7 +1737,8 @@ fi
 # The issues job keeps one issue for the packages whose next version fails its check for a missing key;
 # a run that cannot tell writes no list, and the issue stays as it is
 if [[ -n "$RULES_LATER" ]]; then
-  tail_left=$((TAIL_END - $(date -u +%s)))
+  epoch=$(date -u +%s)
+  tail_left=$((TAIL_END - epoch))
   list_rc=124
   if ((tail_left > 0)); then
     list_rc=0

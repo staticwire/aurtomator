@@ -773,7 +773,7 @@ _github_cached() {
 # Keep /releases/latest, and /releases of at most 100 releases, of the github-release packages of files
 # $@ from GraphQL in the run cache for github_api; github-nightly reads notes in lists, so it keeps REST
 github_prefetch() {
-  local LC_ALL=C file rows strategy project regex repo dir header query body answer lines i n kind json
+  local LC_ALL=C file rows strategy project regex repo dir header query body answer lines i n kind json now
   local -A latest=() list=() nightly=()
   local -a files=() repos=() batch=()
   [[ -n "${GITHUB_TOKEN:-}" && -n "${AURTOMATOR_RUN_CACHE:-}" ]] || return 0
@@ -801,8 +801,9 @@ github_prefetch() {
   printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$header"
   for ((i = 0; i < ${#repos[@]}; i += 50)); do
     # check-all.sh sets CHECK_END, the end of the time budget of its loop
-    if [[ "${CHECK_END:-}" =~ ^[0-9]+$ ]] && (($(date -u +%s) >= CHECK_END)); then
-      break
+    if [[ "${CHECK_END:-}" =~ ^[0-9]+$ ]]; then
+      now=$(date -u +%s) || break
+      ((now < CHECK_END)) || break
     fi
     batch=("${repos[@]:i:50}")
     query="query {"
@@ -947,7 +948,7 @@ _newest_tag() {
 #       $4="stable" to skip pre-releases, $5="version", $6=tag_version_replace
 # Returns: 1 when a request fails
 github_release_matching() {
-  local filter='select(.published_at != null)' page json matches="" tag release
+  local filter='select(.published_at != null)' page json matches="" tag release count
   local -a pages=()
   if [[ "${4:-}" == stable ]]; then
     filter+=' | select(.prerelease != true)'
@@ -956,9 +957,8 @@ github_release_matching() {
     json=$(github_api "$1/releases?per_page=100&page=${page}") || return 1
     pages+=("$json")
     matches+=$(_release_matches "$json" "$2" "$filter")$'\n' || return 1
-    if (($(yq -p json 'length' <<<"$json") < 100)); then
-      break
-    fi
+    count=$(yq -p json 'length' <<<"$json") || return 1
+    ((count >= 100)) || break
   done
   tag=$(_newest_release_tag "${5:-}" "$2" "${6:-}" <<<"$matches") || return 1
   # Releases created between two reads repeat the last release of a page on
@@ -1172,7 +1172,7 @@ github_tags() {
 # Print the newest version on stdin by vercmp, which splits off pkgrel at a dash.
 # The comparison drops the dashes before a letter and turns any other dash into a dot.
 newest_version() {
-  local version key newest="" newest_key="" i text
+  local version key newest="" newest_key="" i text order=1
   local -a all_versions keys
   mapfile -t all_versions
   # [A-Za-z] takes the letters of the locale, and CI runs in C.UTF-8
@@ -1182,7 +1182,8 @@ newest_version() {
   for i in "${!all_versions[@]}"; do
     version=${all_versions[i]} key=${keys[i]:-}
     [[ -n "$version" ]] || continue
-    if [[ -z "$newest" ]] || (($(vercmp "$key" "$newest_key") > 0)); then
+    [[ -z "$newest" ]] || order=$(vercmp "$key" "$newest_key") || return 1
+    if ((order > 0)); then
       newest=$version
       newest_key=$key
     fi
