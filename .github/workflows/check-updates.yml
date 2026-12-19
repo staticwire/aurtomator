@@ -861,6 +861,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           DATA: /data
         run: |
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           prepared="$DATA/handoff/prepared"
           compgen -G "$prepared/*/" >/dev/null || exit 0
           # Branch names can hold # and %, which a URL path reads as a fragment and an escape
@@ -1151,6 +1154,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RESULTS: /results
         run: |
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           # The commit takes README.md, the package YAMLs and the pages of the package table from the
           # copies of Hand over, and stats/ from Record statistics
           changed=()
@@ -1402,6 +1408,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || exit 0
+          # gh sets no HTTP timeout, so timeout runs the gh on PATH and ends each call of the API after 60 s
+          # shellcheck disable=SC2032,SC2033
+          gh() { timeout 60 gh "$@"; }
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '"\(.workflow_id) \(.created_at)"')
           read -r workflow created <<<"$run"
           [[ "$workflow" =~ ^[0-9]+$ && "$created" =~ ^[0-9T:Z-]+$ ]] || {

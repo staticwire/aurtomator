@@ -5112,6 +5112,36 @@ deferred() {
   [ "$status" -ne 0 ]
 }
 
+# Writes to bin $1 a timeout that logs its arguments to $GH_LOG.timeout and runs the command after its limit
+write_logging_timeout() {
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >>"$GH_LOG.timeout"' 'shift' 'exec "$@"' >"$1/timeout"
+  chmod +x "$1/timeout"
+}
+
+# Succeeds when $GH_LOG lists calls of gh and $GH_LOG.timeout lists each of them after a limit of 60
+gh_bounded() {
+  local calls
+  calls=$(grep -v '^inputs: ' "$GH_LOG")
+  [ -n "$calls" ]
+  [ "$(sed 's/^60 gh //' "$GH_LOG.timeout")" = "$calls" ]
+}
+
+# gh sets no HTTP timeout
+@test "check-updates: the commit step and Defer bound each call of gh by 60 s" {
+  make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  run_commit_step
+  [ "$status" -eq 0 ]
+  gh_bounded
+  rm "$GH_LOG.timeout"
+  GH_HEAD=$MOVED GH_TREE="$(branch_tree packages/foo.yml $'current: 2.0\nlast_updated: \'2026-12-17\'')" run_defer_step foo
+  [ "$status" -eq 0 ]
+  grep -q 'git/blobs/' "$GH_LOG"
+  gh_bounded
+}
+
 @test "check-updates: the commit step commits on the head it checked out" {
   make_commit_repo README.md="new table" packages/foo.yml="current: 2.0"
   run_commit_step
@@ -5621,6 +5651,16 @@ EOF
 }
 
 # GitHub lists the newest runs first, so runs that failed before publish can fill the first page
+@test "check-updates: Find newer runs bounds each call of gh by 60 s" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
+  GH_RUNS=$'43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  grep -q '/jobs?' "$GH_LOG"
+  gh_bounded
+}
+
 @test "check-updates: Find newer runs reads every page of the newer runs" {
   local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
   mkdir -p "$jobs"
@@ -7260,6 +7300,15 @@ EOF
   RUN_BRANCH='fix`@owner``' GH_JOBS=check run_notify_step
   [ "$status" -eq 0 ]
   grep -qF 'on ``` fix`@owner`` ``` failed in `check`' "$GH_LOG"
+}
+
+@test "notify-failure: bounds each call of gh by 60 s" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_JOBS=check run_notify_step
+  [ "$status" -eq 0 ]
+  grep -q '^issue create ' "$GH_LOG"
+  gh_bounded
 }
 
 @test "notify-failure: opens an issue that names the run and its failed jobs" {
