@@ -3445,6 +3445,13 @@ last_updated: '2020-01-01'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
 
+@test "publish-pkg: takes today for a lost push with a commit time of a five-digit year" {
+  GIT_COMMITTER_DATE='@253402300800 +0000' setup_lost_push
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
+}
+
 # The notice of the commits by others under a lost push names the version of that push
 @test "publish-pkg: lists the commits of others under a lost push with the version of that push" {
   local work="$TEST_TMPDIR/aur-work-demo" other

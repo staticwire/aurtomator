@@ -187,6 +187,8 @@ date_by_head() {
   is_own=$(head_own "$own") || return 1
   if [[ -n "$is_own" ]]; then
     day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d) || return 1
+    # git prints an empty day or a year of five digits for some commit times
+    valid_date "$day" || day=$today
     [[ "$day" < "$today" ]] || day=$today
   fi
   pkg_set "$YML" .last_updated "$day"
