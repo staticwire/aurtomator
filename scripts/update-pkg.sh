@@ -193,6 +193,7 @@ name_missing_keys() {
 # check-all.sh compares with current, which lags the AUR after a push by hand, or with nothing,
 # so the rules of downgrades, version jumps and held alerts compare with the AUR pkgver here
 aur_version_ok "$PKG_NAME" "$PKG_FILE" "${aur_dir}/.SRCINFO" "$NEW_VERSION" held || exit 1
+aur_pkgver_literal "$aur_dir" "$NEW_VERSION" || exit 1
 
 warn_maintainer_line "${aur_dir}/PKGBUILD"
 

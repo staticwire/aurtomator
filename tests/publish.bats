@@ -1144,6 +1144,42 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "update-pkg: refuses an update at the AUR version of a pkgver built from a variable" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '_pkgver=1.0' 'pkgver=${_pkgver}' 'https://example.com/demo-$pkgver.tar.gz'
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.0 "https://example.com/demo-1.0.tar.gz" "$H1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/old.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#sources-that-do-not-follow-pkgver-blocked"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: pushes a new version of a pkgver built from variables the sources do not use" {
+  create_test_package "demo" "github-tag" "upstream:
+  project: owner/repo
+current: '1.2'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" $'_major=1\n_minor=2' 'pkgver=${_major}.${_minor}' \
+    'https://example.com/demo-$pkgver.tar.gz'
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.2 "https://example.com/demo-1.2.tar.gz" "$H1"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.3 "https://example.com/demo-1.3.tar.gz" "$H1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.3
+  [ "$status" -eq 0 ]
+  run git -C "$AUR_REMOTE" show HEAD:PKGBUILD
+  [[ "$output" == *$'\npkgver=1.3\npkgrel=1\n'* ]]
+}
+
 # Helper: split PKGBUILD in the shape of liblinear, with the checksum <sum>
 # Usage: write_split_pkgbuild <path> <pkgver> <pkgrel> <sum>
 write_split_pkgbuild() {
