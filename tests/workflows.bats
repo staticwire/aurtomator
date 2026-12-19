@@ -1067,7 +1067,7 @@ SAMPLE_GENERATED='## What'"'"'s Changed
 SAMPLE_NOTES='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.1) (2026-12-07)
 
 
-### BREAKING CHANGES
+### ⚠ BREAKING CHANGES
 
 * skip issue steps of older runs ([#320](https://github.com/owner/repo/issues/320))
 
@@ -1092,7 +1092,7 @@ SAMPLE_NOTES='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.
 SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.20.1) (2026-12-07)
 
 
-### BREAKING CHANGES
+### ⚠ BREAKING CHANGES
 
 * skip issue steps of older runs by @maintainer in https://github.com/owner/repo/pull/320
 
@@ -1186,6 +1186,41 @@ SAMPLE_AUTHORED='## [0.20.1](https://github.com/owner/repo/compare/v0.20.0...v0.
   names=$(yq -r '.jobs.sign.steps[].name // ""' "$RELEASE")
   [[ "$names" == *$'Name the authors in the notes\nAttach the archive and publish the release'* ]]
   run yq -r '.jobs.sign.steps[] | select(.name == "Name the authors in the notes") | .if' "$RELEASE"
+  [ "$output" = "steps.find.outputs.version != ''" ]
+}
+
+# Notes of release-please with their breaking changes in a GitHub alert block
+SAMPLE_ALERTED=${SAMPLE_NOTES/$'### ⚠ BREAKING CHANGES\n\n* skip'/$'> [!WARNING]\n> **Breaking changes**\n>\n> * skip'}
+
+@test "release-please: puts the breaking changes of the notes in a warning alert" {
+  [ "$SAMPLE_ALERTED" != "$SAMPLE_NOTES" ]
+  NOTES="$SAMPLE_NOTES" VERSION=0.20.1 run_release_step "Mark the breaking changes in the notes"
+  [ "$status" -eq 0 ]
+  grep -qE '^release edit v0\.20\.1 -R owner/repo --notes-file ' "$GH_LOG"
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = "$SAMPLE_ALERTED" ]
+}
+
+@test "release-please: puts each line of the breaking changes in the alert up to the end of the notes" {
+  NOTES=$'## 1.0.0\n\n### ⚠ BREAKING CHANGES\n\n* move the cache\n  to a new path\n\n* drop the flag' VERSION=1.0.0 \
+    run_release_step "Mark the breaking changes in the notes"
+  [ "$status" -eq 0 ]
+  [ "$(<"$BATS_TEST_TMPDIR/notes.md")" = $'## 1.0.0\n\n> [!WARNING]\n> **Breaking changes**\n>\n> * move the cache\n>   to a new path\n>\n> * drop the flag' ]
+}
+
+# Reruns of sign find the notes that the run before them edited
+@test "release-please: leaves notes without the heading of breaking changes" {
+  NOTES="$SAMPLE_ALERTED" VERSION=0.20.1 run_release_step "Mark the breaking changes in the notes"
+  [ "$status" -eq 0 ]
+  run grep -c '^release edit' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+# The release goes out with its breaking changes in the alert
+@test "release-please: marks the breaking changes of a draft before sign names the authors" {
+  local names
+  names=$(yq -r '.jobs.sign.steps[].name // ""' "$RELEASE")
+  [[ "$names" == *$'Mark the breaking changes in the notes\nName the authors in the notes'* ]]
+  run yq -r '.jobs.sign.steps[] | select(.name == "Mark the breaking changes in the notes") | .if' "$RELEASE"
   [ "$output" = "steps.find.outputs.version != ''" ]
 }
 

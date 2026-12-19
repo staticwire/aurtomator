@@ -130,6 +130,45 @@ jobs:
         with:
           subject-path: aurtomator-${{ steps.find.outputs.version }}.tar.gz
 
+      # release-please heads breaking changes with a line of text, and GitHub frames an alert block in
+      # the color of its type
+      - name: Mark the breaking changes in the notes
+        if: steps.find.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.find.outputs.version }}
+        run: |
+          notes=$(gh release view "v$VERSION" -R "$REPO" --json body --jq .body)
+          file=$(mktemp)
+          printf '%s\n' "$notes" | awk '
+            # Quotes the lines of the section, and the blank lines after it end the alert
+            function flush(   last, i) {
+              for (last = count; last > 0 && lines[last] == ""; last--) {}
+              for (i = 1; i <= last; i++) {
+                print (lines[i] == "" ? ">" : "> " lines[i])
+              }
+              for (i = last + 1; i <= count; i++) {
+                print ""
+              }
+              inside = count = 0
+            }
+            $0 == "### ⚠ BREAKING CHANGES" {
+              print "> [!WARNING]"
+              print "> **Breaking changes**"
+              inside = 1
+              next
+            }
+            inside && /^#/ { flush() }
+            inside { lines[++count] = $0; next }
+            { print }
+            END { if (inside) flush() }
+          ' >"$file"
+          edited=$(<"$file")
+          if [[ "$edited" != "$notes" ]]; then
+            gh release edit "v$VERSION" -R "$REPO" --notes-file "$file"
+          fi
+
       # GitHub shows the users that the notes mention under Contributors, and release-please names no
       # author, so each pull request and the New Contributors section come from the notes GitHub generates
       - name: Name the authors in the notes
