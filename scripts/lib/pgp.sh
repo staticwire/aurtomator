@@ -166,7 +166,8 @@ _pgp_sources() {
 # Print the git sources of .SRCINFO $1 that makepkg checks as signed: a query of signed, which
 # makepkg reads after the first ? up to the last #
 pgp_signed_sources() {
-  local entry url query
+  local entry url query sources
+  sources=$(_pgp_sources "$1") || return 1
   while IFS= read -r entry; do
     url=${entry#*::}
     [[ "$url" == *\?* ]] || continue
@@ -175,17 +176,18 @@ pgp_signed_sources() {
     if [[ "$query" == signed && "$url" =~ ^(git\+|git://) ]]; then
       printf '%s\n' "$entry"
     fi
-  done < <(_pgp_sources "$1")
+  done <<<"$sources"
 }
 
 # Print the sources of .SRCINFO $1 that makepkg checks as signature files, named *.sig, *.sign or *.asc
 pgp_signature_files() {
-  local entry
+  local entry sources
+  sources=$(_pgp_sources "$1") || return 1
   while IFS= read -r entry; do
     case "${entry%%::*}" in
       *.sig | *.sign | *.asc) printf '%s\n' "$entry" ;;
     esac
-  done < <(_pgp_sources "$1")
+  done <<<"$sources"
 }
 
 # Print why gpg status lines $1 fail the rules of makepkg for a signature from one of the keys of the
@@ -276,10 +278,11 @@ _pgp_status_fpr() {
 
 # Remove the socket directories that gpg makes under /run/user for keyring $1 and those beside it
 pgp_end() {
-  local home
+  local home socketdir
   for home in "$1" "$1.work/aur" "$1.work/scratch" "$1.scratch"; do
     [[ -d "$home" ]] || continue
-    [[ "$(gpgconf --homedir "$home" --list-dirs socketdir 2>/dev/null)" == "$home" ]] ||
+    socketdir=$(gpgconf --homedir "$home" --list-dirs socketdir 2>/dev/null) || socketdir=""
+    [[ "$socketdir" == "$home" ]] ||
       gpgconf --homedir "$home" --remove-socketdir 2>/dev/null || true
   done
 }

@@ -67,8 +67,10 @@ jobs:
             exit 1
           fi
           # Second tags at the commit can have no release, so each tag gets its turn, newest first
-          mapfile -t found < <(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
+          found_tags=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
             sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -Vru)
+          found=()
+          [[ -z "$found_tags" ]] || mapfile -t found <<<"$found_tags"
           if ((${#found[@]} == 0)); then
             echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
@@ -77,12 +79,14 @@ jobs:
           for tag in "${found[@]}"; do
             # gh prints the JSON of an answer with an error status too
             if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
-              if [[ "$(jq -r '.status? // empty' <<<"$release" 2>/dev/null)" == 404 ]]; then
+              status=$(jq -r '.status? // empty' <<<"$release" 2>/dev/null) || status=""
+              if [[ "$status" == 404 ]]; then
                 reasons+=("$REPO has no release $tag")
               else
                 reasons+=("Could not read release $tag of $REPO from the GitHub API")
               fi
-            elif [[ "$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release")" != true ]]; then
+            elif ! published=$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release") ||
+              [[ "$published" != true ]]; then
               reasons+=("$tag of $REPO is no published immutable release")
             else
               echo "tag=$tag" >>"$GITHUB_OUTPUT"
@@ -114,7 +118,8 @@ jobs:
             exit 1
           fi
           # The attestation binds the archive to its commit alone, so an older archive passes it under a new tag
-          if [[ "$(tar -xzOf "$RUNNER_TEMP/$archive" "aurtomator-${TAG#v}/VERSION" 2>/dev/null)" != "${TAG#v}" ]]; then
+          version=$(tar -xzOf "$RUNNER_TEMP/$archive" "aurtomator-${TAG#v}/VERSION" 2>/dev/null) || version=""
+          if [[ "$version" != "${TAG#v}" ]]; then
             echo "::error::The archive $archive of release $TAG of $REPO holds no VERSION ${TAG#v}"
             exit 1
           fi
@@ -184,6 +189,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # GitLab counts the requests of a token apart from the runner. Root parses none of the answers,
@@ -218,7 +224,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Takes what builder wrote as data, once no process of builder runs
@@ -257,7 +263,8 @@ jobs:
             name=${f##*/}
             [[ -f "$f" && "$name" =~ $name_re ]] || continue
             # Errors of failed checks hold lines of upstream, so the start of a status decides
-            case "$(<"$f")" in
+            status=$(<"$f")
+            case "$status" in
               "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | "source_check: "*) ;;
               *) continue ;;
             esac
@@ -513,6 +520,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The version of the check run, from which the rules run
@@ -532,7 +540,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Takes the file that builder wrote for this package as data, at most 64 KiB, in a directory of
@@ -608,6 +616,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The versions and the asset values that verify-pkg.sh checks against
@@ -708,7 +717,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       - *hand-over
@@ -736,7 +745,7 @@ jobs:
     container: ${{ needs.image.outputs.ref }} # zizmor: ignore[unpinned-images] the image job accepts only pins by digest
     timeout-minutes: 30
     permissions:
-      contents: write # commits README.md, packages/, stats/ and aurtomator.sh
+      contents: write # commits README.md, packages/, table/, stats/ and aurtomator.sh
     outputs:
       published-id: ${{ steps.upload.outputs.artifact-id }}
       key-expires: ${{ steps.gpg.outputs.key-expires }}
@@ -763,6 +772,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       - name: Download statuses
@@ -851,15 +861,21 @@ jobs:
           HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/$ref_path" --jq '.object.sha')
           # builder never writes the checkout, so root's git may trust it
           git_ws() { git -c safe.directory="$PWD" "$@"; }
-          [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]] || exit 0
+          local_sha=$(git_ws rev-parse HEAD)
+          [[ "$HEAD_SHA" != "$local_sha" ]] || exit 0
           BASE_TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.tree.sha')
+          # Entries print as path and sha, so the word truncated alone marks a listing that GitHub cut
           remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
-            --jq '.tree[] | select(.type == "blob" or .path == "maintainers") | .path + " " + .sha')
-          keys_moved=""
+            --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob" or .path == "maintainers") | .path + " " + .sha) end')
           # The id of a tree covers the names and the contents of all its files, which git lists quoted
-          if [[ "$(git_ws rev-parse -q --verify HEAD:maintainers || true)" != \
-            "$(awk 'NF == 2 && $1 == "maintainers" { print $2 }' <<<"$remote")" ]]; then
-            keys_moved=1
+          local_maintainers=$(git_ws rev-parse -q --verify HEAD:maintainers || true)
+          remote_maintainers=$(awk 'NF == 2 && $1 == "maintainers" { print $2 }' <<<"$remote")
+          all_wait=""
+          if [[ "$remote" == truncated ]]; then
+            all_wait=1
+            echo "::notice::GitHub cut the listing of the tree of $BRANCH, so every package waits for the next run"
+          elif [[ "$local_maintainers" != "$remote_maintainers" ]]; then
+            all_wait=1
             echo "::notice::maintainers/ changed on $BRANCH during the run, so every package waits for the next run"
           fi
           mkdir -p "$DATA/handoff/status"
@@ -868,7 +884,7 @@ jobs:
             name=${name##*/}
             [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]] || continue
             file="packages/$name.yml"
-            if [[ -z "$keys_moved" ]]; then
+            if [[ -z "$all_wait" ]]; then
               grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file" 2>/dev/null)" <<<"$remote" && continue
               # The YAML commit of an earlier attempt of this run writes the state of its pushes alone
               blob=$(awk -v f="$file" '$1 == f { print $2 }' <<<"$remote")
@@ -948,7 +964,7 @@ jobs:
             exit 1
           fi
           # ssh-add -l prints a line for each key, and for an agent with no key a line and exit code 1
-          if ! keys=$(sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -l) || [[ "$(wc -l <<<"$keys")" -ne 1 ]]; then
+          if ! keys=$(sudo -u builder env SSH_AUTH_SOCK="$SSH_DIR/agent.sock" ssh-add -l) || [[ "$keys" == *$'\n'* ]]; then
             echo "::error::The agent of 'builder' holds other than one key"
             exit 1
           fi
@@ -1015,19 +1031,22 @@ jobs:
             echo "::error::'builder' cannot sign through $KEYS/S.gpg-agent.extra"
             exit 1
           fi
-          if [[ -n "$(sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --export-secret-subkeys 2>/dev/null)" ]]; then
+          # Output alone tells an export, whatever the exit code
+          exported=$(sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --export-secret-subkeys 2>/dev/null) || true
+          if [[ -n "$exported" ]]; then
             echo "::error::'builder' can export the GPG key"
             exit 1
           fi
           signer=$(sed -n 's/^\[GNUPG:\] SIG_CREATED \([^ ]* \)\{5\}\([0-9A-F]*\)$/\2/p' <<<"$signed")
           # Subkeys sign only until their primary key ends, so the earlier end of the two counts
-          read -r ends ending <<<"$(awk -F: -v fpr="$signer" '$1 == "sec" { p = $7 }
+          expiry=$(awk -F: -v fpr="$signer" '$1 == "sec" { p = $7 }
             $1 == "sec" || $1 == "ssb" { e = $7; kind = $1 }
             $1 == "fpr" && $10 == fpr && fpr != "" {
               if (kind == "sec" || (p != "" && (e == "" || p + 0 <= e + 0))) { e = p; kind = "primary" } else kind = "subkey"
               print (e == "" ? "never" : e), kind
               exit
-            }' <<<"$keys")"
+            }' <<<"$keys")
+          read -r ends ending <<<"$expiry"
           if [[ "$ends" == never ]]; then
             echo "key-expires=never" >>"$GITHUB_OUTPUT"
           elif [[ "$ends" =~ ^[0-9]+$ ]]; then
@@ -1062,7 +1081,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Stop builder ends ssh-agent with every SSH connection of builder, and the gpg-agent of root
@@ -1082,7 +1101,8 @@ jobs:
           # Returns 0 while an agent runs: pid 1 of a job container never reaps a zombie, and a process
           # of builder that survives a failed Stop builder can take the command line of the agent of root
           alive() {
-            if [[ "$AGENT_PID" =~ ^[1-9][0-9]*$ ]] && [[ "$(ps -o stat= -p "$AGENT_PID")" =~ ^[^Z] ]]; then
+            local state
+            if [[ "$AGENT_PID" =~ ^[1-9][0-9]*$ ]] && state=$(ps -o stat= -p "$AGENT_PID") && [[ "$state" =~ ^[^Z] ]]; then
               return 0
             fi
             pgrep -u "$(id -u)" -f -- "--homedir $KEYS/gnupg" >/dev/null
@@ -1171,7 +1191,8 @@ jobs:
             MESSAGE="chore: update aurtomator.sh [skip ci]"
           else
             subject="update package versions"
-            if ! grep -qv '^stats/' < <(grep -vxF "$repo_runner" <<<"$files"); then
+            others=$(grep -vxF "$repo_runner" <<<"$files") || (($? == 1))
+            if ! grep -qv '^stats/' <<<"$others"; then
               subject="update package statistics"
             elif ! grep -q '^packages/' <<<"$files"; then
               subject="update package statuses"
@@ -1191,14 +1212,21 @@ jobs:
           git_ws() { git -c safe.directory="$PWD" "$@"; }
           # The new tree replaces each changed file whole. When a commit pushed during the run
           # changed one of them, this run commits nothing and the next run starts from the new head.
-          if [[ "$HEAD_SHA" != "$(git_ws rev-parse HEAD)" ]]; then
+          local_sha=$(git_ws rev-parse HEAD)
+          if [[ "$HEAD_SHA" != "$local_sha" ]]; then
+            # Entries print as path and sha, so the word truncated alone marks a listing that GitHub cut
             remote=$(gh api "repos/$REPO/git/trees/$BASE_TREE?recursive=1" \
-              --jq '.tree[] | select(.type == "blob") | .path + " " + .sha')
+              --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob") | .path + " " + .sha) end')
+            if [[ "$remote" == truncated ]]; then
+              echo "::error::GitHub cut the listing of the tree of $BRANCH, so the statuses of this run are not committed"
+              exit 1
+            fi
+            remote_paths=$(cut -d ' ' -f 1 <<<"$remote")
             for file in "${changed[@]}"; do
               if [[ -e "$file" ]]; then
                 grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file")" <<<"$remote" && continue
               else
-                grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$remote") || continue
+                grep -qxF -- "$file" <<<"$remote_paths" || continue
               fi
               echo "::notice::$file changed on $BRANCH during the run, so the statuses of this run are not committed"
               exit 0
@@ -1236,18 +1264,20 @@ jobs:
                 '{path: $path, mode: $mode, type: "blob", sha: $sha}' >>"$entries"
             done
           }
-          # Set TREE_SHA to the tree of $entries, and fail when GitHub refuses it or a path of the tree
+          # Set TREE_SHA to the tree of $entries, and fail when GitHub refuses it or cuts its listing, or a path of the tree
           # differs from its file; jq reads bytes that are no UTF-8 as other characters
           make_tree() {
-            local listing file
+            local listing paths file
             TREE_SHA=$(jq -n --arg base "$BASE_TREE" --slurpfile tree "$entries" '{base_tree: $base, tree: $tree}' |
               gh api "repos/$REPO/git/trees" --jq '.sha' --method POST -H "Content-Type: application/json" --input -) ||
               return 1
             listing=$(gh api "repos/$REPO/git/trees/$TREE_SHA?recursive=1" \
-              --jq '.tree[] | select(.type == "blob") | .path + " " + .sha') || return 1
+              --jq 'if .truncated then "truncated" else (.tree[] | select(.type == "blob") | .path + " " + .sha) end') || return 1
+            [[ "$listing" != truncated ]] || return 1
+            paths=$(cut -d ' ' -f 1 <<<"$listing") || return 1
             for file in "${changed[@]}"; do
               if [[ -n "${removed[$file]:-}" ]]; then
-                ! grep -qxF -- "$file" < <(cut -d ' ' -f 1 <<<"$listing") || return 1
+                ! grep -qxF -- "$file" <<<"$paths" || return 1
               else
                 grep -qxF -- "$file ${sums[$file]}" <<<"$listing" || return 1
               fi
@@ -1373,6 +1403,7 @@ jobs:
           # Every newer run holds back the closes of this attempt, and runs that started publish or status in an attempt
           # hold back its issues but the notices; jobs canceled on a runner started, as notify-failure.yml reads them
           highest=0 newest=0
+          sorted_runs=$(sort -rn <<<"$runs")
           while read -r number id; do
             [[ -n "$number$id" ]] || continue
             [[ "$number" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]] || {
@@ -1396,7 +1427,7 @@ jobs:
               newest=$number
               break
             fi
-          done <<<"$(sort -rn <<<"$runs")"
+          done <<<"$sorted_runs"
           echo "created=$created" >>"$GITHUB_OUTPUT"
           if ((newest > GITHUB_RUN_NUMBER)); then
             echo "::warning::Run $newest of this workflow completed after run $GITHUB_RUN_NUMBER, so this attempt writes the notices of the pushes of its run alone"
@@ -1622,7 +1653,9 @@ jobs:
           # Runs whose check left a package unchecked close none. Errors of failed checks hold
           # lines of upstream, so the start of a status decides.
           for f in "$STATUS_DIR"/*; do
-            if [[ -f "$f" && "$(<"$f")" == "unchecked: "* ]]; then
+            [[ -f "$f" ]] || continue
+            status=$(<"$f")
+            if [[ "$status" == "unchecked: "* ]]; then
               exit 0
             fi
           done
@@ -1807,7 +1840,7 @@ jobs:
           # one anew when its accept_moved block changed; its link opens the YAML in the editor of the default branch
           default_branch=""
           moved_issue() {
-            local title="✋ $1: source moved" counts body number old
+            local title="✋ $1: source moved" counts body number old old_text new_text
             # The check run gives moved without verify while the open issue names the sources of upstream
             if ! awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_moved" 2>/dev/null; then
               echo "The open issue names the sources of upstream: $title"
@@ -1825,7 +1858,8 @@ jobs:
             old=$(gh issue view "$number" --json body --jq .body)
             # Each run names itself in the line Run, and any other change gets the body, with the hidden head of the
             # AUR that verify compared, which the checks of later runs read
-            if [[ "$(sed '/^Run: /d' <<<"$old")" == "$(sed '/^Run: /d' <<<"$body")" ]]; then
+            old_text=$(sed '/^Run: /d' <<<"$old") && new_text=$(sed '/^Run: /d' <<<"$body") || return 1
+            if [[ "$old_text" == "$new_text" ]]; then
               echo "Issue already open: $title"
               return 0
             fi
@@ -1839,7 +1873,7 @@ jobs:
           # Opens the issue of the held update of package $1 with status file $2, or writes the body of this run into the
           # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
           held_issue() {
-            local title="✋ $1: update held" body number old version new comments newest comment rc=0
+            local title="✋ $1: update held" body number old version new comments newest comment old_text new_text rc=0
             use_label update-held fbca04 "Update waits for a hand edit"
             body=$(lib alert_issue_body "$2" "$RUN_URL")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
@@ -1853,7 +1887,8 @@ jobs:
             version=$(awk 'sub(/^Held version: `/, "") && sub(/`$/, "") && /^[^`]+$/ { print; exit }' <<<"$old")
             if [[ "$version" == "$new" ]]; then
               # The first Run line names the run that wrote the body
-              if [[ "$(awk '!/^Run: / || seen++' <<<"$old")" == "$(awk '!/^Run: / || seen++' <<<"$body")" ]]; then
+              old_text=$(awk '!/^Run: / || seen++' <<<"$old") && new_text=$(awk '!/^Run: / || seen++' <<<"$body") || return 1
+              if [[ "$old_text" == "$new_text" ]]; then
                 echo "Issue already open: $title"
                 return 0
               fi
@@ -1914,9 +1949,13 @@ jobs:
           # Packages that the run left unchecked, a line each
           unchecked=""
           for status_file in "$STATUS_DIR"/*; do
-            [[ -f "$status_file" && "$(<"$status_file")" == "unchecked: "* ]] || continue
+            [[ -f "$status_file" ]] || continue
+            file_status=$(<"$status_file")
+            [[ "$file_status" == "unchecked: "* ]] || continue
             unchecked+="${status_file##*/}"$'\n'
           done
+          # grep reads the names as fixed lines from this file
+          printf '%s' "$unchecked" >"$RUNNER_TEMP/unchecked"
           # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
           # of the open issue of host $1; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
@@ -1963,7 +2002,7 @@ jobs:
             fi
             # Packages that the run left unchecked stay in the body, so such runs name the packages that join it in a
             # comment alone, as runs under the count do
-            if grep -qxF -f <(printf '%s' "$unchecked") <<<"$named"; then
+            if grep -qxF -f "$RUNNER_TEMP/unchecked" <<<"$named"; then
               ((${#added[@]} > 0)) && read_host_comments "$host" || return 0
               for pkg in "${added[@]}"; do
                 grep -qxF -e "$pkg" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg"
@@ -2058,7 +2097,8 @@ jobs:
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   title="🔔 $pkg_name: ${status#*: } notice"
                   use_closed update-notice
-                  if [[ -n "$(closed_numbers update-notice "$title")" ]]; then
+                  closed_found=$(closed_numbers update-notice "$title")
+                  if [[ -n "$closed_found" ]]; then
                     echo "Issue closed: $title"
                     continue
                   fi
@@ -2107,7 +2147,8 @@ jobs:
               fi
               title="⚠️ $pkg_name: $version without $arches"
               use_closed arch-missing
-              if [[ -n "$(closed_numbers arch-missing "$title")" ]]; then
+              closed_found=$(closed_numbers arch-missing "$title")
+              if [[ -n "$closed_found" ]]; then
                 echo "Issue closed: $title"
                 continue
               fi
@@ -2203,7 +2244,8 @@ jobs:
               create_issue missing-key "$title" "$body"
             else
               for number in $numbers; do
-                if [[ "$(gh issue view "$number" --json body --jq .body)" != "$body" ]]; then
+                old=$(gh issue view "$number" --json body --jq .body)
+                if [[ "$old" != "$body" ]]; then
                   printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
                 fi
               done
@@ -2276,7 +2318,8 @@ jobs:
             comment=$(lib signing_close_comment "$KEY_EXPIRES" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$listed"
-          if [[ -n "$title" ]] && ! grep -qxF -e "$title" < <(cut -d ' ' -f 2- <<<"$listed"); then
+          open_titles=$(cut -d ' ' -f 2- <<<"$listed")
+          if [[ -n "$title" ]] && ! grep -qxF -e "$title" <<<"$open_titles"; then
             lib issue_write label create signing-key --color fbca04 --description "GPG signing key needs a new end" 2>/dev/null || true
             body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL" "$KEY_ENDING")
             printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))

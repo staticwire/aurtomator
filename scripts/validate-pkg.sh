@@ -278,13 +278,16 @@ shown_file() {
 # Check the python key of package file $1 of strategy $2: none, or a map of the source keys pypi,
 # release and pyproject, map, from PyPI names to package names, and skip, paths that imports leaves out
 validate_python() {
-  local file="$1" shown errors=0 key value unknown path pypi pyproject
+  local file="$1" shown errors=0 key value unknown path pypi pyproject tag text entry
+  local -a entries
   shown=$(shown_file "$file")
-  case $(pkg_get "$file" '.python | tag') in
+  tag=$(pkg_get "$file" '.python | tag') || return 1
+  case $tag in
     "!!null") return 0 ;;
     "!!map") ;;
     *)
-      [[ "$(pkg_get "$file" '.python | select(tag == "!!str")')" != none ]] || return 0
+      value=$(pkg_get "$file" '.python | select(tag == "!!str")') || return 1
+      [[ "$value" != none ]] || return 0
       log_err "$shown: 'python' must be 'none' or a map"
       return 1
       ;;
@@ -321,10 +324,14 @@ validate_python() {
     log_err "$shown: 'python': unknown key: $(quote_list "$unknown")"
     errors=1
   fi
-  case $(pkg_get "$file" '.python.map | tag') in
+  tag=$(pkg_get "$file" '.python.map | tag') || return 1
+  case $tag in
     "!!null") ;;
     "!!map")
-      while IFS=$'\t' read -r key value; do
+      text=$(pkg_get "$file" '.python.map | to_entries[] | [.key, ((.value | select(tag == "!!str")) // (.value | to_json(0)))] | join("\t")') || return 1
+      text_lines entries "$text"
+      for entry in "${entries[@]}"; do
+        IFS=$'\t' read -r key value <<<"$entry"
         if ! pypi_name "$key" >/dev/null; then
           log_err "$shown: 'python.map': ${key@Q} is not a PyPI name"
           errors=1
@@ -332,22 +339,24 @@ validate_python() {
           log_err "$shown: 'python.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
-      done < <(pkg_get "$file" '.python.map | to_entries[] | [.key, ((.value | select(tag == "!!str")) // (.value | to_json(0)))] | join("\t")')
+      done
       ;;
     *)
       log_err "$shown: 'python.map' must be a map of PyPI names to package names"
       errors=1
       ;;
   esac
-  case $(pkg_get "$file" '.python.skip | tag') in
+  tag=$(pkg_get "$file" '.python.skip | tag') || return 1
+  case $tag in
     "!!null") ;;
     "!!seq")
-      while IFS= read -r path; do
+      output_lines entries pkg_get "$file" '.python.skip[] | (select(tag == "!!str") // to_json(0))' || return 1
+      for path in "${entries[@]}"; do
         if [[ -z "$path" || "$path" == /* || "/$path/" == */../* ]]; then
           log_err "$shown: 'python.skip': ${path@Q} must be a relative path without .."
           errors=1
         fi
-      done < <(pkg_get "$file" '.python.skip[] | (select(tag == "!!str") // to_json(0))')
+      done
       ;;
     *)
       log_err "$shown: 'python.skip' must be a list of relative paths"
@@ -360,13 +369,16 @@ validate_python() {
 # Check the ruby key of package file $1 of strategy $2: none, or a map of gem, the source of the
 # requirements, map, skip and relax, true when the PKGBUILD turns ~> into >=
 validate_ruby() {
-  local file="$1" shown errors=0 key value unknown
+  local file="$1" shown errors=0 key value unknown tag text entry
+  local -a entries
   shown=$(shown_file "$file")
-  case $(pkg_get "$file" '.ruby | tag') in
+  tag=$(pkg_get "$file" '.ruby | tag') || return 1
+  case $tag in
     "!!null") return 0 ;;
     "!!map") ;;
     *)
-      [[ "$(pkg_get "$file" '.ruby | select(tag == "!!str")')" != none ]] || return 0
+      value=$(pkg_get "$file" '.ruby | select(tag == "!!str")') || return 1
+      [[ "$value" != none ]] || return 0
       log_err "$shown: 'ruby' must be 'none' or a map"
       return 1
       ;;
@@ -384,10 +396,14 @@ validate_ruby() {
     log_err "$shown: 'ruby': unknown key: $(quote_list "$unknown")"
     errors=1
   fi
-  case $(pkg_get "$file" '.ruby.map | tag') in
+  tag=$(pkg_get "$file" '.ruby.map | tag') || return 1
+  case $tag in
     "!!null") ;;
     "!!map")
-      while IFS=$'\t' read -r key value; do
+      text=$(pkg_get "$file" '.ruby.map | to_entries[] | [.key, ((.value | select(tag == "!!str")) // (.value | to_json(0)))] | join("\t")') || return 1
+      text_lines entries "$text"
+      for entry in "${entries[@]}"; do
+        IFS=$'\t' read -r key value <<<"$entry"
         if ! [[ "$key" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.map': ${key@Q} is not a gem name"
           errors=1
@@ -395,22 +411,24 @@ validate_ruby() {
           log_err "$shown: 'ruby.map.$key' must be a package name of a-z, 0-9 and @ . _ + -: ${value@Q}"
           errors=1
         fi
-      done < <(pkg_get "$file" '.ruby.map | to_entries[] | [.key, ((.value | select(tag == "!!str")) // (.value | to_json(0)))] | join("\t")')
+      done
       ;;
     *)
       log_err "$shown: 'ruby.map' must be a map of gem names to package names"
       errors=1
       ;;
   esac
-  case $(pkg_get "$file" '.ruby.skip | tag') in
+  tag=$(pkg_get "$file" '.ruby.skip | tag') || return 1
+  case $tag in
     "!!null") ;;
     "!!seq")
-      while IFS= read -r value; do
+      output_lines entries pkg_get "$file" '.ruby.skip[] | (select(tag == "!!str") // to_json(0))' || return 1
+      for value in "${entries[@]}"; do
         if ! [[ "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
           log_err "$shown: 'ruby.skip': ${value@Q} is not a gem name"
           errors=1
         fi
-      done < <(pkg_get "$file" '.ruby.skip[] | (select(tag == "!!str") // to_json(0))')
+      done
       ;;
     *)
       log_err "$shown: 'ruby.skip' must be a list of gem names"
@@ -427,9 +445,10 @@ validate_ruby() {
 # Check entry $2 of the alerts of package file $1, with pkgver_format $3 if any, strategy $4
 # and pkgver_dash set when $5 is true; the errors go to stderr
 validate_alert() {
-  local file="$1" i="$2" format="$3" shown key="alerts[$2]" errors=0 unknown tag value requires
+  local file="$1" i="$2" format="$3" shown key="alerts[$2]" errors=0 unknown tag value requires count source has
   shown=$(shown_file "$file")
-  if [[ $(pkg_get "$file" ".alerts[$i] | tag") != "!!map" ]]; then
+  tag=$(pkg_get "$file" ".alerts[$i] | tag") || return 1
+  if [[ "$tag" != "!!map" ]]; then
     log_err "$shown: '$key' must be a map with 'note' and one of 'when', 'from', 'match', 'requires'"
     return 1
   fi
@@ -438,7 +457,8 @@ validate_alert() {
     log_err "$shown: '$key': unknown key: $(quote_list "$unknown")"
     errors=1
   fi
-  if [[ $(pkg_get "$file" ".alerts[$i] | [keys[] | select(. == \"when\" or . == \"from\" or . == \"match\" or . == \"requires\")] | length") != 1 ]]; then
+  count=$(pkg_get "$file" ".alerts[$i] | [keys[] | select(. == \"when\" or . == \"from\" or . == \"match\" or . == \"requires\")] | length") || return 1
+  if [[ "$count" != 1 ]]; then
     log_err "$shown: '$key' must hold exactly one of 'when', 'from', 'match', 'requires'"
     errors=1
   fi
@@ -447,15 +467,18 @@ validate_alert() {
   # the spelling of PyPI, which pkgver_format and pkgver_dash change
   tag=$(pkg_get "$file" ".alerts[$i].requires | tag")
   value=$(pkg_get "$file" ".alerts[$i].requires")
-  requires=$value
+  requires=$value source="" has=""
+  if [[ "$tag" != "!!null" ]]; then
+    source=$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""') || return 1
+    has=$(pkg_get "$file" '.python | select(tag == "!!map") | .release // .pyproject // ""') || return 1
+  fi
   if [[ "$tag" != "!!null" && "$value" != changed && "$value" != unmet && "$value" != imports ]]; then
     log_err "$shown: '$key.requires' must be 'changed', 'unmet' or 'imports', got ${value@Q}"
     errors=1
-  elif [[ "$tag" != "!!null" && "$4" != pypi && "$4" != rubygems &&
-    -z "$(pkg_get "$file" '(.python | select(tag == "!!map") | .pypi // .pyproject) // (.ruby | select(tag == "!!map") | .gem) // ""')" ]]; then
+  elif [[ "$tag" != "!!null" && "$4" != pypi && "$4" != rubygems && -z "$source" ]]; then
     log_err "$shown: '$key': 'requires' needs strategy 'pypi' or 'rubygems', 'python.pypi', 'python.pyproject' or 'ruby.gem'"
     errors=1
-  elif [[ "$value" == changed && -n "$(pkg_get "$file" '.python | select(tag == "!!map") | .release // .pyproject // ""')" ]]; then
+  elif [[ "$value" == changed && -n "$has" ]]; then
     log_err "$shown: '$key': 'requires: changed' does not apply with 'python.release' or 'python.pyproject'"
     errors=1
   elif [[ "$value" == changed && -n "$format" ]]; then
@@ -492,8 +515,8 @@ validate_alert() {
   fi
 
   # requires rules note the change of the requirements, and a note of their own is optional
-  if [[ $(pkg_get "$file" ".alerts[$i] | (has(\"note\") or (has(\"requires\") | not))") == true ]] &&
-    ! alert_note "$file" "$i" >/dev/null; then
+  has=$(pkg_get "$file" ".alerts[$i] | (has(\"note\") or (has(\"requires\") | not))") || return 1
+  if [[ "$has" == true ]] && ! alert_note "$file" "$i" >/dev/null; then
     log_err "$shown: '$key.note' $(alert_note_error "$file" "$i")"
     errors=1
   fi
@@ -501,7 +524,7 @@ validate_alert() {
   if ! flag_ok "$file" ".alerts[$i].hold"; then
     log_err "$shown: '$key.hold' must be 'true' or 'false'"
     errors=1
-  elif [[ "$requires" == imports && "$(pkg_bool "$file" ".alerts[$i].hold" 2>/dev/null)" == true ]]; then
+  elif [[ "$requires" == imports ]] && value=$(pkg_bool "$file" ".alerts[$i].hold" 2>/dev/null) && [[ "$value" == true ]]; then
     log_err "$shown: '$key.hold' does not apply to 'requires: imports'"
     errors=1
   fi
@@ -620,8 +643,8 @@ validate_pkg() {
 
   # --- Keys that no script reads ---
 
-  local keys key unknown=() list strategy_keys where text=""
-  mapfile -t keys < <(pkg_get "$file" 'keys | .[]')
+  local keys key unknown=() list strategy_keys where text="" tag
+  output_lines keys pkg_get "$file" 'keys | .[]' || return 1
   for key in "${keys[@]}"; do
     # Bash refuses an empty subscript, and the key "" stays unknown
     [[ -z "$key" ]] || FILE_KEYS["$key"]=1
@@ -633,8 +656,9 @@ validate_pkg() {
     ((errors++))
   fi
 
-  if [[ $(pkg_get "$file" '.upstream | tag') =~ ^!!(null|map)$ ]]; then
-    mapfile -t keys < <(pkg_get "$file" '.upstream // {} | keys | .[]')
+  tag=$(pkg_get "$file" '.upstream | tag') || return 1
+  if [[ "$tag" =~ ^!!(null|map)$ ]]; then
+    output_lines keys pkg_get "$file" '.upstream // {} | keys | .[]' || return 1
   else
     log_err "$shown: 'upstream' must be a map"
     return 1
@@ -692,7 +716,8 @@ validate_pkg() {
 
   # '' drops the dash, so pkgver_dash counts as set when it is empty
   local pkgver_dash="" dash_set=false
-  if [[ $(pkg_get "$file" '.pkgver_dash | tag') != "!!null" ]]; then
+  tag=$(pkg_get "$file" '.pkgver_dash | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     dash_set=true
     pkgver_dash=$(pkg_get "$file" '.pkgver_dash')
     if [[ "$pkgver_dash" != "_" && "$pkgver_dash" != "." && -n "$pkgver_dash" ]]; then
@@ -709,12 +734,13 @@ validate_pkg() {
   fi
 
   # Future dates hold the cooldown of the package until they pass
-  local last_updated
+  local last_updated today now
   last_updated=$(pkg_get "$file" '.last_updated // ""')
+  today=$(date -u +%F) || return 1
   if [[ -n "$last_updated" ]] && ! valid_date "$last_updated"; then
     log_err "$shown: 'last_updated' must be a date YYYY-MM-DD: ${last_updated@Q}"
     ((errors++))
-  elif [[ "$last_updated" > "$(date -u +%F)" ]]; then
+  elif [[ "$last_updated" > "$today" ]]; then
     log_err "$shown: 'last_updated' is later than today: $last_updated"
     ((errors++))
   fi
@@ -722,7 +748,7 @@ validate_pkg() {
   local out_tag arch commit
   out_tag=$(pkg_get "$file" '.arch_out | tag')
   if [[ "$out_tag" == "!!map" ]]; then
-    mapfile -t keys < <(pkg_get "$file" '.arch_out | keys | .[]')
+    output_lines keys pkg_get "$file" '.arch_out | keys | .[]' || return 1
     for arch in "${keys[@]}"; do
       commit=$(ARCH="$arch" yq -r '.arch_out[strenv(ARCH)]' "$file")
       if [[ ! "$arch" =~ ^[a-z0-9_]+$ ]]; then
@@ -764,30 +790,33 @@ validate_pkg() {
         log_err "$shown: 'arch_wait.version' must hold a digit and at most 64 characters of A-Za-z0-9 . _ +: ${wait_version@Q}"
         ((errors++))
       fi
+      now=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
       if ! valid_time "$since"; then
         log_err "$shown: 'arch_wait.since' must be a UTC time YYYY-MM-DDTHH:MM:SSZ: ${since@Q}"
         ((errors++))
-      elif [[ "$since" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; then
+      elif [[ "$since" > "$now" ]]; then
         log_err "$shown: 'arch_wait.since' is later than now: $since"
         ((errors++))
       fi
     fi
   fi
 
-  local pkgver_format="" formatted
-  if [[ $(pkg_get "$file" '.pkgver_format | tag') != "!!null" ]]; then
+  local pkgver_format="" formatted unformatted
+  tag=$(pkg_get "$file" '.pkgver_format | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     pkgver_format=$(pkg_get "$file" '.pkgver_format')
     formatted=$(pkg_get "$file" '.current // ""')
+    unformatted=$(_unformat_version "$formatted" "$pkgver_format") || return 1
     if [[ ! "$pkgver_format" =~ ^[A-Za-z0-9._+]*%s[A-Za-z0-9._+]*$ ]]; then
       log_err "$shown: 'pkgver_format' must hold %s once, with only A-Za-z0-9 . _ + around it"
       ((errors++))
-    elif [[ -n "$formatted" && -z "$(_unformat_version "$formatted" "$pkgver_format")" ]]; then
+    elif [[ -n "$formatted" && -z "$unformatted" ]]; then
       log_err "$shown: 'current' $formatted does not fit 'pkgver_format' '$pkgver_format'"
       ((errors++))
     fi
   fi
 
-  local alerts_tag alert_count i
+  local alerts_tag alert_count i requires
   alerts_tag=$(pkg_get "$file" '.alerts | tag')
   if [[ "$alerts_tag" == "!!seq" ]]; then
     alert_count=$(pkg_get "$file" '.alerts | length')
@@ -796,6 +825,7 @@ validate_pkg() {
     done
     local -A requires_seen=()
     local value
+    requires=$(pkg_get "$file" '.alerts | to_entries[] | select((.value | tag) == "!!map" and (.value | has("requires")) and (.value.requires | tag) == "!!str") | [(.key | tostring), .value.requires] | join("\t")') || return 1
     while IFS=$'\t' read -r i value; do
       [[ -n "$value" ]] || continue
       if [[ -n "${requires_seen[$value]:-}" ]]; then
@@ -803,7 +833,7 @@ validate_pkg() {
         ((errors++))
       fi
       requires_seen[$value]=1
-    done < <(pkg_get "$file" '.alerts | to_entries[] | select((.value | tag) == "!!map" and (.value | has("requires")) and (.value.requires | tag) == "!!str") | [(.key | tostring), .value.requires] | join("\t")')
+    done <<<"$requires"
   elif [[ "$alerts_tag" != "!!null" ]]; then
     log_err "$shown: 'alerts' must be a list"
     ((errors++))
@@ -813,7 +843,8 @@ validate_pkg() {
   validate_ruby "$file" "$strategy" || ((errors++))
 
   local branch
-  if [[ $(pkg_get "$file" '.upstream.branch | tag') != "!!null" ]]; then
+  tag=$(pkg_get "$file" '.upstream.branch | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     branch=$(pkg_get "$file" '.upstream.branch')
     # git clone would read a name that starts with - as an option
     if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
@@ -823,7 +854,8 @@ validate_pkg() {
   fi
 
   local describe=""
-  if [[ $(pkg_get "$file" '.upstream.describe | tag') != "!!null" ]]; then
+  tag=$(pkg_get "$file" '.upstream.describe | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     describe=$(pkg_get "$file" '.upstream.describe')
     if [[ "$describe" != tags && "$describe" != annotated ]]; then
       log_err "$shown: 'upstream.describe' must be 'tags' or 'annotated': $describe"
@@ -832,7 +864,8 @@ validate_pkg() {
   fi
 
   local tag_prefix
-  if [[ $(pkg_get "$file" '.upstream.tag_prefix | tag') != "!!null" ]]; then
+  tag=$(pkg_get "$file" '.upstream.tag_prefix | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     tag_prefix=$(pkg_get "$file" '.upstream.tag_prefix')
     if [[ -z "$describe" ]]; then
       log_err "$shown: 'upstream.tag_prefix' applies with 'upstream.describe' only"
@@ -843,10 +876,11 @@ validate_pkg() {
     fi
   fi
 
-  local nightly_tag_regex
+  local nightly_tag_regex has
   nightly_tag_regex=$(pkg_get "$file" '.upstream.nightly_tag_regex // ""')
   if [[ -n "$nightly_tag_regex" ]]; then
-    if [[ $(pkg_get "$file" '.upstream | (has("nightly_tag") or has("channel"))') == true ]]; then
+    has=$(pkg_get "$file" '.upstream | (has("nightly_tag") or has("channel"))') || return 1
+    if [[ "$has" == true ]]; then
       log_err "$shown: 'upstream.nightly_tag_regex' takes the place of 'nightly_tag' and 'channel'"
       ((errors++))
     elif ! ere_valid "$nightly_tag_regex"; then
@@ -855,11 +889,12 @@ validate_pkg() {
     fi
   fi
 
+  local prerelease
   if ! flag_ok "$file" .upstream.prerelease; then
     log_err "$shown: 'upstream.prerelease' must be 'true' or 'false'"
     ((errors++))
   # Semver pre-releases always hold a dash
-  elif [[ $(pkg_bool "$file" .upstream.prerelease 2>/dev/null) == true && "$dash_set" == false ]]; then
+  elif prerelease=$(pkg_bool "$file" .upstream.prerelease 2>/dev/null) && [[ "$prerelease" == true && "$dash_set" == false ]]; then
     log_err "$shown: 'upstream.prerelease' needs 'pkgver_dash'"
     ((errors++))
   fi
@@ -871,11 +906,16 @@ validate_pkg() {
 
   # --- Strategy-specific fields ---
 
+  # The checks of tag_version_regex, tag_version_replace and github-nightly read the version source
+  local tag_version_regex nightly_source=tag
+  if [[ "$strategy" == github-nightly ]]; then
+    nightly_source=$(pkg_get "$file" '.upstream.version_source // "tag"') || return 1
+  fi
+
   # Validate optional tag_version_regex
-  local tag_version_regex
   tag_version_regex=$(pkg_get "$file" '.upstream.tag_version_regex // ""')
   if [[ -n "$tag_version_regex" && "$tag_version_regex" != "null" ]]; then
-    if [[ "$strategy" == "github-nightly" && $(pkg_get "$file" '.upstream.version_source // "tag"') != "tag" ]]; then
+    if [[ "$nightly_source" != "tag" ]]; then
       log_err "$shown: 'upstream.tag_version_regex' applies to 'version_source: tag' only"
       ((errors++))
     # The regex needs a capture group
@@ -892,7 +932,7 @@ validate_pkg() {
   local tag_version_replace
   tag_version_replace=$(pkg_get "$file" '.upstream.tag_version_replace // ""')
   if [[ -n "$tag_version_replace" ]]; then
-    if [[ "$strategy" == "github-nightly" && $(pkg_get "$file" '.upstream.version_source // "tag"') != "tag" ]]; then
+    if [[ "$nightly_source" != "tag" ]]; then
       log_err "$shown: 'upstream.tag_version_replace' applies to 'version_source: tag' only"
       ((errors++))
     elif [[ -z "$tag_version_regex" ]]; then
@@ -932,7 +972,8 @@ validate_pkg() {
     fi
     pkg_asset_var "$file" >/dev/null || ((errors++))
   fi
-  if [[ $(pkg_get "$file" '.current_asset | tag') != "!!null" ]]; then
+  tag=$(pkg_get "$file" '.current_asset | tag') || return 1
+  if [[ "$tag" != "!!null" ]]; then
     current_asset=$(pkg_get "$file" '.current_asset')
     if [[ "$asset_var_tag" == "!!null" ]]; then
       log_err "$shown: 'current_asset' needs 'upstream.asset_var'"
@@ -946,7 +987,8 @@ validate_pkg() {
   for source_key in current_source accept_moved; do
     aur_field=""
     [[ "$source_key" != accept_moved ]] || aur_field=", with 'aur' (40 lowercase hex digits) beside them"
-    if [[ $(pkg_get "$file" ".$source_key | tag") != "!!null" ]] && ! source_map_ok "$file" "$source_key"; then
+    tag=$(pkg_get "$file" ".$source_key | tag") || return 1
+    if [[ "$tag" != "!!null" ]] && ! source_map_ok "$file" "$source_key"; then
       log_err "$shown: '$source_key' must be a map of 'commit' (40 lowercase hex digits), 'assets' (64 lowercase hex digits) or both$aur_field"
       ((errors++))
     fi
@@ -1029,8 +1071,7 @@ validate_pkg() {
         ((errors++))
       fi
       if [[ "$strategy" == github-nightly ]]; then
-        local nightly_source nightly_pattern
-        nightly_source=$(pkg_get "$file" '.upstream.version_source // "tag"')
+        local nightly_pattern
         nightly_pattern=$(pkg_get "$file" '.upstream.version_pattern // ""')
         if [[ ! "$nightly_source" =~ ^(tag|release_body|tag_date|published_date)$ ]]; then
           log_err "$shown: 'upstream.version_source' must be 'tag', 'release_body', 'tag_date' or 'published_date': $nightly_source"
@@ -1056,7 +1097,8 @@ validate_pkg() {
           ((errors++))
         fi
         # nightly_tag: latest wins over channel, and channel over any other tag
-        if [[ $(pkg_get "$file" '.upstream | (has("nightly_tag") and has("channel"))') == true ]]; then
+        has=$(pkg_get "$file" '.upstream | (has("nightly_tag") and has("channel"))') || return 1
+        if [[ "$has" == true ]]; then
           if [[ "$nightly_tag" == latest ]]; then
             log_err "$shown: 'upstream.nightly_tag: latest' takes the place of 'channel'"
           else
@@ -1067,7 +1109,7 @@ validate_pkg() {
       fi
       ;;
     github-asset)
-      local project tag assets_type
+      local project tag assets_type assets_count=0
       project=$(pkg_get "$file" '.upstream.project // ""')
       tag=$(pkg_get "$file" '.upstream.tag // ""')
       assets_type=$(pkg_get "$file" '.upstream.assets | tag')
@@ -1079,7 +1121,10 @@ validate_pkg() {
         log_err "$shown: strategy 'github-asset' requires 'upstream.tag'"
         ((errors++))
       fi
-      if [[ "$assets_type" != "!!seq" || $(pkg_get "$file" '.upstream.assets | length') -eq 0 ]]; then
+      if [[ "$assets_type" == "!!seq" ]]; then
+        assets_count=$(pkg_get "$file" '.upstream.assets | length') || return 1
+      fi
+      if [[ "$assets_type" != "!!seq" || "$assets_count" -eq 0 ]]; then
         log_err "$shown: strategy 'github-asset' requires 'upstream.assets' as a non-empty list"
         ((errors++))
       fi
@@ -1172,15 +1217,18 @@ validate_pkg() {
             ;;
         esac
         # Each type reads its own of host, project and url
-        if [[ "$upstream_type" =~ ^(github|git)$ && $(pkg_get "$file" '.upstream | has("host")') == true ]]; then
+        local has_host has_project has_url
+        has=$(pkg_get "$file" '.upstream | [has("host"), has("project"), has("url")] | join(" ")') || return 1
+        read -r has_host has_project has_url <<<"$has"
+        if [[ "$upstream_type" =~ ^(github|git)$ && "$has_host" == true ]]; then
           log_err "$shown: 'upstream.host' applies to 'type: gitlab' only"
           ((errors++))
         fi
-        if [[ "$upstream_type" == git && $(pkg_get "$file" '.upstream | has("project")') == true ]]; then
+        if [[ "$upstream_type" == git && "$has_project" == true ]]; then
           log_err "$shown: 'upstream.project' applies to 'type: github' and 'type: gitlab' only"
           ((errors++))
         fi
-        if [[ "$upstream_type" =~ ^(github|gitlab)$ && $(pkg_get "$file" '.upstream | has("url")') == true ]]; then
+        if [[ "$upstream_type" =~ ^(github|gitlab)$ && "$has_url" == true ]]; then
           log_err "$shown: 'upstream.url' applies to 'type: git' only"
           ((errors++))
         fi
@@ -1286,20 +1334,21 @@ declare -A AUR_BASES=()
 # Add to AUR_BASES the bases of the packages among names $@ that the AUR knows, with one info request
 # for each 100 names; the request finds packages by pkgname, and aur_base_ok checks the other names
 aur_bases() {
-  local query name answer base count=0
+  local query name answer bases base count=0
   while ((count < $#)); do
     query=""
     for name in "${@:count+1:100}"; do
       query+="&arg[]=${name//+/%2B}"
     done
     count=$((count + 100))
-    if ! answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/info?${query#&}"); then
+    if ! answer=$(http_get_json "https://aur.archlinux.org/rpc/v5/info?${query#&}") ||
+      ! bases=$(yq -p json -r '.results[]?.PackageBase // ""' <<<"$answer"); then
       log_warn "https://aur.archlinux.org/rpc/v5/info could not be read, so each package base gets a clone of its AUR repository"
       continue
     fi
     while IFS= read -r base; do
       [[ -z "$base" ]] || AUR_BASES[$base]=1
-    done < <(yq -p json -r '.results[]?.PackageBase // ""' <<<"$answer")
+    done <<<"$bases"
   done
 }
 
@@ -1383,7 +1432,10 @@ rules_package() {
 
 # Print the hint on python.skip for package file $1 when it has a Python side
 skip_hint() {
-  if [[ "$(pkg_get "$1" .strategy)" == pypi || "$(pkg_get "$1" '.python | tag')" == '!!map' ]]; then
+  local strategy tag
+  # The hint is part of a message, and yq names its own failure
+  strategy=$(pkg_get "$1" .strategy) && tag=$(pkg_get "$1" '.python | tag') || return 0
+  if [[ "$strategy" == pypi || "$tag" == '!!map' ]]; then
     echo "; 'python.skip' leaves out directories that the package does not install"
   fi
 }
@@ -1504,7 +1556,7 @@ check_maintainers() {
     BAD_KEYS=1
     return 0
   fi
-  mapfile -d '' paths < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+  nul_fields paths find "$dir" -mindepth 1 -maxdepth 1 -print0 || exit 1
   if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
     log_err "maintainers/: ${#paths[@]} entries, past the $AUR_MAINTAINERS_MAX that publish takes"
     BAD_KEYS=1
@@ -1616,7 +1668,7 @@ if [[ "${1:-}" == --requirements ]]; then
   screened_count=${#CHECKED[@]}
   failed=0
   FAILED_FILES=() LATE_FILES=()
-  mapfile -t bases < <(file_names "${CHECKED[@]}")
+  output_lines bases file_names "${CHECKED[@]}" || exit 1
   aur_bases "${bases[@]}"
   check_files 8 1 "$budget"
   unchecked=("${CHECKED[@]:LAUNCHED}")
@@ -1672,14 +1724,15 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   fi
   failed=0
   strays=0
-  while IFS= read -r -d '' path; do
+  nul_fields paths find_sorted "${AURTOMATOR_DATA_DIR}/packages" -mindepth 1 -maxdepth 1 2>/dev/null
+  for path in "${paths[@]}"; do
     entry="${path##*/}"
     [[ "$entry" == .gitkeep || "$entry" == example.yml.sample ]] && continue
     [[ "$entry" == *.yml && "$entry" != .* && -f "$path" && ! -L "$path" ]] && continue
     ! has_control "$entry" || entry=${entry@Q}
     log_err "packages/$entry: no run reads it, as the runs read the regular files 'packages/<name>.yml' alone"
     ((strays++)) || true
-  done < <(find "${AURTOMATOR_DATA_DIR}/packages" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+  done
   CHECKED=()
   for pkg_file in "${pkg_files[@]}"; do
     if [[ -f "$pkg_file" && ! -L "$pkg_file" ]]; then
@@ -1691,7 +1744,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   if [[ "$1" == --all && "${2:-}" == --online ]]; then
     online=1
     CHECK_TIMEOUT=$(env_seconds AURTOMATOR_CHECK_TIMEOUT 120) || exit 1
-    mapfile -t bases < <(file_names "${CHECKED[@]}")
+    output_lines bases file_names "${CHECKED[@]}" || exit 1
     aur_bases "${bases[@]}"
   fi
   FAILED_FILES=() LATE_FILES=()
@@ -1700,7 +1753,8 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
   # tabs and newlines, so a file whose stem is no package name gets no line
   if [[ "$1" == --all && -n "${2:-}" && "$2" != --online ]]; then
     for i in "${!CHECKED[@]}"; do
-      [[ "$(<"$CHECK_OUT/$i.rc")" != 0 ]] || continue
+      rc=$(<"$CHECK_OUT/$i.rc") || exit 1
+      [[ "$rc" != 0 ]] || continue
       name=${CHECKED[i]##*/}
       name=${name%.yml}
       (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue

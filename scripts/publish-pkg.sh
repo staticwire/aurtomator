@@ -97,18 +97,29 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 base=$(prepared_base "$PREPARED") || exit 1
 rm -f -- "${PREPARED}/synced"
 
+# Print 1 when the AUR head is an own commit by the key of fingerprint $1, and nothing when it is not;
+# fails when git or gpg fails
+head_own() {
+  local commit rc=0
+  commit=$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$1") || rc=$?
+  ((rc == 0 || rc == 2)) || return 1
+  [[ "$commit" != "$head" ]] || echo 1
+}
+
 # Write to <prepared-dir>/others the commits of others under the push on the AUR head, at pkgrel $1 of version $3
 # or of the update, for the issue of the run; with $2, under an own head alone, setting own_head
 own_head=""
 write_others() {
-  local others line own parent from=$head version=${3:-$VERSION}
+  local others line own parent from=$head version=${3:-$VERSION} is_own=""
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   rm -f -- "${PREPARED}/others"
   # Own heads right on base are the push of an earlier attempt, and with $2 the push of a run that
   # lost its YAML commit; both list the commits under their parent
   if [[ -n "${2:-}" || "$head" != "$base" ]] && parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") &&
-    [[ (-n "${2:-}" || "$parent" == "$base") &&
-      "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
+    [[ -n "${2:-}" || "$parent" == "$base" ]]; then
+    is_own=$(head_own "$own") || return 1
+  fi
+  if [[ -n "$is_own" ]]; then
     from=$parent
     own_head=1
   elif [[ -n "${2:-}" ]]; then
@@ -125,19 +136,8 @@ write_others() {
 # === CLONE AUR REPO ===
 
 tmp_dir=$(mktemp -d)
-YML=""
+# Failed writes of the YAML leave it unchanged, so the next run finds the push
 trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
-
-# Runs write a copy beside the YAML and rename it over the YAML once every write succeeds, so failed
-# writes leave the YAML unchanged and the next run finds the push
-yml_begin() {
-  YML=$(mktemp "${PKG_FILE%/*}/.${PKG_NAME}.XXXXXX") || return 1
-  cp -p -- "$PKG_FILE" "$YML"
-}
-yml_end() {
-  mv -f -- "$YML" "$PKG_FILE"
-  YML=""
-}
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 log_info "Cloning AUR repo: $PKG_NAME"
@@ -152,7 +152,8 @@ if [[ "$head" != "$base" ]]; then
   if git -C "$aur_dir" cat-file -e "$base^{commit}" 2>/dev/null; then
     tree=$(prepared_tree "$aur_dir" "$PREPARED" "$base") || exit 1
   fi
-  if [[ "$tree" != "$(git -C "$aur_dir" rev-parse "$head^{tree}")" ]]; then
+  head_tree=$(git -C "$aur_dir" rev-parse "$head^{tree}") || exit 1
+  if [[ "$tree" != "$head_tree" ]]; then
     log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
     exit 3
   fi
@@ -179,12 +180,13 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 # Write to last_updated the UTC day of an own commit at the head, today at the latest, as the cooldown of the next
 # version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
-  local day today own
+  local day today own is_own
   today=$(date -u +%F)
   day=$today
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  if [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]]; then
-    day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d)
+  is_own=$(head_own "$own") || return 1
+  if [[ -n "$is_own" ]]; then
+    day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d) || return 1
     [[ "$day" < "$today" ]] || day=$today
   fi
   pkg_set "$YML" .last_updated "$day"
@@ -195,20 +197,25 @@ if ((handed_rc == 0)); then
   yml_begin || exit 1
   # The AUR holds this version without a commit of this YAML
   lags=""
-  if [[ "$(pkg_get "$YML" '.current // ""')" != "$VERSION" ]]; then
+  yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
+  if [[ "$yml_current" != "$VERSION" ]]; then
     lags=1
     date_by_head || exit 1
   fi
   pkg_set_current "$YML" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
-  # Verify found the sources of the rebuild behind the checksums of the AUR
-  [[ -z "$REBUILD" ]] || yq -i 'del(.accept_moved)' "$YML"
+  # Versions other than current end the record of its sources and the accept of its moved source, as a push
+  # does, and verify found the sources of the rebuild behind the checksums of the AUR
+  [[ -n "$SOURCE" || -z "$lags" ]] || yq -i 'del(.current_source)' "$YML"
+  [[ -z "$REBUILD$lags" ]] || yq -i 'del(.accept_moved)' "$YML"
   # The arch_wait of this version stays when the YAML commit of the push that took arches out
   # was lost: the arches it waits for that the head lacks go to arch_out with its commit
   lost_out=()
-  if [[ -n "$final_words" && "$(pkg_get "$YML" '.arch_wait.version // ""')" == "$VERSION" ]]; then
-    mapfile -t lost_out < <(wait_out "$YML" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD")
+  wait_version=$(pkg_get "$YML" '.arch_wait.version // ""') || exit 1
+  if [[ -n "$final_words" && "$wait_version" == "$VERSION" ]]; then
+    lost=$(wait_out "$YML" "$aur_dir" "$final_words" "${PREPARED}/PKGBUILD") || exit 1
+    [[ -z "$lost" ]] || mapfile -t lost_out <<<"$lost"
   fi
   arch_state_after "$YML" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
   if [[ "$head" == "$base" ]]; then
@@ -237,7 +244,7 @@ fi
 
 # Write the state of the own push of version $1 at the head, whose YAML commit is missing
 sync_lost_push() {
-  local asset="" words wait_version keep=""
+  local asset="" words wait_version keep="" lost
   local -a lost_out=()
   # Pushers of the AUR repo write the asset line, so a value that no run writes leaves current_asset unset
   if [[ -n "$ASSET_VAR" ]]; then
@@ -250,9 +257,10 @@ sync_lost_push() {
   date_by_head || return 1
   yq -i 'del(.current_source) | del(.accept_moved)' "$YML"
   words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
-  wait_version=$(pkg_get "$YML" '.arch_wait.version // ""')
+  wait_version=$(pkg_get "$YML" '.arch_wait.version // ""') || return 1
   if [[ -n "$words" && "$wait_version" == "$1" ]]; then
-    mapfile -t lost_out < <(wait_out "$YML" "$aur_dir" "$words" "$aur_files/PKGBUILD")
+    lost=$(wait_out "$YML" "$aur_dir" "$words" "$aur_files/PKGBUILD") || return 1
+    [[ -z "$lost" ]] || mapfile -t lost_out <<<"$lost"
   fi
   # Later runs can start the wait of a later version
   if [[ -n "$wait_version" ]] && validate_pkgver "$wait_version" 2>/dev/null && (($(vercmp "$wait_version" "$1") > 0)); then
@@ -264,7 +272,8 @@ sync_lost_push() {
 # Own heads at a version other than current hold a push whose YAML commit is missing. The YAML takes the
 # state of that push, and the next run checks the update against it.
 aur_version=$(srcinfo_pkgver "$aur_files/.SRCINFO" 2>/dev/null) || aur_version=""
-if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$(pkg_get "$PKG_FILE" '.current // ""')" ]] &&
+yml_current=$(pkg_get "$PKG_FILE" '.current // ""') || exit 1
+if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$yml_current" ]] &&
   validate_pkgver "$aur_version" 2>/dev/null; then
   write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
@@ -285,17 +294,21 @@ fi
 # Succeeds when the head, other than accept_moved.aur of the move, is an own commit at the pkgver of its parent with
 # another pkgrel and the prepared PKGBUILD apart from pkgrel: the rebuild of a run whose YAML commit is missing
 rebuild_pushed() {
-  local seen parent own
-  seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""')
+  local seen parent parent_ver parent_rel aur_rel own is_own
+  seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""') || exit 1
   [[ "$seen" =~ ^[0-9a-f]{40}$ && "$head" != "$seen" && "$aur_version" == "$VERSION" ]] || return 1
-  [[ "$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')" == "$final_words" ]] || return 1
   parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || return 1
   git -C "$aur_dir" cat-file blob "$parent:PKGBUILD" >"${tmp_dir}/PKGBUILD.parent" 2>/dev/null || return 1
-  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgver)" == "$VERSION" ]] || return 1
-  [[ "$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel)" != "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" ]] || return 1
-  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  [[ "$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$own")" == "$head" ]] || return 1
-  cmp -s <(sed 's/^pkgrel=.*/pkgrel=/' "$aur_files/PKGBUILD") <(sed 's/^pkgrel=.*/pkgrel=/' "${PREPARED}/PKGBUILD")
+  parent_ver=$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgver) || exit 1
+  parent_rel=$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel) || exit 1
+  aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+  [[ "$parent_ver" == "$VERSION" && "$parent_rel" != "$aur_rel" ]] || return 1
+  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || exit 1
+  is_own=$(head_own "$own") || exit 1
+  [[ -n "$is_own" ]] || return 1
+  sed 's/^pkgrel=.*/pkgrel=/' "$aur_files/PKGBUILD" >"${tmp_dir}/PKGBUILD.aur" || exit 1
+  sed 's/^pkgrel=.*/pkgrel=/' "${PREPARED}/PKGBUILD" >"${tmp_dir}/PKGBUILD.new" || exit 1
+  cmp -s "${tmp_dir}/PKGBUILD.aur" "${tmp_dir}/PKGBUILD.new"
 }
 if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   log_ok "The AUR head of $PKG_NAME is the rebuild of the move that accept_moved names, nothing to do"
@@ -304,6 +317,7 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
   yq -i 'del(.accept_moved)' "$YML"
+  date_by_head || exit 1
   yml_end
   exit 2
 fi
@@ -340,8 +354,10 @@ if [[ -n "$arch_words" ]]; then
   aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')
   taken_out=$(srcinfo_built "$aur_files/.SRCINFO" "$(arch_minus "$aur_arches" "$arch_words")")
   # Arches put back at the pkgver and pkgrel of the AUR make no new release
-  aur_release="$(_plain_value "$aur_files/PKGBUILD" pkgver)-$(_plain_value "$aur_files/PKGBUILD" pkgrel)"
-  if [[ "$aur_release" == "$VERSION-$(_plain_value "${PREPARED}/PKGBUILD" pkgrel)" ]]; then
+  aur_ver=$(_plain_value "$aur_files/PKGBUILD" pkgver) || exit 1
+  aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+  new_rel=$(_plain_value "${PREPARED}/PKGBUILD" pkgrel) || exit 1
+  if [[ "$aur_ver-$aur_rel" == "$VERSION-$new_rel" ]]; then
     put_back=$(arch_minus "$arch_words" "$aur_arches")
   fi
 fi

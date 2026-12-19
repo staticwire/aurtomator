@@ -82,13 +82,18 @@ else
     echo "::warning::maintainers is a link, so 'builder' gets none of its keys"
   elif [[ -d maintainers ]]; then
     others=0 keys=()
-    while IFS= read -r -d '' f; do
+    # Variables hold no NUL, so the list goes through a file
+    list=$(mktemp) || exit 1
+    { find maintainers -mindepth 1 -maxdepth 1 -print0 || true; } | LC_ALL=C sort -z >"$list"
+    mapfile -t -d '' entries <"$list"
+    rm -f -- "$list"
+    for f in "${entries[@]}"; do
       if [[ "${f#maintainers/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$f" && ! -L "$f" ]]; then
         keys+=("$f")
       else
         others=$((others + 1))
       fi
-    done < <(find maintainers -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+    done
     # gpg reads at most 256 keys, as validate-pkg.sh --maintainers allows
     for f in "${keys[@]:0:256}"; do
       take "$f" "$f" 65536
@@ -110,12 +115,15 @@ else
   if dir_ok "$HANDOFF"; then
     # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
     declare -A key_count=() key_bytes=() keys_over=()
+    list=$(mktemp) || exit 1
+    (cd "$HANDOFF" && find prepared -type f -printf '%s %p\0' 2>/dev/null) >"$list" || true
     while IFS=' ' read -r -d '' size f; do
       [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
       name=${BASH_REMATCH[1]}
       key_count[$name]=$((${key_count[$name]:-0} + 1))
       key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
-    done < <(cd "$HANDOFF" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+    done <"$list"
+    rm -f -- "$list"
     for name in "${!key_count[@]}"; do
       count=${key_count[$name]} bytes=${key_bytes[$name]}
       if ((count > 32 || bytes > 262144)); then

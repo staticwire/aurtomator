@@ -110,6 +110,57 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" aurtomator.sh
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHFMT" -d -i 2 -ci aurtomator.sh
+      # Bash drops the exit code of $() in [[ ]], case and <<<, and of <() and >(), so scripts and
+      # run blocks read each output into a variable first; shfmt prints the syntax tree that jq reads
+      - name: Refuse outputs whose exit code bash drops
+        env:
+          IMAGE: ${{ steps.images.outputs.shfmt }}
+        run: |
+          id=$(docker create "$IMAGE")
+          docker cp "$id:/bin/shfmt" "$RUNNER_TEMP/shfmt"
+          docker rm "$id" >/dev/null
+          # shellcheck disable=SC2016 # $() is text of the messages
+          filter='[.. | objects |
+            if .Type? == "TestClause" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in [[ ]]"}
+            elif .Type? == "CaseClause" then select(any(.Word | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$() in case"}
+            elif .Type? == "ProcSubst" then {l: .Pos.Line, k: "process substitution"}
+            elif has("Redirs") then .Redirs[]? | select(.Op == "<<<" and any(.Word | .. | objects; .Type? == "CmdSubst")) |
+              {l: .Word.Pos.Line, k: "$() in <<<"}
+            else empty end] | unique_by(.l, .k) | .[] | "\(.l) \(.k)"'
+          bad=0
+          # Names each such output of the script on stdin, which $1 labels
+          check() {
+            local json hits line kind
+            if ! json=$("$RUNNER_TEMP/shfmt" -ln bash --to-json); then
+              echo "::error::shfmt cannot parse $1"
+              bad=1
+              return
+            fi
+            hits=$(jq -r "$filter" <<<"$json")
+            while read -r line kind; do
+              [[ -n "$line" ]] || continue
+              echo "::error::$1:$line: $kind"
+              bad=1
+            done <<<"$hits"
+          }
+          for f in aurtomator.sh scripts/*.sh scripts/lib/*.sh strategies/*.sh; do
+            # shellcheck disable=SC2094 # check reads the file and writes to stdout alone
+            check "$f" <"$f"
+          done
+          blocks='[.. | select(tag == "!!map" and has("run") and (.run | tag) == "!!str")]'
+          for f in .github/workflows/*.yml .github/actions/*/action.yml; do
+            count=$(yq "$blocks | length" "$f")
+            for ((i = 0; i < count; i++)); do
+              name=$(I=$i yq "$blocks | .[env(I)] | .name // .id // \"\"" "$f")
+              [[ -n "$name" ]] || name="run block $((i + 1))"
+              I=$i yq "$blocks | .[env(I)] | .run" "$f" >"$RUNNER_TEMP/block.sh"
+              check "$f [$name]" <"$RUNNER_TEMP/block.sh"
+            done
+          done
+          if ((bad)); then
+            echo "Bash drops the exit code of the command in these places; each reads the output into a variable first"
+            exit 1
+          fi
 
   zizmor:
     name: zizmor
@@ -176,7 +227,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Sy --noconfirm --needed archlinux-keyring
-          pacman -Su --noconfirm --needed bats git go-yq jq openssh namcap python python-coverage ruby ruby-erb ruby-bundler
+          pacman -Su --noconfirm --needed bats git go-yq jq openssh namcap python python-coverage ruby ruby-erb ruby-bundler shfmt
 
       # The Arch image builds no locale and leaves out the locale sources but en_US, and the
       # tests of locales fail in CI without en_US.UTF-8 and the source of tr_TR

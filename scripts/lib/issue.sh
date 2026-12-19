@@ -125,7 +125,7 @@ _line_field() {
 # _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
 moved_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
-  local cause from next block close
+  local cause from next block close source_assets
   version=$(<"$1")
   version=${version#moved: }
   rel=$(_line_field "$dir/_moved" "$pkg" 2)
@@ -174,7 +174,11 @@ moved_issue_body() {
   next=$version
   [[ ! "$rel" =~ ^[0-9]+$ ]] || next="$version-$((10#$rel + 1))"
   block="accept_moved:"$'\n'"  commit: $commit"
-  if [[ -n "$assets" && ("$kind" == assets || -n "$(_line_field "$dir/_sources" "$pkg" 8)") ]]; then
+  source_assets=""
+  if [[ -n "$assets" && "$kind" != assets ]]; then
+    source_assets=$(_line_field "$dir/_sources" "$pkg" 8) || source_assets=""
+  fi
+  if [[ -n "$assets" && ("$kind" == assets || -n "$source_assets") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
   # update-pkg.sh takes an own rebuild on top of the AUR head of the move for the push of this block
@@ -312,9 +316,10 @@ failure_comment() {
 # Returns 0 when the text of an open failure issue on stdin, its body and then the comments of the
 # workflow, holds another error than status file $1: its last key names its newest error
 failure_changed() {
-  local newest
+  local newest key
   newest=$(awk 'sub(/^<!-- failure: /, "") && sub(/ -->$/, "") && /^[0-9a-f]+$/ && length($0) == 64 { key = $0 } END { print key }')
-  [[ "$newest" != "$(failure_key "$1")" ]]
+  key=$(failure_key "$1") || key=""
+  [[ "$newest" != "$key" ]]
 }
 
 # Comment on an issue that a run closes; the status can hold an error, so it goes into a code

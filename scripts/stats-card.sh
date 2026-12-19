@@ -38,7 +38,9 @@ for key in journal packages name out; do
 done
 
 DATE="${AURTOMATOR_STATS_DATE:-$(date -u +%F)}"
-if [[ ! "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ || "$(date -u -d "$DATE" +%F 2>/dev/null)" != "$DATE" ]]; then
+day=""
+[[ ! "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || day=$(date -u -d "$DATE" +%F 2>/dev/null) || day=""
+if [[ "$day" != "$DATE" ]]; then
   log_err "AURTOMATOR_STATS_DATE is not a day of the form YYYY-MM-DD: ${DATE@Q}"
   exit 1
 fi

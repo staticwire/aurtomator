@@ -88,6 +88,29 @@ ${extra}
 EOF
 }
 
+# yq that fails on the calls whose arguments hold $1 and runs the real yq for the rest
+refuse_yq() {
+  local real
+  real=$(PATH=${PATH#"$MOCK_DIR:"} command -v yq)
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$1" "$real" >"$MOCK_DIR/yq"
+  chmod +x "$MOCK_DIR/yq"
+  hash -r
+}
+
+# git of the scripts that fails with 128 on the calls whose arguments hold $1, with $2 on the first of them alone
+fail_git() {
+  local next="$TEST_TMPDIR/aur-bin/git" mark="$TEST_TMPDIR/git.failed" act='exit 128'
+  if [[ -e "$MOCK_DIR/git" ]]; then
+    next="$MOCK_DIR/git.next"
+    mv "$MOCK_DIR/git" "$next"
+  fi
+  [[ -z "${2:-}" ]] || act=$(printf '[[ -e %q ]] || { : >%q; exit 128; }' "$mark" "$mark")
+  printf '#!/usr/bin/env bash\n[[ " $* " != *%q* ]] || %s\nexec %q "$@"\n' "$1" "$act" "$next" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  # The shell of the test hashes the path of each command it runs
+  hash -r
+}
+
 # Put the mock pacman of tests/helpers first in PATH, for markers on the Python of pacman
 use_mock_pacman() {
   cp "$TESTS_DIR/helpers/mock-pacman.sh" "$MOCK_DIR/pacman"

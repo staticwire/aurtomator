@@ -58,8 +58,10 @@ aur_reanchor() {
 # filters: a file with its content, a symlink as a link to nowhere, anything else as an empty dir
 aur_export() {
   local entry name mode sha
+  local -a entries
   mkdir "$2" || return 1
-  while IFS= read -r -d '' entry; do
+  nul_fields entries git -C "$1" ls-tree -z HEAD || return 1
+  for entry in "${entries[@]}"; do
     name="${entry#*$'\t'}"
     [[ -n "$name" && "$name" != */* && "$name" != . && "$name" != .. ]] || continue
     read -r mode _ sha <<<"${entry%%$'\t'*}"
@@ -68,7 +70,7 @@ aur_export() {
       120000) ln -s /nonexistent "$2/$name" || return 1 ;;
       *) mkdir "$2/$name" || return 1 ;;
     esac
-  done < <(git -C "$1" ls-tree -z HEAD)
+  done
 }
 
 # Take entry $2 of maintainers/ into keyring $1 when it is a regular file of at most 64 KiB named
@@ -99,20 +101,21 @@ AUR_MAINTAINERS_MAX=256
 # and print the primary fingerprint of the key of GPG_KEY_ID; prints nothing without GPG_KEY_ID
 aur_signers() {
   local own path why others=0
-  local -a keys=()
+  local -a keys=() paths
   _pgp_ring "$1" || return 1
   if [[ -n "${2:-}" && (-e "$2" || -L "$2") ]]; then
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
       # publish gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
-      while IFS= read -r -d '' path; do
+      nul_fields paths find_sorted "$2" -mindepth 1 -maxdepth 1 || return 1
+      for path in "${paths[@]}"; do
         if [[ "${path##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$path" && ! -L "$path" ]]; then
           keys+=("$path")
         else
           others=$((others + 1))
         fi
-      done < <(find "$2" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+      done
       if ((others > 0)); then
         log_warn "maintainers/ holds $others entries that are no regular file named <fingerprint>.asc, so the AUR commits of their keys open the notice"
       fi
@@ -144,7 +147,10 @@ aur_own_commit() {
   local -a list chunk
   local i j found own="" named="" signed=""
   git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
-  mapfile -d '' list < <(pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2")
+  nul_fields list pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2" || {
+    log_err "'git log' failed with exit code $? on the authors of the AUR clone"
+    return 1
+  }
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
     [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
       named=${list[i]}

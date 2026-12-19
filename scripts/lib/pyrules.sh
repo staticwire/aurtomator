@@ -7,12 +7,17 @@
 # Succeed when package file $1 names the source of its Python requirements in a key that python_source
 # takes: python: none, strategy pypi, python.pypi or python.pyproject
 python_keyed() {
-  local tag
-  tag=$(pkg_get "$1" '.python | tag')
-  if [[ "$tag" == "!!str" && "$(pkg_get "$1" .python)" == none ]] || [[ "$(pkg_get "$1" .strategy)" == pypi ]]; then
+  local tag python strategy pypi pyproject
+  tag=$(pkg_get "$1" '.python | tag') || return 1
+  python=$(pkg_get "$1" .python) || return 1
+  strategy=$(pkg_get "$1" .strategy) || return 1
+  if [[ "$tag" == "!!str" && "$python" == none ]] || [[ "$strategy" == pypi ]]; then
     return 0
   fi
-  [[ "$tag" == "!!map" ]] && [[ -n "$(pkg_get "$1" '.python.pypi // ""')$(pkg_get "$1" '.python.pyproject // ""')" ]]
+  [[ "$tag" == "!!map" ]] || return 1
+  pypi=$(pkg_get "$1" '.python.pypi // ""') || return 1
+  pyproject=$(pkg_get "$1" '.python.pyproject // ""') || return 1
+  [[ -n "$pypi$pyproject" ]]
 }
 
 # Succeed when depends of pkgname $2 of .SRCINFO $1 hold python or python-*
@@ -22,13 +27,14 @@ pkgname_has_python() {
 
 # Print the package name that python.map of package file $1 gives PyPI name $2, in PEP 503 form
 python_map() {
-  local key value
+  local key value lines
+  lines=$(_python_map_lines "$1") || return 1
   while IFS=$'\t' read -r key value; do
     if _pypi_norm "$key" && [[ "$PYPI_NORM" == "$2" ]]; then
       printf '%s\n' "$value"
       return 0
     fi
-  done < <(_python_map_lines "$1")
+  done <<<"$lines"
 }
 
 # Print the entries of python.map of package file $1, lines of the key, a tab and the value
@@ -39,24 +45,28 @@ _python_map_lines() {
 # Set MATCH_PKG, MATCH_VERSION and MATCH_FROM, dist, pkgver or aur, for the entry of depends of
 # pkgname $3 of .SRCINFO $2 that meets requirement name $4, written $5, of package file $1
 python_match() {
-  local dep name version mapped written=${5,,} candidate pkg pkg_version pkg_repo
-  local -a candidates
+  local dep name version mapped written=${5,,} candidate pkg pkg_version pkg_repo text dists
+  local -a candidates deps
   candidates=("python-$4" "python-${4//-/_}" "$4" "python-$written")
-  mapped=$(python_map "$1" "$4")
+  mapped=$(python_map "$1" "$4") || return 1
   [[ -z "$mapped" ]] || candidates+=("$mapped")
-  while IFS= read -r dep; do
+  text=$(srcinfo_depends "$2" "$3" depends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     if ! arch_package "$dep"; then
       log_warn "$3: 'depends' entry $dep is in neither the repositories nor the AUR"
       continue
     fi
+    # shellcheck disable=SC2153 # arch_package of archdb.sh sets them
     pkg=$PKG_NAME pkg_version=$PKG_VERSION pkg_repo=$PKG_REPO
     if [[ "$pkg_repo" != aur ]]; then
+      dists=$(python_dists_of "$pkg") || return 1
       while IFS=$'\t' read -r name version; do
         if [[ "$name" == "$4" ]]; then
           MATCH_PKG=$pkg MATCH_VERSION=$version MATCH_FROM=dist
           return 0
         fi
-      done < <(python_dists_of "$pkg")
+      done <<<"$dists"
     fi
     for candidate in "${candidates[@]}"; do
       if [[ "$candidate" == "$dep" || "$candidate" == "$pkg" ]] || _python_provides "$candidate" "$pkg" "$pkg_repo"; then
@@ -65,7 +75,7 @@ python_match() {
         return 0
       fi
     done
-  done < <(srcinfo_depends "$2" "$3" depends)
+  done
   return 1
 }
 
@@ -105,7 +115,8 @@ python_companion_pin() {
 python_unmet() {
   local file=$1 srcinfo=$2 project=$3 version=$4 headers="" read="" pkgname prefix="" python="" dep out line
   local -a pkgnames reqs=() deps unknown
-  mapfile -t pkgnames < <(srcinfo_pkgnames "$srcinfo")
+  out=$(srcinfo_pkgnames "$srcinfo") || return 1
+  text_lines pkgnames "$out"
   ((${#pkgnames[@]} < 2)) || prefix=1
   for pkgname in "${pkgnames[@]}"; do
     pkgname_has_python "$srcinfo" "$pkgname" || continue
@@ -122,7 +133,8 @@ python_unmet() {
       files_index_python || return 1
     fi
     # The AUR answers the names that the repositories lack in one request
-    mapfile -t deps < <(srcinfo_depends "$srcinfo" "$pkgname" depends)
+    out=$(srcinfo_depends "$srcinfo" "$pkgname" depends) || return 1
+    text_lines deps "$out"
     unknown=()
     for dep in "${deps[@]}"; do
       repo_package "$dep" || unknown+=("$dep")
@@ -215,7 +227,8 @@ _python_unmet_extras() {
 python_imports() {
   local pkgname any="" work rc=0 out
   local -a pkgnames
-  mapfile -t pkgnames < <(srcinfo_pkgnames "$2")
+  out=$(srcinfo_pkgnames "$2") || return 1
+  text_lines pkgnames "$out"
   for pkgname in "${pkgnames[@]}"; do
     ! pkgname_has_python "$2" "$pkgname" || any=1
   done
@@ -245,7 +258,7 @@ python_imports() {
 # python_imports for package file $1, .SRCINFO $2, project $3, release $4, work directory $5 and
 # the pkgnames after it: reads the files of the release and prints the notes of each pkgname
 _python_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml=""
+  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml="" sum text
   local -a pkgnames=("${@:6}") files skip
   local -a include=(--include '*.py' --include '*/scripts/*' --include 'scripts/*' --include '*/bin/*' --include 'bin/*'
     --include '*entry_points.txt')
@@ -261,7 +274,8 @@ _python_imports_read() {
     fi
     IFS=$'\t' read -r name url sha kind <<<"$PY_ARCHIVE"
     http_get "$url" -o "$work/archive" || return 1
-    if [[ "$(sha256sum "$work/archive")" != "$sha "* ]]; then
+    sum=$(sha256sum "$work/archive") || return 1
+    if [[ "$sum" != "$sha "* ]]; then
       log_err "$name does not match its sha256"
       return 1
     fi
@@ -310,7 +324,8 @@ _python_imports_read() {
       rm -rf "${top:?}/$entry"
     done
   fi
-  mapfile -t skip < <(pkg_get "$file" '.python.skip // [] | .[] | select(tag == "!!str")')
+  text=$(pkg_get "$file" '.python.skip // [] | .[] | select(tag == "!!str")') || return 1
+  text_lines skip "$text"
   for entry in "${skip[@]}"; do
     [[ -n "$entry" && "$entry" != /* && "/$entry/" != */../* ]] || continue
     rm -rf "${top:?}/$entry"
@@ -358,6 +373,7 @@ _bsdtar_failed() {
 
 # Set PY_ARCHIVE to name, URL, sha256 and wheel or sdist of the file of release $2 of project $1
 # that the rule reads: a wheel for any platform, then one for Linux on x86_64, any other wheel, the sdist
+# shellcheck disable=SC2153 # pypi_release of requires.sh sets PYPI_FILES
 _python_imports_archive() {
   local name url sha
   local -a any=() linux=() other=() sdists=()
@@ -380,16 +396,23 @@ _python_imports_archive() {
 _python_imports_files() {
   local LC_ALL=C top=$1 root=$2 path line rel
   local -A seen=()
+  local -a found
   PY_FILES=()
-  while IFS= read -r -d '' path; do
+  nul_fields found find_sorted "$root" -type f -name '*.py' || return 1
+  for path in "${found[@]}"; do
     rel=${path#"$root"/}
     if [[ "$rel" == *$'\t'* ]] || has_control "$rel"; then
       continue
     fi
     seen[$rel]=1
     PY_FILES+=("$rel")
-  done < <(find "$root" -type f -name '*.py' -print0 | sort -z)
-  while IFS= read -r -d '' path; do
+  done
+  if [[ "$3" == wheel ]]; then
+    nul_fields found find_sorted "$top" -mindepth 3 -maxdepth 3 -type f -path '*.data/scripts/*' || return 1
+  else
+    nul_fields found find_sorted "$top/bin" "$top/scripts" -type f 2>/dev/null || return 1
+  fi
+  for path in "${found[@]}"; do
     line=""
     IFS= read -r line <"$path" || [[ -n "$line" ]] || continue
     [[ "$line" =~ ^#!.*python ]] || continue
@@ -399,28 +422,25 @@ _python_imports_files() {
       continue
     fi
     PY_FILES+=("$rel")
-  done < <(
-    if [[ "$3" == wheel ]]; then
-      find "$top" -mindepth 3 -maxdepth 3 -type f -path '*.data/scripts/*' -print0
-    else
-      find "$top/bin" "$top/scripts" -type f -print0 2>/dev/null
-    fi | sort -z
-  )
+  done
 }
 
 # Sort the imports of py_imports.py output $3 for the modules under $2 of tree $1, $4 listing the standard modules
 # and $5 the pyproject.toml if any: PY_ERRORS gets the files that do not parse, PY_REQUIRED and PY_OPTIONAL the rest
 _python_imports_classify() {
-  local LC_ALL=C top=$1 root=$2 kind path module scope line name entry rel
+  local LC_ALL=C top=$1 root=$2 kind path module scope line name entry rel found points
   local -A own=() reached=() mods=() required=() optional=() stdlib=()
-  local -a queue=()
+  local -a queue=() files
   PY_ERRORS=() PY_REQUIRED=() PY_OPTIONAL=()
   for entry in "$root"/*; do
     name=${entry##*/}
     if [[ -f "$entry" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*\.py$ ]]; then
       own[${name%.py}]=1
       queue+=("$name")
-    elif [[ -d "$entry" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ -n "$(find "$entry" -name '*.py' -print -quit)" ]]; then
+    elif [[ -d "$entry" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      # find reports the directories of the release it cannot read and looks through the rest
+      found=$(find "$entry" -name '*.py' -print -quit) || true
+      [[ -n "$found" ]] || continue
       own[$name]=1
       [[ ! -f "$entry/__init__.py" ]] || queue+=("$name/__init__.py")
       # python -m runs it
@@ -446,18 +466,20 @@ _python_imports_classify() {
         ;;
     esac
   done <"$3"
-  while IFS= read -r line; do
-    [[ "$line" =~ ^[[:blank:]]*[A-Za-z0-9_.-]+[[:blank:]]*=[[:blank:]]*([A-Za-z_][A-Za-z0-9_.]*) ]] || continue
-    while IFS= read -r rel; do
-      queue+=("$rel")
-    done < <(_python_module_files "$root" "${BASH_REMATCH[1]}")
-  done < <(
+  # find reports the directories of the release it cannot read and looks through the rest
+  points=$(
     find "$top" -maxdepth 3 -type f -name entry_points.txt -path '*.*-info/*' -exec awk '
-      /^\[/ { keep = ($0 ~ /^\[(console|gui)_scripts\][[:blank:]]*$/); next } keep' {} +
+      /^\[/ { keep = ($0 ~ /^\[(console|gui)_scripts\][[:blank:]]*$/); next } keep' {} + || true
     if [[ -n "${5:-}" && -f "$5" ]]; then
       _toml_project "$5" | awk -F'\t' '$1 == "script" { print "script = " $2 }'
     fi
-  )
+  ) || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:blank:]]*[A-Za-z0-9_.-]+[[:blank:]]*=[[:blank:]]*([A-Za-z_][A-Za-z0-9_.]*) ]] || continue
+    found=$(_python_module_files "$root" "${BASH_REMATCH[1]}") || return 1
+    text_lines files "$found"
+    queue+=("${files[@]}")
+  done <<<"$points"
   while ((${#queue[@]} > 0)); do
     path=${queue[0]}
     queue=("${queue[@]:1}")
@@ -465,9 +487,11 @@ _python_imports_classify() {
     reached[$path]=1
     while IFS=$'\t' read -r scope module; do
       [[ "$scope" == module && -n "${own[${module%%.*}]:-}" ]] || continue
-      while IFS= read -r rel; do
+      found=$(_python_module_files "$root" "$module") || return 1
+      text_lines files "$found"
+      for rel in "${files[@]}"; do
         [[ -n "${reached[$rel]:-}" ]] || queue+=("$rel")
-      done < <(_python_module_files "$root" "$module")
+      done
     done <<<"${mods[$path]:-}"
   done
   while IFS= read -r name; do
@@ -525,7 +549,8 @@ _python_owners_index() {
     names+=("$name")
   done
   ((${#names[@]} > 0)) || return 0
-  mapfile -t alternations < <(files_index_alternations "${names[@]}")
+  owners=$(files_index_alternations "${names[@]}") || return 1
+  text_lines alternations "$owners"
   for alternation in "${alternations[@]}"; do
     owners=$(files_index_owner "^usr/lib/python3\\.[0-9]+/((site-packages|lib-dynload)/)?($alternation)(/|\\.py\$|\\.[^/]*\\.so\$)") ||
       return 1
@@ -548,17 +573,18 @@ _python_owners_index() {
 # Read py-owners of the run cache into PY_OWNERS: each module path that a line answers, as a directory,
 # a .py file without .py or a .so file up to its first dot, to its pkgnames, one a line
 _python_owners_table() {
-  local LC_ALL=C path pkg
+  local LC_ALL=C path pkg rows
   declare -gA PY_OWNERS=()
-  while IFS=$'\t' read -r path pkg; do
-    PY_OWNERS[$path]+="$pkg"$'\n'
-  done < <(awk -F'\t' '{
+  rows=$(awk -F'\t' '{
       n = split($2, part, "/"); dir = ""
       for (i = 1; i < n; i++) { dir = dir (i > 1 ? "/" : "") part[i]; print dir "\t" $1 }
       base = part[n]; pre = (n > 1 ? dir "/" : "")
       if (base ~ /\.py$/) { sub(/\.py$/, "", base); print pre base "\t" $1 }
       else if (base ~ /\.so$/) { sub(/\..*$/, "", base); print pre base "\t" $1 }
-    }' "$AURTOMATOR_RUN_CACHE/py-owners" | sort -u)
+    }' "$AURTOMATOR_RUN_CACHE/py-owners" | sort -u) || return 1
+  while IFS=$'\t' read -r path pkg; do
+    [[ -z "$path" ]] || PY_OWNERS[$path]+="$pkg"$'\n'
+  done <<<"$rows"
 }
 
 # Set PY_OWNED_PREFIX to the dotted prefix of module $1 that names its owners in PY_OWNERS, and PY_OWNED
@@ -582,21 +608,27 @@ _python_owners() {
 # Print the notes of pkgname $3 of .SRCINFO $2 of package file $1, with PY_REQUIRED, PY_OPTIONAL
 # and PY_ERRORS of the release; $4 is the number of pkgnames, and more than one names the pkgname
 _python_imports_notes() {
-  local file=$1 srcinfo=$2 pkgname=$3 prefix="" module dep key lower owner met entry value
+  local file=$1 srcinfo=$2 pkgname=$3 prefix="" module dep key lower owner met entry value text
   local -A in_depends=() in_opt=() noted=() mapped=()
-  local -a owners tops=()
+  local -a owners deps tops=()
   (($4 < 2)) || prefix="$pkgname: "
-  while IFS= read -r dep; do
+  text=$(srcinfo_depends "$srcinfo" "$pkgname" depends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_depends[$dep]=1
     ! arch_package "$dep" 2>/dev/null || in_depends[$PKG_NAME]=1
-  done < <(srcinfo_depends "$srcinfo" "$pkgname" depends)
-  while IFS= read -r dep; do
+  done
+  text=$(srcinfo_depends "$srcinfo" "$pkgname" optdepends) || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_opt[$dep]=1
     ! arch_package "$dep" 2>/dev/null || in_opt[$PKG_NAME]=1
-  done < <(srcinfo_depends "$srcinfo" "$pkgname" optdepends)
-  while IFS= read -r dep; do
+  done
+  text=$(srcinfo_pkgnames "$srcinfo") || return 1
+  text_lines deps "$text"
+  for dep in "${deps[@]}"; do
     in_depends[$dep]=1
-  done < <(srcinfo_pkgnames "$srcinfo")
+  done
   in_depends[python]=1
   for entry in "${PY_ERRORS[@]}"; do
     printf 'notice\t%simports: %s does not parse: %s\n' "$prefix" "${entry%%: *}" "${entry#*: }"
@@ -606,13 +638,14 @@ _python_imports_notes() {
   done
   _python_owners_index "${tops[@]}" || return 1
   ! rules_late || return 3
-  _python_owners_table
+  _python_owners_table || return 1
   # The first key of each PEP 503 name wins, as in python_map
+  text=$(_python_map_lines "$file") || return 1
   while IFS=$'\t' read -r key value; do
     if _pypi_norm "$key" && [[ -z "${mapped[$PYPI_NORM]+set}" ]]; then
       mapped[$PYPI_NORM]=$value
     fi
-  done < <(_python_map_lines "$file")
+  done <<<"$text"
   for module in "${PY_REQUIRED[@]}" "${PY_OPTIONAL[@]}"; do
     ! rules_late || return 3
     owners=()
@@ -676,14 +709,16 @@ _python_join() {
 # Set the source of the requirements of version $2 of package file $1, whose AUR .SRCINFO is $3:
 # PY_SOURCE (pypi, pyproject or none), PY_PROJECT, PY_VERSION, and PY_HEADERS for pyproject
 python_source() {
-  local tag value json
+  local tag value json python strategy release yanked
   PY_SOURCE="" PY_PROJECT="" PY_VERSION="" PY_HEADERS="" PY_NEWEST="" PY_TREE_ARCHIVE="" PY_TREE_URL="" PY_TREE_TOP="" PY_TREE_TOML=""
-  tag=$(pkg_get "$1" '.python | tag')
-  if [[ "$tag" == "!!str" && "$(pkg_get "$1" .python)" == none ]]; then
+  tag=$(pkg_get "$1" '.python | tag') || return 1
+  python=$(pkg_get "$1" .python) || return 1
+  if [[ "$tag" == "!!str" && "$python" == none ]]; then
     PY_SOURCE=none
     return 0
   fi
-  if [[ "$(pkg_get "$1" .strategy)" == pypi ]]; then
+  strategy=$(pkg_get "$1" .strategy) || return 1
+  if [[ "$strategy" == pypi ]]; then
     PY_SOURCE=pypi PY_PROJECT=$(pkg_get "$1" .upstream.registry) PY_VERSION=$2
     return 0
   fi
@@ -691,13 +726,15 @@ python_source() {
     value=$(pkg_get "$1" '.python.pypi // ""')
     if [[ -n "$value" ]]; then
       PY_SOURCE=pypi PY_PROJECT=$value PY_VERSION=$2
-      [[ "$(pkg_get "$1" '.python.release // ""')" == newest ]] || return 0
+      release=$(pkg_get "$1" '.python.release // ""') || return 1
+      [[ "$release" == newest ]] || return 0
       # shellcheck disable=SC2034 # fired_alerts reads it
       PY_NEWEST=1
       json=$(http_get_json "https://pypi.org/pypi/$value/json") || return 1
       PY_VERSION=$(yq -p json -r '.info.version // ""' <<<"$json")
       # PyPI names a yanked release there when every release is yanked
-      if [[ "$(yq -p json -r '.info.yanked // false' <<<"$json")" == true ]]; then
+      yanked=$(yq -p json -r '.info.yanked // false' <<<"$json") || return 1
+      if [[ "$yanked" == true ]]; then
         log_err "Every release of $value on PyPI is yanked"
         return 1
       fi
@@ -721,20 +758,21 @@ python_source() {
 # [project] table of that file in the first https archive of the sources, at the new version
 _python_pyproject() {
   local LC_ALL=C file=$1 path=$4 url="" line old new format dir top kind value name="" python="" has="" dynamic=""
-  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new
+  local fail="packages/${1##*/}: python.pyproject reads no static dependencies from $4" dash words first up_old up_new fields
   local -a deps=()
   # The rule removes directories below the one of the file, and runs read YAMLs that validate-pkg.sh did not
   if ! [[ "$path" =~ ^[A-Za-z0-9._/-]+\.toml$ ]] || [[ "$path" == /* || "/$path/" == */../* ]]; then
     log_err "packages/${1##*/}: 'python.pyproject' must be a relative path to a .toml file without ..: ${path@Q}"
     return 1
   fi
+  value=$(awk '/^\t(source|source_x86_64) = / { sub(/^\t[a-z0-9_]+ = /, ""); print }' "$3") || return 1
   while IFS= read -r line; do
     line=${line#*::}
     if [[ "$line" == https://* && "$line" =~ \.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar\.zst|zip)$ ]]; then
       url=$line
       break
     fi
-  done < <(awk '/^\t(source|source_x86_64) = / { sub(/^\t[a-z0-9_]+ = /, ""); print }' "$3")
+  done <<<"$value"
   if [[ -z "$url" ]]; then
     log_err "$fail: the '.SRCINFO' has no https archive among its sources"
     return 1
@@ -782,6 +820,7 @@ _python_pyproject() {
     log_err "$fail: $top/$path holds more than 256 KiB"
     return 1
   fi
+  fields=$(_toml_project "$dir/pyproject.toml") || return 1
   while IFS=$'\t' read -r kind value; do
     # The rule imports reads the scripts from its own copy of the file
     [[ "$kind" != script ]] || continue
@@ -800,7 +839,7 @@ _python_pyproject() {
         return 1
         ;;
     esac
-  done < <(_toml_project "$dir/pyproject.toml")
+  done <<<"$fields"
   if [[ -z "$has" || -n "$dynamic" ]]; then
     log_err "$fail"
     return 1

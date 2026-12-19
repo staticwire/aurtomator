@@ -299,10 +299,12 @@ gpg_key_id() {
 # sets this as the EXIT trap, so Ctrl-C or a closed terminal does not leave it
 TMP_GNUPG=""
 remove_tmp_gnupg() {
+  local socketdir
   [[ -n "$TMP_GNUPG" ]] || return 0
   gpgconf --homedir "$TMP_GNUPG" --kill gpg-agent 2>/dev/null || true
   # gpg keeps the sockets under /run/user when that exists, and in the keyring otherwise
-  [[ "$(gpgconf --homedir "$TMP_GNUPG" --list-dirs socketdir 2>/dev/null)" == "$TMP_GNUPG" ]] ||
+  socketdir=$(gpgconf --homedir "$TMP_GNUPG" --list-dirs socketdir 2>/dev/null) || socketdir=""
+  [[ "$socketdir" == "$TMP_GNUPG" ]] ||
     gpgconf --homedir "$TMP_GNUPG" --remove-socketdir 2>/dev/null || true
   rm -rf "$TMP_GNUPG"
   TMP_GNUPG=""

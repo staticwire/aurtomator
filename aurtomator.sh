@@ -54,7 +54,8 @@ if [[ "$yq_version" != *mikefarah/yq* ]]; then
   exit 1
 fi
 # Releases of mikefarah/yq before 4.40.1 lack -r, document_index or kind
-if [[ $(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) != true ]]; then
+probe=$(Y=x yq -N -r '(.a | test(strenv(Y))) and document_index == 0 and (.a | kind) == "scalar"' <<<'a: x' 2>/dev/null) || probe=""
+if [[ "$probe" != true ]]; then
   echo "$0 needs a newer 'mikefarah/yq', and this 'yq' prints: ${yq_version%%$'\n'*}" >&2
   exit 1
 fi
@@ -73,7 +74,8 @@ check_shape() {
     printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
     exit 1
   fi
-  if [[ $(wc -l <<<"$out") -gt 1 ]]; then
+  # yq prints a line for each document
+  if [[ "$out" == *$'\n'* ]]; then
     echo "$1 holds more than one YAML document" >&2
     exit 1
   fi
@@ -121,8 +123,18 @@ uses_repo() {
 
 # Succeeds for a uses: value that GitHub reads as one of this repository
 names_repo() {
-  local LC_ALL=C
-  [[ "$(uses_repo "$1")" == "${repo,,}" ]]
+  local LC_ALL=C named
+  named=$(uses_repo "$1") || return 1
+  [[ "$named" == "${repo,,}" ]]
+}
+
+# Set array $1 to the lines of text $2, which a command substitution read, and to no element for an
+# empty $2; the script reads outputs into variables, because process substitutions drop the exit code
+text_lines() {
+  local -n text_lines_out=$1
+  text_lines_out=()
+  # shellcheck disable=SC2034 # the caller reads the array that the name refers to
+  [[ -z "$2" ]] || mapfile -t text_lines_out <<<"$2"
 }
 
 # Succeeds for a uses: value of this repository written as GitHub shows its name
@@ -148,7 +160,9 @@ check_shape "$workflow"
 check_tags "$workflow"
 # The pin comes from one uses: line, never a comment
 uses='^[[:space:]]*uses:[[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)/\.github/workflows/check-updates\.yml@([0-9a-f]{40})([[:space:]]|$)'
-mapfile -t pins < <(grep -E "$uses" "$root/$workflow" || true)
+declare -a pins on_lines
+text=$(grep -E "$uses" "$root/$workflow") || (($? == 1)) || exit 1
+text_lines pins "$text"
 if [[ ${#pins[@]} -gt 1 ]]; then
   echo "More than one 'uses:' line pins 'check-updates.yml' in '$workflow'" >&2
   exit 1
@@ -186,7 +200,7 @@ tag_commit() {
 # Stop unless the tag $1 of the repository has a published immutable release: tags stand
 # before their release is published, and stay when the release run stops
 check_published() {
-  local auth=() answer code body message
+  local auth=() answer code body message published="" immutable
   [[ -z "${GITHUB_TOKEN:-}" ]] || auth=(-H @-)
   # curl reads the header from stdin, since ps shows every argument to every local user
   if ! answer=$(curl -qgsSL --proto '=https' --max-time 30 -w '\n%{http_code}' \
@@ -206,11 +220,15 @@ check_published() {
     echo "The GitHub API answered HTTP $code for the release $1 of $repo$message" >&2
     exit 1
   fi
-  if [[ "$code" == 404 || "$(T="$1" yq -p json -r '.tag_name == strenv(T) and .draft == false' <<<"$body" 2>/dev/null)" != true ]]; then
+  if [[ "$code" != 404 ]]; then
+    published=$(T="$1" yq -p json -r '.tag_name == strenv(T) and .draft == false' <<<"$body" 2>/dev/null) || published=""
+  fi
+  if [[ "$published" != true ]]; then
     echo "No published release $1 of $repo; pins name the commit of a published release" >&2
     exit 1
   fi
-  if [[ "$(yq -p json -r '.immutable == true' <<<"$body" 2>/dev/null)" != true ]]; then
+  immutable=$(yq -p json -r '.immutable == true' <<<"$body" 2>/dev/null) || immutable=""
+  if [[ "$immutable" != true ]]; then
     echo "GitHub shows the release $1 of $repo as mutable, and aurtomator publishes every release as immutable" >&2
     exit 1
   fi
@@ -220,7 +238,7 @@ check_published() {
 # since key holders of the App can tag any commit; without $3=api the check warns when gh cannot run
 attested=" "
 check_attested() {
-  local archive="aurtomator-${1#v}.tar.gz" dir out
+  local archive="aurtomator-${1#v}.tar.gz" dir out version
   [[ "$attested" != *" $1 "* ]] || return 0
   if ! command -v gh >/dev/null || ! gh auth token --hostname github.com >/dev/null 2>&1; then
     if [[ "${3:-}" != api ]]; then
@@ -245,7 +263,8 @@ check_attested() {
     exit 1
   fi
   # The attestation binds the archive to its commit alone, so an older archive passes it under a new tag
-  if [[ "$(tar -xzOf "$dir/$archive" "aurtomator-${1#v}/VERSION" 2>/dev/null)" != "${1#v}" ]]; then
+  version=$(tar -xzOf "$dir/$archive" "aurtomator-${1#v}/VERSION" 2>/dev/null) || version=""
+  if [[ "$version" != "${1#v}" ]]; then
     echo "The archive $archive of the release $1 of $repo holds no VERSION ${1#v}" >&2
     exit 1
   fi
@@ -302,9 +321,11 @@ if [[ "${1:-}" == pin ]]; then
     [[ -f "$file" ]] || continue
     check_shape "$file"
     check_tags "$file"
-    mapfile -t on_lines < <(sed -nE "s|^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+(${pinned}[0-9a-f]{40})([[:space:]].*)?$|\2|Ip" "$file" | sort)
+    text=$(sed -nE "s|^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+(${pinned}[0-9a-f]{40})([[:space:]].*)?$|\2|Ip" "$file" | sort) || exit 1
+    text_lines on_lines "$text"
     read_out=$(yq -r 'explode(.) | .jobs[] | (.uses, .steps[]?.uses) | select(. != null)' "$file")
-    mapfile -t read_pins < <(grep -iE "^${pinned}[0-9a-f]{40}\$" <<<"$read_out" | sort)
+    text=$(grep -iE "^${pinned}[0-9a-f]{40}\$" <<<"$read_out" | sort) || (($? == 1)) || exit 1
+    text_lines read_pins "$text"
     if [[ "${on_lines[*]}" != "${read_pins[*]}" ]]; then
       echo "Write each pin of $repo in '$file' on one 'uses:' line without quotes. GitHub reads:" >&2
       printf '  %s\n' "${read_pins[@]:-none}" >&2
@@ -364,6 +385,7 @@ if [[ "${1:-}" == check-pins ]]; then
     # The release comes from the uses: line, so every pin GitHub reads has to be on one
     read_out=$(yq -r 'explode(.) | .jobs[] | (.uses, .steps[]?.uses) | select(. != null)' "$file")
     read_pins=() values=() lines=()
+    text=$(sort <<<"$read_out") || exit 1
     while IFS= read -r value; do
       if names_repo "$value"; then
         read_pins+=("$value")
@@ -371,14 +393,17 @@ if [[ "${1:-}" == check-pins ]]; then
         echo "$file runs '$value', a workflow of another repository than $repo" >&2
         exit 1
       fi
-    done < <(sort <<<"$read_out")
+    done <<<"$text"
+    text=$(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' "$file") || (($? == 1)) || exit 1
     while IFS= read -r line; do
       if [[ "$line" =~ $use_re ]] && names_repo "${BASH_REMATCH[2]}"; then
         values+=("${BASH_REMATCH[2]}")
         lines+=("$line")
       fi
-    done < <(grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' "$file" || true)
-    if [[ "$(printf '%s\n' "${values[@]}" | sort)" != "$(printf '%s\n' "${read_pins[@]}")" ]]; then
+    done <<<"$text"
+    text=$(printf '%s\n' "${values[@]}" | sort) || exit 1
+    read_text=$(printf '%s\n' "${read_pins[@]}")
+    if [[ "$text" != "$read_text" ]]; then
       echo "Write each pin of $repo in '$file' on one 'uses:' line without quotes. GitHub reads:" >&2
       printf '  %s\n' "${read_pins[@]:-none}" >&2
       exit 1
@@ -394,10 +419,12 @@ if [[ "${1:-}" == check-pins ]]; then
       fi
       check_release "$file" "${lines[i]}" "${BASH_REMATCH[1]}" "$scope"
       # Older releases miss the fixes made since, and the jobs with the secrets would run them
-      if [[ -n "$base_release" && "${lines[i]}" =~ $release_re ]] &&
-        [[ "$(printf '%s\n' "${BASH_REMATCH[1]}" "$base_release" | sort -V | head -n 1)" != "$base_release" ]]; then
-        echo "$file moves the pin of $repo from $base_release of the base branch back to ${BASH_REMATCH[1]}; pull requests move pins forward alone" >&2
-        exit 1
+      if [[ -n "$base_release" && "${lines[i]}" =~ $release_re ]]; then
+        text=$(printf '%s\n' "${BASH_REMATCH[1]}" "$base_release" | sort -V) || exit 1
+        if [[ "${text%%$'\n'*}" != "$base_release" ]]; then
+          echo "$file moves the pin of $repo from $base_release of the base branch back to ${BASH_REMATCH[1]}; pull requests move pins forward alone" >&2
+          exit 1
+        fi
       fi
       checked+=("$file:${lines[i]}")
     done
@@ -417,7 +444,8 @@ copy="$cache/aurtomator/$sha"
 # User namespaces show the accounts they do not map, root of the host among them, with this uid
 overflow_uid=$(cat /proc/sys/kernel/overflowuid 2>/dev/null) || overflow_uid=65534
 # Namespaces that map no uid show this uid for every file, so each owner check would pass
-if [[ "$(id -u)" == "$overflow_uid" ]]; then
+uid=$(id -u)
+if [[ "$uid" == "$overflow_uid" ]]; then
   echo "Your uid is $overflow_uid, which a user namespace gives the accounts it does not map, so the script cannot tell whether another account could swap the copy of aurtomator; run the script outside the namespace, or in one that maps your uid" >&2
   exit 1
 fi
@@ -428,8 +456,9 @@ fi
 # Succeeds for directory $1 that shows the overflow uid as its owner and gives group and others
 # no write access, or has the sticky bit
 unmapped_dir() {
-  local owner mode
-  read -r owner mode < <(stat -c '%u %a' -- "$1") || return 1
+  local owner mode info
+  info=$(stat -c '%u %a' -- "$1") || return 1
+  read -r owner mode <<<"$info"
   mode=$((8#$mode))
   [[ "$owner" == "$overflow_uid" ]] && ((! (mode & 8#022) || mode & 8#1000))
 }
@@ -441,13 +470,14 @@ above_home() {
 # Succeeds when no other account can rename what directory $1 holds: it is no link, belongs to the user and
 # gives group and others no write access; with $2=shared root may own it, and a sticky bit as on /tmp counts
 private_dir() {
-  local owner mode
-  [[ -d "$1" && ! -L "$1" ]] && read -r owner mode < <(stat -c '%u %a' -- "$1") || return 1
+  local owner mode info
+  [[ -d "$1" && ! -L "$1" ]] && info=$(stat -c '%u %a' -- "$1") || return 1
+  read -r owner mode <<<"$info"
   mode=$((8#$mode))
   if [[ "${2:-}" == shared ]]; then
-    [[ "$owner" == "$(id -u)" || "$owner" == 0 ]] && ((! (mode & 8#022) || mode & 8#1000))
+    [[ "$owner" == "$uid" || "$owner" == 0 ]] && ((! (mode & 8#022) || mode & 8#1000))
   else
-    [[ "$owner" == "$(id -u)" ]] && ((! (mode & 8#022)))
+    [[ "$owner" == "$uid" ]] && ((! (mode & 8#022)))
   fi
 }
 # Accounts that can rename what these directories hold could swap the copy between its check and its run
@@ -481,13 +511,14 @@ check_cache_dirs() {
 # Succeeds when the copy is the checkout of the pin as the fetch left it, which only the user can write.
 # git status skips files under the assume-unchanged and skip-worktree bits, which ls-files -v shows.
 copy_ok() {
-  local status flagged
-  [[ -d "$copy" && ! -L "$copy" && -O "$copy" && -z "$(find "$copy" ! -type l -perm /022 -print -quit 2>/dev/null)" ]] &&
-    [[ "$(cache_git -C "$copy" rev-parse HEAD 2>/dev/null)" == "$sha" ]] &&
+  local writable head status flagged
+  [[ -d "$copy" && ! -L "$copy" && -O "$copy" ]] &&
+    writable=$(find "$copy" ! -type l -perm /022 -print -quit 2>/dev/null) && [[ -z "$writable" ]] &&
+    head=$(cache_git -C "$copy" rev-parse HEAD 2>/dev/null) && [[ "$head" == "$sha" ]] &&
     status=$(GIT_OPTIONAL_LOCKS=0 cache_git -C "$copy" status --porcelain --untracked-files=all --ignored 2>/dev/null) &&
     [[ -z "$status" ]] &&
     flagged=$(cache_git -C "$copy" ls-files -v 2>/dev/null) &&
-    [[ -z "$(sed '/^H /d' <<<"$flagged")" ]]
+    flagged=$(sed '/^H /d' <<<"$flagged") && [[ -z "$flagged" ]]
 }
 [[ ! -e "${copy%/*}" && ! -L "${copy%/*}" ]] || check_cache_dirs
 if [[ -e "$copy" || -L "$copy" ]] && ! copy_ok; then

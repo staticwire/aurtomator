@@ -146,6 +146,10 @@ jobs:
             exit 0
           fi
           file=$(mktemp)
+          generated_file=$(mktemp)
+          notes_file=$(mktemp)
+          printf '%s\n' "$generated" >"$generated_file"
+          printf '%s\n' "$notes" >"$notes_file"
           awk -v repo="$REPO" '
             FNR == NR {
               if (match($0, / by @[A-Za-z0-9-]+(\[bot\])? in [^ ]+\/pull\/[0-9]+$/)) {
@@ -196,8 +200,9 @@ jobs:
                 printf "\n%s", first
               }
             }
-          ' <(printf '%s\n' "$generated") <(printf '%s\n' "$notes") >"$file"
-          if [[ "$(<"$file")" != "$notes" ]]; then
+          ' "$generated_file" "$notes_file" >"$file"
+          edited=$(<"$file")
+          if [[ "$edited" != "$notes" ]]; then
             gh release edit "v$VERSION" -R "$REPO" --notes-file "$file"
           fi
 

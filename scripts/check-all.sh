@@ -462,10 +462,10 @@ handed_failure() {
   local file="${status_dir}/$1"
   if [[ -d "$status_dir" && ! -L "$status_dir" && -f "$file" && ! -L "$file" ]] &&
     ! _has_nul "$file"; then
-    local handed head moved
+    local handed head moved version
     # PKGBUILD code of prepare can write this file, and only verify writes _moved, at the version of the check run
     moved=$(head -c 300 -- "$file")
-    if [[ "$moved" == "moved: "* && "${moved#moved: }" == "$(checked_version "$1" 2>/dev/null)" ]] &&
+    if [[ "$moved" == "moved: "* ]] && version=$(checked_version "$1" 2>/dev/null) && [[ "${moved#moved: }" == "$version" ]] &&
       awk -F'\t' -v p="$1" '$1 "" == p "" { found = 1 } END { exit !found }' "${STATUS_DIR}/_moved"; then
       printf '%s\n' "$moved"
       return
@@ -556,7 +556,7 @@ LINKED_FILES=""
 PROJECTS_READ=""
 
 read_projects() {
-  local file name stem
+  local file name stem strategy
   [[ -z "$PROJECTS_READ" ]] || return 0
   PROJECTS_READ=1
   for file in "${plain_files[@]}"; do
@@ -569,7 +569,7 @@ read_projects() {
       fi
       continue
     fi
-    [[ -f "$file" && "$(pkg_get "$file" '.strategy // ""' 2>/dev/null)" == pypi ]] || continue
+    [[ -f "$file" ]] && strategy=$(pkg_get "$file" '.strategy // ""' 2>/dev/null) && [[ "$strategy" == pypi ]] || continue
     name=$(pypi_name "$(pkg_get "$file" '.upstream.registry // ""' 2>/dev/null)") || continue
     PROJECT_FILES[$name]+="$file"$'\n'
   done
@@ -658,21 +658,22 @@ publish_alerts() {
 # Prints the lines of the rules job for package $1 of _rules from <dir>/rules as fired_alerts prints them,
 # nothing for another package; fails with the reason without a file of the version of the check run
 rules_handed() {
-  local dir="${WORK_DIR}/rules" file line message lines="" re=$'^(hold|notice|wait)\t[^\t]+$'
+  local dir="${WORK_DIR}/rules" file line message lines="" size first rest version re=$'^(hold|notice|wait)\t[^\t]+$'
   grep -qxF -e "$1" <<<"${CHECKED[_rules]:-}" || return 0
   file="$dir/$1"
   if [[ ! -d "$dir" || -L "$dir" || ! -f "$file" || -L "$file" ]] || _has_nul "$file" ||
-    (($(stat -c %s -- "$file") > 65536)); then
+    ! size=$(stat -c %s -- "$file") || ((size > 65536)) ||
+    ! first=$(head -n 1 -- "$file") || ! rest=$(tail -n +2 -- "$file"); then
     echo "the rules job handed over no result"
     return 1
   fi
-  if [[ "$(head -n 1 -- "$file")" == error ]]; then
-    message=$(tail -n +2 -- "$file" | shown_text)
+  if [[ "$first" == error ]]; then
+    message=$(shown_text <<<"$rest")
     echo "${message:+requires rules: }${message:-the rules job failed}"
     return 1
   fi
   # Attempts of a run hand over the rules of the version of their check run
-  if [[ "$(head -n 1 -- "$file")" != "version"$'\t'"$(checked_version "$1" 2>/dev/null)" ]]; then
+  if ! version=$(checked_version "$1" 2>/dev/null) || [[ "$first" != "version"$'\t'"$version" ]]; then
     echo "the rules job handed over no result"
     return 1
   fi
@@ -684,7 +685,7 @@ rules_handed() {
       return 1
     fi
     lines+="$line"$'\n'
-  done < <(tail -n +2 -- "$file")
+  done <<<"$rest"
   printf '%s' "$lines"
 }
 
@@ -746,10 +747,13 @@ find_asset() {
 
 # Succeeds for package file $1 of a strategy whose versions are GitHub tags, or the assets of a fixed one
 source_strategy() {
-  case "$(pkg_get "$1" '.strategy // ""')" in
+  local strategy fixed
+  strategy=$(pkg_get "$1" '.strategy // ""') || exit 1
+  case "$strategy" in
     github-release | github-tag) return 0 ;;
   esac
-  fixed_tag "$1" >/dev/null
+  fixed=$(fixed_tag_used "$1") || exit 1
+  [[ "$fixed" == yes ]]
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS, SOURCE_TAG and SOURCE_NAMES to what check-source.sh reads for version $2 of
@@ -773,12 +777,12 @@ observe_source() {
 # Print field<TAB>value for each field of map $2 of package file $1, or of map $3, whose value in $2 is
 # not what upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
 source_map_diff() {
-  local field value observed
+  local field value other observed
   for field in commit assets; do
-    value=$(pkg_get "$1" ".$2.$field // \"\"")
-    if [[ -z "$value" ]] && [[ -z "${3:-}" || -z "$(pkg_get "$1" ".$3.$field // \"\"")" ]]; then
-      continue
-    fi
+    value=$(pkg_get "$1" ".$2.$field // \"\"") || return 1
+    other=""
+    [[ -n "$value" || -z "${3:-}" ]] || other=$(pkg_get "$1" ".$3.$field // \"\"") || return 1
+    [[ -n "$value" || -n "$other" ]] || continue
     observed=$SOURCE_COMMIT
     [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
     [[ "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
@@ -788,7 +792,7 @@ source_map_diff() {
 # Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream gives,
 # check for a current_source of other sources or none in the first checks of the run with SOURCE_FIRST, else nothing
 source_current() {
-  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed
+  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed fixed
   SOURCE_FLAG="" SOURCE_FIRST=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
@@ -798,7 +802,7 @@ source_current() {
   observe_source "$pkg" "$version"
   [[ -n "$SOURCE_COMMIT" ]] || return 0
   if [[ "$accept" == true ]]; then
-    diff=$(source_map_diff "$file" accept_moved current_source)
+    diff=$(source_map_diff "$file" accept_moved current_source) || return 1
     if [[ -z "$diff" ]]; then
       SOURCE_FLAG=accept
       return 0
@@ -810,12 +814,16 @@ source_current() {
     done <<<"$diff"
   fi
   if [[ "$record" == true ]]; then
-    [[ -z "$(source_map_diff "$file" current_source)" ]] || SOURCE_FLAG=check
+    diff=$(source_map_diff "$file" current_source) || return 1
+    [[ -z "$diff" ]] || SOURCE_FLAG=check
   elif ((SOURCE_FIRSTS < SOURCE_FIRST_MAX)); then
     SOURCE_FLAG=check SOURCE_FIRST=true
   fi
   # Upstream uploads the assets of fixed tags anew, and prepare hands over the files of the AUR when their checksums stay
-  [[ "$SOURCE_FLAG" != check ]] || ! fixed_tag "$file" >/dev/null || SOURCE_FLAG=accept
+  if [[ "$SOURCE_FLAG" == check ]]; then
+    fixed=$(fixed_tag_used "$file") || return 1
+    [[ "$fixed" != yes ]] || SOURCE_FLAG=accept
+  fi
 }
 
 # Sets SOURCE_COMMIT, SOURCE_ASSETS and SOURCE_FLAG from the line of package $1 in _sources of the check run
@@ -826,6 +834,22 @@ handed_source() {
   SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_FLAG=${BASH_REMATCH[3]}
 }
 
+# Print yes when package file $1 accepts SOURCE_COMMIT and SOURCE_ASSETS at version $2: accept_moved names
+# them, or the package keeps its versions on a fixed tag and $2 is its current $3; no otherwise; fails when yq fails
+accept_named() {
+  local diff fixed
+  if source_map_ok "$1" accept_moved; then
+    diff=$(source_map_diff "$1" accept_moved current_source) || return 1
+    if [[ -z "$diff" ]]; then
+      echo yes
+      return 0
+    fi
+  fi
+  fixed=no
+  [[ "$2" != "$3" ]] || fixed=$(fixed_tag_used "$1") || return 1
+  echo "$fixed"
+}
+
 # Commit and assets of the accept_moved block, empty without one, and the head of the AUR in the hidden line of each
 # open issue of a moved source, by package, split by commas: read joins the tabs around an empty field
 MOVED_READ=""
@@ -833,7 +857,7 @@ declare -A MOVED_OPEN=()
 
 # Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
-  local LC_ALL=C json page=1 title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
+  local LC_ALL=C json rows count page=1 title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
   local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?(\n  aur: [0-9a-f]{40})?\n```'
   local head_re=$'\n<!-- aur: ([0-9a-f]{40}) -->(\n|$)'
   MOVED_READ=1
@@ -848,6 +872,9 @@ read_moved_issues() {
       fi
       return 0
     fi
+    # Answers that yq cannot read name no issue, and their moved sources go to verify
+    rows=$(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
+      [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null) || rows=""
     while IFS=$'\t' read -r title encoded; do
       [[ "$title" =~ $title_re ]] || continue
       name=${BASH_REMATCH[1]}
@@ -859,9 +886,9 @@ read_moved_issues() {
         commit=${BASH_REMATCH[1]} assets=${BASH_REMATCH[3]}
       fi
       MOVED_OPEN[$name]="$commit,$assets,$head"
-    done < <(yq -p json -r '.[] | select(.pull_request == null and .user.login == "github-actions[bot]") |
-      [.title // "", (.body // "" | @base64)] | @tsv' <<<"$json" 2>/dev/null || true)
-    [[ "$(yq -p json 'length' <<<"$json" 2>/dev/null)" == 100 ]] || return 0
+    done <<<"$rows"
+    count=$(yq -p json 'length' <<<"$json" 2>/dev/null) || count=""
+    [[ "$count" == 100 ]] || return 0
     page=$((page + 1))
   done
 }
@@ -875,12 +902,12 @@ moved_open() {
 # Succeeds when the open issue of the moved source of package $1 (file $2) names the head of the AUR, the commit
 # that upstream gives and its assets, as source_map_diff compares them: when the issue or current_source names assets
 moved_confirmed() {
-  local commit assets head now rc=0
+  local commit assets current_assets head now rc=0
   moved_open "$1" || return 1
   IFS=, read -r commit assets head <<<"${MOVED_OPEN[$1]}"
   [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
-  [[ -z "$assets" && -z "$(pkg_get "$2" '.current_source.assets // ""')" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] ||
-    return 1
+  current_assets=$(pkg_get "$2" '.current_source.assets // ""') || return 1
+  [[ -z "$assets" && -z "$current_assets" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] || return 1
   [[ -n "$head" ]] || return 1
   # shellcheck disable=SC2016
   now=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && aur_head "$2"' _ "$AURTOMATOR_DIR" "$1") || rc=$?
@@ -948,7 +975,7 @@ keep_arch_wait() {
 # Set ARCH_OUT to the arches out of an update of $2 (file $1) to version $3, from
 # check-arch.sh or _arches of the check run; a wait or a failure sets the status
 find_arches() {
-  local rc=0 err_file err text first second line in_flight waited commit wait_re=$'^([^\n]+)\n([0-9a-f]{40})$'
+  local rc=0 err_file err text first second line in_flight waited commit arch_out_keys wait_re=$'^([^\n]+)\n([0-9a-f]{40})$'
   ARCH_OUT=""
   ARCH_RECORD=""
   if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
@@ -966,13 +993,20 @@ find_arches() {
     ARCH_OUT=$first
     ARCH_RECORD=1
     printf '%s\n' "$line" >>"${STATUS_DIR}/_arches"
-    keep_arch_wait "$1" "$line" "$3"
+    if ! keep_arch_wait "$1" "$line" "$3"; then
+      echo "check_failed: arch_wait of packages/${1##*/} stays unwritten" >"${STATUS_DIR}/$2"
+      return 1
+    fi
     return 0
   fi
   [[ "$MODE" == check ]] || return 0
+  if ! arch_out_keys=$(pkg_get "$1" '.arch_out // {} | keys | .[]'); then
+    echo "check_failed: yq cannot read arch_out of packages/${1##*/}" >"${STATUS_DIR}/$2"
+    return 1
+  fi
   if ! missing_arch_allowed "$1"; then
     # Updates of packages that may lack no arch put back every arch of arch_out
-    [[ -z "$(pkg_get "$1" '.arch_out // {} | keys | .[]')" ]] || printf '%s\t%s\t\t\n' "$2" "$3" >>"${STATUS_DIR}/_arches"
+    [[ -z "$arch_out_keys" ]] || printf '%s\t%s\t\t\n' "$2" "$3" >>"${STATUS_DIR}/_arches"
     return 0
   fi
   step_time_left "$2" || return 1
@@ -998,7 +1032,7 @@ find_arches() {
     [[ -z "$err" ]] || status_text "$err" >&2
     ARCH_OUT=$first
     # Lines with no arch and no wait tell prepare to put back every arch of arch_out
-    if [[ -n "$first$second" || -n "$(pkg_get "$1" '.arch_out // {} | keys | .[]')" ]]; then
+    if [[ -n "$first$second" || -n "$arch_out_keys" ]]; then
       printf '%s\t%s\t%s\t%s\n' "$2" "$3" "$first" "$second" >>"${STATUS_DIR}/_arches"
     fi
     return 0
@@ -1019,7 +1053,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines synced
+  local stem yaml_name host rules_lines="" held_lines synced source_diff accepted current_asset arch_out_keys flag
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1163,7 +1197,14 @@ run_package() {
   ASSET_VALUE=""
   if [[ -z "$latest" && -n "$asset_regex" && "$MODE" != "prepare" && "$MODE" != "publish" ]]; then
     find_asset "$pkg_file" "$pkg_name" "$current" "$pass" || return 0
-    [[ "$ASSET_VALUE" == "$(pkg_get "$pkg_file" '.current_asset // ""')" ]] || latest="$current"
+    current_asset=$(pkg_get "$pkg_file" '.current_asset // ""')
+    [[ "$ASSET_VALUE" == "$current_asset" ]] || latest="$current"
+  fi
+  # Arches back and checks of the sources hold the version of current alone, and wait for no cooldown
+  if [[ "$MODE" == publish && "$latest" != "$current" ]] &&
+    [[ "${CHECKED[$pkg_name]:-}" == "arch_back: "* || "${CHECKED[$pkg_name]:-}" == "source_check: "* ]]; then
+    echo "check_failed: invalid status from the check run" >"${STATUS_DIR}/${pkg_name}"
+    return
   fi
 
   # Arches out whose archive answers again come back at the AUR version;
@@ -1171,8 +1212,11 @@ run_package() {
   ARCH_BACK=""
   ARCH_OUT=""
   ARCH_RECORD=""
-  if [[ -z "$latest" && "$MODE" == check && -n "$(pkg_get "$pkg_file" '.arch_out // {} | keys | .[]')" ]] &&
-    missing_arch_allowed "$pkg_file"; then
+  arch_out_keys=""
+  if [[ -z "$latest" && "$MODE" == check ]]; then
+    arch_out_keys=$(pkg_get "$pkg_file" '.arch_out // {} | keys | .[]')
+  fi
+  if [[ -n "$arch_out_keys" ]] && missing_arch_allowed "$pkg_file"; then
     find_arches "$pkg_file" "$pkg_name" "$current" "$pass" || return 0
     arches_read=true
     ARCH_BACK=$(arches_back "$pkg_file" "$ARCH_OUT")
@@ -1199,9 +1243,9 @@ run_package() {
       return
     fi
     # Upstream can move the tag back to the sources of current_source, and the close step closes the issue for this line
-    if [[ -z "$SOURCE_FLAG" && -n "$SOURCE_COMMIT" ]] && moved_open "$pkg_name" && source_map_ok "$pkg_file" current_source &&
-      [[ -z "$(source_map_diff "$pkg_file" current_source)" ]]; then
-      record_source "$pkg_name" "$pkg_file"
+    if [[ -z "$SOURCE_FLAG" && -n "$SOURCE_COMMIT" ]] && moved_open "$pkg_name" && source_map_ok "$pkg_file" current_source; then
+      source_diff=$(source_map_diff "$pkg_file" current_source) || return 1
+      [[ -n "$source_diff" ]] || record_source "$pkg_name" "$pkg_file"
     fi
     if [[ "$SOURCE_FLAG" == accept ]]; then
       latest="$current"
@@ -1224,9 +1268,8 @@ run_package() {
   fi
 
   # The latest release of a GitHub project can be a maintenance release of an
-  # older line, so a lower version needs allow_downgrade
-  if [[ "$is_downgrade" == "true" ]] &&
-    [[ "$(pkg_bool "$pkg_file" .allow_downgrade)" != true ]]; then
+  # older line, so a lower version needs allow_downgrade; a flag pkg_bool cannot read holds it
+  if [[ "$is_downgrade" == "true" ]] && ! { flag=$(pkg_bool "$pkg_file" .allow_downgrade) && [[ "$flag" == true ]]; }; then
     log_warn "$pkg_name: DOWNGRADE detected $current → $latest, skipped: 'allow_downgrade' is not set"
     echo "downgrade_skipped: ${latest}" >"${STATUS_DIR}/${pkg_name}"
     return
@@ -1234,8 +1277,7 @@ run_package() {
 
   # First numbers that grow by two digits or more can be another version scheme,
   # such as build tags beside release tags, so they need allow_version_jump
-  if version_jump "$current" "$latest" &&
-    [[ "$(pkg_bool "$pkg_file" .allow_version_jump)" != true ]]; then
+  if version_jump "$current" "$latest" && ! { flag=$(pkg_bool "$pkg_file" .allow_version_jump) && [[ "$flag" == true ]]; }; then
     log_warn "$pkg_name: version jump $current → $latest, skipped: 'allow_version_jump' is not set"
     echo "jump_skipped: ${latest}" >"${STATUS_DIR}/${pkg_name}"
     return
@@ -1319,12 +1361,21 @@ run_package() {
   # of them turns the version the AUR has into a rebuild
   if [[ "$MODE" == check && -z "$SOURCE_SEEN" ]] && source_strategy "$pkg_file" && check_time_left; then
     observe_source "$pkg_name" "$latest"
-    if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved &&
-      [[ -z "$(source_map_diff "$pkg_file" accept_moved current_source)" ]]; then
-      SOURCE_FLAG=accept
+    if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved; then
+      source_diff=$(source_map_diff "$pkg_file" accept_moved current_source) || return 1
+      [[ -n "$source_diff" ]] || SOURCE_FLAG=accept
     fi
   elif [[ "$MODE" == prepare || "$MODE" == publish ]]; then
     handed_source "$pkg_name"
+    # The job with the AUR key checks the accept of the check run against the YAML again
+    if [[ "$MODE" == publish && "$SOURCE_FLAG" == accept ]]; then
+      accepted=$(accept_named "$pkg_file" "$latest" "$current") || return 1
+      if [[ "$accepted" != yes ]]; then
+        log_err "Failed to check $pkg_name: the check run accepts sources that 'accept_moved' does not name"
+        echo "check_failed: the check run accepts sources that 'accept_moved' does not name" >"${STATUS_DIR}/${pkg_name}"
+        return
+      fi
+    fi
   fi
 
   # Checks of the sources push nothing, because verify takes the files of the AUR alone
@@ -1526,20 +1577,26 @@ declare -A REST_FILES=()
 # counts more than 1000 a day as bulk, and a run each hour gives 40
 declare -A HOST_BUDGET=([repology]="${AURTOMATOR_REPOLOGY_BUDGET:-40}")
 declare -A HOST_OF=([repology]=repology.org) HELD_FILES=()
-declare -a repology_files=()
+declare -a repology_files=() row_lines
 if [[ "$MODE" == check ]]; then
   scan=()
   for pkg_file in "${check_files[@]}"; do
     [[ ! -f "$pkg_file" || -L "$pkg_file" ]] || scan+=("$pkg_file")
   done
   # Each field starts with x, since read joins the tabs around an empty one
-  while IFS=$'\t' read -r pkg_file strategy asset project regex; do
+  rows=$(package_rows '[filename, .strategy // "", .upstream.asset_regex // "", .upstream.project // "", .upstream.tag_version_regex // ""] |
+    map("x" + tostring) | join("\t")' "${scan[@]}")
+  text_lines row_lines "$rows"
+  for row in "${row_lines[@]}"; do
+    IFS=$'\t' read -r pkg_file strategy asset project regex <<<"$row"
     pkg_file=${pkg_file#x} strategy=${strategy#x} asset=${asset#x} project=${project#x} regex=${regex#x}
     case $strategy in
       github-release)
         url="https://api.github.com/repos/$project/releases/latest"
         [[ -z "$regex" ]] || url="https://api.github.com/repos/$project/releases?per_page=100&page=1"
-        if [[ -n "$asset" || -z "${AURTOMATOR_RUN_CACHE:-}" || ! -f "$(_github_cached "$url")" ]]; then
+        cached=""
+        [[ -z "${AURTOMATOR_RUN_CACHE:-}" ]] || cached=$(_github_cached "$url")
+        if [[ -n "$asset" || ! -f "$cached" ]]; then
           REST_FILES[$pkg_file]=1
         fi
         ;;
@@ -1548,8 +1605,7 @@ if [[ "$MODE" == check ]]; then
       github-tag) REST_FILES[$pkg_file]=1 ;;
       repology) repology_files+=("$pkg_file") ;;
     esac
-  done < <(package_rows '[filename, .strategy // "", .upstream.asset_regex // "", .upstream.project // "", .upstream.tag_version_regex // ""] |
-    map("x" + tostring) | join("\t")' "${scan[@]}")
+  done
   [[ -n "${GITHUB_TOKEN:-}" ]] || REST_FILES=()
   # Each run takes the next packages after those of the run before, by its number
   budget=${HOST_BUDGET[repology]}
@@ -1604,7 +1660,12 @@ mark_rest_unchecked() {
 plain_files=()
 companion_files=()
 for pkg_file in "${check_files[@]}"; do
-  if [[ -f "$pkg_file" && ! -L "$pkg_file" && -n "$(pkg_get "$pkg_file" '.upstream.pin_from // ""' 2>/dev/null)" ]]; then
+  # Files that yq cannot read go with the others, and their check reports them
+  pin_from=""
+  if [[ -f "$pkg_file" && ! -L "$pkg_file" ]]; then
+    pin_from=$(pkg_get "$pkg_file" '.upstream.pin_from // ""' 2>/dev/null) || pin_from=""
+  fi
+  if [[ -n "$pin_from" ]]; then
     companion_files+=("$pkg_file")
   else
     plain_files+=("$pkg_file")
@@ -1696,7 +1757,9 @@ done >"${STATUS_DIR}/_packages"
 # The host of the request each failed check failed on, for the host issues
 hosts=$(
   for pkg_name in "${!FAILED_HOSTS[@]}"; do
-    if [[ -f "${STATUS_DIR}/${pkg_name}" && "$(<"${STATUS_DIR}/${pkg_name}")" == check_failed:* ]]; then
+    file_status=""
+    [[ ! -f "${STATUS_DIR}/${pkg_name}" ]] || file_status=$(<"${STATUS_DIR}/${pkg_name}") || exit 1
+    if [[ "$file_status" == check_failed:* ]]; then
       printf '%s\t%s\n' "$pkg_name" "${FAILED_HOSTS[$pkg_name]}"
     fi
   done | LC_ALL=C sort
@@ -1713,7 +1776,11 @@ if [[ "$MODE" == "publish" ]]; then
   done
   # One yq call reads every package, and each field starts with x, since read joins the tabs around an empty one
   declare -A rows_read=()
-  while IFS=$'\t' read -r pkg_file pkg_name current arches_out; do
+  rows=$(package_rows '[filename, .name // "", .current // "",
+    (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] | map("x" + tostring) | join("\t")' "${scan[@]}")
+  text_lines row_lines "$rows"
+  for row in "${row_lines[@]}"; do
+    IFS=$'\t' read -r pkg_file pkg_name current arches_out <<<"$row"
     pkg_file=${pkg_file#x} pkg_name=${pkg_name#x} current=${current#x} arches_out=${arches_out#x}
     rows_read[$pkg_file]=1
     stem=${pkg_file##*/}
@@ -1727,8 +1794,7 @@ if [[ "$MODE" == "publish" ]]; then
     [[ -n "$arches_out" ]] || continue
     (LC_ALL=C && [[ "$pkg_name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
     printf '%s\t%s\t%s\n' "$pkg_name" "$current" "$arches_out" >>"${STATUS_DIR}/_without"
-  done < <(package_rows '[filename, .name // "", .current // "",
-    (if (.arch_out | tag) == "!!map" then .arch_out | keys | join(" ") else "" end)] | map("x" + tostring) | join("\t")' "${scan[@]}")
+  done
   # YAMLs that yq cannot read give their name alone, which keeps the arch issue of that name
   for pkg_file in "${scan[@]}"; do
     stem=${pkg_file##*/}
@@ -1741,7 +1807,8 @@ fi
 errors=0
 for status_file in "$STATUS_DIR"/*; do
   [[ -f "$status_file" ]] || continue
-  case "$(<"$status_file")" in
+  file_status=$(<"$status_file")
+  case "$file_status" in
     check_failed:* | update_failed:*) ((errors++)) || true ;;
   esac
 done

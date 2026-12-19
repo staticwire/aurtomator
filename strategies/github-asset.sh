@@ -14,7 +14,8 @@ source "${SCRIPT_DIR}/../scripts/lib/common.sh"
 pkg_file=$(pkg_file "$NAME")
 owner_repo=$(pkg_get "$pkg_file" .upstream.project)
 tag=$(pkg_get "$pkg_file" '.upstream.tag // ""')
-mapfile -t assets < <(pkg_get "$pkg_file" '.upstream.assets // [] | .[]')
+declare -a assets
+output_lines assets pkg_get "$pkg_file" '.upstream.assets // [] | .[]' || exit 1
 
 if [[ -z "$tag" || "$tag" == "null" ]]; then
   echo "Missing 'upstream.tag' in package YAML" >&2
@@ -31,7 +32,8 @@ release=$(github_api "https://api.github.com/repos/${owner_repo}/releases/tags/$
   exit 1
 }
 
-if [[ $(echo "$release" | yq -p json -r '.assets | tag') != "!!seq" ]]; then
+assets_tag=$(yq -p json -r '.assets | tag' <<<"$release")
+if [[ "$assets_tag" != "!!seq" ]]; then
   echo "No release found for tag '${tag}' in ${owner_repo}" >&2
   exit 1
 fi

@@ -70,9 +70,10 @@ trap 'rm -f "$err_file"' EXIT
 # Print the release of tag $1; fail with 2 for a tag without a release and for a draft, which GitHub
 # answers with 404, and http_get adds its message
 release_of() {
-  local not_found='returned error: 404(, .*)?$'
+  local not_found='returned error: 404(, .*)?$' err
   github_api "${api}/releases/tags/$(url_path "$1")" 2>"$err_file" && return 0
-  [[ "$(<"$err_file")" =~ $not_found ]] && return 2
+  err=$(<"$err_file") || err=""
+  [[ "$err" =~ $not_found ]] && return 2
   cat "$err_file" >&2
   log_err "Failed to read the release of tag $1 of ${project}"
   return 1
@@ -106,14 +107,15 @@ tag_date() {
 # Set START to date $1 of PKGVER, or to the earlier date of the oldest version after the newest one with
 # its asset that the strategy takes, as upstream can publish versions less than ASSET_WAIT apart
 wait_start() {
-  local current strategy taken pairs tag pkgver line newest releases release name date now dated=""
-  local -a after=() names=()
+  local current strategy regex="" taken pairs tag pkgver line newest releases release prerelease name date now dated=""
+  local -a after=() rest names=()
   START=$1
-  current=$(pkg_get "$PKG_FILE" '.current // ""')
+  current=$(pkg_get "$PKG_FILE" '.current // ""') || return 1
   [[ -n "$current" ]] || return 0
-  strategy=$(pkg_get "$PKG_FILE" '.strategy // ""')
+  strategy=$(pkg_get "$PKG_FILE" '.strategy // ""') || return 1
   taken=$tags
-  if [[ "$strategy" == github-tag && -z "$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""')" ]]; then
+  [[ "$strategy" != github-tag ]] || regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""') || return 1
+  if [[ "$strategy" == github-tag && -z "$regex" ]]; then
     taken=$(release_tags "$tags")
   fi
   pairs=$(tag_pkgvers "$PKG_FILE" <<<"$taken") || return 1
@@ -136,17 +138,25 @@ wait_start() {
     for line in "${after[@]}"; do
       (($(vercmp "${line#*$'\t'}" "${newest#*$'\t'}") <= 0)) || newest=$line
     done
-    mapfile -t after < <(printf '%s\n' "${after[@]}" | grep -vxF -e "$newest")
+    rest=()
+    for line in "${after[@]}"; do
+      [[ "$line" == "$newest" ]] || rest+=("$line")
+    done
+    after=("${rest[@]}")
     tag=${newest%%$'\t'*}
     date=""
     release=$(TAG=$tag yq -p json -o json -I0 'map(select(.tag_name == strenv(TAG) and .draft != true)) | .[0]' \
       <<<"$releases") || return 1
-    if [[ "$release" != null ]] && [[ "$strategy" != github-release || "$(yq -p json -r '.prerelease' <<<"$release")" != true ]]; then
-      mapfile -t names < <(yq -p json -r '.assets[].name' <<<"$release")
+    prerelease=""
+    if [[ "$release" != null && "$strategy" == github-release ]]; then
+      prerelease=$(yq -p json -r '.prerelease' <<<"$release") || return 1
+    fi
+    if [[ "$release" != null && "$prerelease" != true ]]; then
+      output_lines names yq -p json -r '.assets[].name' <<<"$release" || return 1
       for name in "${names[@]}"; do
         [[ ! "$name" =~ $asset_regex ]] || return 0
       done
-      date=$(yq -p json -r '.published_at // ""' <<<"$release")
+      date=$(yq -p json -r '.published_at // ""' <<<"$release") || return 1
     elif [[ "$release" == null && "$strategy" != github-release && -z "$dated" ]]; then
       dated=1
       date=$(tag_date "$tag") || return 1
@@ -179,7 +189,7 @@ if ((rc == 2)); then
 fi
 
 published=$(yq -p json -r '.published_at // ""' <<<"$release")
-mapfile -t names < <(yq -p json -r '.assets[].name' <<<"$release")
+output_lines names yq -p json -r '.assets[].name' <<<"$release" || exit 1
 matches=()
 values=()
 for name in "${names[@]}"; do

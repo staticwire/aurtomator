@@ -27,7 +27,8 @@ if [[ -n "$tag_version_regex" ]]; then
   }
   if [[ -z "$release" ]]; then
     # Empty lists say nothing about the regex
-    if [[ "$(github_api "${api}/releases?per_page=1" | yq -p json 'length')" == 0 ]]; then
+    count=$(github_api "${api}/releases?per_page=1" | yq -p json 'length') || count=""
+    if [[ "$count" == 0 ]]; then
       echo "The release list of ${owner_repo} is empty" >&2
     else
       echo "No release of ${owner_repo} outside pre-releases among the newest 1000 has a tag that 'tag_version_regex' '${tag_version_regex}' matches; 'github-nightly' with 'nightly_tag_regex' reads pre-releases" >&2
@@ -40,9 +41,14 @@ else
     # GitHub answers 404 when every release is a pre-release or there is
     # none, and the list tells these apart from a failed request
     releases=$(github_api "${api}/releases?per_page=100") || releases=""
-    if [[ -n "$releases" && "$(yq -p json 'length' <<<"$releases")" == 0 ]]; then
+    count="" stable_count=""
+    if [[ -n "$releases" ]]; then
+      count=$(yq -p json 'length' <<<"$releases") || count=""
+      stable_count=$(yq -p json '[.[] | select(.prerelease != true)] | length' <<<"$releases") || stable_count=""
+    fi
+    if [[ "$count" == 0 ]]; then
       echo "${owner_repo} has no releases; 'github-tag' reads its tags" >&2
-    elif [[ -n "$releases" && "$(yq -p json '[.[] | select(.prerelease != true)] | length' <<<"$releases")" == 0 ]]; then
+    elif [[ "$stable_count" == 0 ]]; then
       echo "${owner_repo} has no release outside pre-releases, which /releases/latest leaves out; 'github-nightly' with 'nightly_tag_regex' reads pre-releases" >&2
     else
       echo "Failed to fetch latest release for ${owner_repo}" >&2

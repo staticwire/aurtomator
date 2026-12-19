@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # hand-over.sh - Copy what builder wrote in WORK as data, once no process of builder runs:
-# the handoff into DATA/upload, the statuses into DATA/statuses, and the README, the YAMLs
-# and the table pages into RESULTS. With PACKAGE set, only the handoff of that package.
+# the handoff into DATA/upload, the statuses into DATA/statuses, the YAMLs into DATA/packages, and
+# the README, the push keys of those YAMLs over the YAMLs of the checkout and the table pages into
+# RESULTS. With PACKAGE set, only the handoff of that package.
 
 set -euo pipefail
 
@@ -37,12 +38,16 @@ name_re='[a-z0-9][a-z0-9.+_-]*'
 if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
   # The key files of a package pass together, at most 32 of 256 KiB in all, or none of them
   declare -A key_count=() key_bytes=() keys_over=()
+  # Variables hold no NUL, so the list goes through a file
+  list=$(mktemp) || exit 1
+  (cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null) >"$list" || true
   while IFS=' ' read -r -d '' size f; do
     [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
     name=${BASH_REMATCH[1]}
     key_count[$name]=$((${key_count[$name]:-0} + 1))
     key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
-  done < <(cd "$WORK/handoff" && find prepared -type f -printf '%s %p\0' 2>/dev/null || true)
+  done <"$list"
+  rm -f -- "$list"
   for name in "${!key_count[@]}"; do
     count=${key_count[$name]} bytes=${key_bytes[$name]}
     if ((count > 32 || bytes > 262144)); then
@@ -74,15 +79,33 @@ if [[ -d "$WORK/.status" && ! -L "$WORK/.status" ]]; then
   done
 fi
 take README.md "$RESULTS/README.md" "$results_max"
+pushed='"current", "current_asset", "current_source", "last_updated", "arch_wait", "arch_out"'
+# Writes to $3 the package YAML $2 with the values of the keys that a push writes, and the removal of
+# accept_moved, from the YAML $1 of builder, and $2 itself when those values are the same
+push_keys() {
+  local marks new old
+  # Publish writes no anchor or alias, and JSON output would expand the aliases of builder
+  marks=$(yq "[.[$pushed] | .. | select(kind == \"alias\" or anchor != \"\")] | length" "$1") || return 1
+  [[ "$marks" == 0 ]] || return 1
+  new=$(yq -o json -I0 "[.[$pushed], has(\"accept_moved\")]" "$1") || return 1
+  old=$(yq -o json -I0 "[.[$pushed], has(\"accept_moved\")]" "$2") || return 1
+  cp -- "$2" "$3" || return 1
+  [[ "$new" != "$old" ]] || return 0
+  # shellcheck disable=SC2016 # yq variables
+  BUILDER_YML=$1 yq -i "(load(strenv(BUILDER_YML)) | ... comments = \"\") as \$b |
+    (\$b | keys | .[] | select(. == ($pushed))) as \$k ireduce (.; .[\$k] = \$b[\$k]) |
+    ($pushed, \"accept_moved\") as \$k ireduce (.; del(.[\$k] | select(\$b | has(\$k) | not)))" "$3"
+}
 refused=""
 if [[ -d "$WORK/packages" && ! -L "$WORK/packages" ]]; then
   for f in "$WORK"/packages/*.yml; do
     name=${f##*/}
     [[ "$name" =~ ^${name_re}\.yml$ ]] || continue
-    take "packages/$name" "$RESULTS/packages/$name" "$results_max"
+    take "packages/$name" "$DATA/packages/$name" "$results_max"
     # The commit takes the YAMLs of the checkout alone
-    if [[ -f "$RESULTS/packages/$name" && -f "packages/$name" && ! -L "packages/$name" ]] &&
-      ! "${BASH_SOURCE[0]%/*}/state-only.sh" "$RESULTS/packages/$name" "packages/$name"; then
+    [[ -f "$DATA/packages/$name" && -f "packages/$name" && ! -L "packages/$name" ]] || continue
+    if ! "${BASH_SOURCE[0]%/*}/state-only.sh" "$DATA/packages/$name" "packages/$name" ||
+      ! push_keys "$DATA/packages/$name" "packages/$name" "$RESULTS/packages/$name"; then
       rm -f -- "$RESULTS/packages/$name"
       echo "::error::builder changed packages/$name past the keys that a push writes, so 'Hand over' refuses it"
       refused=1

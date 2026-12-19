@@ -217,7 +217,8 @@ run_package() {
     echo "::group::$pkg"
     echo "::stop-commands::$token"
     cat "$log"
-    [[ -z "$(tail -c 1 "$log")" ]] || echo
+    last_char=$(tail -c 1 "$log") || last_char=""
+    [[ -z "$last_char" ]] || echo
     echo "::$token::"
     cat "$host"
     echo "::endgroup::"

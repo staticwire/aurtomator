@@ -103,7 +103,7 @@ audit_pkgbuild() {
   # Real hashes of remote sources make update-pkg.sh run updpkgsums, which would hash a SKIP
   # that makepkg does not write itself; local files of the AUR repo keep their hash
   local -a fixed
-  mapfile -t fixed < <(fixed_skip_sources "$pkgbuild")
+  output_lines fixed fixed_skip_sources "$pkgbuild" || return 1
   if ((${#fixed[@]} > 0)) && has_remote_hash "$pkgbuild"; then
     log_err "BLOCKED: 'SKIP' checksums mixed with real hashes for remote sources."
     log_err "  'updpkgsums' runs for the real hashes and would turn the 'SKIP' of these sources into a hash, which the check of the prepared files refuses:"

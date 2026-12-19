@@ -229,8 +229,8 @@ verify_prepared_sums() {
   local -x LC_ALL=C
   local aur_dir="$1" prepared="$2" downloads="$3" moved="${4:-}"
   local -A srcinfo=() pkgbuild=()
-  local -a lines=() keys=() sums=() sources=()
-  local line key value algo i actual
+  local -a lines=() sum_lines keys=() sums=() sources=()
+  local line key value algo i actual text
 
   # mapfile, as check_prepared_srcinfo reads it: a last line without a
   # newline counts
@@ -246,10 +246,14 @@ verify_prepared_sums() {
     fi
   done
 
-  while IFS=$'\t' read -r _ key value; do
+  text=$(_pkgbuild_parts "${prepared}/PKGBUILD") || return 1
+  text=$(grep $'^SUMVAL\t' <<<"$text") || (($? == 1)) || return 1
+  text_lines sum_lines "$text"
+  for line in "${sum_lines[@]}"; do
+    IFS=$'\t' read -r _ key value <<<"$line"
     [[ -n "${pkgbuild[$key]+set}" ]] || keys+=("$key")
     pkgbuild[$key]+="${value}"$'\n'
-  done < <(_pkgbuild_parts "${prepared}/PKGBUILD" | grep $'^SUMVAL\t')
+  done
 
   for key in "${!srcinfo[@]}"; do
     if [[ "$key" == *sums* && -z "${pkgbuild[$key]+set}" ]]; then
@@ -264,8 +268,12 @@ verify_prepared_sums() {
       return 1
     fi
     algo="${key%%sums*}"
-    mapfile -t sums < <(printf '%s' "${pkgbuild[$key]}")
-    mapfile -t sources < <(printf '%s' "${srcinfo[source${key#*sums}]:-}")
+    # Each value ends in a line break, which the here-string puts back
+    sums=() sources=()
+    value=${pkgbuild[$key]}
+    [[ -z "$value" ]] || mapfile -t sums <<<"${value%$'\n'}"
+    value=${srcinfo[source${key#*sums}]:-}
+    [[ -z "$value" ]] || mapfile -t sources <<<"${value%$'\n'}"
     if [[ "${#sums[@]}" -ne "${#sources[@]}" ]]; then
       log_err "Prepared '.SRCINFO' has ${#sums[@]} ${key} for ${#sources[@]} sources"
       return 1

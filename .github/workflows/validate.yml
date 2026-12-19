@@ -44,8 +44,10 @@ jobs:
             exit 1
           fi
           # Second tags at the commit can have no release, so each tag gets its turn, newest first
-          mapfile -t found < <(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
+          found_tags=$(awk -v sha="$SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
             sub(/^refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2 }' <<<"$tags" | sort -Vru)
+          found=()
+          [[ -z "$found_tags" ]] || mapfile -t found <<<"$found_tags"
           if ((${#found[@]} == 0)); then
             echo "::error::$SHA is the commit of no release tag of $REPO; './aurtomator.sh pin vX.Y.Z' pins the commit of a release"
             exit 1
@@ -54,12 +56,14 @@ jobs:
           for tag in "${found[@]}"; do
             # gh prints the JSON of an answer with an error status too
             if ! release=$(gh api "repos/$REPO/releases/tags/$tag"); then
-              if [[ "$(jq -r '.status? // empty' <<<"$release" 2>/dev/null)" == 404 ]]; then
+              status=$(jq -r '.status? // empty' <<<"$release" 2>/dev/null) || status=""
+              if [[ "$status" == 404 ]]; then
                 reasons+=("$REPO has no release $tag")
               else
                 reasons+=("Could not read release $tag of $REPO from the GitHub API")
               fi
-            elif [[ "$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release")" != true ]]; then
+            elif ! published=$(jq -r --arg tag "$tag" '.tag_name == $tag and .draft == false and .immutable == true' <<<"$release") ||
+              [[ "$published" != true ]]; then
               reasons+=("$tag of $REPO is no published immutable release")
             else
               echo "tag=$tag" >>"$GITHUB_OUTPUT"
@@ -91,7 +95,8 @@ jobs:
             exit 1
           fi
           # The attestation binds the archive to its commit alone, so an older archive passes it under a new tag
-          if [[ "$(tar -xzOf "$RUNNER_TEMP/$archive" "aurtomator-${TAG#v}/VERSION" 2>/dev/null)" != "${TAG#v}" ]]; then
+          version=$(tar -xzOf "$RUNNER_TEMP/$archive" "aurtomator-${TAG#v}/VERSION" 2>/dev/null) || version=""
+          if [[ "$version" != "${TAG#v}" ]]; then
             echo "::error::The archive $archive of release $TAG of $REPO holds no VERSION ${TAG#v}"
             exit 1
           fi
@@ -148,6 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The steps after it check the packages that the push or the pull request adds or changes, and all,
@@ -233,6 +239,8 @@ jobs:
             touch "$WORK/maintainers"
           else
             install -d -m 0700 "$WORK/maintainers"
+            list=$(mktemp)
+            find maintainers -mindepth 1 -maxdepth 1 -print0 >"$list"
             while IFS= read -r -d '' f; do
               if [[ -L "$f" ]]; then
                 ln -s /nonexistent "$WORK/$f"
@@ -241,7 +249,8 @@ jobs:
               else
                 mkdir -- "$WORK/$f"
               fi
-            done < <(find maintainers -mindepth 1 -maxdepth 1 -print0)
+            done <"$list"
+            rm -f -- "$list"
           fi
           chown -R builder:builder "$WORK"
           # The runner ignores workflow commands until it reads the token, which builder never sees.
@@ -330,7 +339,7 @@ jobs:
               bad=1
             elif [[ "$kind" == rules ]]; then
               rules+=("$name")
-            elif [[ "$MOVED" != true || -n "${changed[packages/$name.yml]:-}" ]]; then
+            elif [[ "$MOVED" != true || -n "${changed["packages/$name.yml"]:-}" ]]; then
               bad=1
             elif [[ "$kind" == failed ]]; then
               echo "::warning file=packages/$name.yml::The 'requires' rules of this aurtomator cannot read the requirements of $name, so the check of its next version fails; the log of this step says why"
@@ -364,7 +373,7 @@ jobs:
           exit "$fail"
 
       - name: Stop builder
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
   # Times the requires rules of the packages whose requirements the job packages read, 8 to a job and one
@@ -411,6 +420,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # builder runs the rules on copies of all YAMLs, which upstream.pin_from of a package reads. Pin moves
@@ -494,7 +504,7 @@ jobs:
           exit "$fail"
 
       - name: Stop builder
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
   # The one check of this workflow that a ruleset can require, since the number of rules jobs follows the

@@ -443,6 +443,62 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/checked.bash")" = "echo bash" ]
 }
 
+# Runs the lint step that refuses outputs whose exit code bash drops in workspace $1, with a docker
+# that hands over shfmt $2 from /bin/shfmt of the container it creates
+run_dropped_codes() {
+  local bin="$BATS_TEST_TMPDIR/bin" runner
+  mkdir -p "$bin"
+  runner=$(mktemp -d "$BATS_TEST_TMPDIR/runner.XXXX")
+  cat >"$bin/docker" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  create) echo c0ffee ;;
+  cp) [[ "$2" == c0ffee:/bin/shfmt ]] && cp -- "$SHFMT_BIN" "$3" ;;
+  rm) [[ "$2" == c0ffee ]] ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/docker"
+  yq '.jobs.lint.steps[] | select(.name == "Refuse outputs whose exit code bash drops") | .run' \
+    "$GITHUB_DIR/workflows/ci.yml" >"$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$1" PATH="$bin:$PATH" SHFMT_BIN="$2" RUNNER_TEMP="$runner" IMAGE=shfmt \
+    bash -e "$BATS_TEST_TMPDIR/step.sh"
+}
+
+@test "ci: the lint job names each \$() in [[ ]], case and <<<, and each <() and >(), of scripts and run blocks" {
+  local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
+  shfmt_bin=$(command -v shfmt)
+  mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
+  # Outputs read into variables, and $() as a word of a command, keep the exit code
+  printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
+  printf '%s\n' 'read -r a <<<"$(date)"' >"$ws/scripts/a.sh"
+  printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
+  printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
+  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
+    '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' >"$ws/.github/workflows/w.yml"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - name: Write' '      shell: sh' \
+    '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 1 ]
+  [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $() in <<<' \
+    '::error::scripts/lib/b.sh:2: $() in [[ ]]' '::error::strategies/c.sh:1: $() in case' \
+    '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
+    '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
+  for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
+    echo 'x=$(date)' >"$ws/$file"
+  done
+  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - run: echo "$(date)"' >"$ws/.github/workflows/w.yml"
+  printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - shell: sh' '      run: echo "$(date)"' \
+    >"$ws/.github/actions/one/action.yml"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  printf '%s\n' 'if then' >"$ws/scripts/d.sh"
+  run_dropped_codes "$ws" "$shfmt_bin"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::shfmt cannot parse scripts/d.sh"* ]]
+}
+
 # The lint steps check only the files they name: shellcheck -x reads a
 # sourced file but reports nothing in it, and shfmt does not read it
 @test "ci: shellcheck and shfmt check every script in scripts and strategies" {
@@ -1283,10 +1339,20 @@ action_run() {
     run yq -o=json -I=0 ".jobs.$job.steps[$((at + 1))] | [.name, .uses]" "$CHECK_UPDATES"
     [ "$output" = '["Add builder","./aurtomator/.github/actions/add-builder"]' ]
     run yq -o=json -I=0 ".jobs.$job.steps[] | select(.name == \"Stop builder\") | [.uses, .if, .id]" "$CHECK_UPDATES"
-    [ "$output" = '["./aurtomator/.github/actions/stop-builder","always()","stop"]' ]
+    [ "$output" = "[\"./aurtomator/.github/actions/stop-builder\",\"always() && steps.builder.outcome != 'skipped'\",\"stop\"]" ]
   done
   run yq '[.jobs[].steps[] | select(.name == "Close files to builder" or .name == "Check builder" or (.name == "Add builder" and has("run")) or (.name == "Stop builder" and has("run")))] | length' "$CHECK_UPDATES"
   [ "$output" = 0 ]
+}
+
+# Jobs that fail before Add builder have no builder and no aurtomator/ with the action
+@test "check-updates and validate: Stop builder runs in each job that reached Add builder" {
+  local file
+  for file in "$CHECK_UPDATES" "$VALIDATE"; do
+    run yq -o=json -I=0 '[.jobs[] | select(.steps[].name == "Stop builder") |
+      [(.steps[] | select(.name == "Add builder") | .id), (.steps[] | select(.name == "Stop builder") | .if)]] | unique' "$file"
+    [ "$output" = "[[\"builder\",\"always() && steps.builder.outcome != 'skipped'\"]]" ]
+  done
 }
 
 @test "check-updates: every job checks out aurtomator at the SHA of the called workflow" {
@@ -2116,7 +2182,7 @@ step_index() {
     # Hand over reads nothing while a process of builder may still run
     run yq -o=json -I=0 "[.jobs.$job.steps[$((builder + 1))], .jobs.$job.steps[$hand], .jobs.$job.steps[-1]] | map([.name, .if, .id])" "$CHECK_UPDATES"
     [ "$status" -eq 0 ]
-    [ "$output" = "[[\"Stop builder\",\"always()\",\"stop\"],[\"Hand over\",\"always() && steps.stop.outcome == 'success'\",null],[\"Drop the checkouts\",\"always()\",null]]" ]
+    [ "$output" = "[[\"Stop builder\",\"always() && steps.builder.outcome != 'skipped'\",\"stop\"],[\"Hand over\",\"always() && steps.stop.outcome == 'success'\",null],[\"Drop the checkouts\",\"always()\",null]]" ]
     [ "$(step_run "$job" "Hand over")" = "$(step_run check "Hand over")" ]
     [ "$(step_run "$job" "Drop the checkouts")" = "$(step_run check "Drop the checkouts")" ]
     # Nothing after the step of builder runs as builder except the kill of Stop builder and the
@@ -3254,7 +3320,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$output" = $'_alerts\n_upstream\nfoo' ]
   [ "$(<"$BATS_TEST_TMPDIR/data/statuses/foo")" = "updated: 2.0" ]
   [ "$(<"$results/README.md")" = "new table" ]
-  run env LC_ALL=C ls -A "$results/packages"
+  run env LC_ALL=C ls -A "$BATS_TEST_TMPDIR/data/packages"
   [ "$output" = "foo.yml" ]
   [ "$(stat -c %a "$results")" = "700" ]
 }
@@ -3264,7 +3330,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
 @test "check-updates: Hand over refuses YAMLs of builder that change more than the state of a push" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
   mkdir -p "$ws/packages" "$work/packages"
-  for name in foo bar baz qux; do
+  for name in foo bar baz qux quux; do
     cat >"$ws/packages/$name.yml" <<'EOF'
 name: demo # the name
 strategy: github-release
@@ -3281,19 +3347,81 @@ EOF
   done
   yq -i '.current = "2.0.0" | .current_asset = "x" | .last_updated = "2026-12-16" | del(.accept_moved) |
     .current_source = {"commit": "0123456789abcdef0123456789abcdef01234567"} |
-    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567" |
-    .name line_comment = ""' "$work/packages/foo.yml"
+    .arch_wait = {"version": "2.0.0", "since": "2026-12-16T00:00:00Z"} | .arch_out.aarch64 = "0123456789abcdef0123456789abcdef01234567"' \
+    "$work/packages/foo.yml"
   yq -i '.upstream.project = "other/demo"' "$work/packages/bar.yml"
   yq -i '.accept_moved.aur = "fedcba9876543210fedcba9876543210fedcba98"' "$work/packages/baz.yml"
   # Rebuilds of another archive of the same commit keep current and current_source
   yq -i 'del(.accept_moved) | .last_updated = "2026-12-16"' "$work/packages/qux.yml"
+  # Publish writes no anchor or alias, and JSON output would expand the aliases
+  yq -i '.current = "2.0.0" | .current anchor = "v" | .last_updated alias = "v"' "$work/packages/quux.yml"
   run_hand_over_step
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::"*"packages/bar.yml"* ]]
   [[ "$output" == *"::error::"*"packages/baz.yml"* ]]
+  [[ "$output" == *"::error::"*"packages/quux.yml"* ]]
   run env LC_ALL=C ls -A "$results/packages"
   [ "$output" = $'foo.yml\nqux.yml' ]
   cmp "$work/packages/foo.yml" "$results/packages/foo.yml"
+}
+
+@test "check-updates: Hand over writes the YAML of the checkout with the values of the keys of a push from builder" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results" name
+  mkdir -p "$ws/packages" "$work/packages"
+  for name in foo bar baz; do
+    cat >"$ws/packages/$name.yml" <<'EOF'
+# Demo package
+name: demo # the name
+strategy: github-release
+upstream:
+    project: demo/demo # the project
+current: 1.0.0 # the version
+current_source:
+    commit: 0123456789abcdef0123456789abcdef01234567
+accept_moved:
+    aur: 0123456789abcdef0123456789abcdef01234567
+arch_wait:
+    version: 1.0.0
+    since: "2026-12-01T00:00:00Z"
+EOF
+    cp "$ws/packages/$name.yml" "$work/packages/$name.yml"
+  done
+  yq -i '. head_comment = "builder head" | . foot_comment = "builder foot" | .current = "2.0.0" |
+    .current line_comment = "builder line" | .last_updated = "2026-12-16"' "$work/packages/foo.yml"
+  yq -i '.current = .current' "$work/packages/bar.yml"
+  yq -i 'del(.current_source, .arch_wait, .accept_moved) | .current = "2.0.0"' "$work/packages/baz.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  run ! grep -q builder "$results/packages/foo.yml"
+  [ "$(yq -o json -I0 '[.current, .last_updated, (.name | line_comment), (.upstream.project | line_comment)]' "$results/packages/foo.yml")" = \
+    '["2.0.0","2026-12-16","the name","the project"]' ]
+  cmp "$ws/packages/bar.yml" "$results/packages/bar.yml"
+  [ "$(yq -o json -I0 '[has("current_source"), has("arch_wait"), has("accept_moved"), .current]' "$results/packages/baz.yml")" = \
+    '[false,false,false,"2.0.0"]' ]
+}
+
+# The commit takes no YAML whose checkout copy is a link, so Hand over compares no YAML of builder with the target
+@test "check-updates: Hand over compares no YAML of builder with a checkout YAML that is a link" {
+  local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
+  mkdir -p "$ws/packages" "$work/packages"
+  printf '%s\n' "name: foo" "strategy: github-release" "upstream:" "  project: demo/demo" "current: 1.0.0" >"$BATS_TEST_TMPDIR/foo.yml"
+  ln -s "$BATS_TEST_TMPDIR/foo.yml" "$ws/packages/foo.yml"
+  cp "$BATS_TEST_TMPDIR/foo.yml" "$work/packages/foo.yml"
+  yq -i '.upstream.project = "other/demo"' "$work/packages/foo.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [ ! -e "$results/packages/foo.yml" ]
+}
+
+@test "check-updates: Hand over copies no YAML whose name holds a package name with more after it" {
+  local work="$BATS_TEST_TMPDIR/work" results="$BATS_TEST_TMPDIR/results"
+  mkdir -p "$work/packages"
+  echo "current: 2.0" >"$work/packages/foo.yml"
+  echo "current: 2.0" >"$work/packages/a.yml%.yml"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  run env LC_ALL=C ls -A "$BATS_TEST_TMPDIR/data/packages"
+  [ "$output" = "foo.yml" ]
 }
 
 # update-readme.sh writes a page of the package table for each first letter past the limit of the README
@@ -3383,7 +3511,7 @@ EOF
   [ ! -e "$BATS_TEST_TMPDIR/data/statuses/_upstream" ]
   [ "$(<"$BATS_TEST_TMPDIR/data/statuses/foo")" = "updated: 2.0" ]
   [ ! -e "$BATS_TEST_TMPDIR/results/README.md" ]
-  [ "$(stat -c %s "$BATS_TEST_TMPDIR/results/packages/foo.yml")" -eq $((16 * 1024 * 1024)) ]
+  [ "$(stat -c %s "$BATS_TEST_TMPDIR/data/packages/foo.yml")" -eq $((16 * 1024 * 1024)) ]
   [[ "$output" == *"::warning::handoff/prepared/foo/PKGBUILD is larger than 1048576 bytes"* ]]
   [[ "$output" == *"::warning::handoff/prepared/foo/base is larger than 64 bytes"* ]]
   [[ "$output" == *"::warning::handoff/status/foo is larger than 65536 bytes"* ]]
@@ -4673,8 +4801,8 @@ case "$endpoint" in
       git ls-tree -r -t -z "$(git write-tree --missing-ok)" |
         jq -Rs 'split("\u0000") | map(select(test("^[0-7]+ tree ")) | split("\t") | {key: (.[1:] | join("\t")), value: .[0][-40:]}) | from_entries'
     )
-    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" \
-      '{sha: "tree-of-head", tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
+    json=$(jq -n --argjson blobs "$blobs" --argjson ids "$ids" --arg cut "${GH_TREE_CUT:-}" \
+      '{sha: "tree-of-head", truncated: ($cut != ""), tree: (($ids | to_entries | map({path: .key, type: "tree", sha: .value})) + $blobs)}')
     ;;
   repos/owner/fork/git/blobs)
     sha=$(tail -n 1 "$GH_LOG.blobs" | jq -r .content | command -p base64 -d | git hash-object --stdin)
@@ -4699,7 +4827,7 @@ case "$endpoint" in
         [[ -n "$sha" ]] || sha=$(jq -j .content <<<"$entry" | git hash-object --stdin)
         [[ -z "${GH_TREE_DIFFERS:-}" ]] || sha=0000000000000000000000000000000000000000
         jq -c --arg sha "$sha" '{path, type, sha: $sha}' <<<"$entry"
-      done | jq -s '{sha: "tree", tree: .}')
+      done | jq -s --arg cut "${GH_NEW_TREE_CUT:-}" '{sha: "tree", truncated: ($cut != ""), tree: .}')
     ;;
   repos/owner/fork/git/commits) json='{"sha": "commit"}' ;;
   "repos/owner/fork/git/refs/heads/${GH_REF:-main}") json='{}' ;;
@@ -4717,7 +4845,8 @@ EOF
 # Runs the commit step of publish in the repository of make_commit_repo; gh takes the head of main
 # and its tree from $GH_HEAD and $GH_TREE, or from HEAD without them, and logs to $GH_LOG. gh refuses
 # a tree with the text of files with $GH_CONTENT_FAIL set, lists a wrong blob with $GH_TREE_DIFFERS,
-# and lists path $GH_TREE_KEEPS in the new tree when the tree request removes it
+# lists path $GH_TREE_KEEPS in the new tree when the tree request removes it, and marks the listing of
+# the tree of the head cut with $GH_TREE_CUT and the listing of the new tree with $GH_NEW_TREE_CUT
 run_commit_step() {
   local ws="$BATS_TEST_TMPDIR/ws" bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
@@ -4737,7 +4866,7 @@ EOF
   : >"$SUDO_LOG"
   step_run publish "Commit changes via API" >"$BATS_TEST_TMPDIR/step.sh"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" SUDO_LOG="$SUDO_LOG" REPO=owner/fork BRANCH="${COMMIT_BRANCH:-main}" GH_REF="${GH_REF:-main}" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" GH_TREE_CUT="${GH_TREE_CUT:-}" GH_NEW_TREE_CUT="${GH_NEW_TREE_CUT:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
     GH_CONTENT_FAIL="${GH_CONTENT_FAIL:-}" GH_TREE_DIFFERS="${GH_TREE_DIFFERS:-}" GH_TREE_KEEPS="${GH_TREE_KEEPS:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     RESULTS="$BATS_TEST_TMPDIR/results" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
@@ -4773,7 +4902,7 @@ run_defer_step() {
   ln -sfn "$BATS_TEST_DIRNAME/.." "$ws/aurtomator"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" REPO=owner/fork BRANCH="${DEFER_BRANCH:-main}" GH_REF="${GH_REF:-main}" DATA="$data" \
     GH_BLOBS="$BATS_TEST_TMPDIR/blobs" RUNNER_TEMP="$BATS_TEST_TMPDIR" \
-    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" \
+    GH_HEAD="${GH_HEAD:-$(git -C "$ws" rev-parse HEAD)}" GH_TREE_FAIL="${GH_TREE_FAIL:-}" GH_TREE_CUT="${GH_TREE_CUT:-}" \
     GH_TREE="${GH_TREE:-$(git -C "$ws" ls-tree -r HEAD | awk '{ print $4 " " $3 }')}" \
     GIT_TEST_ASSUME_DIFFERENT_OWNER=1 sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -4851,6 +4980,16 @@ deferred() {
   [ -f "$prepared/foo/PKGBUILD" ]
   [ ! -e "$prepared/bar" ]
   [ "$(deferred)" = bar ]
+}
+
+@test "check-updates: publish defers every package on a cut listing of the tree of the branch" {
+  local prepared="$BATS_TEST_TMPDIR/data/handoff/prepared"
+  make_commit_repo
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree README.md)" GH_TREE_CUT=1 run_defer_step foo bar
+  [ "$status" -eq 0 ]
+  [ ! -e "$prepared/foo" ]
+  [ ! -e "$prepared/bar" ]
+  [ "$(sort "$BATS_TEST_TMPDIR/data/handoff/status/_unverified")" = $'bar\nfoo' ]
 }
 
 @test "check-updates: publish defers nothing when the branch kept the YAMLs of the run" {
@@ -5105,6 +5244,35 @@ deferred() {
   GH_HEAD=$MOVED GH_TREE_FAIL=1 run_commit_step
   [ "$status" -ne 0 ]
   no_commit
+}
+
+# GitHub cuts the recursive listing of a tree past 100,000 entries or 7 MB
+@test "check-updates: the commit step fails on a cut listing of the tree of a moved head" {
+  make_commit_repo README.md="new table"
+  GH_HEAD=$MOVED GH_TREE="$(moved_tree packages/bar.yml)" GH_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  no_commit
+}
+
+@test "check-updates: the commit step stops on a cut listing of the new tree" {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  make_commit_repo README.md="new table"
+  GH_NEW_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
+  # Trees that only remove pages have no file whose sum a cut listing lacks
+  rm -rf "$ws" "$BATS_TEST_TMPDIR/results"
+  make_commit_repo
+  mkdir "$ws/table"
+  echo "old page c" >"$ws/table/c.md"
+  git -C "$ws" add table
+  git -C "$ws" -c user.name=t -c user.email=t@example.invalid commit -q -m pages
+  GH_NEW_TREE_CUT=1 run_commit_step
+  [ "$status" -ne 0 ]
+  jq -e '[.tree[] | [.path, .sha]] == [["table/c.md", null]]' "$GH_LOG.tree"
+  no_call "git/commits "
+  no_call "git/refs/heads/main "
 }
 
 @test "check-updates: the commit step adds the files of stats/ the checkout does not have yet" {
