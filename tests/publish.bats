@@ -2851,6 +2851,18 @@ use_source() {
   grep -q -- ' fetch -q --depth 1 --no-tags https://example.com/demo.git refs/tags/v1.1.0:refs/tags/v1.1.0$' "$TEST_TMPDIR/git-fetch-args"
 }
 
+# makepkg archives a git source with GIT_CONFIG_GLOBAL=/dev/null and its own system config
+@test "verify-pkg: checks a git source at a tag without the git config of the user" {
+  setup_verify
+  make_upstream
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  git config --file "$GIT_CONFIG_GLOBAL" tar.umask 0077
+  printf '[tar]\n\tumask = 0077\n' >"$TEST_TMPDIR/system-gitconfig"
+  GIT_CONFIG_SYSTEM="$TEST_TMPDIR/system-gitconfig" run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+}
+
 @test "verify-pkg: checks a git source at a commit as makepkg does" {
   setup_verify
   make_upstream
