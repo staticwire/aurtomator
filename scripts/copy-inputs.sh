@@ -88,7 +88,7 @@ else
     mapfile -t -d '' entries <"$list"
     rm -f -- "$list"
     for f in "${entries[@]}"; do
-      if [[ "${f#maintainers/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$f" && ! -L "$f" ]]; then
+      if [[ "${f#maintainers/}" =~ ^([0-9A-F]{40}|[0-9A-F]{64})\.asc$ && -f "$f" && ! -L "$f" ]]; then
         keys+=("$f")
       else
         others=$((others + 1))

@@ -77,8 +77,8 @@ aur_export() {
 # <fingerprint>.asc that holds that key alone; prints the reason and fails otherwise
 aur_maintainer_key() {
   local name="${2##*/}"
-  if [[ -L "$2" || ! -f "$2" || ! "$name" =~ ^[0-9A-F]{40}\.asc$ ]]; then
-    echo "no regular file named by a fingerprint of 40 uppercase hex digits"
+  if [[ -L "$2" || ! -f "$2" || ! "$name" =~ ^${PGP_FPR_RE}\.asc$ ]]; then
+    echo "no regular file named by a fingerprint of 40 or 64 uppercase hex digits"
   elif (($(stat -c %s -- "$2") > 65536)); then
     echo "larger than 64 KiB"
   # gpg imports a secret key and skips bytes around the armor, so the file is one public key block
@@ -110,7 +110,7 @@ aur_signers() {
       # publish gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
       nul_fields paths find_sorted "$2" -mindepth 1 -maxdepth 1 || return 1
       for path in "${paths[@]}"; do
-        if [[ "${path##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$path" && ! -L "$path" ]]; then
+        if [[ "${path##*/}" =~ ^${PGP_FPR_RE}\.asc$ && -f "$path" && ! -L "$path" ]]; then
           keys+=("$path")
         else
           others=$((others + 1))
@@ -207,7 +207,7 @@ aur_others() {
       }
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
-        if (field[2] ~ /^[GU]$/ && length(field[3]) == 40 && field[3] !~ /[^0-9A-F]/) next
+        if (field[2] ~ /^[GU]$/ && (length(field[3]) == 40 || length(field[3]) == 64) && field[3] !~ /[^0-9A-F]/) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
         # The key of a signature outside the keyring is the one the signature claims
