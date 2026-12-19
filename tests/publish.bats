@@ -5361,6 +5361,26 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
 }
 
+@test "check-all --publish: keeps the new version of a package whose bound ends past the deadline of the job" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 0
+  # 100 s and the 30 s of --kill-after end past a deadline 129 s ahead
+  run env AURTOMATOR_UPDATE_TIMEOUT=100 AURTOMATOR_PUBLISH_DEADLINE=$((EPOCHSECONDS + 129)) \
+    "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [ "$(failed_statuses "$TEST_TMPDIR/.status")" = "0" ]
+  run env AURTOMATOR_UPDATE_TIMEOUT=100 AURTOMATOR_PUBLISH_DEADLINE=$((EPOCHSECONDS + 200)) \
+    "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+}
+
 @test "check-all --publish: keeps the update failure the prepare run recorded" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo

@@ -1416,6 +1416,20 @@ action_run() {
   done
 }
 
+@test "check-updates: publish hands check-all.sh a deadline 21 minutes after its first step" {
+  local now deadline
+  [ "$(yq '.jobs.publish.steps[0] | [.name, .id] | join(" ")' "$CHECK_UPDATES")" = "Start start" ]
+  run yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env.AURTOMATOR_PUBLISH_DEADLINE' "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.start.outputs.deadline }}' ]
+  step_run publish Start >"$BATS_TEST_TMPDIR/step.sh"
+  now=$EPOCHSECONDS
+  run env GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  deadline=$(sed -n 's/^deadline=//p' "$BATS_TEST_TMPDIR/output")
+  [ "$((deadline - now))" -ge 1260 ]
+  [ "$((deadline - now))" -le 1262 ]
+}
+
 @test "check-updates: publish uploads its statuses only after Publish updates ran" {
   run yq -o=json -I=0 '[.jobs.publish.steps[] | select(.name == "Publish updates" or .name == "Upload statuses") | [.id, .if]]' "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
@@ -2398,7 +2412,7 @@ sudo_commands() {
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
     "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
-    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
+    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
   )
   for entry in "${expected[@]}"; do
     IFS=$'\t' read -r job name want readme <<<"$entry"
@@ -2910,14 +2924,14 @@ make_builder_inputs() {
   done
 }
 
-# check requires a branch before it installs anything, and the action of Add builder comes with the
-# checkout of aurtomator
+# check requires a branch before it installs anything, publish takes its deadline, and the action of
+# Add builder comes with the checkout of aurtomator
 @test "check-updates: check, rules, verify and publish install first and check out before Add builder" {
   local job first
   for job in check rules verify publish; do
     echo "$job"
     first=0
-    [[ "$job" != check ]] || first=1
+    [[ "$job" != check && "$job" != publish ]] || first=1
     run yq ".jobs.$job.steps[$first].name" "$CHECK_UPDATES"
     [ "$output" = "Install dependencies" ]
     [ "$(step_index "$job" Checkout)" -lt "$(step_index "$job" "Add builder")" ]

@@ -753,6 +753,12 @@ jobs:
       key-ending: ${{ steps.gpg.outputs.key-ending }}
 
     steps:
+      # Publishes start while their bound ends 21 minutes after this step, which leaves 9 minutes of the job
+      # to update-readme.sh, the stops, Hand over, Record statistics and the commit
+      - name: Start
+        id: start
+        run: echo "deadline=$((EPOCHSECONDS + 21 * 60))" >>"$GITHUB_OUTPUT"
+
       - name: Install dependencies
         run: |
           pacman-key --init
@@ -1075,9 +1081,10 @@ jobs:
         env:
           GIT_AUTHOR_NAME: ${{ secrets.AUR_GIT_NAME || 'aurtomator' }}
           GIT_AUTHOR_EMAIL: ${{ secrets.AUR_GIT_EMAIL || 'aurtomator@users.noreply.github.com' }}
+          AURTOMATOR_PUBLISH_DEADLINE: ${{ steps.start.outputs.deadline }}
         with:
           args: --publish handoff
-          keep-env: GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL
+          keep-env: GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE
           readme: "true"
           statuses: /data/status
           handoff: /data/handoff

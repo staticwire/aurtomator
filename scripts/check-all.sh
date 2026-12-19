@@ -58,6 +58,13 @@ CHECK_SPENT=$(env_seconds AURTOMATOR_CHECK_SPENT 0) || exit 1
 # Time budget of the publish loop, in seconds: no publish starts after it,
 # so the publish job ends within its 30 minutes
 PUBLISH_BUDGET=$(env_seconds AURTOMATOR_PUBLISH_BUDGET 1200) || exit 1
+# Epoch second of the workflow by which each publish ends with its bound, so update-readme.sh and the
+# steps after this script end within the 30 minutes of the job; empty outside the workflow
+PUBLISH_DEADLINE=${AURTOMATOR_PUBLISH_DEADLINE:-}
+if [[ -n "$PUBLISH_DEADLINE" ]] && ! (LC_ALL=C && [[ "$PUBLISH_DEADLINE" =~ ^[1-9][0-9]{0,11}$ ]]); then
+  log_err "'AURTOMATOR_PUBLISH_DEADLINE' must be an epoch second: ${PUBLISH_DEADLINE@Q}"
+  exit 1
+fi
 
 # Seconds of the budgets of check and publish that update-readme.sh takes after this script, and that
 # the list of the packages that miss a key takes after the loop of --rules-later
@@ -1123,6 +1130,12 @@ run_package() {
         # Later runs find the version again, as for a package the check run deferred
         if ((SECONDS >= PUBLISH_BUDGET - README_BUDGET)); then
           log_warn "$pkg_name: 'publish' ran out of its $((PUBLISH_BUDGET / 60)) minutes in this run"
+          printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
+          return
+        fi
+        # timeout ends a publish within UPDATE_TIMEOUT and the 30 s of --kill-after
+        if [[ -n "$PUBLISH_DEADLINE" ]] && ((EPOCHSECONDS + UPDATE_TIMEOUT + 30 > PUBLISH_DEADLINE)); then
+          log_warn "$pkg_name: 'publish' ran out of the time of its job in this run"
           printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           return
         fi
