@@ -465,13 +465,13 @@ EOF
     bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-@test "ci: the lint job names each \$() in [[ ]], case and <<<, and each <() and >(), of scripts and run blocks" {
+@test "ci: the lint job names each \$() in [[ ]], case, (( )), \$(( )) and <<<, and each <() and >(), of scripts and run blocks" {
   local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
   shfmt_bin=$(command -v shfmt)
   mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
   # Outputs read into variables, and $() as a word of a command, keep the exit code
   printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
-  printf '%s\n' 'read -r a <<<"$(date)"' >"$ws/scripts/a.sh"
+  printf '%s\n' 'read -r a <<<"$(date)"' '(( $(date) > 1 ))' 'echo $(( $(date) ))' >"$ws/scripts/a.sh"
   printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
   printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
   printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
@@ -481,6 +481,7 @@ EOF
   run_dropped_codes "$ws" "$shfmt_bin"
   [ "$status" -eq 1 ]
   [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $(...) in <<<' \
+    '::error::scripts/a.sh:2: $(...) in (( ))' '::error::scripts/a.sh:3: $(...) in $(( ))' \
     '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
     '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
     '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
