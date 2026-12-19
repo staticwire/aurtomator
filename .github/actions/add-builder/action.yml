@@ -3,7 +3,8 @@ description: >-
   Adds the unprivileged user builder, closes the checkout and the mounts of the
   runner to it, and fails when builder can write a file of the runner or of
   root steps, read the checkout, use the Docker socket or get a variable of the
-  runner. Runs after the checkouts, with aurtomator/ in the workspace.
+  runner. Runs after the checkouts, with aurtomator/ in the workspace, and with
+  id builder, which the condition of Stop builder reads.
 
 runs:
   using: composite

@@ -1339,10 +1339,20 @@ action_run() {
     run yq -o=json -I=0 ".jobs.$job.steps[$((at + 1))] | [.name, .uses]" "$CHECK_UPDATES"
     [ "$output" = '["Add builder","./aurtomator/.github/actions/add-builder"]' ]
     run yq -o=json -I=0 ".jobs.$job.steps[] | select(.name == \"Stop builder\") | [.uses, .if, .id]" "$CHECK_UPDATES"
-    [ "$output" = '["./aurtomator/.github/actions/stop-builder","always()","stop"]' ]
+    [ "$output" = "[\"./aurtomator/.github/actions/stop-builder\",\"always() && steps.builder.outcome != 'skipped'\",\"stop\"]" ]
   done
   run yq '[.jobs[].steps[] | select(.name == "Close files to builder" or .name == "Check builder" or (.name == "Add builder" and has("run")) or (.name == "Stop builder" and has("run")))] | length' "$CHECK_UPDATES"
   [ "$output" = 0 ]
+}
+
+# Jobs that fail before Add builder have no builder and no aurtomator/ with the action
+@test "check-updates and validate: Stop builder runs in each job that reached Add builder" {
+  local file
+  for file in "$CHECK_UPDATES" "$VALIDATE"; do
+    run yq -o=json -I=0 '[.jobs[] | select(.steps[].name == "Stop builder") |
+      [(.steps[] | select(.name == "Add builder") | .id), (.steps[] | select(.name == "Stop builder") | .if)]] | unique' "$file"
+    [ "$output" = "[[\"builder\",\"always() && steps.builder.outcome != 'skipped'\"]]" ]
+  done
 }
 
 @test "check-updates: every job checks out aurtomator at the SHA of the called workflow" {
@@ -2172,7 +2182,7 @@ step_index() {
     # Hand over reads nothing while a process of builder may still run
     run yq -o=json -I=0 "[.jobs.$job.steps[$((builder + 1))], .jobs.$job.steps[$hand], .jobs.$job.steps[-1]] | map([.name, .if, .id])" "$CHECK_UPDATES"
     [ "$status" -eq 0 ]
-    [ "$output" = "[[\"Stop builder\",\"always()\",\"stop\"],[\"Hand over\",\"always() && steps.stop.outcome == 'success'\",null],[\"Drop the checkouts\",\"always()\",null]]" ]
+    [ "$output" = "[[\"Stop builder\",\"always() && steps.builder.outcome != 'skipped'\",\"stop\"],[\"Hand over\",\"always() && steps.stop.outcome == 'success'\",null],[\"Drop the checkouts\",\"always()\",null]]" ]
     [ "$(step_run "$job" "Hand over")" = "$(step_run check "Hand over")" ]
     [ "$(step_run "$job" "Drop the checkouts")" = "$(step_run check "Drop the checkouts")" ]
     # Nothing after the step of builder runs as builder except the kill of Stop builder and the

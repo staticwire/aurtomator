@@ -189,6 +189,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # GitLab counts the requests of a token apart from the runner. Root parses none of the answers,
@@ -223,7 +224,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Takes what builder wrote as data, once no process of builder runs
@@ -519,6 +520,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The version of the check run, from which the rules run
@@ -538,7 +540,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Takes the file that builder wrote for this package as data, at most 64 KiB, in a directory of
@@ -614,6 +616,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The versions and the asset values that verify-pkg.sh checks against
@@ -714,7 +717,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       - *hand-over
@@ -769,6 +772,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       - name: Download statuses
@@ -1077,7 +1081,7 @@ jobs:
 
       - name: Stop builder
         id: stop
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
       # Stop builder ends ssh-agent with every SSH connection of builder, and the gpg-agent of root

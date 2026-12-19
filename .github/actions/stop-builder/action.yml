@@ -2,7 +2,9 @@ name: Stop builder
 description: >-
   Kills every process of builder and fails while one still runs or the process
   list fails, so the steps after it read what builder wrote once builder is
-  gone. Call it with if always() and id stop.
+  gone. Call it with id stop and with if always() && steps.builder.outcome !=
+  'skipped', where builder is the id of Add builder: jobs that fail before Add
+  builder have no builder and no aurtomator/ with this action.
 
 runs:
   using: composite

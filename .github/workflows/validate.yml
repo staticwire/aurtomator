@@ -153,6 +153,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # The steps after it check the packages that the push or the pull request adds or changes, and all,
@@ -372,7 +373,7 @@ jobs:
           exit "$fail"
 
       - name: Stop builder
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
   # Times the requires rules of the packages whose requirements the job packages read, 8 to a job and one
@@ -419,6 +420,7 @@ jobs:
           persist-credentials: false
 
       - name: Add builder
+        id: builder
         uses: ./aurtomator/.github/actions/add-builder # zizmor: ignore[self-repository] add-builder runs from the aurtomator/ checkout
 
       # builder runs the rules on copies of all YAMLs, which upstream.pin_from of a package reads. Pin moves
@@ -502,7 +504,7 @@ jobs:
           exit "$fail"
 
       - name: Stop builder
-        if: always()
+        if: always() && steps.builder.outcome != 'skipped'
         uses: ./aurtomator/.github/actions/stop-builder # zizmor: ignore[self-repository] stop-builder runs from the aurtomator/ checkout
 
   # The one check of this workflow that a ruleset can require, since the number of rules jobs follows the
