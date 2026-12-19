@@ -1238,8 +1238,9 @@ make_seed() {
 }
 
 # Runs the step that opens the pull request of the template in $SEED_DIR for v0.21.0, with a gh
-# that applies --jq to $PRS for the open pull requests of the branch, finds the branch when $BRANCH
-# is set, finds auto-merge on when $AUTO_ON is set and refuses auto-merge when $MERGE_FAIL is set
+# that applies --jq to the pull requests of $PRS whose head label is the head of the query, finds
+# the branch when $BRANCH is set, finds auto-merge on when $AUTO_ON is set and refuses auto-merge
+# when $MERGE_FAIL is set
 run_template_step() {
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin" "$BATS_TEST_TMPDIR/temp"
@@ -1247,7 +1248,11 @@ run_template_step() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 case "$*" in
-  "pr list "*) while (($#)) && [[ "$1" != --jq ]]; do shift; done; jq -r "$2" <<<"${PRS:-[]}" ;;
+  "api repos/owner/seed/pulls?"*)
+    head=${2##*head=}
+    while (($#)) && [[ "$1" != --jq ]]; do shift; done
+    jq --arg head "$head" 'map(select(.head.label == $head))' <<<"${PRS:-[]}" | jq -r "$2"
+    ;;
   "pr view "*) if [[ -n "${AUTO_ON:-}" ]]; then echo false; else echo true; fi ;;
   "pr create "*) echo https://github.com/owner/seed/pull/9 ;;
   "pr merge "*) [[ -z "${MERGE_FAIL:-}" ]] ;;
@@ -1276,10 +1281,10 @@ EOF
 @test "release-please: template turns on auto-merge of the open pull request of the release" {
   make_seed
   echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
-  PRS='[{"url": "https://github.com/owner/seed/pull/8", "isCrossRepository": false}]' run_template_step
+  PRS='[{"html_url": "https://github.com/owner/seed/pull/8", "head": {"label": "owner:chore/bump-v0.21.0"}}]' run_template_step
   [ "$status" -eq 0 ]
   [ "$(<"$GH_LOG")" = "$(printf '%s\n' \
-    'pr list -R owner/seed --head chore/bump-v0.21.0 --state open --json url,isCrossRepository --jq map(select(.isCrossRepository | not))[0].url // ""' \
+    'api repos/owner/seed/pulls?state=open&head=owner:chore/bump-v0.21.0 --jq .[0].html_url // ""' \
     'pr view -R owner/seed https://github.com/owner/seed/pull/8 --json autoMergeRequest --jq .autoMergeRequest == null' \
     'pr merge -R owner/seed --auto --squash https://github.com/owner/seed/pull/8')" ]
 }
@@ -1287,7 +1292,7 @@ EOF
 @test "release-please: template leaves the open pull request of the release with auto-merge on" {
   make_seed
   echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
-  AUTO_ON=1 PRS='[{"url": "https://github.com/owner/seed/pull/8", "isCrossRepository": false}]' run_template_step
+  AUTO_ON=1 PRS='[{"html_url": "https://github.com/owner/seed/pull/8", "head": {"label": "owner:chore/bump-v0.21.0"}}]' run_template_step
   [ "$status" -eq 0 ]
   run grep -c '^pr merge ' "$GH_LOG"
   [ "$output" = "0" ]
@@ -1297,7 +1302,7 @@ EOF
 @test "release-please: template opens its own pull request beside an open pull request of a fork" {
   make_seed
   echo 'release=0.21.0' >>"$SEED_DIR/aurtomator.sh"
-  PRS='[{"url": "https://github.com/owner/seed/pull/7", "isCrossRepository": true}]' run_template_step
+  PRS='[{"html_url": "https://github.com/owner/seed/pull/7", "head": {"label": "fork:chore/bump-v0.21.0"}}]' run_template_step
   [ "$status" -eq 0 ]
   run grep -c 'pull/7' "$GH_LOG"
   [ "$output" = "0" ]

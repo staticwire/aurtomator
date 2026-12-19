@@ -338,9 +338,8 @@ jobs:
           fi
           mapfile -t files <<<"$changed"
           branch="chore/bump-$TAG"
-          # --head finds the pull requests of forks from a branch of that name too
-          open=$(gh pr list -R "$SEED" --head "$branch" --state open --json url,isCrossRepository \
-            --jq 'map(select(.isCrossRepository | not))[0].url // ""')
+          # The owner in head leaves out the pull requests of forks from a branch of that name
+          open=$(gh api "repos/$SEED/pulls?state=open&head=${SEED%%/*}:$branch" --jq '.[0].html_url // ""')
           if [[ -n "$open" ]]; then
             echo "$open moves the template to $TAG"
             off=$(gh pr view -R "$SEED" "$open" --json autoMergeRequest --jq '.autoMergeRequest == null')
