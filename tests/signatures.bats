@@ -410,6 +410,19 @@ $(hkp openpgp.circl.lu "$A_FPR")" ]
   [ -z "$(ls -A "$OUT")" ]
 }
 
+@test "pgp: names a keys/pgp file from which gpg reads no key of its name alone" {
+  local file
+  printf 'no key\n' >"$TEST_TMPDIR/broken.asc"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  for file in "$TEST_TMPDIR/broken.asc" "$KEYS/b.asc"; do
+    cp "$file" "$AUR/keys/pgp/$A_FPR.asc"
+    run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"keys/pgp/$A_FPR.asc"* ]]
+    [ "$(ring_keys "$RING")" = "$A_FPR" ]
+  done
+}
+
 @test "pgp: skips a keys/pgp file that is a link or lies under one" {
   ln -s "$KEYS/a-new.asc" "$AUR/keys/pgp/$A_FPR.asc"
   run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
@@ -669,6 +682,17 @@ aur_commit_key() {
   [[ "$output" == *"add keys/pgp/$V_FPR.asc to the AUR repository of demo"* ]]
   [[ "$output" != *"add keys/pgp/$B_FPR.asc"* ]]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: names the keys/pgp file from which gpg reads no key when the check fails" {
+  signed_demo x86_64 "$A_FPR"
+  printf 'no key\n' >"$TEST_TMPDIR/broken.asc"
+  aur_commit_key "$A_FPR" "$TEST_TMPDIR/broken.asc"
+  export MAKEPKG_FAIL=1
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"add keys/pgp/$A_FPR.asc"* ]]
+  grep -q "^❌ .*keys/pgp/$A_FPR\.asc" <<<"$output"
 }
 
 @test "update-pkg: checks the signatures with the key of a 64-digit fingerprint from keys/pgp" {

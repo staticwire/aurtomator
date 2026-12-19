@@ -94,10 +94,22 @@ pgp_fetch() {
   return 1
 }
 
+# Print the version of the gpg of the run, the last word of the first line of gpg --version
+pgp_version() {
+  gpg --version | awk 'NR == 1 { print $NF }'
+}
+
+# Print keys/pgp/$2.asc of AUR clone $1 when it is a regular file under no link
+pgp_aur_key_file() {
+  local file="$1/keys/pgp/$2.asc"
+  [[ ! -L "$1/keys" && ! -L "$1/keys/pgp" && ! -L "$file" && -f "$file" ]] || return 1
+  printf '%s\n' "$file"
+}
+
 # Build keyring $1 for the fingerprints after $3 from keys/pgp/ of AUR clone $2 and the keyservers;
 # directory $3 gets <fingerprint>.asc of each key whose export differs from its AUR copy or has none
 pgp_collect() {
-  local ring="$1" aur="$2" out="$3" work="$1.work" fpr copy found
+  local ring="$1" aur="$2" out="$3" work="$1.work" fpr copy found version
   shift 3
   for fpr in "$@"; do
     if [[ ! "$fpr" =~ ^${PGP_FPR_RE}$ ]]; then
@@ -107,13 +119,13 @@ pgp_collect() {
   done
   mkdir -p -- "$out" "$work" && _pgp_ring "$ring" && _pgp_ring "$work/aur" || return 1
   for fpr in "$@"; do
-    copy="$aur/keys/pgp/$fpr.asc"
-    if [[ -L "$aur/keys" || -L "$aur/keys/pgp" || -L "$copy" || ! -f "$copy" ]]; then
-      copy=""
-    fi
+    copy=$(pgp_aur_key_file "$aur" "$fpr") || copy=""
     found=no
     if [[ -n "$copy" ]] && pgp_take "$ring" "$fpr" "$copy" "$work/scratch"; then
       found=yes
+    elif [[ -n "$copy" ]]; then
+      version=$(pgp_version) || return 1
+      log_warn "gpg $version reads no key $fpr alone from keys/pgp/$fpr.asc of the AUR repository"
     fi
     if ((${#fpr} == 64)); then
       log_info "Keyservers hold no keys of 64-digit fingerprints, so the key $fpr comes from keys/pgp alone"
