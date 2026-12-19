@@ -7,6 +7,8 @@
 PGP_SERVERS=(keyserver.ubuntu.com keys.openpgp.org openpgp.circl.lu pgpkeys.eu)
 # Servers that time out or fail with an answer other than a 404 in the update of this package
 PGP_DROPPED=()
+# Fingerprints of primary keys: 40 uppercase hex digits for v4 keys, 64 for v5 and v6 keys
+PGP_FPR_RE='([0-9A-F]{40}|[0-9A-F]{64})'
 
 # Print the URL that asks keyserver $1 for the key of fingerprint $2
 pgp_server_url() {
@@ -98,8 +100,8 @@ pgp_collect() {
   local ring="$1" aur="$2" out="$3" work="$1.work" fpr copy found
   shift 3
   for fpr in "$@"; do
-    if [[ ! "$fpr" =~ ^[0-9A-F]{40}$ ]]; then
-      log_err "validpgpkeys holds ${fpr@Q}, which is no fingerprint of 40 uppercase hex digits"
+    if [[ ! "$fpr" =~ ^${PGP_FPR_RE}$ ]]; then
+      log_err "validpgpkeys holds ${fpr@Q}, which is no fingerprint of 40 or 64 uppercase hex digits, see $(_docs_url supported-packages sources-with-a-signature)"
       return 1
     fi
   done

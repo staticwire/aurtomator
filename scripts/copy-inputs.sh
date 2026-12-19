@@ -118,7 +118,7 @@ else
     list=$(mktemp) || exit 1
     (cd "$HANDOFF" && find prepared -type f -printf '%s %p\0' 2>/dev/null) >"$list" || true
     while IFS=' ' read -r -d '' size f; do
-      [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/[0-9A-F]{40}\.asc$ ]] || continue
+      [[ "$f" =~ ^prepared/(${name_re})/keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc$ ]] || continue
       name=${BASH_REMATCH[1]}
       key_count[$name]=$((${key_count[$name]:-0} + 1))
       key_bytes[$name]=$((${key_bytes[$name]:-0} + size))
@@ -134,7 +134,7 @@ else
     (cd "$HANDOFF" && find prepared status rules -type f -print0 2>/dev/null || true) |
       while IFS= read -r -d '' f; do
         # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
-        if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/[0-9A-F]{40}\.asc)$ ]] ||
+        if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
           [[ "$f" =~ ^(status/(${name_re}|_unverified|_moved)|rules/${name_re})$ ]]; then
           [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
           take "$HANDOFF/$f" "handoff/$f" "$(handoff_max "$f")"

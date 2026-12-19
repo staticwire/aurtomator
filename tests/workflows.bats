@@ -3123,12 +3123,15 @@ make_handoff() {
   echo "updated: 2.0" >"$dir/status/foo"
 }
 
-# Writes key files of foo into keys/ of the handoff directory $1: two that the handoff takes, one
-# of them of 65,536 bytes, and one larger, a link, and names it leaves out
+# Writes key files of foo into keys/ of the handoff directory $1: three that the handoff takes, one
+# of them of 65,536 bytes and one of a 64-digit name, and one larger, a link, and names it leaves out
 make_key_files() {
   local dir="$1/prepared/foo/keys" good=0123456789ABCDEF0123456789ABCDEF01234567
+  local long=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789
   mkdir -p "$dir/pgp"
   echo key >"$dir/pgp/$good.asc"
+  echo key >"$dir/pgp/$long.asc"
+  echo key >"$dir/pgp/${long:0:50}.asc"
   head -c 65536 /dev/zero | tr '\0' k >"$dir/pgp/1111111111111111111111111111111111111111.asc"
   head -c 65537 /dev/zero | tr '\0' k >"$dir/pgp/89ABCDEF0123456789ABCDEF0123456789ABCDEF.asc"
   ln -s "$BATS_TEST_TMPDIR/secret" "$dir/pgp/FEDCBA9876543210FEDCBA9876543210FEDCBA98.asc"
@@ -3138,17 +3141,20 @@ make_key_files() {
   echo key >"$dir/other.asc"
 }
 
-# Writes $2 key files of $3 bytes each for foo into keys/pgp/ of the handoff directory $1
+# Writes $2 key files of $3 bytes each for foo into keys/pgp/ of the handoff directory $1, named by
+# fingerprints of 40 digits for odd numbers and of 64 digits for even ones
 make_many_keys() {
-  local dir="$1/prepared/foo/keys/pgp" i
+  local dir="$1/prepared/foo/keys/pgp" i width
   mkdir -p "$dir"
   for ((i = 1; i <= $2; i++)); do
-    head -c "$3" /dev/zero | tr '\0' k >"$dir/$(printf '%040X' "$i").asc"
+    width=40
+    ((i % 2)) || width=64
+    head -c "$3" /dev/zero | tr '\0' k >"$dir/$(printf '%0*X' "$width" "$i").asc"
   done
 }
 
 # The key files that make_key_files writes and the handoff takes, as find lists them below foo/
-KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp/1111111111111111111111111111111111111111.asc'
+KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp/1111111111111111111111111111111111111111.asc\n./keys/pgp/ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789.asc'
 
 @test "check-updates: Hand over takes the key files of keys/pgp within 64 KiB" {
   echo secret >"$BATS_TEST_TMPDIR/secret"

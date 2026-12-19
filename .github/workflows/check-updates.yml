@@ -674,7 +674,7 @@ jobs:
               keys=()
               bytes=0
               for key in "$dir/keys/pgp"/*.asc; do
-                if [[ "${key##*/}" =~ ^[0-9A-F]{40}\.asc$ && -f "$key" && ! -L "$key" ]]; then
+                if [[ "${key##*/}" =~ ^([0-9A-F]{40}|[0-9A-F]{64})\.asc$ && -f "$key" && ! -L "$key" ]]; then
                   keys+=("prepared/$name/keys/pgp/${key##*/}")
                   bytes=$((bytes + $(stat -c %s -- "$key")))
                 fi
