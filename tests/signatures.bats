@@ -990,12 +990,10 @@ keys/pgp/$A_FPR.asc" ]
   prepare_signed "$KEYS/a-new.asc"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>%q\nexit 2\n' "$TEST_TMPDIR/gpg-args" >"$MOCK_DIR/gpg"
   chmod +x "$MOCK_DIR/gpg"
-  touch "$TEST_TMPDIR/gpg-args"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$A_FPR.asc")" ]
-  run grep -F -- "$PREPARED/" "$TEST_TMPDIR/gpg-args"
-  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/gpg-args" ]
 }
 
 @test "verify-pkg: refuses a key file that is not its key of validpgpkeys alone" {
