@@ -1161,6 +1161,26 @@ current: '0.9'"
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+# PKGBUILD 1.0-3 beside a .SRCINFO left at 0.9-1: an update to 1.0 would push pkgrel 1 under 3
+@test "update-pkg: refuses a pkgver built from a variable beside a .SRCINFO of another pkgrel" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '_pkgver=1.0' 'pkgver=${_pkgver}' 'https://example.com/demo-$pkgver.tar.gz'
+  sed -i 's/^pkgrel=1$/pkgrel=3/' "$OLD"
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 0.9 "https://example.com/demo-0.9.tar.gz" "$H1"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.0 "https://example.com/demo-1.0.tar.gz" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"run 'makepkg --printsrcinfo > .SRCINFO' in the AUR repo and push it"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
 @test "update-pkg: pushes a new version of a pkgver built from variables the sources do not use" {
   create_test_package "demo" "github-tag" "upstream:
   project: owner/repo
