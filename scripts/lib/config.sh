@@ -15,11 +15,18 @@ _config_value() {
 # Set the four values of the .aurtomator.conf of AURTOMATOR_DATA_DIR. The
 # file is read as data, and a line of any other form stops the caller.
 load_config() {
-  local config="${AURTOMATOR_DATA_DIR}/.aurtomator.conf" line value n=0
+  local config="${AURTOMATOR_DATA_DIR}/.aurtomator.conf" line value n=0 rc=0 err
   # git puts a tracked file in place of the ignored one at a checkout or a
   # merge, so its values can come from any commit
-  if git -C "$AURTOMATOR_DATA_DIR" ls-files --error-unmatch -- .aurtomator.conf >/dev/null 2>&1; then
+  err=$(git -C "$AURTOMATOR_DATA_DIR" ls-files --error-unmatch -- .aurtomator.conf 2>&1 >/dev/null) || rc=$?
+  if ((rc == 0)); then
     echo "$config is tracked by 'git', so a commit can set its values. Check them, then take the file out of the repository: 'git rm --cached .aurtomator.conf'" >&2
+    return 1
+  fi
+  # git exits 1 for a file it does not track, and refuses a repository of another owner
+  if ((rc != 1)) && [[ -e "$AURTOMATOR_DATA_DIR/.git" ]]; then
+    echo "'git' cannot tell whether $config is tracked, so a commit can set its values:" >&2
+    printf '%s\n' "$err" >&2
     return 1
   fi
   if [[ -L "$config" ]]; then

@@ -7331,6 +7331,21 @@ EOF
   [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is tracked by 'git', so a commit can set its values. Check them, then take the file out of the repository: 'git rm --cached .aurtomator.conf'" ]
 }
 
+# git exits 128 in a repository of another owner, where the file can be tracked
+@test "lib.sh: load_config stops when git cannot read the repository of the data directory" {
+  printf "GIT_AUTHOR_NAME='a'\nGIT_AUTHOR_EMAIL='b'\nAUR_SSH_KEY='c'\nGPG_KEY_ID='d'\n" >"$TEST_TMPDIR/.aurtomator.conf"
+  git -C "$TEST_TMPDIR" init -q
+  run load_config_values
+  [ "$status" -eq 0 ]
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_NOSYSTEM=1 run load_config_values
+  [ "$status" -eq 1 ]
+
+  git -C "$TEST_TMPDIR" add -f .aurtomator.conf
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_NOSYSTEM=1 run load_config_values
+  [ "$status" -eq 1 ]
+  [[ "$output" != *$'\n'd* ]]
+}
+
 # setup.sh writes the file, so a link that a pull request adds would point it outside
 @test "lib.sh: load_config refuses a tracked link to a missing file" {
   git -C "$TEST_TMPDIR" init -q
