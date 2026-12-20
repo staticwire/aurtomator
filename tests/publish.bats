@@ -3038,6 +3038,25 @@ use_source() {
   grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
 }
 
+# Servers of protocol v0 refuse a shallow fetch of a commit that no ref names, and makepkg clones every ref
+@test "verify-pkg: checks a git source at a commit that no ref names on a server of protocol v0" {
+  local work="$TEST_TMPDIR/upstream-work"
+  setup_verify
+  make_upstream
+  git -C "$work" tag -d v1.1.0 >/dev/null
+  printf 'later\n' >"$work/LATER"
+  tag_upstream "$work" later 2026-01-03T00:00:00Z
+  git -C "$work" tag -d later >/dev/null
+  rm -rf "$TEST_TMPDIR/upstream.git"
+  git clone -q --bare "$work" "$TEST_TMPDIR/upstream.git"
+  use_source "git+https://example.com/demo.git#commit=$GIT_COMMIT"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 \
+    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
+}
+
 # makepkg finds a short id in its full clone, and git fetch takes a full one only
 @test "verify-pkg: names the cause for a git source at a short commit id" {
   setup_verify

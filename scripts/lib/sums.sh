@@ -93,11 +93,21 @@ _download_source() {
   printf '%s\n' "$file"
 }
 
+# Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
+# stopped short of the budget $4, and check that ref $3 names a commit; the git command is $5...
+_git_full_fetch() {
+  local size
+  size=$(du -sb -- "$1" | cut -f1)
+  ((size < $4 / 1024 * 1024)) || return 1
+  "${@:5}" --no-tags "$2" '+refs/*:refs/*' && git -C "$1" cat-file -e "${3}^{commit}"
+}
+
 # Print the checksum makepkg computes for a git source at #tag= or #commit=: that of the tar
 # archive of the ref, fetched alone, with export-subst and export-ignore off
 # Args: $1=source entry of a .SRCINFO, $2=algorithm, $3=AUR repo, $4=download directory
 _git_source_sum() {
   local entry="$1" url="${1#*::}" name fragment="" ref dir sum refspec left size rc=0
+  local -a fetch
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/etc/makepkg.d/gitconfig
   url="${url#git+}"
   if [[ "$url" == *#* ]]; then
@@ -153,10 +163,12 @@ _git_source_sum() {
       log_err "Could not fetch ${fragment} of $url"
       return 1
     fi
+    fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
+      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$dir" fetch -q)
     # The pack goes into one file under a size limit of the budget left, and a stall ends the
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
-    if ! (trap '' XFSZ && ulimit -f "$((left / 1024))" && GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$dir" fetch -q --depth 1 --no-tags "$url" "$refspec"); then
+    if ! (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
+      { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }); then
       size=$(du -sb -- "$dir" | cut -f1)
       if ((size >= left / 1024 * 1024 && left < SOURCE_FILE_MAX)); then
         log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
