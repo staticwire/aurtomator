@@ -5731,6 +5731,8 @@ case "$*" in
     id=${id%%/*}
     page=${2##*&page=}
     jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    # $GH_JOBS/<id>.empty makes the read end with status 0 and no output
+    [[ ! -f "$GH_JOBS/$id.empty" ]] || exit 0
     # $GH_JOBS/<id>.<code> makes the read fail with that HTTP code
     for code in 404 502; do
       [[ ! -f "$GH_JOBS/$id.$code" ]] || { echo "gh: answer (HTTP $code)" >&2; exit 1; }
@@ -5856,6 +5858,15 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+}
+
+# A page without the number of its jobs leaves unknown whether the run ran publish or status
+@test "check-updates: Find newer runs fails on a page of jobs without their number" {
+  mkdir -p "$BATS_TEST_TMPDIR/jobs"
+  : >"$BATS_TEST_TMPDIR/jobs/5043.empty"
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -ne 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
