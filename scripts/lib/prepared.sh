@@ -195,6 +195,25 @@ _sum_parts_ok() {
   return 1
 }
 
+# Print a BAD line for each line of PKGBUILD $1 where updpkgsums ends a checksum array that bash
+# keeps open: updpkgsums ends it at the first line that ends in ')', a comment included
+_updpkgsums_cuts() {
+  awk '
+    function open(text) {
+      sub(/(^|[ \t])#.*/, "", text)
+      return !index(text, ")")
+    }
+    function check(text) {
+      if (open(text) && text ~ /\)[[:blank:]]*(#.*)?$/) print "BAD\t" NR ": " $0
+      return open(text)
+    }
+    in_sums { in_sums = check($0); next }
+    /^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?=\(/ {
+      in_sums = check(substr($0, index($0, "(") + 1))
+    }
+  ' "$1"
+}
+
 # Succeeds when the parts $1 of a PKGBUILD hold no NOEDIT line; $2 names the file in the message
 _edit_parts_ok() {
   grep -q $'^NOEDIT\t' <<<"$1" || return 0

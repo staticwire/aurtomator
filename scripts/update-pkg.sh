@@ -342,6 +342,7 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   fi
 else
   require_cmd updpkgsums
+  _sum_parts_ok "$(_updpkgsums_cuts "${aur_dir}/PKGBUILD")" "AUR 'PKGBUILD'" || exit 1
   log_info "Updating checksums"
   (cd "$aur_dir" && updpkgsums) || {
     log_err "'updpkgsums' failed, refusing to push stale checksums"
