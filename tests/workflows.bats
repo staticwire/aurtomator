@@ -7041,9 +7041,9 @@ exit "${PACMAN_RC:-0}"
 }
 
 @test "check-updates: verify and publish merge the artifacts of all attempts into one directory" {
-  run yq '[.jobs[].steps[] | select(.uses // "" | test("^actions/download-artifact@")) | select(.with.pattern) |
-    .with["merge-multiple"]] | (length | tostring) + " " + (all | tostring)' "$CHECK_UPDATES"
-  [ "$output" = "2 true" ]
+  run yq -o=json -I=0 '[.jobs[].steps[] | select(.uses // "" | test("^actions/download-artifact@")) | select(.with.pattern) |
+    .with["merge-multiple"]]' "$CHECK_UPDATES"
+  [ "$output" = '[true,true]' ]
 }
 
 # Runs Setup GPG with GPG_SIGNING_KEY=$1, with /run/aurtomator and the keyring of builder in KEYS_DIR;
