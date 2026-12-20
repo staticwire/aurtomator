@@ -1664,6 +1664,18 @@ current: '1.0.0'"
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
 
+# Updates at the version of current, as of an asset value, leave current as it is in a lost YAML commit
+@test "publish-pkg: a retry on its own push at the version of current drops accept_moved and current_source" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 # The YAML of the first attempt holds its push, so write_others alone makes the keyring of the AUR signers
 @test "publish-pkg: a retry on its own push fails, and writes nothing, without the keyring of the AUR signers" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
