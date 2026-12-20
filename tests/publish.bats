@@ -5477,6 +5477,24 @@ current: '1.0.0'"
   [ -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 
+@test "check-all --publish: fails a deadline that is no epoch second, and publishes nothing" {
+  local deadline
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 0
+  for deadline in soon 0 01700000000 1700000000000 -1700000000 '1700000000 '; do
+    run env AURTOMATOR_PUBLISH_DEADLINE="$deadline" "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ] || {
+      echo "taken: ${deadline@Q}"
+      return 1
+    }
+  done
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+}
+
 @test "check-all --publish: keeps the update failure the prepare run recorded" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
