@@ -829,7 +829,7 @@ EOF
 
 @test "aur_signers: prints no key when GPG_KEY_ID matches more than one key" {
   source "$TEST_TMPDIR/scripts/lib.sh"
-  GPG_KEY_ID=test run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
+  GPG_KEY_ID="test" run --separate-stderr aur_signers "$TEST_TMPDIR/signers"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }

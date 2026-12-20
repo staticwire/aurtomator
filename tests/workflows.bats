@@ -150,17 +150,17 @@ job_expressions() {
 gate_step_runs() {
   local rest=$1 atom pair result
   local re_contains="^contains\(needs\.\*\.result, '([a-z]+)'\)$" re_compare="^needs\.([a-z-]+)\.result (==|!=) '([a-z]+)'$"
-  local -A results=()
+  local -A job_results=()
   for pair in $2; do
-    results[${pair%%=*}]=${pair#*=}
+    job_results[${pair%%=*}]=${pair#*=}
   done
   while [[ -n "$rest" ]]; do
     atom=${rest%% || *}
     [[ "$rest" == *" || "* ]] && rest=${rest#* || } || rest=""
     if [[ "$atom" =~ $re_contains ]]; then
-      [[ " ${results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
+      [[ " ${job_results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
     elif [[ "$atom" =~ $re_compare ]]; then
-      result=${results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
+      result=${job_results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
       [[ "$result" == "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "==" ]] && { echo true && return; }
       [[ "$result" != "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "!=" ]] && { echo true && return; }
     else
@@ -345,7 +345,7 @@ gate_step_runs() {
 }
 
 @test "workflows: actionlint ignores only the two job.workflow properties and the queue of concurrency" {
-  local config="$GITHUB_DIR/actionlint.yaml" release=.github/workflows/release-please.yml expected key keys
+  local config="$GITHUB_DIR/actionlint.yaml" release=.github/workflows/release-please.yml expected key path_keys
   run yq '. | keys | join(" ")' "$config"
   [ "$status" -eq 0 ]
   [ "$output" = "paths" ]
@@ -357,8 +357,8 @@ gate_step_runs() {
   run yq '.paths | keys | .[]' "$config"
   [ "$status" -eq 0 ]
   [ "$(sort <<<"$output")" = "$expected" ]
-  keys=("${lines[@]}")
-  for key in "${keys[@]}"; do
+  path_keys=("${lines[@]}")
+  for key in "${path_keys[@]}"; do
     [[ "$key" != "$release" ]] || continue
     echo "$key"
     run yq -o=json -I=0 ".paths[\"$key\"]" "$config"
@@ -589,13 +589,14 @@ EOF
 # select runs twice. bats selects a title by [[ =~ ]] with the regex of each filter
 @test "ci: the test parts run every test of tests/ once" {
   local ci="$GITHUB_DIR/workflows/ci.yml" file part_files filter negative title i count
-  local files=() filters=() negatives=() titles=()
+  local files=() filters=() negatives=() test_titles=() listed=()
   while IFS=$'\x1f' read -r part_files filter negative; do
     files+=(" $part_files ") filters+=("$filter") negatives+=("$negative")
   done < <(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci" |
     jq -r '.[] | [.files, .filter // "", .["negative-filter"] // ""] | join("\u001f")')
   [ "${#files[@]}" -ge 2 ]
-  for file in ${files[*]}; do
+  read -ra listed <<<"${files[*]}"
+  for file in "${listed[@]}"; do
     [ -f "$BATS_TEST_DIRNAME/../$file" ] || {
       echo "no such file: $file"
       return 1
@@ -603,10 +604,10 @@ EOF
   done
   while read -r file; do
     # The titles as bats reads them, with the escapes of a double-quoted string undone
-    mapfile -t titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
-    [ "${#titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
+    mapfile -t test_titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
+    [ "${#test_titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
     file=tests/${file#"$BATS_TEST_DIRNAME"/}
-    for title in "${titles[@]}"; do
+    for title in "${test_titles[@]}"; do
       count=0
       for i in "${!files[@]}"; do
         [[ "${files[i]}" == *" $file "* ]] || continue
@@ -895,7 +896,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   : >"$BATS_TEST_TMPDIR/output"
-  cd "$ws"
+  cd "$ws" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" REPO=owner/repo \
     SHA=abc123 TAG_SHA="${TAG_SHA:-}" TAG_TYPE="${TAG_TYPE:-}" PEELED="${PEELED:-}" DRAFT="${DRAFT:-}" \
     VERSION="${VERSION:-}" BUNDLE="${BUNDLE:-}" ASSETS="${ASSETS:-}" NOTES="${NOTES:-}" \
@@ -1265,7 +1266,7 @@ EOF
   yq '.jobs.template.steps[] | select(.name == "Open the pull request of the template") | .run' "$RELEASE" >"$BATS_TEST_TMPDIR/step.sh"
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
-  cd "$SEED_DIR"
+  cd "$SEED_DIR" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" SEED=owner/seed TAG=v0.21.0 PRS="${PRS:-[]}" \
     BRANCH="${BRANCH:-}" AUTO_ON="${AUTO_ON:-}" MERGE_FAIL="${MERGE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/temp" bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -1444,10 +1445,10 @@ action_run() {
 }
 
 @test "check-updates: every job checks out aurtomator at the SHA of the called workflow" {
-  local jobs job path repo='${{ job.workflow_repository }}' sha='${{ job.workflow_sha }}'
-  mapfile -t jobs < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
-  [ "${#jobs[@]}" -eq 7 ]
-  for job in "${jobs[@]}"; do
+  local job_names job path repo='${{ job.workflow_repository }}' sha='${{ job.workflow_sha }}'
+  mapfile -t job_names < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
+  [ "${#job_names[@]}" -eq 7 ]
+  for job in "${job_names[@]}"; do
     echo "$job"
     path=aurtomator
     [ "$job" != image ] || path=null
@@ -2278,6 +2279,56 @@ step_index() {
   yq ".jobs.$1.steps | to_entries | map(select(.value.name == \"$2\")) | .[0].key" "$CHECK_UPDATES"
 }
 
+# Publish loads the keys only for packages to push, and each download takes the artifact of a job that wrote it
+@test "check-updates: the key setup and the downloads of rules and statuses run on their conditions" {
+  local i job name want
+  local -a steps=(
+    publish "Download rules" "needs.check.outputs.rules == 'true'"
+    publish "Setup AUR SSH" "steps.handoff.outputs.packages == 'true'"
+    publish "Setup GPG" "steps.handoff.outputs.packages == 'true'"
+    issues "Download statuses of check"
+    "(needs.publish.result == 'skipped' || needs.publish.outputs.published-id == '') && needs.check.outputs.checked-id != ''"
+    issues "Download statuses of publish" "needs.publish.result != 'skipped' && needs.publish.outputs.published-id != ''"
+  )
+  for ((i = 0; i < ${#steps[@]}; i += 3)); do
+    job=${steps[i]} name=${steps[i + 1]} want=${steps[i + 2]}
+    run yq ".jobs.$job.steps[] | select(.name == \"$name\") | .if" "$CHECK_UPDATES"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ] || {
+      echo "$job: $name: $output"
+      return 1
+    }
+  done
+}
+
+# Verify uploads its handoff before the last steps of its job, so a failed verify can leave one behind
+@test "check-updates: publish downloads the handoff of a verify that succeeded" {
+  run yq '.jobs.publish.steps[] | select(.name == "Download verified handoff") | .if' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "needs.verify.result == 'success'" ]
+}
+
+# The keys of the push reach publish alone, and stay repository secrets without the rules of an environment
+@test "check-updates: only publish names the push secrets, and no job names an environment" {
+  local job exprs
+  local -a job_names
+  mapfile -t job_names < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
+  [ "${#job_names[@]}" -gt 5 ]
+  for job in "${job_names[@]}"; do
+    exprs=$(job_expressions "$CHECK_UPDATES" "$job")
+    exprs=${exprs,,}
+    if [[ "$job" == publish ]]; then
+      [[ "$exprs" == *secrets.aur_ssh_key* && "$exprs" == *secrets.gpg_signing_key* ]]
+    elif [[ "${exprs//secrets.gitlab_token_/}" == *secrets* ]]; then
+      echo "$job: $exprs"
+      return 1
+    fi
+  done
+  run yq '[.jobs[] | select(has("environment"))] | length' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+}
+
 # Root reads what builder wrote only once no process of builder runs, and
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
@@ -2411,7 +2462,7 @@ builder_steps() {
   run yq -r "$step | .env | to_entries | .[] | select(.value == \"\${{ secrets.\" + .key + \" }}\") | .key" "$CHECK_UPDATES"
   [ "$output" = "$vars" ]
   run yq "$step | .env | length" "$CHECK_UPDATES"
-  [ "$output" = 6 ]
+  [ "$output" = 7 ]
   run yq -r '.on.workflow_call.secrets | keys | .[] | select(test("^GITLAB_"))' "$CHECK_UPDATES"
   [ "$output" = "$vars" ]
   run yq "$step | .id" "$CHECK_UPDATES"
@@ -2420,17 +2471,32 @@ builder_steps() {
   [ "$(step_index check "Fetch GitLab tags")" -lt "$(step_index check "Check updates")" ]
   run yq '.jobs.check.steps[] | select(.name == "Check updates") | .with.gitlab' "$CHECK_UPDATES"
   [ "$output" = /data/gitlab ]
-  # The seconds of the step count in the budget of the checks
+  # The seconds from the first step of the job count in the budget of the checks
   run yq '.jobs.check.steps[] | select(.name == "Check updates") | .env.AURTOMATOR_CHECK_SPENT' "$CHECK_UPDATES"
   [ "$output" = '${{ steps.gitlab.outputs.spent }}' ]
+  run yq "$step | .env.JOB_START" "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.start.outputs.start }}' ]
   mkdir -p "$ws/aurtomator/scripts"
   printf '%s\n' 'gitlab_prefetch() { sleep 1; printf "%s\n" "$*" >"$CALLS"; }' >"$ws/aurtomator/scripts/lib.sh"
   step_run check "Fetch GitLab tags" >"$BATS_TEST_TMPDIR/step.sh"
   # Container steps without a shell run as sh -e
-  run env -C "$ws" CALLS="$BATS_TEST_TMPDIR/calls" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" CALLS="$BATS_TEST_TMPDIR/calls" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" JOB_START=$((EPOCHSECONDS - 30)) \
+    sh -e "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "/data/gitlab packages/*.yml" ]
-  [[ "$(cat "$BATS_TEST_TMPDIR/output")" =~ ^spent=[1-9][0-9]*$ ]]
+  [[ "$(cat "$BATS_TEST_TMPDIR/output")" =~ ^spent=(3[1-3])$ ]]
+}
+
+@test "check-updates: check takes the start of the budget of the checks in its first step" {
+  local now start
+  [ "$(yq '.jobs.check.steps[0] | [.name, .id] | join(" ")' "$CHECK_UPDATES")" = "Start start" ]
+  step_run check Start >"$BATS_TEST_TMPDIR/step.sh"
+  now=$EPOCHSECONDS
+  run env GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  start=$(sed -n 's/^start=//p' "$BATS_TEST_TMPDIR/output")
+  [ "$((start - now))" -ge 0 ]
+  [ "$((start - now))" -le 1 ]
 }
 
 # Runs the run-as-builder action with the inputs of step $2 of job $1 in $BATS_TEST_TMPDIR/ws,
@@ -2512,7 +2578,7 @@ sudo_commands() {
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
     "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
-    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
+    "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_RUN_NUMBER,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
   )
   for entry in "${expected[@]}"; do
     IFS=$'\t' read -r job name want readme <<<"$entry"
@@ -3024,14 +3090,15 @@ make_builder_inputs() {
   done
 }
 
-# check requires a branch before it installs anything, publish takes its deadline, and the action of
-# Add builder comes with the checkout of aurtomator
+# check takes the start of its budget and requires a branch before it installs anything, publish takes
+# its deadline, and the action of Add builder comes with the checkout of aurtomator
 @test "check-updates: check, rules, verify and publish install first and check out before Add builder" {
   local job first
   for job in check rules verify publish; do
     echo "$job"
     first=0
-    [[ "$job" != check && "$job" != publish ]] || first=1
+    [[ "$job" != publish ]] || first=1
+    [[ "$job" != check ]] || first=2
     run yq ".jobs.$job.steps[$first].name" "$CHECK_UPDATES"
     [ "$output" = "Install dependencies" ]
     [ "$(step_index "$job" Checkout)" -lt "$(step_index "$job" "Add builder")" ]
@@ -4286,7 +4353,8 @@ no_issue_write() {
 }
 
 @test "check-updates: the issue step comments no list whose key ends the notice or a comment of the workflow" {
-  local mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
+  local mark
+  mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
   GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=$'body\n'"$mark" run_issue_step bar="updated: 2.0" \
     _others=$'bar\t2.0-1\tc3\tJohn\tFix'
   [ "$status" -eq 0 ]
@@ -4485,7 +4553,7 @@ issue comment 41 --body-file -" ]
 
 # Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
 @test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
-  local pairs comment bot more
+  local pairs comment bot next_failures
   mapfile -t pairs < <(host_failures 3 api.github.com a)
   GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
     "a4=unchecked: the check ran out of its 20 minutes in this run"
@@ -4516,9 +4584,9 @@ issue comment 41 --body-file -" ]
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   # Bodies that count packages without names can count the new package, so they get no comment
-  mapfile -t more < <(host_failures 1 api.github.com c)
+  mapfile -t next_failures < <(host_failures 1 api.github.com c)
   GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
-  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${more[@]}"
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${next_failures[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
 }
@@ -4526,20 +4594,20 @@ issue comment 41 --body-file -" ]
 # Packages that a run leaves unchecked stay in the body of their host issue, so such runs name the packages that join
 # it in a comment alone
 @test "check-updates: keeps the packages of a host issue that the run left unchecked" {
-  local pairs more comment bot
+  local pairs next_failures comment bot
   local -a unchecked=("a4=unchecked: the check ran out of its 20 minutes in this run" "a5=unchecked: the check ran out of its 20 minutes in this run"
     "a6=unchecked: the check ran out of its 20 minutes in this run")
   mapfile -t pairs < <(host_failures 3 api.github.com a)
-  mapfile -t more < <(host_failures 3 api.github.com c)
+  mapfile -t next_failures < <(host_failures 3 api.github.com c)
   GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
-    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+    run_issue_step "${pairs[@]}" "${next_failures[@]}" "${unchecked[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
   # The comment names the packages that joined, and the next such run leaves the issue as it is
   bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
   GH_COMMENTS=$bot GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
-    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+    run_issue_step "${pairs[@]}" "${next_failures[@]}" "${unchecked[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
   # Runs that add no package read no comments
@@ -5653,22 +5721,29 @@ done
 # when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
-  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 "*)
-    # gh reads past the first page of 100 runs with --paginate alone
-    if [[ " $* " == *" --paginate "* ]]; then
-      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}"
-    else
-      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | head -n 100
-    fi ;;
-  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 -f page="*)
+    page="$*"
+    page=${page#* -f page=}
+    page=${page%% *}
+    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | sed -n "$((page * 100 - 99)),$((page * 100))p" ;;
+  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100&page="*" --jq "*)
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
+    page=${2##*&page=}
     jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
+    # $GH_JOBS/<id>.empty makes the read end with status 0 and no output
+    [[ ! -f "$GH_JOBS/$id.empty" ]] || exit 0
     # $GH_JOBS/<id>.<code> makes the read fail with that HTTP code
     for code in 404 502; do
       [[ ! -f "$GH_JOBS/$id.$code" ]] || { echo "gh: answer (HTTP $code)" >&2; exit 1; }
     done
-    [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
+    # $GH_JOBS/<id>.page<n> holds page n past the first
+    if ((page > 1)); then
+      jobs='{"jobs": []}'
+      [[ ! -f "$GH_JOBS/$id.page$page" ]] || jobs=$(cat "$GH_JOBS/$id.page$page")
+    elif [[ -f "$GH_JOBS/$id" ]]; then
+      jobs=$(cat "$GH_JOBS/$id")
+    fi
     jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
 esac
@@ -5753,9 +5828,12 @@ EOF
   gh_bounded
 }
 
+# Each page is a call of gh of its own, so the 60 s of timeout bound each page
 @test "check-updates: Find newer runs reads every page of the newer runs" {
   local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
-  mkdir -p "$jobs"
+  mkdir -p "$jobs" "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   for number in {141..41}; do
     runs+="$number 5$number"$'\n'
     ((number == 41)) || echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"}]}' >"$jobs/5$number"
@@ -5764,6 +5842,31 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  [ "$(grep -c '/workflows/77/runs ' "$GH_LOG")" -eq 2 ]
+  gh_bounded
+}
+
+@test "check-updates: Find newer runs reads every page of the jobs of a run" {
+  local dir="$BATS_TEST_TMPDIR/jobs" i list=""
+  mkdir -p "$dir"
+  for ((i = 0; i < 100; i++)); do
+    list+='{"name": "check-updates / prepare ('"$i"')", "conclusion": "failure"},'
+  done
+  echo "{\"jobs\": [${list%,}]}" >"$dir/5043"
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "success"}]}' >"$dir/5043.page2"
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+}
+
+# A page without the number of its jobs leaves unknown whether the run ran publish or status
+@test "check-updates: Find newer runs fails on a page of jobs without their number" {
+  mkdir -p "$BATS_TEST_TMPDIR/jobs"
+  : >"$BATS_TEST_TMPDIR/jobs/5043.empty"
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -ne 0 ]
+  [ ! -s "$BATS_TEST_TMPDIR/output" ]
 }
 
 @test "check-updates: Find newer runs marks a re-run after a newer completed run" {
@@ -7564,7 +7667,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   yq '.jobs.watch.steps[1].run' "$SPEC_WATCH" >"$BATS_TEST_TMPDIR/step.sh"
-  cd "$ws"
+  cd "$ws" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_SHAS="${GH_SHAS:-}" GH_OPEN="${GH_OPEN:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_REPO=owner/fork RUN_URL=https://example.invalid/runs/7 bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -8390,17 +8493,17 @@ attestation verify $dir/$archive --bundle $dir/$archive.sigstore.json -R owner/a
   # The archive of an older release, and an archive of an older commit under the new tag
   for workflow in "$CHECK_UPDATES" "$VALIDATE"; do
     for prefix in 1.1.0 1.2.0; do
-      rm -f "$dir"/*
+      rm -f "${dir:?}"/*
       ATTEST_WORKFLOW=$workflow ARCHIVE_PREFIX=$prefix ARCHIVE_VERSION=1.1.0 run_attestation_step
       [ "$status" -eq 1 ]
       [ "$output" = "::error::The archive $archive of release v1.2.0 of owner/aurtomator holds no VERSION 1.2.0" ]
     done
   done
-  rm -f "$dir"/*
+  rm -f "${dir:?}"/*
   VERIFY_RC=1 run_attestation_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::'gh attestation verify' finds no attestation of release-please.yml of owner/aurtomator on main at 1111111111111111111111111111111111111111 for $archive" ]
-  rm -f "$dir"/*
+  rm -f "${dir:?}"/*
   DOWNLOAD_RC=1 run_attestation_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not download $archive and its Sigstore bundle from release v1.2.0 of owner/aurtomator" ]
@@ -8664,7 +8767,7 @@ uploaded() {
   SLOTS=1 run_prepare_batch foo bar
   [ "$status" -eq 0 ]
   for i in 0 1; do
-    expected=(--name "aurtomator-$i" --log-driver none --user 2000:2000 --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m
+    expected=(--name "aurtomator-$i" --log-driver none --user 2000:2000 --read-only --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=256m"
       --cap-drop ALL --security-opt no-new-privileges --init --pids-limit 1024 --network "aurtomator-$i"
       --cgroup-parent aurtoslot1.slice -e HOME=/work/home -e TMPDIR=/work/tmp -e GITHUB_REPOSITORY -w /work
       -v "$BATS_TEST_TMPDIR/scratch/p$i/disk/work:/work" -v "$(cd "$BATS_TEST_DIRNAME/.." && pwd):/opt/aurtomator:ro"

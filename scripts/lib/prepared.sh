@@ -338,10 +338,14 @@ aur_srcinfo_current() {
   [[ -n "$srcinfo_ver" ]] || return 0
   ver=$(_plain_value "$1/PKGBUILD" pkgver)
   rel=$(_plain_value "$1/PKGBUILD" pkgrel)
-  # Values that are no literal are no version to compare, and the update writes a literal there
-  _plain_literal "$ver$rel" || return 0
   srcinfo_rel=$(srcinfo_value "$1/.SRCINFO" pkgrel)
-  [[ "$ver-$rel" != "$srcinfo_ver-$srcinfo_rel" ]] || return 0
+  # Values that are no literal are no version to compare, but beside a pkgver built from
+  # variables a literal pkgrel still has to match the pkgrel of .SRCINFO
+  if _plain_literal "$ver$rel"; then
+    [[ "$ver-$rel" != "$srcinfo_ver-$srcinfo_rel" ]] || return 0
+  elif ! _plain_literal "$rel" || [[ "$rel" == "$srcinfo_rel" ]]; then
+    return 0
+  fi
   log_err "The AUR 'PKGBUILD' has $(_shown_line "$ver-$rel") and its '.SRCINFO' $(_shown_line "$srcinfo_ver-$srcinfo_rel"), which the AUR shows; run 'makepkg --printsrcinfo > .SRCINFO' in the AUR repo and push it"
   return 1
 }

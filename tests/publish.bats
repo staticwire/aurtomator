@@ -902,6 +902,41 @@ current: '0.9.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "update-pkg: writes nothing at the version on the AUR when date fails" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+@test "update-pkg: pushes nothing when date fails" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
 # The AUR shows the version of .SRCINFO, which pushes by hand without makepkg --printsrcinfo leave
 # behind, and the rules of downgrades compare with it: PKGBUILD 2.0.0 would go down to 1.5.0
 @test "update-pkg: fails when the AUR .SRCINFO holds another pkgver or pkgrel than the PKGBUILD" {
@@ -1158,6 +1193,26 @@ current: '0.9'"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
   [[ "$output" == *"#sources-that-do-not-follow-pkgver-blocked"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+# PKGBUILD 1.0-3 beside a .SRCINFO left at 0.9-1: an update to 1.0 would push pkgrel 1 under 3
+@test "update-pkg: refuses a pkgver built from a variable beside a .SRCINFO of another pkgrel" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '0.9'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '_pkgver=1.0' 'pkgver=${_pkgver}' 'https://example.com/demo-$pkgver.tar.gz'
+  sed -i 's/^pkgrel=1$/pkgrel=3/' "$OLD"
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 0.9 "https://example.com/demo-0.9.tar.gz" "$H1"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.0 "https://example.com/demo-1.0.tar.gz" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"run 'makepkg --printsrcinfo > .SRCINFO' in the AUR repo and push it"* ]]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
@@ -1609,6 +1664,18 @@ current: '1.0.0'"
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
 
+# Updates at the version of current, as of an asset value, leave current as it is in a lost YAML commit
+@test "publish-pkg: a retry on its own push at the version of current drops accept_moved and current_source" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
 # The YAML of the first attempt holds its push, so write_others alone makes the keyring of the AUR signers
 @test "publish-pkg: a retry on its own push fails, and writes nothing, without the keyring of the AUR signers" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
@@ -1659,6 +1726,35 @@ current: '1.0.0'"
   fail_git "$head^{tree}"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
+}
+
+# Helper: date fails for the arguments $1 alone
+fail_date() {
+  printf '#!/usr/bin/env bash\n[[ "$*" != %q ]] || exit 1\nexec /usr/bin/date "$@"\n' "$1" >"$MOCK_DIR/date"
+  chmod +x "$MOCK_DIR/date"
+}
+
+@test "publish-pkg: pushes nothing when date fails" {
+  setup_publish
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+@test "publish-pkg: writes nothing on the sync of its lost push when date fails" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  fail_date '-u +%F'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.before" "$yml"
 }
 
 @test "publish-pkg: writes nothing at the version on the AUR when yq fails on a key of its state" {
@@ -3195,14 +3291,14 @@ use_source() {
   mv "$PREPARED" "$TEST_TMPDIR/out/prepared/demo"
   PREPARED="$TEST_TMPDIR/out/prepared/demo"
   checked_status demo "new_version: 1.1.0"
-  cp -r "$TEST_TMPDIR/out" "$TEST_TMPDIR/handoff"
+  cp -R "$TEST_TMPDIR/out" "$TEST_TMPDIR/handoff"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/demo")" = "updated: 1.1.0" ]
   pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   yq -i '.current = "1.0.0" | del(.last_updated)' "$TEST_TMPDIR/packages/demo.yml"
   rm -rf "$TEST_TMPDIR/out"
-  cp -r "$TEST_TMPDIR/handoff" "$TEST_TMPDIR/out"
+  cp -R "$TEST_TMPDIR/handoff" "$TEST_TMPDIR/out"
   checked_status demo "new_version: 1.1.0"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -4312,7 +4408,8 @@ current: '1.0.0'"
 # Exit code 5 syncs an own push of another version, whose notice and event come from this run, and the next run
 # finds the version again
 @test "check-all --publish: reports the synced push of a lost YAML commit, with its commits of others" {
-  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file' yml="$TEST_TMPDIR/packages/pkg.yml"
+  local line yml="$TEST_TMPDIR/packages/pkg.yml"
+  line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -4368,7 +4465,8 @@ alerts:
 }
 
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {
-  local line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+  local line
+  line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -5391,6 +5489,24 @@ current: '1.0.0'"
     "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
+}
+
+@test "check-all --publish: fails a deadline that is no epoch second, and publishes nothing" {
+  local deadline
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
+  stub_script publish-pkg.sh 0
+  for deadline in soon 0 01700000000 1700000000000 -1700000000 '1700000000 '; do
+    run env AURTOMATOR_PUBLISH_DEADLINE="$deadline" "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ] || {
+      echo "taken: ${deadline@Q}"
+      return 1
+    }
+  done
+  [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 
 @test "check-all --publish: keeps the update failure the prepare run recorded" {
@@ -6935,8 +7051,7 @@ moved_statuses() {
 @test "upstream_issue_body: a fork links the setup page in its own repository" {
   echo "0.6.0" >"$TEST_TMPDIR/VERSION"
   echo "newer: 0.7.0" >"$TEST_TMPDIR/_upstream"
-  AURTOMATOR_UPSTREAM=someone/aurtomator
-  run upstream_issue_body "$TEST_TMPDIR/_upstream" https://example.invalid/run
+  AURTOMATOR_UPSTREAM=someone/aurtomator run upstream_issue_body "$TEST_TMPDIR/_upstream" https://example.invalid/run
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nRelease notes: https://github.com/someone/aurtomator/releases/tag/v0.7.0\n'* ]]
   [[ "$output" == *$'\nManual update: https://github.com/someone/aurtomator/blob/main/site/src/content/docs/setup.md#the-calling-workflows\n'* ]]
@@ -7107,8 +7222,7 @@ EOF
 
 @test "requirements_issue_body: a fork links the alerts page in its own repository" {
   printf 'foo\tpython\n' >"$TEST_TMPDIR/req"
-  AURTOMATOR_UPSTREAM=someone/aurtomator
-  run requirements_issue_body "$TEST_TMPDIR/req"
+  AURTOMATOR_UPSTREAM=someone/aurtomator run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
 }
@@ -7457,7 +7571,8 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ "$(grep -c '^Package: `' <<<"$output")" -eq 0 ]
   [ "$(body_packages "$output")" -eq 1000 ]
-  [[ "$output" =~ \`\ and\ [0-9]+\ more\ packages\.$'\n\n'Auto-created ]]
+  local tail_re=$'` and [0-9]+ more packages\\.\n\nAuto-created'
+  [[ "$output" =~ $tail_re ]]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000 && ${#output} > 59800))
 }
@@ -8785,6 +8900,41 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+# Attributes such as ident change the blob that git hash-object makes of a path
+@test "head_holds_prepared: compares the bytes of the prepared files past the git attributes" {
+  local work="$TEST_TMPDIR/aur-work-demo" key
+  key="$(printf 'A%.0s' {1..40}).asc"
+  PREPARED="$TEST_TMPDIR/prepared"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  # shellcheck disable=SC2016
+  printf '%s\n' '# $Id: kept $' >>"$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mkdir -p "$work/keys/pgp" "$PREPARED/keys/pgp"
+  cp "$work/PKGBUILD" "$work/.SRCINFO" "$PREPARED/"
+  # shellcheck disable=SC2016
+  printf '%s\n' '$Id: kept $' >"$work/keys/pgp/$key"
+  cp "$work/keys/pgp/$key" "$PREPARED/keys/pgp/"
+  commit_aur_state "Add the key"
+  printf '%s\n' '* ident' >"$work/.git/info/attributes"
+  run head_holds_prepared "$work" "$PREPARED"
+  [ "$status" -eq 0 ]
+}
+
+# pkgrel=${_r} is no literal, so only a literal pkgver or pkgrel is compared with .SRCINFO
+@test "aur_srcinfo_current: takes a pkgrel that is no literal beside a pkgver of either kind" {
+  local dir="$TEST_TMPDIR/aur" ver
+  mkdir -p "$dir"
+  write_srcinfo "$dir/.SRCINFO" 1.0 2 SKIP SKIP
+  # shellcheck disable=SC2016
+  for ver in 'pkgver=${_v}' 'pkgver=1.0'; do
+    printf '%s\n' 'pkgname=demo' '_v=1.0' '_r=2' "$ver" 'pkgrel=${_r}' "arch=('any')" >"$dir/PKGBUILD"
+    run aur_srcinfo_current "$dir"
+    echo "$ver: $output"
+    [ "$status" -eq 0 ]
+  done
+}
+
 # A .SRCINFO written by hand can lack pkgrel, and the pkgrel of a line then stays as it is
 @test "check_prepared_srcinfo: takes an AUR .SRCINFO without pkgrel" {
   printf '%s\n' 'pkgbase = foo' $'\tpkgver = 1.2' $'\tarch = x86_64' \
@@ -9136,9 +9286,9 @@ write_srcinfo_lookalike() {
 
 # Values without quotes stand whole between (, ), = and the ends of a line
 @test "check_prepared_srcinfo: keeps values without quotes that hold the old version" {
-  local lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
-  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$lines"
-  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$lines"
+  local srcinfo_lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$srcinfo_lines"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$srcinfo_lines"
   run check_prepared_srcinfo $'pkgdesc=Tool-2.0.1\ndepends=(glibc>=2.0.1)\nmakedepends=(\nglibc>=2.0.1\n)' \
     "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 0 ]
@@ -9467,7 +9617,8 @@ write_srcinfo_archs() {
 
 # The downloads of the arches move, and the common sources would build the old commit
 @test "check_prepared_srcinfo: rejects common sources with a VCS pin that all stay beside arch sources that move" {
-  local pin="git+https://example.com/demo.git#commit=$(printf 'c%.0s' {1..40})"
+  local pin
+  pin="git+https://example.com/demo.git#commit=$(printf 'c%.0s' {1..40})"
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 1.0 "$pin" SKIP \
     x86_64 "https://example.com/v1.0/tool-x86_64.tar.gz" "$H1" aarch64 "https://example.com/v1.0/tool-aarch64.tar.gz" "$H2"
   write_srcinfo_archs "$TEST_TMPDIR/new.SRCINFO" 2.0 "$pin" SKIP \
@@ -9484,7 +9635,8 @@ write_srcinfo_archs() {
 }
 
 @test "check_prepared_srcinfo: accepts a VCS pin that stays beside a common source and arch sources that move" {
-  local pin="git+https://example.com/sub.git#commit=$(printf 'c%.0s' {1..40})"
+  local pin
+  pin="git+https://example.com/sub.git#commit=$(printf 'c%.0s' {1..40})"
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 1.0 "https://example.com/v1.0/tool.tar.gz" "$H1" \
     x86_64 "https://example.com/v1.0/tool-x86_64.tar.gz" "$H1" aarch64 "https://example.com/v1.0/tool-aarch64.tar.gz" "$H2"
   sed -i "s|^\tsha256sums = $H1\$|&\n\tsource = $pin\n\tsha256sums = SKIP|" "$TEST_TMPDIR/old.SRCINFO"
@@ -11113,6 +11265,16 @@ arch_out:
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "pending: 2.0.0" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/pkg.yml" '.arch_wait.version + " " + .arch_wait.since')" = "2.0.0 2026-11-11T10:00:00Z" ]
+}
+
+@test "check-all --publish: fails when awk fails on the arch record of a wait" {
+  checked_arch_package 1.0.0 "pending: 2.0.0" $'pkg\t2.0.0\t\t2026-11-11T10:00:00Z'
+  stub_script publish-pkg.sh 0
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 2\nexec /usr/bin/awk "$@"\n' 'END { print l }' >"$MOCK_DIR/awk"
+  chmod +x "$MOCK_DIR/awk"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -ne 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/pkg.yml" 'has("arch_wait")')" = false ]
 }
 
 @test "check-all --publish: writes the arches and the AUR commit of a wait to arch_wait" {

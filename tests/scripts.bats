@@ -7773,7 +7773,7 @@ EOF
   git -C "$TEST_TMPDIR" init -q
   git -C "$TEST_TMPDIR" remote add origin "https://github.com/owner/data.git"
   printf '%s\n' '<!-- PACKAGES:START -->' '<!-- PACKAGES:END -->' >"$TEST_TMPDIR/README.md"
-  local block
+  local readme_lines
 
   create_test_package "pkg-a" "github-release" "upstream:
   project: owner/repo
@@ -7781,15 +7781,15 @@ current: '1.0.0'"
   echo "check_failed: error" >"$TEST_TMPDIR/.status/pkg-a"
   run "$TEST_TMPDIR/scripts/update-readme.sh"
   [ "$status" -eq 0 ]
-  mapfile -t block < <(sed -n '/^<!-- PACKAGES:START -->$/,/^<!-- PACKAGES:END -->$/p' "$TEST_TMPDIR/README.md")
-  [ "${block[1]}" = '<a href="stats/events.csv">' ]
-  [ "${block[2]}" = '<picture>' ]
-  [ "${block[3]}" = '  <source media="(prefers-color-scheme: dark)" srcset="stats/card-dark.svg">' ]
-  [ "${block[4]}" = '  <img width="100%" alt="Packages updated, pushes to AUR, new packages and failures over 7, 30 and 365 days" src="stats/card.svg">' ]
-  [ "${block[5]}" = '</picture>' ]
-  [ "${block[6]}" = '</a>' ]
-  [ "${block[7]}" = '' ]
-  [ "${block[8]}" = '<table>' ]
+  mapfile -t readme_lines < <(sed -n '/^<!-- PACKAGES:START -->$/,/^<!-- PACKAGES:END -->$/p' "$TEST_TMPDIR/README.md")
+  [ "${readme_lines[1]}" = '<a href="stats/events.csv">' ]
+  [ "${readme_lines[2]}" = '<picture>' ]
+  [ "${readme_lines[3]}" = '  <source media="(prefers-color-scheme: dark)" srcset="stats/card-dark.svg">' ]
+  [ "${readme_lines[4]}" = '  <img width="100%" alt="Packages updated, pushes to AUR, new packages and failures over 7, 30 and 365 days" src="stats/card.svg">' ]
+  [ "${readme_lines[5]}" = '</picture>' ]
+  [ "${readme_lines[6]}" = '</a>' ]
+  [ "${readme_lines[7]}" = '' ]
+  [ "${readme_lines[8]}" = '<table>' ]
   run ! grep -q 'img.shields.io/badge/packages' "$TEST_TMPDIR/README.md"
 }
 

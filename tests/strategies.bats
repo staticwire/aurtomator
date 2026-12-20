@@ -31,10 +31,9 @@ teardown() {
 @test "capture_matches: stops a pattern that runs past CAPTURE_TIMEOUT on the page" {
   local page
   source "$TEST_TMPDIR/scripts/lib/common.sh"
-  CAPTURE_TIMEOUT=1
   page="$(head -c 40000 /dev/zero | tr '\0' 7) <a href=\"tool-1.0.tar.gz\">"
   SECONDS=0
-  run capture_matches '([0-9.]+)\.tar\.gz' <<<"$page"
+  CAPTURE_TIMEOUT=1 run capture_matches '([0-9.]+)\.tar\.gz' <<<"$page"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The pattern took more than 1 s on the page"* ]]
   ((SECONDS < 10))

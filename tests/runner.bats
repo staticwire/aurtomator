@@ -556,7 +556,7 @@ shape() {
   pin "staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED"
   printf -- '- |\n  uses: staticwire/aurtomator/.github/workflows/validate.yml@%s # v1.0.0\n' "$PINNED" \
     >"$REPO/.github/workflows/validate.yml"
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
   [[ "${lines[0]}" == "Error: "* ]]
@@ -1287,7 +1287,7 @@ jobs:
   validate:
     uses: "staticwire/aurtomator/.github/workflows/validate.yml@$PINNED" # v1.0.0
 EOF
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
 
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
@@ -1306,7 +1306,7 @@ jobs:
   validate:
     uses: *pin
 EOF
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
 
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
@@ -1317,7 +1317,7 @@ EOF
 @test "runner: pin stops at a merge key in validate.yml and changes no file" {
   printf 'x: &v\n  uses: %s\njobs:\n  validate:\n    <<: *v\n' \
     "staticwire/aurtomator/.github/workflows/validate.yml@$PINNED" >"$REPO/.github/workflows/validate.yml"
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 1 ]
   [ "$output" = ".github/workflows/validate.yml holds a merge key ('<<')" ]
@@ -1326,7 +1326,7 @@ EOF
 
 @test "runner: pin refuses a tag that names no commit SHA" {
   calling_workflows "$PINNED" v1.0.0
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
   printf '#!/usr/bin/env bash\n[[ "$1" == ls-remote ]] && exec printf "&\\trefs/tags/v1.1.0\\n"\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
 
@@ -1338,7 +1338,7 @@ EOF
 
 @test "runner: pin refuses a tag the repository lacks and an argument of another form" {
   calling_workflows "$PINNED" v1.0.0
-  cp -r "$REPO/.github/workflows" "$TEST_TMPDIR/before"
+  cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
 
   run "$REPO/aurtomator.sh" pin v9.9.9
   [ "$status" -eq 1 ]
