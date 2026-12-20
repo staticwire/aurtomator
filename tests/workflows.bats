@@ -7027,6 +7027,25 @@ exit "${PACMAN_RC:-0}"
   [ "$output" = "/data" ]
 }
 
+@test "check-updates: prepare and verify upload the hidden .SRCINFO of the handoffs" {
+  run yq -o=json -I=0 '[.jobs[].steps[] | select(.uses // "" | test("^actions/upload-artifact@")) |
+    select(.with.name | test("^(handoff-|verified$)")) | .with["include-hidden-files"]]' "$CHECK_UPDATES"
+  [ "$output" = '[true,true]' ]
+}
+
+@test "check-updates: the uploads of prepare, rules, verify and publish fail without a file" {
+  run yq '[(.jobs.prepare, .jobs.rules, .jobs.verify, .jobs.publish) | .steps[] |
+    select(.uses // "" | test("^actions/upload-artifact@")) | .with["if-no-files-found"]] |
+    (length | tostring) + " " + (unique | join(","))' "$CHECK_UPDATES"
+  [ "$output" = "4 error" ]
+}
+
+@test "check-updates: verify and publish merge the artifacts of all attempts into one directory" {
+  run yq '[.jobs[].steps[] | select(.uses // "" | test("^actions/download-artifact@")) | select(.with.pattern) |
+    .with["merge-multiple"]] | (length | tostring) + " " + (all | tostring)' "$CHECK_UPDATES"
+  [ "$output" = "2 true" ]
+}
+
 # Runs Setup GPG with GPG_SIGNING_KEY=$1, with /run/aurtomator and the keyring of builder in KEYS_DIR;
 # gpg of a test user gives ~/.gnupg the socket of the user's own agent, so the keyring stays out of it
 run_setup_gpg_step() {
