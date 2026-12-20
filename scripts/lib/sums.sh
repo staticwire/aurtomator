@@ -142,7 +142,7 @@ _git_source_sum() {
   dir="${4}/$(printf '%s#%s' "$url" "$fragment" | sha256sum | cut -d' ' -f1).git"
   # Deltas of a few bytes can make git allocate gigabytes at once, in each thread of
   # index-pack, and the budget refuses such a file only after the fetch
-  local -x GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX
+  local -x GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
   if [[ ! -d "$dir" ]]; then
     left=$(_download_left "$4") || return 1
     GIT_ALLOC_LIMIT=$((left > 64 * 1024 * 1024 ? left : 64 * 1024 * 1024))

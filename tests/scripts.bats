@@ -2179,6 +2179,55 @@ MOCKGIT
   [ ! -s "$TEST_TMPDIR/git.log" ]
 }
 
+# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS and SSH_ASKPASS on, and KDE and VS Code set them
+@test "git requests: a 401 of an https remote starts no askpass program" {
+  local port i url
+  port=$(shuf -i 20000-40000 -n 1)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$TEST_TMPDIR/key.pem" -out "$TEST_TMPDIR/cert.pem" >/dev/null 2>&1
+  python3 -I "$TESTS_DIR/helpers/auth-server.py" "$port" "$TEST_TMPDIR/ready" \
+    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  url="https://127.0.0.1:$port/repo.git"
+  printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
+  chmod +x "$TEST_TMPDIR/askpass"
+  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n' "https://127.0.0.1:$port" >"$GIT_CONFIG_GLOBAL"
+  # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
+  export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
+  export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
+  export PATH="/usr/bin:$PATH"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run remote_tags "$url"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  mkdir -p "$TEST_TMPDIR/ring"
+  run pgp_verify_tag "$TEST_TMPDIR/ring" "$TEST_TMPDIR/tag" "git+$url#tag=v1?signed" "$(repeat_char A 40)"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  run aur_head repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  run "$TEST_TMPDIR/scripts/draft.sh" repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  mkdir -p "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  run _git_source_sum "repo::git+$url#tag=v1" sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+}
+
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
 # the command, and in a file
 @test "lib.sh: marks each line of the log with an emoji" {

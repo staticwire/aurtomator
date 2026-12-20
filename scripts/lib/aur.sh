@@ -31,7 +31,7 @@ aur_clone() {
 aur_head() {
   local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
   git_request_begin "$url" || return 1
-  refs=$(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+  refs=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
     git ls-remote "$url" refs/heads/master) || rc=$?
   request_end "$rc"
   ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1
