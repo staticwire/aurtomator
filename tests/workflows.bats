@@ -2307,6 +2307,27 @@ step_index() {
   [ "$output" = "needs.verify.result == 'success'" ]
 }
 
+# The keys of the push reach publish alone, and stay repository secrets without the rules of an environment
+@test "check-updates: only publish names the push secrets, and no job names an environment" {
+  local job exprs
+  local -a jobs
+  mapfile -t jobs < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
+  [ "${#jobs[@]}" -gt 5 ]
+  for job in "${jobs[@]}"; do
+    exprs=$(job_expressions "$CHECK_UPDATES" "$job")
+    exprs=${exprs,,}
+    if [[ "$job" == publish ]]; then
+      [[ "$exprs" == *secrets.aur_ssh_key* && "$exprs" == *secrets.gpg_signing_key* ]]
+    elif [[ "${exprs//secrets.gitlab_token_/}" == *secrets* ]]; then
+      echo "$job: $exprs"
+      return 1
+    fi
+  done
+  run yq '[.jobs[] | select(has("environment"))] | length' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = 0 ]
+}
+
 # Root reads what builder wrote only once no process of builder runs, and
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
