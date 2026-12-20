@@ -131,6 +131,7 @@ hand_over() {
 
 # Hand over the files of the AUR, which has the update, or write current, then exit 2
 already_on_aur() {
+  local today
   log_ok "$PKG_NAME already at $NEW_VERSION on AUR, nothing to do"
   if [[ -n "$PREPARE_DIR" ]]; then
     hand_over
@@ -140,7 +141,8 @@ already_on_aur() {
     # next version starts today
     yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
     if [[ "$yml_current" != "$NEW_VERSION" ]]; then
-      pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)" || exit 1
+      today=$(date -u +%Y-%m-%d) || exit 1
+      pkg_set "$YML" .last_updated "$today" || exit 1
     fi
     pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
     yml_end
@@ -444,6 +446,7 @@ for key in "${tmp_dir}/keys"/*.asc; do
   blob=$(git -C "$aur_dir" hash-object -w --stdin --no-filters <"$key") || exit 1
   git -C "$aur_dir" update-index --add --cacheinfo "100644,${blob},keys/pgp/${key##*/}" || exit 1
 done
+push_day=$(date -u +%Y-%m-%d) || exit 1
 aur_commit_push "$aur_dir" "$NEW_VERSION" "$strategy" "$pkgrel" || exit 1
 log_ok "Pushed $PKG_NAME $NEW_VERSION to AUR"
 
@@ -453,6 +456,6 @@ pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
 # The record of the sources and the accept of a moved source belong to the version before; the next check
 # writes the record of the pushed sources
 yq -i 'del(.current_source) | del(.accept_moved)' "$YML" || exit 1
-pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)" || exit 1
+pkg_set "$YML" .last_updated "$push_day" || exit 1
 yml_end
 log_ok "Updated $PKG_FILE with current: $NEW_VERSION"

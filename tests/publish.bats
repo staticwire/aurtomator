@@ -902,6 +902,41 @@ current: '0.9.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "update-pkg: writes nothing at the version on the AUR when date fails" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+@test "update-pkg: pushes nothing when date fails" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
 # The AUR shows the version of .SRCINFO, which pushes by hand without makepkg --printsrcinfo leave
 # behind, and the rules of downgrades compare with it: PKGBUILD 2.0.0 would go down to 1.5.0
 @test "update-pkg: fails when the AUR .SRCINFO holds another pkgver or pkgrel than the PKGBUILD" {
@@ -1679,6 +1714,35 @@ current: '1.0.0'"
   fail_git "$head^{tree}"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
+}
+
+# Helper: date fails for the arguments $1 alone
+fail_date() {
+  printf '#!/usr/bin/env bash\n[[ "$*" != %q ]] || exit 1\nexec /usr/bin/date "$@"\n' "$1" >"$MOCK_DIR/date"
+  chmod +x "$MOCK_DIR/date"
+}
+
+@test "publish-pkg: pushes nothing when date fails" {
+  setup_publish
+  cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
+  fail_date '-u +%Y-%m-%d'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
+}
+
+@test "publish-pkg: writes nothing on the sync of its lost push when date fails" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  fail_date '-u +%F'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.before" "$yml"
 }
 
 @test "publish-pkg: writes nothing at the version on the AUR when yq fails on a key of its state" {
@@ -11133,6 +11197,16 @@ arch_out:
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "pending: 2.0.0" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/pkg.yml" '.arch_wait.version + " " + .arch_wait.since')" = "2.0.0 2026-11-11T10:00:00Z" ]
+}
+
+@test "check-all --publish: fails when awk fails on the arch record of a wait" {
+  checked_arch_package 1.0.0 "pending: 2.0.0" $'pkg\t2.0.0\t\t2026-11-11T10:00:00Z'
+  stub_script publish-pkg.sh 0
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 2\nexec /usr/bin/awk "$@"\n' 'END { print l }' >"$MOCK_DIR/awk"
+  chmod +x "$MOCK_DIR/awk"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -ne 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/pkg.yml" 'has("arch_wait")')" = false ]
 }
 
 @test "check-all --publish: writes the arches and the AUR commit of a wait to arch_wait" {

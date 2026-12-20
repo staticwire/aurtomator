@@ -181,7 +181,7 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 # version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
   local day today own is_own
-  today=$(date -u +%F)
+  today=$(date -u +%F) || return 1
   day=$today
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   is_own=$(head_own "$own") || return 1
@@ -370,6 +370,7 @@ fi
 # or to the AUR pkgrel for arches put back
 pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
 write_others "$pkgrel" || exit 1
+push_day=$(date -u +%Y-%m-%d) || exit 1
 yml_begin || exit 1
 aur_commit_push "$aur_dir" "$VERSION" "$strategy" "$pkgrel" "$put_back" || exit 1
 log_ok "Pushed $PKG_NAME $VERSION to AUR"
@@ -383,7 +384,7 @@ else
   yq -i 'del(.current_source)' "$YML"
 fi
 yq -i 'del(.accept_moved)' "$YML"
-[[ -n "$put_back" ]] || pkg_set "$YML" .last_updated "$(date -u +%Y-%m-%d)"
+[[ -n "$put_back" ]] || pkg_set "$YML" .last_updated "$push_day"
 arch_state_after "$YML" "$final_words" "$taken_out" "$base" "${PREPARED}/PKGBUILD"
 yml_end
 log_ok "Updated $PKG_FILE with current: $VERSION"

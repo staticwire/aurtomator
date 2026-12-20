@@ -1164,7 +1164,10 @@ run_package() {
           fi
           record_alerts "$pkg_name" "$held_lines"
         fi
-        [[ "$found" != "pending: "* ]] || keep_arch_wait "$pkg_file" "$(arch_record_line "$pkg_name")" "${found#pending: }"
+        if [[ "$found" == "pending: "* ]]; then
+          line=$(arch_record_line "$pkg_name") || return 1
+          keep_arch_wait "$pkg_file" "$line" "${found#pending: }"
+        fi
         return
         ;;
       "")
