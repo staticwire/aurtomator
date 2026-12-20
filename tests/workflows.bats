@@ -5703,22 +5703,27 @@ done
 # when its jobs are not a status job that succeeded
 case "$*" in
   "api repos/owner/fork/actions/runs/9001 --jq "*) echo "${GH_RUN:-77 2026-12-10T08:00:00Z}" ;;
-  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 "*)
-    # gh reads past the first page of 100 runs with --paginate alone
-    if [[ " $* " == *" --paginate "* ]]; then
-      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}"
-    else
-      printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | head -n 100
-    fi ;;
-  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100 --paginate --jq "*)
+  "api -X GET repos/owner/fork/actions/workflows/77/runs -f status=completed -f created=>=2026-12-10T08:00:00Z -f per_page=100 -f page="*)
+    page="$*"
+    page=${page#* -f page=}
+    page=${page%% *}
+    printf '%s\n' "${GH_RUNS:-$GH_NEWEST 5$GH_NEWEST}" | sed -n "$((page * 100 - 99)),$((page * 100))p" ;;
+  "api repos/owner/fork/actions/runs/"*"/jobs?filter=all&per_page=100&page="*" --jq "*)
     id=${2#repos/owner/fork/actions/runs/}
     id=${id%%/*}
+    page=${2##*&page=}
     jobs='{"jobs": [{"name": "check-updates / status", "conclusion": "success"}]}'
     # $GH_JOBS/<id>.<code> makes the read fail with that HTTP code
     for code in 404 502; do
       [[ ! -f "$GH_JOBS/$id.$code" ]] || { echo "gh: answer (HTTP $code)" >&2; exit 1; }
     done
-    [[ ! -f "$GH_JOBS/$id" ]] || jobs=$(cat "$GH_JOBS/$id")
+    # $GH_JOBS/<id>.page<n> holds page n past the first
+    if ((page > 1)); then
+      jobs='{"jobs": []}'
+      [[ ! -f "$GH_JOBS/$id.page$page" ]] || jobs=$(cat "$GH_JOBS/$id.page$page")
+    elif [[ -f "$GH_JOBS/$id" ]]; then
+      jobs=$(cat "$GH_JOBS/$id")
+    fi
     jq -r "$filter" <<<"$jobs" ;;
   *) exit 1 ;;
 esac
@@ -5803,9 +5808,12 @@ EOF
   gh_bounded
 }
 
+# Each page is a call of gh of its own, so the 60 s of timeout bound each page
 @test "check-updates: Find newer runs reads every page of the newer runs" {
   local jobs="$BATS_TEST_TMPDIR/jobs" number runs=""
-  mkdir -p "$jobs"
+  mkdir -p "$jobs" "$BATS_TEST_TMPDIR/bin"
+  write_logging_timeout "$BATS_TEST_TMPDIR/bin"
+  GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   for number in {141..41}; do
     runs+="$number 5$number"$'\n'
     ((number == 41)) || echo '{"jobs": [{"name": "check-updates / check", "conclusion": "failure"}]}' >"$jobs/5$number"
@@ -5813,6 +5821,22 @@ EOF
   GH_RUNS=$runs run_newer_step 2
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::Run 41 of this workflow"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
+  [ "$(grep -c '/workflows/77/runs ' "$GH_LOG")" -eq 2 ]
+  gh_bounded
+}
+
+@test "check-updates: Find newer runs reads every page of the jobs of a run" {
+  local dir="$BATS_TEST_TMPDIR/jobs" i list=""
+  mkdir -p "$dir"
+  for ((i = 0; i < 100; i++)); do
+    list+='{"name": "check-updates / prepare ('"$i"')", "conclusion": "failure"},'
+  done
+  echo "{\"jobs\": [${list%,}]}" >"$dir/5043"
+  echo '{"jobs": [{"name": "check-updates / publish", "conclusion": "success"}]}' >"$dir/5043.page2"
+  GH_RUNS='43 5043' run_newer_step 2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::Run 43 of this workflow"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/output")" = $'created=2026-12-10T08:00:00Z\nolder=true\nnewer=true' ]
 }
 
