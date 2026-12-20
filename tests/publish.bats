@@ -10625,6 +10625,22 @@ current: '1.0.0'"
   cmp "$OLD" "$TEST_TMPDIR/out/demo/PKGBUILD"
 }
 
+@test "update-pkg --rebuild: stops when yq fails on the fixed tag beside a SKIP source" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('$H1' 'SKIP')"
+  sed -i 's|"local.patch"|"demo::git+https://example.com/demo.git#branch=main"|' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 "$H1" SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  refuse_yq '.upstream.nightly_tag // "nightly"'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo/PKGBUILD" ]
+}
+
 @test "update-pkg --rebuild: hands a fixed tag with SKIP checksums alone over to the AUR files" {
   create_test_package "demo" "github-asset" "upstream:
   project: owner/repo
