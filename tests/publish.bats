@@ -1133,6 +1133,23 @@ EOF
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+# makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user
+@test "update-pkg: updpkgsums and makepkg --verifysource download into the AUR clone" {
+  setup_hashed_demo
+  printf '#!/usr/bin/env bash\necho "${SRCDEST-unset} $PWD" >>"%s"\n' "$TEST_TMPDIR/srcdest" >"$MOCK_DIR/updpkgsums"
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verifysource "* ]] || echo "\${SRCDEST-unset} \$PWD" >>"$TEST_TMPDIR/srcdest"
+echo "pkgbase = demo"
+EOF
+
+  SRCDEST="$TEST_TMPDIR/user-srcdest" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$(wc -l <"$TEST_TMPDIR/srcdest")" -eq 2 ]
+  while read -r srcdest dir; do
+    [ "$srcdest" = "$dir" ]
+  done <"$TEST_TMPDIR/srcdest"
+}
+
 @test "update-pkg: stops when makepkg --printsrcinfo fails" {
   setup_hashed_demo
   cat >"$MOCK_DIR/makepkg" <<'EOF'
