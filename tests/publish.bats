@@ -8899,6 +8899,27 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+# Attributes such as ident change the blob that git hash-object makes of a path
+@test "head_holds_prepared: compares the bytes of the prepared files past the git attributes" {
+  local work="$TEST_TMPDIR/aur-work-demo" key
+  key="$(printf 'A%.0s' {1..40}).asc"
+  PREPARED="$TEST_TMPDIR/prepared"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  # shellcheck disable=SC2016
+  printf '%s\n' '# $Id: kept $' >>"$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mkdir -p "$work/keys/pgp" "$PREPARED/keys/pgp"
+  cp "$work/PKGBUILD" "$work/.SRCINFO" "$PREPARED/"
+  # shellcheck disable=SC2016
+  printf '%s\n' '$Id: kept $' >"$work/keys/pgp/$key"
+  cp "$work/keys/pgp/$key" "$PREPARED/keys/pgp/"
+  commit_aur_state "Add the key"
+  printf '%s\n' '* ident' >"$work/.git/info/attributes"
+  run head_holds_prepared "$work" "$PREPARED"
+  [ "$status" -eq 0 ]
+}
+
 # A .SRCINFO written by hand can lack pkgrel, and the pkgrel of a line then stays as it is
 @test "check_prepared_srcinfo: takes an AUR .SRCINFO without pkgrel" {
   printf '%s\n' 'pkgbase = foo' $'\tpkgver = 1.2' $'\tarch = x86_64' \
