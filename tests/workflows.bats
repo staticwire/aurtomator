@@ -2300,6 +2300,13 @@ step_index() {
   done
 }
 
+# Verify uploads its handoff before the last steps of its job, so a failed verify can leave one behind
+@test "check-updates: publish downloads the handoff of a verify that succeeded" {
+  run yq '.jobs.publish.steps[] | select(.name == "Download verified handoff") | .if' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "needs.verify.result == 'success'" ]
+}
+
 # Root reads what builder wrote only once no process of builder runs, and
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
