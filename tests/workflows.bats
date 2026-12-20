@@ -150,17 +150,17 @@ job_expressions() {
 gate_step_runs() {
   local rest=$1 atom pair result
   local re_contains="^contains\(needs\.\*\.result, '([a-z]+)'\)$" re_compare="^needs\.([a-z-]+)\.result (==|!=) '([a-z]+)'$"
-  local -A results=()
+  local -A job_results=()
   for pair in $2; do
-    results[${pair%%=*}]=${pair#*=}
+    job_results[${pair%%=*}]=${pair#*=}
   done
   while [[ -n "$rest" ]]; do
     atom=${rest%% || *}
     [[ "$rest" == *" || "* ]] && rest=${rest#* || } || rest=""
     if [[ "$atom" =~ $re_contains ]]; then
-      [[ " ${results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
+      [[ " ${job_results[*]} " != *" ${BASH_REMATCH[1]} "* ]] || { echo true && return; }
     elif [[ "$atom" =~ $re_compare ]]; then
-      result=${results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
+      result=${job_results[${BASH_REMATCH[1]}]:?"no need ${BASH_REMATCH[1]}"}
       [[ "$result" == "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "==" ]] && { echo true && return; }
       [[ "$result" != "${BASH_REMATCH[3]}" ]] && [[ "${BASH_REMATCH[2]}" == "!=" ]] && { echo true && return; }
     else
@@ -345,7 +345,7 @@ gate_step_runs() {
 }
 
 @test "workflows: actionlint ignores only the two job.workflow properties and the queue of concurrency" {
-  local config="$GITHUB_DIR/actionlint.yaml" release=.github/workflows/release-please.yml expected key keys
+  local config="$GITHUB_DIR/actionlint.yaml" release=.github/workflows/release-please.yml expected key path_keys
   run yq '. | keys | join(" ")' "$config"
   [ "$status" -eq 0 ]
   [ "$output" = "paths" ]
@@ -357,8 +357,8 @@ gate_step_runs() {
   run yq '.paths | keys | .[]' "$config"
   [ "$status" -eq 0 ]
   [ "$(sort <<<"$output")" = "$expected" ]
-  keys=("${lines[@]}")
-  for key in "${keys[@]}"; do
+  path_keys=("${lines[@]}")
+  for key in "${path_keys[@]}"; do
     [[ "$key" != "$release" ]] || continue
     echo "$key"
     run yq -o=json -I=0 ".paths[\"$key\"]" "$config"
@@ -589,13 +589,14 @@ EOF
 # select runs twice. bats selects a title by [[ =~ ]] with the regex of each filter
 @test "ci: the test parts run every test of tests/ once" {
   local ci="$GITHUB_DIR/workflows/ci.yml" file part_files filter negative title i count
-  local files=() filters=() negatives=() titles=()
+  local files=() filters=() negatives=() test_titles=() listed=()
   while IFS=$'\x1f' read -r part_files filter negative; do
     files+=(" $part_files ") filters+=("$filter") negatives+=("$negative")
   done < <(yq -o=json -I=0 '.jobs["test-part"].strategy.matrix.include' "$ci" |
     jq -r '.[] | [.files, .filter // "", .["negative-filter"] // ""] | join("\u001f")')
   [ "${#files[@]}" -ge 2 ]
-  for file in ${files[*]}; do
+  read -ra listed <<<"${files[*]}"
+  for file in "${listed[@]}"; do
     [ -f "$BATS_TEST_DIRNAME/../$file" ] || {
       echo "no such file: $file"
       return 1
@@ -603,10 +604,10 @@ EOF
   done
   while read -r file; do
     # The titles as bats reads them, with the escapes of a double-quoted string undone
-    mapfile -t titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
-    [ "${#titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
+    mapfile -t test_titles < <(sed -n -E 's/^@test "(.*)" \{$/\1/p' "$file" | sed -E 's/\\([\\"$`])/\1/g')
+    [ "${#test_titles[@]}" -eq "$(grep -c -E '^[[:space:]]*@test([[:space:]]|$)' "$file")" ]
     file=tests/${file#"$BATS_TEST_DIRNAME"/}
-    for title in "${titles[@]}"; do
+    for title in "${test_titles[@]}"; do
       count=0
       for i in "${!files[@]}"; do
         [[ "${files[i]}" == *" $file "* ]] || continue
@@ -895,7 +896,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   : >"$BATS_TEST_TMPDIR/output"
-  cd "$ws"
+  cd "$ws" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" REPO=owner/repo \
     SHA=abc123 TAG_SHA="${TAG_SHA:-}" TAG_TYPE="${TAG_TYPE:-}" PEELED="${PEELED:-}" DRAFT="${DRAFT:-}" \
     VERSION="${VERSION:-}" BUNDLE="${BUNDLE:-}" ASSETS="${ASSETS:-}" NOTES="${NOTES:-}" \
@@ -1265,7 +1266,7 @@ EOF
   yq '.jobs.template.steps[] | select(.name == "Open the pull request of the template") | .run' "$RELEASE" >"$BATS_TEST_TMPDIR/step.sh"
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
-  cd "$SEED_DIR"
+  cd "$SEED_DIR" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" SEED=owner/seed TAG=v0.21.0 PRS="${PRS:-[]}" \
     BRANCH="${BRANCH:-}" AUTO_ON="${AUTO_ON:-}" MERGE_FAIL="${MERGE_FAIL:-}" RUNNER_TEMP="$BATS_TEST_TMPDIR/temp" bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -1444,10 +1445,10 @@ action_run() {
 }
 
 @test "check-updates: every job checks out aurtomator at the SHA of the called workflow" {
-  local jobs job path repo='${{ job.workflow_repository }}' sha='${{ job.workflow_sha }}'
-  mapfile -t jobs < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
-  [ "${#jobs[@]}" -eq 7 ]
-  for job in "${jobs[@]}"; do
+  local job_names job path repo='${{ job.workflow_repository }}' sha='${{ job.workflow_sha }}'
+  mapfile -t job_names < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
+  [ "${#job_names[@]}" -eq 7 ]
+  for job in "${job_names[@]}"; do
     echo "$job"
     path=aurtomator
     [ "$job" != image ] || path=null
@@ -2310,10 +2311,10 @@ step_index() {
 # The keys of the push reach publish alone, and stay repository secrets without the rules of an environment
 @test "check-updates: only publish names the push secrets, and no job names an environment" {
   local job exprs
-  local -a jobs
-  mapfile -t jobs < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
-  [ "${#jobs[@]}" -gt 5 ]
-  for job in "${jobs[@]}"; do
+  local -a job_names
+  mapfile -t job_names < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
+  [ "${#job_names[@]}" -gt 5 ]
+  for job in "${job_names[@]}"; do
     exprs=$(job_expressions "$CHECK_UPDATES" "$job")
     exprs=${exprs,,}
     if [[ "$job" == publish ]]; then
@@ -4352,7 +4353,8 @@ no_issue_write() {
 }
 
 @test "check-updates: the issue step comments no list whose key ends the notice or a comment of the workflow" {
-  local mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
+  local mark
+  mark="<!-- others: $(printf '7%.0s' {1..64}) -->"
   GH_TITLES=$'🔔 bar: commits by others in the AUR' GH_BODY=$'body\n'"$mark" run_issue_step bar="updated: 2.0" \
     _others=$'bar\t2.0-1\tc3\tJohn\tFix'
   [ "$status" -eq 0 ]
@@ -4551,7 +4553,7 @@ issue comment 41 --body-file -" ]
 
 # Runs that leave packages of the host unchecked count fewer failures than the issue, so they name the new ones alone
 @test "check-updates: names a new failed package of a host in its open issue in a run under the count" {
-  local pairs comment bot more
+  local pairs comment bot next_failures
   mapfile -t pairs < <(host_failures 3 api.github.com a)
   GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}" \
     "a4=unchecked: the check ran out of its 20 minutes in this run"
@@ -4582,9 +4584,9 @@ issue comment 41 --body-file -" ]
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   # Bodies that count packages without names can count the new package, so they get no comment
-  mapfile -t more < <(host_failures 1 api.github.com c)
+  mapfile -t next_failures < <(host_failures 1 api.github.com c)
   GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
-  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${more[@]}"
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "${next_failures[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
 }
@@ -4592,20 +4594,20 @@ issue comment 41 --body-file -" ]
 # Packages that a run leaves unchecked stay in the body of their host issue, so such runs name the packages that join
 # it in a comment alone
 @test "check-updates: keeps the packages of a host issue that the run left unchecked" {
-  local pairs more comment bot
+  local pairs next_failures comment bot
   local -a unchecked=("a4=unchecked: the check ran out of its 20 minutes in this run" "a5=unchecked: the check ran out of its 20 minutes in this run"
     "a6=unchecked: the check ran out of its 20 minutes in this run")
   mapfile -t pairs < <(host_failures 3 api.github.com a)
-  mapfile -t more < <(host_failures 3 api.github.com c)
+  mapfile -t next_failures < <(host_failures 3 api.github.com c)
   GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
-    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+    run_issue_step "${pairs[@]}" "${next_failures[@]}" "${unchecked[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
   comment=$(<"$BATS_TEST_TMPDIR/gh-body.log.last")
   # The comment names the packages that joined, and the next such run leaves the issue as it is
   bot=$(jq -n --arg b "$comment" '[{user: {login: "github-actions[bot]"}, body: $b}]')
   GH_COMMENTS=$bot GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
-    run_issue_step "${pairs[@]}" "${more[@]}" "${unchecked[@]}"
+    run_issue_step "${pairs[@]}" "${next_failures[@]}" "${unchecked[@]}"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
   # Runs that add no package read no comments
@@ -7654,7 +7656,7 @@ EOF
   GH_LOG="$BATS_TEST_TMPDIR/gh.log"
   : >"$GH_LOG"
   yq '.jobs.watch.steps[1].run' "$SPEC_WATCH" >"$BATS_TEST_TMPDIR/step.sh"
-  cd "$ws"
+  cd "$ws" || return 1
   run env PATH="$bin:$PATH" GH_LOG="$GH_LOG" GH_SHAS="${GH_SHAS:-}" GH_OPEN="${GH_OPEN:-}" GH_API_FAIL="${GH_API_FAIL:-}" \
     GH_REPO=owner/fork RUN_URL=https://example.invalid/runs/7 bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -8480,17 +8482,17 @@ attestation verify $dir/$archive --bundle $dir/$archive.sigstore.json -R owner/a
   # The archive of an older release, and an archive of an older commit under the new tag
   for workflow in "$CHECK_UPDATES" "$VALIDATE"; do
     for prefix in 1.1.0 1.2.0; do
-      rm -f "$dir"/*
+      rm -f "${dir:?}"/*
       ATTEST_WORKFLOW=$workflow ARCHIVE_PREFIX=$prefix ARCHIVE_VERSION=1.1.0 run_attestation_step
       [ "$status" -eq 1 ]
       [ "$output" = "::error::The archive $archive of release v1.2.0 of owner/aurtomator holds no VERSION 1.2.0" ]
     done
   done
-  rm -f "$dir"/*
+  rm -f "${dir:?}"/*
   VERIFY_RC=1 run_attestation_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::'gh attestation verify' finds no attestation of release-please.yml of owner/aurtomator on main at 1111111111111111111111111111111111111111 for $archive" ]
-  rm -f "$dir"/*
+  rm -f "${dir:?}"/*
   DOWNLOAD_RC=1 run_attestation_step
   [ "$status" -eq 1 ]
   [ "$output" = "::error::Could not download $archive and its Sigstore bundle from release v1.2.0 of owner/aurtomator" ]
@@ -8754,7 +8756,7 @@ uploaded() {
   SLOTS=1 run_prepare_batch foo bar
   [ "$status" -eq 0 ]
   for i in 0 1; do
-    expected=(--name "aurtomator-$i" --log-driver none --user 2000:2000 --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m
+    expected=(--name "aurtomator-$i" --log-driver none --user 2000:2000 --read-only --tmpfs "/tmp:rw,noexec,nosuid,nodev,size=256m"
       --cap-drop ALL --security-opt no-new-privileges --init --pids-limit 1024 --network "aurtomator-$i"
       --cgroup-parent aurtoslot1.slice -e HOME=/work/home -e TMPDIR=/work/tmp -e GITHUB_REPOSITORY -w /work
       -v "$BATS_TEST_TMPDIR/scratch/p$i/disk/work:/work" -v "$(cd "$BATS_TEST_DIRNAME/.." && pwd):/opt/aurtomator:ro"

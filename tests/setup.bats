@@ -474,7 +474,7 @@ EOF
   ssh-keygen -t ed25519 -f "$TEST_TMPDIR/fakehome/keys/aur.pem" -N "" -q
 
   HOME="$TEST_TMPDIR/fakehome" run "$TEST_TMPDIR/scripts/setup.sh" ssh \
-    --ssh-key "~/keys/aur.pem" \
+    --ssh-key \~/keys/aur.pem \
     --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"SSH key:"* ]]

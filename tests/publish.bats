@@ -3291,14 +3291,14 @@ use_source() {
   mv "$PREPARED" "$TEST_TMPDIR/out/prepared/demo"
   PREPARED="$TEST_TMPDIR/out/prepared/demo"
   checked_status demo "new_version: 1.1.0"
-  cp -r "$TEST_TMPDIR/out" "$TEST_TMPDIR/handoff"
+  cp -R "$TEST_TMPDIR/out" "$TEST_TMPDIR/handoff"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/demo")" = "updated: 1.1.0" ]
   pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   yq -i '.current = "1.0.0" | del(.last_updated)' "$TEST_TMPDIR/packages/demo.yml"
   rm -rf "$TEST_TMPDIR/out"
-  cp -r "$TEST_TMPDIR/handoff" "$TEST_TMPDIR/out"
+  cp -R "$TEST_TMPDIR/handoff" "$TEST_TMPDIR/out"
   checked_status demo "new_version: 1.1.0"
   run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
@@ -4408,7 +4408,8 @@ current: '1.0.0'"
 # Exit code 5 syncs an own push of another version, whose notice and event come from this run, and the next run
 # finds the version again
 @test "check-all --publish: reports the synced push of a lost YAML commit, with its commits of others" {
-  local line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file' yml="$TEST_TMPDIR/packages/pkg.yml"
+  local line yml="$TEST_TMPDIR/packages/pkg.yml"
+  line=$'1.5.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -4464,7 +4465,8 @@ alerts:
 }
 
 @test "check-all --publish: hands the commits of others under a push to _others, and none of a failed push" {
-  local line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
+  local line
+  line=$'2.0.0-1\t'"$(printf '3%.0s' {1..40})"$'\tJane Doe\tFix the desktop file'
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
@@ -7049,8 +7051,7 @@ moved_statuses() {
 @test "upstream_issue_body: a fork links the setup page in its own repository" {
   echo "0.6.0" >"$TEST_TMPDIR/VERSION"
   echo "newer: 0.7.0" >"$TEST_TMPDIR/_upstream"
-  AURTOMATOR_UPSTREAM=someone/aurtomator
-  run upstream_issue_body "$TEST_TMPDIR/_upstream" https://example.invalid/run
+  AURTOMATOR_UPSTREAM=someone/aurtomator run upstream_issue_body "$TEST_TMPDIR/_upstream" https://example.invalid/run
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nRelease notes: https://github.com/someone/aurtomator/releases/tag/v0.7.0\n'* ]]
   [[ "$output" == *$'\nManual update: https://github.com/someone/aurtomator/blob/main/site/src/content/docs/setup.md#the-calling-workflows\n'* ]]
@@ -7221,8 +7222,7 @@ EOF
 
 @test "requirements_issue_body: a fork links the alerts page in its own repository" {
   printf 'foo\tpython\n' >"$TEST_TMPDIR/req"
-  AURTOMATOR_UPSTREAM=someone/aurtomator
-  run requirements_issue_body "$TEST_TMPDIR/req"
+  AURTOMATOR_UPSTREAM=someone/aurtomator run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
 }
@@ -7571,7 +7571,8 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ "$(grep -c '^Package: `' <<<"$output")" -eq 0 ]
   [ "$(body_packages "$output")" -eq 1000 ]
-  [[ "$output" =~ \`\ and\ [0-9]+\ more\ packages\.$'\n\n'Auto-created ]]
+  local tail_re=$'` and [0-9]+ more packages\\.\n\nAuto-created'
+  [[ "$output" =~ $tail_re ]]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000 && ${#output} > 59800))
 }
@@ -9271,9 +9272,9 @@ write_srcinfo_lookalike() {
 
 # Values without quotes stand whole between (, ), = and the ends of a line
 @test "check_prepared_srcinfo: keeps values without quotes that hold the old version" {
-  local lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
-  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$lines"
-  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$lines"
+  local srcinfo_lines=$'pkgdesc = Tool-2.0.1\n\tdepends = glibc>=2.0.1\n\tmakedepends = glibc>=2.0.1'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0.1 "$srcinfo_lines"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "$srcinfo_lines"
   run check_prepared_srcinfo $'pkgdesc=Tool-2.0.1\ndepends=(glibc>=2.0.1)\nmakedepends=(\nglibc>=2.0.1\n)' \
     "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 0 ]
@@ -9602,7 +9603,8 @@ write_srcinfo_archs() {
 
 # The downloads of the arches move, and the common sources would build the old commit
 @test "check_prepared_srcinfo: rejects common sources with a VCS pin that all stay beside arch sources that move" {
-  local pin="git+https://example.com/demo.git#commit=$(printf 'c%.0s' {1..40})"
+  local pin
+  pin="git+https://example.com/demo.git#commit=$(printf 'c%.0s' {1..40})"
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 1.0 "$pin" SKIP \
     x86_64 "https://example.com/v1.0/tool-x86_64.tar.gz" "$H1" aarch64 "https://example.com/v1.0/tool-aarch64.tar.gz" "$H2"
   write_srcinfo_archs "$TEST_TMPDIR/new.SRCINFO" 2.0 "$pin" SKIP \
@@ -9619,7 +9621,8 @@ write_srcinfo_archs() {
 }
 
 @test "check_prepared_srcinfo: accepts a VCS pin that stays beside a common source and arch sources that move" {
-  local pin="git+https://example.com/sub.git#commit=$(printf 'c%.0s' {1..40})"
+  local pin
+  pin="git+https://example.com/sub.git#commit=$(printf 'c%.0s' {1..40})"
   write_srcinfo_archs "$TEST_TMPDIR/old.SRCINFO" 1.0 "https://example.com/v1.0/tool.tar.gz" "$H1" \
     x86_64 "https://example.com/v1.0/tool-x86_64.tar.gz" "$H1" aarch64 "https://example.com/v1.0/tool-aarch64.tar.gz" "$H2"
   sed -i "s|^\tsha256sums = $H1\$|&\n\tsource = $pin\n\tsha256sums = SKIP|" "$TEST_TMPDIR/old.SRCINFO"
