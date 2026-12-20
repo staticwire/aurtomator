@@ -2278,6 +2278,28 @@ step_index() {
   yq ".jobs.$1.steps | to_entries | map(select(.value.name == \"$2\")) | .[0].key" "$CHECK_UPDATES"
 }
 
+# Publish loads the keys only for packages to push, and each download takes the artifact of a job that wrote it
+@test "check-updates: the key setup and the downloads of rules and statuses run on their conditions" {
+  local i job name want
+  local -a steps=(
+    publish "Download rules" "needs.check.outputs.rules == 'true'"
+    publish "Setup AUR SSH" "steps.handoff.outputs.packages == 'true'"
+    publish "Setup GPG" "steps.handoff.outputs.packages == 'true'"
+    issues "Download statuses of check"
+    "(needs.publish.result == 'skipped' || needs.publish.outputs.published-id == '') && needs.check.outputs.checked-id != ''"
+    issues "Download statuses of publish" "needs.publish.result != 'skipped' && needs.publish.outputs.published-id != ''"
+  )
+  for ((i = 0; i < ${#steps[@]}; i += 3)); do
+    job=${steps[i]} name=${steps[i + 1]} want=${steps[i + 2]}
+    run yq ".jobs.$job.steps[] | select(.name == \"$name\") | .if" "$CHECK_UPDATES"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$want" ] || {
+      echo "$job: $name: $output"
+      return 1
+    }
+  done
+}
+
 # Root reads what builder wrote only once no process of builder runs, and
 # the post step of a checkout comes after the last step of the job
 @test "check-updates: Stop builder and Hand over follow the step of builder, and the checkouts go last" {
