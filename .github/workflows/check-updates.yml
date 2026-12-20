@@ -163,6 +163,11 @@ jobs:
       checked-id: ${{ steps.upload.outputs.artifact-id }}
 
     steps:
+      # The budget of the checks counts from this step, so the job ends within its 30 minutes
+      - name: Start
+        id: start
+        run: echo "start=$EPOCHSECONDS" >>"$GITHUB_OUTPUT"
+
       - name: Require a branch
         if: github.ref_type != 'branch'
         run: |
@@ -203,11 +208,11 @@ jobs:
           GITLAB_TOKEN_INVENT_KDE_ORG: ${{ secrets.GITLAB_TOKEN_INVENT_KDE_ORG }}
           GITLAB_TOKEN_SALSA_DEBIAN_ORG: ${{ secrets.GITLAB_TOKEN_SALSA_DEBIAN_ORG }}
           GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG: ${{ secrets.GITLAB_TOKEN_GITLAB_ARCHLINUX_ORG }}
+          JOB_START: ${{ steps.start.outputs.start }}
         run: |
-          start=$SECONDS
           bash -c 'source ./aurtomator/scripts/lib.sh && gitlab_prefetch /data/gitlab packages/*.yml'
-          # The seconds of this step count in the budget of the checks, so the job ends within its 30 minutes
-          echo "spent=$((SECONDS - start))" >>"$GITHUB_OUTPUT"
+          # The seconds from the first step of the job count in the budget of the checks
+          echo "spent=$((EPOCHSECONDS - JOB_START))" >>"$GITHUB_OUTPUT"
 
       # builder works in /work, and the workspace and aurtomator/ stay root's. The job rules runs the
       # requires rules of the packages that _rules lists.

@@ -2461,7 +2461,7 @@ builder_steps() {
   run yq -r "$step | .env | to_entries | .[] | select(.value == \"\${{ secrets.\" + .key + \" }}\") | .key" "$CHECK_UPDATES"
   [ "$output" = "$vars" ]
   run yq "$step | .env | length" "$CHECK_UPDATES"
-  [ "$output" = 6 ]
+  [ "$output" = 7 ]
   run yq -r '.on.workflow_call.secrets | keys | .[] | select(test("^GITLAB_"))' "$CHECK_UPDATES"
   [ "$output" = "$vars" ]
   run yq "$step | .id" "$CHECK_UPDATES"
@@ -2470,17 +2470,32 @@ builder_steps() {
   [ "$(step_index check "Fetch GitLab tags")" -lt "$(step_index check "Check updates")" ]
   run yq '.jobs.check.steps[] | select(.name == "Check updates") | .with.gitlab' "$CHECK_UPDATES"
   [ "$output" = /data/gitlab ]
-  # The seconds of the step count in the budget of the checks
+  # The seconds from the first step of the job count in the budget of the checks
   run yq '.jobs.check.steps[] | select(.name == "Check updates") | .env.AURTOMATOR_CHECK_SPENT' "$CHECK_UPDATES"
   [ "$output" = '${{ steps.gitlab.outputs.spent }}' ]
+  run yq "$step | .env.JOB_START" "$CHECK_UPDATES"
+  [ "$output" = '${{ steps.start.outputs.start }}' ]
   mkdir -p "$ws/aurtomator/scripts"
   printf '%s\n' 'gitlab_prefetch() { sleep 1; printf "%s\n" "$*" >"$CALLS"; }' >"$ws/aurtomator/scripts/lib.sh"
   step_run check "Fetch GitLab tags" >"$BATS_TEST_TMPDIR/step.sh"
   # Container steps without a shell run as sh -e
-  run env -C "$ws" CALLS="$BATS_TEST_TMPDIR/calls" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  run env -C "$ws" CALLS="$BATS_TEST_TMPDIR/calls" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" JOB_START=$((EPOCHSECONDS - 30)) \
+    sh -e "$BATS_TEST_TMPDIR/step.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/calls")" = "/data/gitlab packages/*.yml" ]
-  [[ "$(cat "$BATS_TEST_TMPDIR/output")" =~ ^spent=[1-9][0-9]*$ ]]
+  [[ "$(cat "$BATS_TEST_TMPDIR/output")" =~ ^spent=(3[1-3])$ ]]
+}
+
+@test "check-updates: check takes the start of the budget of the checks in its first step" {
+  local now start
+  [ "$(yq '.jobs.check.steps[0] | [.name, .id] | join(" ")' "$CHECK_UPDATES")" = "Start start" ]
+  step_run check Start >"$BATS_TEST_TMPDIR/step.sh"
+  now=$EPOCHSECONDS
+  run env GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output" sh -e "$BATS_TEST_TMPDIR/step.sh"
+  [ "$status" -eq 0 ]
+  start=$(sed -n 's/^start=//p' "$BATS_TEST_TMPDIR/output")
+  [ "$((start - now))" -ge 0 ]
+  [ "$((start - now))" -le 1 ]
 }
 
 # Runs the run-as-builder action with the inputs of step $2 of job $1 in $BATS_TEST_TMPDIR/ws,
@@ -3074,14 +3089,15 @@ make_builder_inputs() {
   done
 }
 
-# check requires a branch before it installs anything, publish takes its deadline, and the action of
-# Add builder comes with the checkout of aurtomator
+# check takes the start of its budget and requires a branch before it installs anything, publish takes
+# its deadline, and the action of Add builder comes with the checkout of aurtomator
 @test "check-updates: check, rules, verify and publish install first and check out before Add builder" {
   local job first
   for job in check rules verify publish; do
     echo "$job"
     first=0
-    [[ "$job" != check && "$job" != publish ]] || first=1
+    [[ "$job" != publish ]] || first=1
+    [[ "$job" != check ]] || first=2
     run yq ".jobs.$job.steps[$first].name" "$CHECK_UPDATES"
     [ "$output" = "Install dependencies" ]
     [ "$(step_index "$job" Checkout)" -lt "$(step_index "$job" "Add builder")" ]
