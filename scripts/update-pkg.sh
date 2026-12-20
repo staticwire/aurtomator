@@ -104,7 +104,13 @@ else
   fi
 fi
 log_info "Cloning AUR repo: $PKG_NAME"
-aur_clone "$aur_url" "$aur_dir" || exit 1
+aur_clone "$aur_url" "$aur_dir" --no-checkout || exit 1
+# The work tree takes the bytes of the AUR, past the attributes of the repo and the git config
+mkdir -p "$aur_dir/.git/info" || exit 1
+printf '%s\n' '* -text -ident -filter -working-tree-encoding' >"$aur_dir/.git/info/attributes" || exit 1
+if git -C "$aur_dir" rev-parse --verify --quiet HEAD >/dev/null; then
+  git -C "$aur_dir" checkout -q HEAD -- . || exit 1
+fi
 
 if [[ ! -f "${aur_dir}/PKGBUILD" ]]; then
   log_err "No 'PKGBUILD' found in AUR repo"

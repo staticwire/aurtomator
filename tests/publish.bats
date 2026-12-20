@@ -1044,6 +1044,58 @@ current: '1.0.0'"
   [[ "$output" == *"No 'PKGBUILD' found in AUR repo"* ]]
 }
 
+# Helper: the AUR at 1.0.0 with a '# $Id$' line and a .gitattributes of $1, and a check that finds 1.1.0
+gattr_setup() {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  # shellcheck disable=SC2016
+  sed -i '1i # $Id$' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  printf '%s\n' "$1" >"$TEST_TMPDIR/.gitattributes"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/.gitattributes"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+}
+
+@test "update-pkg --prepare: hands over the AUR files past an ident attribute, and publish pushes them" {
+  gattr_setup 'PKGBUILD ident'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  # shellcheck disable=SC2016
+  [ "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD | head -n 1)" = '# $Id$' ]
+}
+
+@test "update-pkg --prepare: hands over the AUR files past an eol=crlf attribute" {
+  gattr_setup '* text eol=crlf'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  ! grep -q $'\r' "$TEST_TMPDIR/out/demo/PKGBUILD" "$TEST_TMPDIR/out/demo/.SRCINFO"
+}
+
+@test "update-pkg: pushes past core.autocrlf=true in the git config of the user" {
+  gattr_setup ''
+  git config --file "$GIT_CONFIG_GLOBAL" core.autocrlf true
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  ! git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q $'\r'
+}
+
+@test "update-pkg: names the missing PKGBUILD of an empty AUR repo" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No 'PKGBUILD' found in AUR repo"* ]]
+}
+
 # Helper: demo 1.0.0 on the AUR with real checksums, a source check that
 # passes and an updpkgsums that keeps the checksums
 setup_hashed_demo() {
