@@ -1140,7 +1140,7 @@ head_holds_prepared() {
   local file head_blob prepared_blob name entry mode type
   for file in PKGBUILD .SRCINFO; do
     head_blob=$(git -C "$1" rev-parse --verify --quiet "HEAD:$file") || return 1
-    prepared_blob=$(git -C "$1" hash-object --no-filters -- "$2/$file") || return 1
+    prepared_blob=$(git -C "$1" hash-object --stdin --no-filters <"$2/$file") || return 1
     [[ "$head_blob" == "$prepared_blob" ]] || return 1
   done
   [[ ! -L "$2/keys" && ! -L "$2/keys/pgp" ]] || return 1
@@ -1157,7 +1157,7 @@ head_holds_prepared() {
       pgp_publish_key "$3/pgp" "${name%.asc}" "$file" "$3/head-$name" >"$3/key-$name" || return 1
       file="$3/key-$name"
     fi
-    prepared_blob=$(git -C "$1" hash-object --no-filters -- "$file") || return 1
+    prepared_blob=$(git -C "$1" hash-object --stdin --no-filters <"$file") || return 1
     [[ "$head_blob" == "$prepared_blob" ]] || return 1
   done
 }

@@ -3271,6 +3271,18 @@ use_source() {
   [[ "$output" == *"The prepared files of demo are those of the AUR, and their checksums match the sources"* ]]
 }
 
+# CI runs check-all.sh --verify handoff in /work, so the prepared directory is relative
+@test "verify-pkg: takes a head with the prepared files of a relative prepared directory" {
+  setup_verify
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$TEST_TMPDIR/aur-work-demo/"
+  commit_aur_state "1.1.0 release from github-release"
+  echo "$AUR_BASE" >"$PREPARED/base"
+  cd "$TEST_TMPDIR"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 out/demo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The prepared files of demo are those of the AUR, and their checksums match the sources"* ]]
+}
+
 @test "verify-pkg: defers when the head that moved holds other files than the prepared ones" {
   setup_verify
   cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$TEST_TMPDIR/aur-work-demo/"
