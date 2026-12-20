@@ -8921,6 +8921,20 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# pkgrel=${_r} is no literal, so only a literal pkgver or pkgrel is compared with .SRCINFO
+@test "aur_srcinfo_current: takes a pkgrel that is no literal beside a pkgver of either kind" {
+  local dir="$TEST_TMPDIR/aur" ver
+  mkdir -p "$dir"
+  write_srcinfo "$dir/.SRCINFO" 1.0 2 SKIP SKIP
+  # shellcheck disable=SC2016
+  for ver in 'pkgver=${_v}' 'pkgver=1.0'; do
+    printf '%s\n' 'pkgname=demo' '_v=1.0' '_r=2' "$ver" 'pkgrel=${_r}' "arch=('any')" >"$dir/PKGBUILD"
+    run aur_srcinfo_current "$dir"
+    echo "$ver: $output"
+    [ "$status" -eq 0 ]
+  done
+}
+
 # A .SRCINFO written by hand can lack pkgrel, and the pkgrel of a line then stays as it is
 @test "check_prepared_srcinfo: takes an AUR .SRCINFO without pkgrel" {
   printf '%s\n' 'pkgbase = foo' $'\tpkgver = 1.2' $'\tarch = x86_64' \
