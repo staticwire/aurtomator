@@ -484,12 +484,12 @@ request_failed() {
 # after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
 url_answer() {
   local response code rc=0
-  response=$(curl --globoff -sIL -o /dev/null -w '%{http_code} %{content_type}' \
+  response=$(curl -qgsIL -o /dev/null -w '%{http_code} %{content_type}' \
     --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || return 1
   read -r code _ <<<"$response"
   if [[ "$code" == 403 || "$code" == 405 ]]; then
     # Redirect bodies stay under the limit, and curl ends a file that ignores the range with 63 after its status
-    response=$(curl --globoff -sL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %{content_type}' \
+    response=$(curl -qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %{content_type}' \
       --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
     ((rc == 0 || rc == 63)) || return 1
     # Redirects past the limit end curl at the redirect, so the status is not that of the file
@@ -557,7 +557,7 @@ _error_message() {
 
 # Args: as _curl_get, whose options come before the rest
 _curl_try() {
-  curl --globoff -sL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 \
+  curl -qgsL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 \
     --proto '=https' --proto-redir '=https' --max-filesize "${MAX_ANSWER_MB:-50}M" \
     -A "$USER_AGENT" -w "$HTTP_FAILURE" "${@:2}" "$1"
 }

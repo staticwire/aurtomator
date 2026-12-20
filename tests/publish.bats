@@ -6285,7 +6285,7 @@ url="${*: -1}"
 host="${url#https://}"
 host="${host%%/*}"
 head=false
-if [[ " $* " == *" -sI "* ]]; then
+if [[ " $* " == *" -qgsI "* ]]; then
   head=true
 fi
 if grep -qxF -e "$host" "$TEST_TMPDIR/silent-hosts" 2>/dev/null; then
@@ -6320,8 +6320,20 @@ MOCKCURL
   [ "$(cat "$TEST_TMPDIR/.status/b")" = "check_failed: https://silent.example/b.git: silent.example did not answer earlier in this run" ]
   [ "$(cat "$TEST_TMPDIR/.status/c")" = "up_to_date" ]
   [ "$(cat "$TEST_TMPDIR/git-urls")" = "https://live.example/c.git" ]
-  [ "$(cat "$TEST_TMPDIR/curl.args")" = "--globoff -sI -o /dev/null --max-time 10 --proto =https -A aurtomator/1.0 -w %{http_code} https://silent.example/a.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/curl.args")" = "-qgsI -o /dev/null --max-time 10 --proto =https -A aurtomator/1.0 -w %{http_code} https://silent.example/a.git/info/refs?service=git-upload-pack" ]
   [ "$(cat "$TEST_TMPDIR/checks")" = $'a\nb\nc' ]
+}
+
+@test "check-all: the HEAD check after a kill reads no .curlrc of the user" {
+  host_checks "a hang https://127.0.0.1/a.git"
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexec /usr/bin/curl "$@"\n' "$TEST_TMPDIR/curl.args" >"$MOCK_DIR/curl"
+  mkdir -p "$TEST_TMPDIR/home"
+  printf 'trace-ascii = "%s"\n' "$TEST_TMPDIR/traced" >"$TEST_TMPDIR/home/.curlrc"
+  unset CURL_HOME XDG_CONFIG_HOME
+  HOME="$TEST_TMPDIR/home" AURTOMATOR_CHECK_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/traced" ]
 }
 
 @test "check-all: a host that answers the HEAD check after a kill is asked again" {
