@@ -988,11 +988,14 @@ keys/pgp/$A_FPR.asc" ]
 @test "publish-pkg: commits the key files byte for byte without gpg" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  printf '#!/usr/bin/env bash\nexit 2\n' >"$MOCK_DIR/gpg"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>%q\nexit 2\n' "$TEST_TMPDIR/gpg-args" >"$MOCK_DIR/gpg"
   chmod +x "$MOCK_DIR/gpg"
+  touch "$TEST_TMPDIR/gpg-args"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$A_FPR.asc")" ]
+  run grep -F -- "$PREPARED/" "$TEST_TMPDIR/gpg-args"
+  [ "$status" -eq 1 ]
 }
 
 @test "verify-pkg: refuses a key file that is not its key of validpgpkeys alone" {
