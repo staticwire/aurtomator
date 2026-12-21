@@ -2223,7 +2223,12 @@ MOCKGIT
   # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
   export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
-  export PATH="/usr/bin:$PATH"
+  # bats has no terminal for git to prompt on, so each clone, fetch and ls-remote logs GIT_TERMINAL_PROMPT
+  mkdir "$TEST_TMPDIR/gitwrap"
+  printf '#!/bin/sh\ncase " $* " in *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
+    "$TEST_TMPDIR/prompt" >"$TEST_TMPDIR/gitwrap/git"
+  chmod +x "$TEST_TMPDIR/gitwrap/git"
+  export PATH="$TEST_TMPDIR/gitwrap:/usr/bin:$PATH"
   source "$TEST_TMPDIR/scripts/lib.sh"
   run remote_tags "$url"
   [ "$status" -ne 0 ]
@@ -2264,6 +2269,7 @@ MOCKGIT
   [ "$status" -ne 0 ]
   [ -s "$TEST_TMPDIR/requests" ]
   [ ! -e "$TEST_TMPDIR/asked" ]
+  [ "$(sort -u "$TEST_TMPDIR/prompt")" = 0 ]
 }
 
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
