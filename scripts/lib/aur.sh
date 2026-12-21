@@ -11,7 +11,7 @@ aur_clone() {
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if git clone -q "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git clone -q "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
@@ -31,7 +31,7 @@ aur_clone() {
 aur_head() {
   local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
   git_request_begin "$url" || return 1
-  refs=$(GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+  refs=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
     git ls-remote "$url" refs/heads/master) || rc=$?
   request_end "$rc"
   ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1

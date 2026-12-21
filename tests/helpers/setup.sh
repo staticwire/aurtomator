@@ -13,6 +13,8 @@ unset GITHUB_REPOSITORY
 unset GITHUB_EVENT_NAME
 # Tokens in the shell of a developer turn on the GraphQL reads, the REST limit and GitLab headers
 unset GITHUB_TOKEN "${!GITLAB_TOKEN_@}"
+# Values of .aurtomator.conf in the shell of a developer sign and set the key of every push
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GPG_KEY_ID AUR_SSH_KEY
 
 # Create temp workspace
 setup_test_env() {

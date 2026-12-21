@@ -2413,7 +2413,7 @@ curl_max_filesizes() {
   [ "$status" -eq 0 ]
   run "$TEST_TMPDIR/strategies/repology.sh" repo
   [ "$status" -eq 0 ]
-  [ "$(curl_max_filesizes | wc -l)" -eq "$(grep -cx -- '--globoff' "$TEST_TMPDIR/curl.args")" ]
+  [ "$(curl_max_filesizes | wc -l)" -eq "$(grep -cx -- '-qgsL' "$TEST_TMPDIR/curl.args")" ]
   [ "$(curl_max_filesizes | sort -u)" = "50M" ]
 }
 

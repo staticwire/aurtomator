@@ -169,7 +169,7 @@ request_done() {
   local url="" check rc=0 code
   host_memory || return 0
   if [[ "$1" == 124 || "$1" == 137 ]] && { read -r url && read -r check; } <"$AURTOMATOR_HOSTS_DIR/request"; then
-    code=$(curl --globoff -sI -o /dev/null --max-time 10 --proto '=https' -A "$USER_AGENT" -w '%{http_code}' "$check" 2>/dev/null) || rc=$?
+    code=$(curl -qgsI -o /dev/null --max-time 10 --proto '=https' -A "$USER_AGENT" -w '%{http_code}' "$check" 2>/dev/null) || rc=$?
     if ((rc == 28)) && [[ "$code" == 000 ]]; then
       remember_host "$url"
     fi

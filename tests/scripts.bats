@@ -944,14 +944,15 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/curl.args" ]
 }
 
-# curl reads {} and [] of a URL as globs and sends one request for each match
-@test "scripts: every curl call turns globs off" {
+# curl reads {} and [] of a URL as globs and sends one request for each match, and it reads the
+# .curlrc of the user unless -q comes first
+@test "scripts: every curl call turns globs and the .curlrc off" {
   local root="$BATS_TEST_DIRNAME/.."
   run grep -rnE '(^|[^A-Za-z_./-])curl +-' "$root/scripts" "$root/strategies" "$root/aurtomator.sh"
   [ "$status" -eq 0 ]
   [ "${#lines[@]}" -ge 5 ]
   run grep -rnE '(^|[^A-Za-z_./-])curl +-' "$root/scripts" "$root/strategies" "$root/aurtomator.sh"
-  run grep -vE 'curl (--globoff|-q?g[A-Za-z]*) ' <<<"$output"
+  run grep -vE 'curl -qg[A-Za-z]* ' <<<"$output"
   [ -z "$output" ]
 }
 
@@ -1415,7 +1416,7 @@ MOCKCURL
     fi
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
-  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "--globoff -sIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "-qgsIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
 }
 
 # Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
@@ -1451,7 +1452,7 @@ MOCKCURL
     rc=$?
   [ "$rc" -eq 3 ]
   [ "$PROBE_CODE" = 429 ]
-  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "--globoff -sL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "-qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
   # Other statuses of HEAD send no GET
   rm "$TEST_TMPDIR/curl.args"
   CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
@@ -1490,7 +1491,7 @@ MOCKCURL
   run http_get https://example.invalid/a --max-redirs 5
   [ "$status" -eq 0 ]
   # The answer goes to a file, which curl truncates before a retry
-  [ "${output%% -o *}" = '--globoff -sL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 --proto =https --proto-redir =https --max-filesize 50M -A aurtomator/1.0 -w %{onerror}%{stderr}%{url_effective}\t%{errormsg}\t%{http_code}\t%header{cf-mitigated} --fail-with-body' ]
+  [ "${output%% -o *}" = '-qgsL --max-time 30 --retry 2 --retry-delay 5 --retry-connrefused --retry-max-time 75 --proto =https --proto-redir =https --max-filesize 50M -A aurtomator/1.0 -w %{onerror}%{stderr}%{url_effective}\t%{errormsg}\t%{http_code}\t%header{cf-mitigated} --fail-with-body' ]
   [[ "${output#* -o }" =~ ^/[^\ ]+\ --max-redirs\ 5\ https://example\.invalid/a$ ]]
 }
 
@@ -1537,6 +1538,30 @@ MOCKCURL
   [ "$status" -eq 22 ]
   [ "$output" = "http://127.0.0.1:$port/b: The requested URL returned error: 404" ]
   [ ! -s "$TEST_TMPDIR/answer" ]
+}
+
+# Options of a .curlrc, such as fail, include or proxy, change the answers and the requests
+@test "lib.sh: url_answer and http_get read no .curlrc of the user" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/error-server.py" "$port" "$TEST_TMPDIR/ready" 3 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  mkdir -p "$TEST_TMPDIR/home"
+  printf 'trace-ascii = "%s"\n' "$TEST_TMPDIR/traced" >"$TEST_TMPDIR/home/.curlrc"
+  unset CURL_HOME XDG_CONFIG_HOME
+  export HOME="$TEST_TMPDIR/home"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/a" http
+  [ "$status" -eq 0 ]
+  [[ "$output" == "404 "* ]]
+  run http_get "http://127.0.0.1:$port/b" --proto =http --proto-redir =http
+  wait
+  [ "$status" -eq 22 ]
+  [ ! -e "$TEST_TMPDIR/traced" ]
 }
 
 @test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
@@ -2177,6 +2202,74 @@ MOCKGIT
   run aur_head pkg
   [ "$status" -eq 1 ]
   [ ! -s "$TEST_TMPDIR/git.log" ]
+}
+
+# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS and SSH_ASKPASS on, and KDE and VS Code set them
+@test "git requests: a 401 of an https remote starts no askpass program" {
+  local port i url
+  port=$(shuf -i 20000-40000 -n 1)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$TEST_TMPDIR/key.pem" -out "$TEST_TMPDIR/cert.pem" >/dev/null 2>&1
+  python3 -I "$TESTS_DIR/helpers/auth-server.py" "$port" "$TEST_TMPDIR/ready" \
+    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  url="https://127.0.0.1:$port/repo.git"
+  printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
+  chmod +x "$TEST_TMPDIR/askpass"
+  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n' "https://127.0.0.1:$port" >"$GIT_CONFIG_GLOBAL"
+  # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
+  export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
+  export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
+  # bats has no terminal for git to prompt on, so each clone, fetch and ls-remote logs GIT_TERMINAL_PROMPT
+  mkdir "$TEST_TMPDIR/gitwrap"
+  printf '#!/bin/sh\ncase " $* " in *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
+    "$TEST_TMPDIR/prompt" >"$TEST_TMPDIR/gitwrap/git"
+  chmod +x "$TEST_TMPDIR/gitwrap/git"
+  export PATH="$TEST_TMPDIR/gitwrap:/usr/bin:$PATH"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run remote_tags "$url"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  mkdir -p "$TEST_TMPDIR/ring"
+  run pgp_verify_tag "$TEST_TMPDIR/ring" "$TEST_TMPDIR/tag" "git+$url#tag=v1?signed" "$(repeat_char A 40)"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  run aur_head repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  run "$TEST_TMPDIR/scripts/draft.sh" repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  mkdir -p "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  run _git_source_sum "repo::git+$url#tag=v1" sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  AURTOMATOR_RETRY_DELAY=0 run aur_clone "https://aur.archlinux.org/repo.git" "$TEST_TMPDIR/aur-clone"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  create_test_package "repo" "git-latest" "upstream:
+  type: git
+  url: $url"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  [ "$(sort -u "$TEST_TMPDIR/prompt")" = 0 ]
 }
 
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
@@ -7331,6 +7424,21 @@ EOF
   [ "$output" = "$TEST_TMPDIR/.aurtomator.conf is tracked by 'git', so a commit can set its values. Check them, then take the file out of the repository: 'git rm --cached .aurtomator.conf'" ]
 }
 
+# git exits 128 in a repository of another owner, where the file can be tracked
+@test "lib.sh: load_config stops when git cannot read the repository of the data directory" {
+  printf "GIT_AUTHOR_NAME='a'\nGIT_AUTHOR_EMAIL='b'\nAUR_SSH_KEY='c'\nGPG_KEY_ID='d'\n" >"$TEST_TMPDIR/.aurtomator.conf"
+  git -C "$TEST_TMPDIR" init -q
+  run load_config_values
+  [ "$status" -eq 0 ]
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_NOSYSTEM=1 run load_config_values
+  [ "$status" -eq 1 ]
+
+  git -C "$TEST_TMPDIR" add -f .aurtomator.conf
+  GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_NOSYSTEM=1 run load_config_values
+  [ "$status" -eq 1 ]
+  [[ "$output" != *$'\n'd* ]]
+}
+
 # setup.sh writes the file, so a link that a pull request adds would point it outside
 @test "lib.sh: load_config refuses a tracked link to a missing file" {
   git -C "$TEST_TMPDIR" init -q
@@ -8056,7 +8164,7 @@ MOCKGIT
   # Mock curl to return HTML content-type for HEAD requests
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-if [[ " $* " == *" -sIL "* ]]; then
+if [[ " $* " == *" -qgsIL "* ]]; then
   printf '200 text/html; charset=utf-8'
   exit 0
 fi
@@ -8120,7 +8228,7 @@ MOCKGIT
   # Mock curl for source URL validation
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-if [[ " $* " == *" -sIL "* ]]; then
+if [[ " $* " == *" -qgsIL "* ]]; then
   printf '200 application/octet-stream'
   exit 0
 fi
@@ -8189,7 +8297,7 @@ MOCKGIT
 
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-if [[ " $* " == *" -sIL "* ]]; then
+if [[ " $* " == *" -qgsIL "* ]]; then
   printf '200 application/octet-stream'
   exit 0
 fi
@@ -8267,7 +8375,7 @@ MOCKGIT
 
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-if [[ " $* " == *" -sIL "* ]]; then
+if [[ " $* " == *" -qgsIL "* ]]; then
   printf '200 application/octet-stream'
   exit 0
 fi
@@ -10745,7 +10853,7 @@ current_source:
   commit: $(repeat_char d 40)"
   yq -i -o json '. += [.[0] | .number = 9 | .title = "✋ pkg2: source moved"]' "$MOCK_FILES_DIR/issues.json"
   mv "$MOCK_DIR/curl" "$MOCK_DIR/curl.real"
-  printf '#!/usr/bin/env bash\nif [[ " $* " == *" -sI "* && "${*: -1}" == https://aur.archlinux.org/* ]]; then printf 000; exit 28; fi\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" -qgsI "* && "${*: -1}" == https://aur.archlinux.org/* ]]; then printf 000; exit 28; fi\nexec %q "$@"\n' \
     "$MOCK_DIR/curl.real" >"$MOCK_DIR/curl"
   chmod +x "$MOCK_DIR/curl"
   touch "$TEST_TMPDIR/aur-ls-remote.stall"

@@ -120,7 +120,7 @@ run_package() {
   local slot=$1 i=$2
   local pkg=${pkgs[$i]} name="aurtomator-$i" dir="$SCRATCH/p$i" slice="aurtoslot$slot.slice"
   local log="$SCRATCH/p$i/log" host="$SCRATCH/p$i/host.log" work="$SCRATCH/p$i/disk/work"
-  local rc=0 cause="" broke="" start=$SECONDS t0 dev="" before=0 after=0 usage used="" avail="" figures="" key token mark line size peaks
+  local rc=0 ran="" cause="" broke="" start=$SECONDS t0 dev="" before=0 after=0 usage used="" avail="" figures="" key token mark line size peaks
   mkdir "$dir"
   : >"$log"
   : >"$host"
@@ -157,6 +157,8 @@ run_package() {
     fi
     figures=$(tail -c 4096 "$dir/disk/log" | awk 'match($0, /aurtomator-peaks [0-9]+ [0-9]+$/) { split(substr($0, RSTART), p, " ")
       f = ", at most " int(p[2] / 1048576) " MiB of memory and " p[3] " processes" } END { print f }')
+    # The container prints the peaks line after check-all.sh ends, also without the files of the peaks
+    ran=$(tail -c 4096 "$dir/disk/log" | awk '/aurtomator-peaks/ { r = 1 } END { print r }')
     after=$(oom_kills "$slice") || after=$before
     usage=$(df -B1K --output=used,avail "$dir/disk" | tail -n 1) || usage=""
     read -r used avail <<<"$usage" || true
@@ -205,6 +207,8 @@ run_package() {
     elif [[ -n "$cause" ]]; then
       mark="⚠️" line=$(cause_status "$cause")
       line=${line#update_failed: }
+    elif ((rc != 0)) && [[ -z "$ran" ]]; then
+      mark="❌" line="docker run exited with $rc before check-all.sh ended"
     elif ((rc != 0)); then
       mark="❌" line="check-all.sh exited with $rc"
     elif [[ "$key" == update_failed || -z "$key" ]]; then

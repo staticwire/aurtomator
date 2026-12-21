@@ -93,6 +93,8 @@ tmp_dir=$(mktemp -d)
 trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
+# makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user
+export SRCDEST="$aur_dir"
 # Prepared and dry runs push nothing, and the job that prepares an update has no SSH key
 if [[ -n "$PREPARE_DIR" || -n "$DRY_RUN" ]]; then
   aur_url="https://aur.archlinux.org/${PKG_NAME}.git"
@@ -104,7 +106,13 @@ else
   fi
 fi
 log_info "Cloning AUR repo: $PKG_NAME"
-aur_clone "$aur_url" "$aur_dir" || exit 1
+aur_clone "$aur_url" "$aur_dir" --no-checkout || exit 1
+# The work tree takes the bytes of the AUR, past the attributes of the repo and the git config
+mkdir -p "$aur_dir/.git/info" || exit 1
+printf '%s\n' '* -text -ident -filter -working-tree-encoding' >"$aur_dir/.git/info/attributes" || exit 1
+if git -C "$aur_dir" rev-parse --verify --quiet HEAD >/dev/null; then
+  git -C "$aur_dir" checkout -q HEAD -- . || exit 1
+fi
 
 if [[ ! -f "${aur_dir}/PKGBUILD" ]]; then
   log_err "No 'PKGBUILD' found in AUR repo"
@@ -334,6 +342,7 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   fi
 else
   require_cmd updpkgsums
+  _sum_parts_ok "$(_updpkgsums_cuts "${aur_dir}/PKGBUILD")" "AUR 'PKGBUILD'" || exit 1
   log_info "Updating checksums"
   (cd "$aur_dir" && updpkgsums) || {
     log_err "'updpkgsums' failed, refusing to push stale checksums"

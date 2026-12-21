@@ -1044,6 +1044,58 @@ current: '1.0.0'"
   [[ "$output" == *"No 'PKGBUILD' found in AUR repo"* ]]
 }
 
+# Helper: the AUR at 1.0.0 with a '# $Id$' line and a .gitattributes of $1, and a check that finds 1.1.0
+gattr_setup() {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  # shellcheck disable=SC2016
+  sed -i '1i # $Id$' "$OLD"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  printf '%s\n' "$1" >"$TEST_TMPDIR/.gitattributes"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/.gitattributes"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+}
+
+@test "update-pkg --prepare: hands over the AUR files past an ident attribute, and publish pushes them" {
+  gattr_setup 'PKGBUILD ident'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  # shellcheck disable=SC2016
+  [ "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD | head -n 1)" = '# $Id$' ]
+}
+
+@test "update-pkg --prepare: hands over the AUR files past an eol=crlf attribute" {
+  gattr_setup '* text eol=crlf'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  ! grep -q $'\r' "$TEST_TMPDIR/out/demo/PKGBUILD" "$TEST_TMPDIR/out/demo/.SRCINFO"
+}
+
+@test "update-pkg: pushes past core.autocrlf=true in the git config of the user" {
+  gattr_setup ''
+  git config --file "$GIT_CONFIG_GLOBAL" core.autocrlf true
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  ! git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q $'\r'
+}
+
+@test "update-pkg: names the missing PKGBUILD of an empty AUR repo" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"No 'PKGBUILD' found in AUR repo"* ]]
+}
+
 # Helper: demo 1.0.0 on the AUR with real checksums, a source check that
 # passes and an updpkgsums that keeps the checksums
 setup_hashed_demo() {
@@ -1067,6 +1119,31 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+# updpkgsums ends an array at the first line that ends in ')', a comment included
+@test "update-pkg: stops before updpkgsums at a comment that ends in ')' inside a checksum array" {
+  local form
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 "$H1" "$H2"
+  mock_pkg_tools
+  mock_source_tools
+  printf '#!/usr/bin/env bash\ntouch "%s"\n' "$TEST_TMPDIR/updpkgsums-ran" >"$MOCK_DIR/updpkgsums"
+  # On the line of the name, on a line of its own, and before a second comment
+  for form in "'$H1' # first (a)" "'$H1'
+            # second (b)" "'$H1' # a) # b"; do
+    echo "$form"
+    rm -rf "$TEST_TMPDIR/aur-remote" "$TEST_TMPDIR/aur-work-demo"
+    write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=($form
+            '$H2')"
+    make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+    run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"checksum-arrays-in-other-forms-blocked"* ]]
+    [ ! -e "$TEST_TMPDIR/updpkgsums-ran" ]
+  done
+}
+
 @test "update-pkg: stops when makepkg --verifysource fails" {
   setup_hashed_demo
   cat >"$MOCK_DIR/makepkg" <<'EOF'
@@ -1079,6 +1156,23 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"Checksum verification failed, aborting"* ]]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+# makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user
+@test "update-pkg: updpkgsums and makepkg --verifysource download into the AUR clone" {
+  setup_hashed_demo
+  printf '#!/usr/bin/env bash\necho "${SRCDEST-unset} $PWD" >>"%s"\n' "$TEST_TMPDIR/srcdest" >"$MOCK_DIR/updpkgsums"
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verifysource "* ]] || echo "\${SRCDEST-unset} \$PWD" >>"$TEST_TMPDIR/srcdest"
+echo "pkgbase = demo"
+EOF
+
+  SRCDEST="$TEST_TMPDIR/user-srcdest" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$(wc -l <"$TEST_TMPDIR/srcdest")" -eq 2 ]
+  while read -r srcdest dir; do
+    [ "$srcdest" = "$dir" ]
+  done <"$TEST_TMPDIR/srcdest"
 }
 
 @test "update-pkg: stops when makepkg --printsrcinfo fails" {
@@ -2969,6 +3063,25 @@ use_source() {
   grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
 }
 
+# Servers of protocol v0 refuse a shallow fetch of a commit that no ref names, and makepkg clones every ref
+@test "verify-pkg: checks a git source at a commit that no ref names on a server of protocol v0" {
+  local work="$TEST_TMPDIR/upstream-work"
+  setup_verify
+  make_upstream
+  git -C "$work" tag -d v1.1.0 >/dev/null
+  printf 'later\n' >"$work/LATER"
+  tag_upstream "$work" later 2026-01-03T00:00:00Z
+  git -C "$work" tag -d later >/dev/null
+  rm -rf "$TEST_TMPDIR/upstream.git"
+  git clone -q --bare "$work" "$TEST_TMPDIR/upstream.git"
+  use_source "git+https://example.com/demo.git#commit=$GIT_COMMIT"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 \
+    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
+}
+
 # makepkg finds a short id in its full clone, and git fetch takes a full one only
 @test "verify-pkg: names the cause for a git source at a short commit id" {
   setup_verify
@@ -3059,6 +3172,20 @@ use_source() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the limit of 2 GiB of one source"* ]]
   [[ "$output" != *"budget"* ]]
+}
+
+# The fetch of every ref works, and no ref holds the commit
+@test "_git_source_sum: fails the fetch of a commit that no ref of the repository holds" {
+  local id
+  setup_verify
+  make_upstream
+  id=$(printf 'a%.0s' {1..40})
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  run _git_source_sum "demo::git+https://example.com/demo.git#commit=$id" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not fetch commit=$id of https://example.com/demo.git"* ]]
+  grep -q -- ' fetch -q --no-tags https://example.com/demo.git +refs/\*:refs/\*$' "$TEST_TMPDIR/git-fetch-args"
 }
 
 # The pack goes into one file under a size limit of the budget left, and a stall ends
@@ -3267,6 +3394,18 @@ use_source() {
   commit_aur_state "1.1.0 release from github-release"
   echo "$AUR_BASE" >"$PREPARED/base"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The prepared files of demo are those of the AUR, and their checksums match the sources"* ]]
+}
+
+# CI runs check-all.sh --verify handoff in /work, so the prepared directory is relative
+@test "verify-pkg: takes a head with the prepared files of a relative prepared directory" {
+  setup_verify
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$TEST_TMPDIR/aur-work-demo/"
+  commit_aur_state "1.1.0 release from github-release"
+  echo "$AUR_BASE" >"$PREPARED/base"
+  cd "$TEST_TMPDIR"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 out/demo
   [ "$status" -eq 0 ]
   [[ "$output" == *"The prepared files of demo are those of the AUR, and their checksums match the sources"* ]]
 }
@@ -6221,7 +6360,7 @@ url="${*: -1}"
 host="${url#https://}"
 host="${host%%/*}"
 head=false
-if [[ " $* " == *" -sI "* ]]; then
+if [[ " $* " == *" -qgsI "* ]]; then
   head=true
 fi
 if grep -qxF -e "$host" "$TEST_TMPDIR/silent-hosts" 2>/dev/null; then
@@ -6256,8 +6395,20 @@ MOCKCURL
   [ "$(cat "$TEST_TMPDIR/.status/b")" = "check_failed: https://silent.example/b.git: silent.example did not answer earlier in this run" ]
   [ "$(cat "$TEST_TMPDIR/.status/c")" = "up_to_date" ]
   [ "$(cat "$TEST_TMPDIR/git-urls")" = "https://live.example/c.git" ]
-  [ "$(cat "$TEST_TMPDIR/curl.args")" = "--globoff -sI -o /dev/null --max-time 10 --proto =https -A aurtomator/1.0 -w %{http_code} https://silent.example/a.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/curl.args")" = "-qgsI -o /dev/null --max-time 10 --proto =https -A aurtomator/1.0 -w %{http_code} https://silent.example/a.git/info/refs?service=git-upload-pack" ]
   [ "$(cat "$TEST_TMPDIR/checks")" = $'a\nb\nc' ]
+}
+
+@test "check-all: the HEAD check after a kill reads no .curlrc of the user" {
+  host_checks "a hang https://127.0.0.1/a.git"
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexec /usr/bin/curl "$@"\n' "$TEST_TMPDIR/curl.args" >"$MOCK_DIR/curl"
+  mkdir -p "$TEST_TMPDIR/home"
+  printf 'trace-ascii = "%s"\n' "$TEST_TMPDIR/traced" >"$TEST_TMPDIR/home/.curlrc"
+  unset CURL_HOME XDG_CONFIG_HOME
+  HOME="$TEST_TMPDIR/home" AURTOMATOR_CHECK_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/traced" ]
 }
 
 @test "check-all: a host that answers the HEAD check after a kill is asked again" {

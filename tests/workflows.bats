@@ -3105,7 +3105,7 @@ make_builder_inputs() {
   done
 }
 
-@test "check-updates: only Add builder and the image of prepare add a user, builder with the uid 2000" {
+@test "check-updates: only Add builder and the image of prepare add a user, builder with the uid 2000 and no subordinate ids" {
   local file
   # has() does not follow an alias, so explode() writes out each one first
   run yq 'explode(.) | .jobs | to_entries[] | .key as $job | .value.steps[] | select(has("run")) |
@@ -3114,11 +3114,11 @@ make_builder_inputs() {
   [ "$output" = "prepare: Install dependencies" ]
   run step_run prepare "Install dependencies"
   [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -oE 'useradd [^|]*builder')" = \
-    $'useradd -m -u 2000 -g 2000 builder\nuseradd -M -U -u 2000 -s /usr/sbin/nologin builder' ]
+    $'useradd -m -u 2000 -g 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder\nuseradd -M -U -u 2000 -s /usr/sbin/nologin -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder' ]
   for file in "$GITHUB_DIR"/actions/*/action.yml; do
     run yq '.runs.steps[] | select(has("run")) | .run' "$file"
     if [[ "$file" == */add-builder/action.yml ]]; then
-      [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep useradd)" = "useradd -m -u 2000 builder" ]
+      [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep useradd)" = "useradd -m -u 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder" ]
     else
       [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -c useradd)" -eq 0 ]
     fi
@@ -3146,7 +3146,7 @@ run_add_builder_step() {
   run_add_builder_step
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(cat "$CALLS/useradd")" = "-m -u 2000 builder" ]
+  [ "$(cat "$CALLS/useradd")" = "-m -u 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder" ]
   # Close files to builder closes the tool cache, so the search reads /__t and nothing under it
   [ "$(cat "$CALLS/find")" = "/__w /__e /__t ( -user builder -o -group builder ) -print -quit -o -path /__t -prune" ]
 }
@@ -7287,6 +7287,28 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$(date -u -d "@$ends" +%F)"$'\nkey-ending=subkey' ]
 }
 
+# gpg signs with the newest signing subkey that holds its secret, so a later public one stays unused
+@test "check-updates: Setup GPG hands over the end of the secret subkey beside a newer public signing subkey" {
+  local dir="$BATS_TEST_TMPDIR/keys-newer" fpr sub ends key
+  mkdir -m 0700 "$dir"
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --faked-system-time "$(($(date +%s) - 86400))" \
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 cert never >/dev/null 2>&1
+  fpr=$(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --faked-system-time "$(($(date +%s) - 86400))" \
+    --quick-add-key "$fpr" ed25519 sign 10d >/dev/null 2>&1
+  GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase '' --quick-add-key "$fpr" ed25519 sign 300d >/dev/null 2>&1
+  read -r sub ends < <(GNUPGHOME="$dir" gpg --batch --with-colons --list-keys "$fpr" |
+    awk -F: '$1 == "sub" { n++; e = $7 } $1 == "fpr" && n == 1 { print $10, e; exit }')
+  key=$(GNUPGHOME="$dir" gpg --batch --armor --export-secret-subkeys "$sub!" &&
+    GNUPGHOME="$dir" gpg --batch --armor --export --export-options export-clean "$fpr")
+  end_gpg_agent "$dir"
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  ends=$(date -u -d "@$ends" +%F)
+  [[ "$output" == *"::warning::"*"$ends"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$ends"$'\nkey-ending=subkey' ]
+}
+
 # gpg --quick-gen-key makes a primary key that signs, and the secret holds it without its secret part
 @test "check-updates: Setup GPG names the day an expired signing key ended" {
   local key usage
@@ -9100,8 +9122,17 @@ second line of foo
   set_mode foo fail
   SLOTS=1 run_prepare_batch foo bar
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::'foo'"* ]]
+  [[ "$output" == *"::error::'foo': check-all.sh exited with 1"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: broken" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
+
+# docker exits 125, 126 or 127 on an error of its own, before the container runs check-all.sh
+@test "prepare-batch: names docker run when the container of a package does not start" {
+  set_mode foo no-start
+  SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': docker run exited with 125"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
 }
 

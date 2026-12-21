@@ -34,7 +34,7 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export GIT_TERMINAL_PROMPT=0
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
 # Checkouts would apply the attributes and filters of the AUR repository. git warns of the empty
 # repository that the AUR serves for an unknown name, so its messages show when the clone fails
 if ! aur_clone "https://aur.archlinux.org/${NAME}.git" "$tmp/aur" --depth 1 --no-checkout \
