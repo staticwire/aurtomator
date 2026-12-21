@@ -1121,21 +1121,27 @@ current: '1.0.0'"
 
 # updpkgsums ends an array at the first line that ends in ')', a comment included
 @test "update-pkg: stops before updpkgsums at a comment that ends in ')' inside a checksum array" {
+  local form
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
-  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' # first (a)
-            '$H2')"
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 "$H1" "$H2"
-  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
   mock_pkg_tools
   mock_source_tools
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$TEST_TMPDIR/updpkgsums-ran" >"$MOCK_DIR/updpkgsums"
-
-  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"checksum-arrays-in-other-forms-blocked"* ]]
-  [ ! -e "$TEST_TMPDIR/updpkgsums-ran" ]
+  # On the line of the name, on a line of its own, and before a second comment
+  for form in "'$H1' # first (a)" "'$H1'
+            # second (b)" "'$H1' # a) # b"; do
+    echo "$form"
+    rm -rf "$TEST_TMPDIR/aur-remote" "$TEST_TMPDIR/aur-work-demo"
+    write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=($form
+            '$H2')"
+    make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+    run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"checksum-arrays-in-other-forms-blocked"* ]]
+    [ ! -e "$TEST_TMPDIR/updpkgsums-ran" ]
+  done
 }
 
 @test "update-pkg: stops when makepkg --verifysource fails" {
