@@ -11,7 +11,7 @@ aur_clone() {
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if git clone -q "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git clone -q "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi

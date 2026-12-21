@@ -2251,6 +2251,19 @@ MOCKGIT
   [ "$status" -ne 0 ]
   [ -s "$TEST_TMPDIR/requests" ]
   [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  AURTOMATOR_RETRY_DELAY=0 run aur_clone "https://aur.archlinux.org/repo.git" "$TEST_TMPDIR/aur-clone"
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
+  : >"$TEST_TMPDIR/requests"
+  create_test_package "repo" "git-latest" "upstream:
+  type: git
+  url: $url"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" repo
+  [ "$status" -ne 0 ]
+  [ -s "$TEST_TMPDIR/requests" ]
+  [ ! -e "$TEST_TMPDIR/asked" ]
 }
 
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
