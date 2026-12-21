@@ -8163,7 +8163,7 @@ print("x".join(" " if i in blank else chr(i) for i in cps))')
 # a git whose clone always fails
 mock_sleep_and_clone() {
   printf '#!/usr/bin/env bash\necho "$1" >>"%s/sleeps"\n' "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
-  printf '#!/usr/bin/env bash\n[[ "$1" == clone ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" clone "* ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/sleep" "$MOCK_DIR/git"
 }
 
@@ -8199,7 +8199,7 @@ make_unpushable_repo() {
 # that git and the AUR give goes there, and the progress of the script does not
 @test "aur_clone and aur_commit_push: leave what git prints on a failure on stderr" {
   mock_sleep_and_clone
-  printf '#!/usr/bin/env bash\nif [[ "$1" == clone || "$*" == *" push"* ]]; then\n  echo "fatal: the remote hung up" >&2\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" clone "* || "$*" == *" push"* ]]; then\n  echo "fatal: the remote hung up" >&2\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   make_unpushable_repo
   AURTOMATOR_RETRY_DELAY=0 aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/other" \
     >"$TEST_TMPDIR/clone.out" 2>"$TEST_TMPDIR/clone.err" || true

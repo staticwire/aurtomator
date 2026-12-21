@@ -1135,10 +1135,11 @@ remote_tags() {
     return 1
   fi
   # The refs take at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
-  # An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS, which GIT_TERMINAL_PROMPT=0 leaves on
+  # Empty GIT_ASKPASS and credential.helper turn off core.askPass, SSH_ASKPASS and the credential helpers
+  # of the user, which GIT_TERMINAL_PROMPT=0 leaves on
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
-    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c http.lowSpeedLimit=102400 \
-      -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
+    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c credential.helper= \
+      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
   request_end "$rc"
   if ((rc == 0)) && ((${#only[@]} == 0)); then
     # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object

@@ -455,7 +455,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/git-tag.sh" "test-git-tag"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/ls-remote.configs")" = "-c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60" ]
+  [ "$(cat "$TEST_TMPDIR/ls-remote.configs")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60" ]
 }
 
 @test "git-tag: tag_version_replace builds the version from the groups" {
@@ -1398,7 +1398,7 @@ while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
   configs+=(-c "\$2")
   shift 2
 done
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   echo "\${GIT_ALLOW_PROTOCOL:-unset} \${@: -2:1}" >>"$TEST_TMPDIR/git-clone"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/git-clone-options"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
@@ -1468,7 +1468,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=1048576 alloc=1073741824 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=1048576 alloc=1073741824 xfsz=1" ]
 }
 
 @test "git-latest: clones without trees" {

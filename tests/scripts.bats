@@ -2155,8 +2155,8 @@ MOCKGIT
   run aur_clone https://aur.archlinux.org/pkg.git "$TEST_TMPDIR/aur" --no-checkout
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
-clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
+-c credential.helper= clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -2190,7 +2190,7 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ "$output" = "$head" ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
   # Lines of another ref or of a longer commit name no head
   HEAD_SUFFIX=-old run aur_head pkg
   [ "$status" -eq 1 ]
@@ -2204,8 +2204,9 @@ MOCKGIT
   [ ! -s "$TEST_TMPDIR/git.log" ]
 }
 
-# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS and SSH_ASKPASS on, and KDE and VS Code set them
-@test "git requests: a 401 of an https remote starts no askpass program" {
+# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS, SSH_ASKPASS and credential helpers on, and KDE, VS Code
+# and gh auth setup-git set them; the helper is set in the plain and in the per-host form
+@test "git requests: a 401 of an https remote starts no askpass program or credential helper" {
   local port i url
   port=$(shuf -i 20000-40000 -n 1)
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
@@ -2219,7 +2220,10 @@ MOCKGIT
   url="https://127.0.0.1:$port/repo.git"
   printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
   chmod +x "$TEST_TMPDIR/askpass"
-  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n' "https://127.0.0.1:$port" >"$GIT_CONFIG_GLOBAL"
+  printf '#!/bin/sh\necho "$*" >>"%s"\nprintf "username=u\\npassword=p\\n"\n' "$TEST_TMPDIR/helped" >"$TEST_TMPDIR/helper"
+  chmod +x "$TEST_TMPDIR/helper"
+  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n[credential]\n\thelper = %s\n[credential "%s"]\n\thelper = %s\n' \
+    "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" >"$GIT_CONFIG_GLOBAL"
   # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
   export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
@@ -2270,6 +2274,7 @@ MOCKGIT
   [ -s "$TEST_TMPDIR/requests" ]
   [ ! -e "$TEST_TMPDIR/asked" ]
   [ "$(sort -u "$TEST_TMPDIR/prompt")" = 0 ]
+  [ ! -e "$TEST_TMPDIR/helped" ]
 }
 
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
@@ -3559,7 +3564,7 @@ python_files_db() {
 
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
   aur_srcinfo_remote ydiskarc "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_archdb 'aur_srcinfo ydiskarc && aur_srcinfo ydiskarc'
@@ -3568,7 +3573,7 @@ python_files_db() {
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
   # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }
@@ -5130,7 +5135,7 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo + >>"%s/clones"; sleep 0.3; echo - >>"%s/clones"; }\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo + >>"%s/clones"; sleep 0.3; echo - >>"%s/clones"; }\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_archdb 'requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
@@ -5151,7 +5156,7 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   keep_host_memory
@@ -8010,7 +8015,7 @@ current: '1.0.0'"
   # Mock git to fail on clone (but pass other git operations)
   cat >"$TEST_TMPDIR/mock-bin/git" <<'MOCKEOF'
 #!/usr/bin/env bash
-if [[ "$1" == "clone" ]]; then
+if [[ " $* " == *" clone "* ]]; then
   echo "fatal: unable to access repo" >&2
   exit 128
 fi
@@ -8054,7 +8059,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8105,7 +8110,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8153,7 +8158,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8217,7 +8222,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8287,7 +8292,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8365,7 +8370,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8440,7 +8445,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8496,7 +8501,7 @@ EOF
   mkdir -p "$MOCK_DIR"
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8544,7 +8549,7 @@ EOF
   # Mock git clone
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8594,7 +8599,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8656,7 +8661,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi

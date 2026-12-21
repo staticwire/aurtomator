@@ -255,10 +255,16 @@ if [[ " \$* " == *" fetch "* && "\${@: -2:1}" == https://* ]]; then
   trap -p XFSZ >>"$TEST_TMPDIR/git-fetch-traps"
   exec env -u GIT_ALLOW_PROTOCOL /usr/bin/git "\${@:1:\$#-2}" "file://$TEST_TMPDIR/upstream.git" "\${@: -1}"
 fi
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
+  # Options of git -c come before clone and go on to real git
+  configs=()
+  while [[ "\$1" == -c ]]; do
+    configs+=(-c "\$2")
+    shift 2
+  done
   echo "\${@: -2:1}" >>"$TEST_TMPDIR/clone-urls"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/clone-opts"
-  exec /usr/bin/git clone "\${@:2:\$#-3}" "$AUR_REMOTE" "\${@: -1}"
+  exec /usr/bin/git "\${configs[@]}" clone "\${@:2:\$#-3}" "$AUR_REMOTE" "\${@: -1}"
 fi
 exec /usr/bin/git "\$@"
 EOF
