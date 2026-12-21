@@ -3174,6 +3174,20 @@ use_source() {
   [[ "$output" != *"budget"* ]]
 }
 
+# The fetch of every ref works, and no ref holds the commit
+@test "_git_source_sum: fails the fetch of a commit that no ref of the repository holds" {
+  local id
+  setup_verify
+  make_upstream
+  id=$(printf 'a%.0s' {1..40})
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  run _git_source_sum "demo::git+https://example.com/demo.git#commit=$id" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not fetch commit=$id of https://example.com/demo.git"* ]]
+  grep -q -- ' fetch -q --no-tags https://example.com/demo.git +refs/\*:refs/\*$' "$TEST_TMPDIR/git-fetch-args"
+}
+
 # The pack goes into one file under a size limit of the budget left, and a stall ends
 # the fetch as it ends a download
 @test "_git_source_sum: stops a fetch at the budget left" {
