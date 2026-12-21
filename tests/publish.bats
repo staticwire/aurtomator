@@ -6072,6 +6072,30 @@ current: '1.0.0'"
   done
 }
 
+# makepkg prints the line in the translation of pacman-scripts that the locale gives
+@test "check-all --prepare: names the file in the translated download line of makepkg" {
+  locale -a | grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  [[ -e /usr/share/locale/de/LC_MESSAGES/pacman-scripts.mo ]] || locale_needed "no German translation of pacman-scripts"
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  printf '%s\n' 'source /usr/share/makepkg/util/message.sh' 'msg2 "$(gettext "Downloading %s...")" pkg-2.0.0.AppImage' \
+    >"$BATS_TEST_TMPDIR/message.sh"
+  LC_ALL=en_US.UTF-8 LANGUAGE=de TEXTDOMAIN=pacman-scripts TEXTDOMAINDIR=/usr/share/locale \
+    bash "$BATS_TEST_TMPDIR/message.sh" >"$BATS_TEST_TMPDIR/makepkg.out"
+  [[ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" != *Downloading* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" = "  -> Lade pkg-2.0.0.AppImage herunter..." ]
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  checked_status pkg "new_version: 2.0.0"
+  LC_ALL=en_US.UTF-8 LANGUAGE=de AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
 @test "check-all --publish: a publish that hangs fails after its time budget" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo

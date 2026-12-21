@@ -181,11 +181,18 @@ request_done() {
   [[ -z "$url" ]] || printf '%s\n' "$url"
 }
 
-# Prints the file of the line "  -> Downloading <file>..." of makepkg in output file $1, when no
-# line of makepkg or of a log mark follows it: the download in flight when an update runs out of time
+# Prints the file of the last download line of makepkg in output file $1 when no other line follows,
+# in the translation of pacman-scripts that the locale gives: the download in flight at a timeout
 makepkg_download() {
-  LC_ALL=C awk '/^(  -> |==> |✅|⚠️|❌|ℹ️|✨)/ { file = "" }
-    /^  -> Downloading .+\.\.\.$/ { file = substr($0, 18, length($0) - 20) }
+  local mesg
+  mesg=$(TEXTDOMAIN=pacman-scripts TEXTDOMAINDIR=/usr/share/locale gettext 'Downloading %s...' 2>/dev/null) ||
+    mesg='Downloading %s...'
+  [[ "$mesg" == *%s* ]] || mesg='Downloading %s...'
+  LC_ALL=C awk -v pre="  -> ${mesg%%\%s*}" -v post="${mesg#*%s}" '/^(  -> |==> |✅|⚠️|❌|ℹ️|✨)/ { file = "" }
+    length($0) > length(pre) + length(post) && index($0, pre) == 1 &&
+      substr($0, length($0) - length(post) + 1) == post {
+      file = substr($0, length(pre) + 1, length($0) - length(pre) - length(post))
+    }
     END { if (file != "") print file }' "$1"
 }
 
