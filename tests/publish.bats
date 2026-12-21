@@ -15,6 +15,12 @@ setup() {
 }
 
 teardown() {
+  # A GNUPGHOME of a test keeps an agent and a socket directory that gpg makes under /run/user
+  if [[ "${GNUPGHOME:-}" == "$TEST_TMPDIR"/* ]]; then
+    gpgconf --homedir "$GNUPGHOME" --kill all 2>/dev/null || true
+    [[ "$(gpgconf --homedir "$GNUPGHOME" --list-dirs socketdir)" == "$GNUPGHOME" ]] ||
+      gpgconf --homedir "$GNUPGHOME" --remove-socketdir 2>/dev/null || true
+  fi
   teardown_test_env
 }
 
@@ -6473,7 +6479,6 @@ write_logging_hook() {
     [ "$(git -C "$remote" log -1 --format=%GF master)" = "$fpr" ]
     [ ! -s "$TEST_TMPDIR/hooks.log" ]
   done
-  gpgconf --kill all
 }
 
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more
