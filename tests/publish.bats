@@ -15,6 +15,12 @@ setup() {
 }
 
 teardown() {
+  # A GNUPGHOME of a test keeps an agent and a socket directory that gpg makes under /run/user
+  if [[ "${GNUPGHOME:-}" == "$TEST_TMPDIR"/* ]]; then
+    gpgconf --homedir "$GNUPGHOME" --kill all 2>/dev/null || true
+    [[ "$(gpgconf --homedir "$GNUPGHOME" --list-dirs socketdir)" == "$GNUPGHOME" ]] ||
+      gpgconf --homedir "$GNUPGHOME" --remove-socketdir 2>/dev/null || true
+  fi
   teardown_test_env
 }
 
@@ -349,6 +355,26 @@ echo text of the AUR copy #'"
   [[ "$output" == *"AUR 'PKGBUILD' has lines the update cannot rewrite"* ]]
   [[ "$output" == *"11: pkgver=1.0.0 _note='"* ]]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg: stops on an AUR PKGBUILD whose pkgrel bash reads from a line the update does not read" {
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 0 ]
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')
+pkgrel=3"
+  [ "$(bash -c 'source "$1"; echo "$pkgrel"' -- "$OLD")" = 3 ]
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has lines the update cannot rewrite"* ]]
+  [[ "$output" == *": pkgrel=3"* ]]
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')
+  pkgrel=3"
+  [ "$(bash -c 'source "$1"; echo "$pkgrel"' -- "$OLD")" = 3 ]
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has lines the update cannot rewrite"* ]]
+  [[ "$output" == *":   pkgrel=3"* ]]
 }
 
 @test "update-pkg --prepare: refuses a pkgrel= line with more than one value and a comment" {
@@ -707,6 +733,88 @@ EOF
   [ ! -e "$ARCH_OUT_DIR" ]
 }
 
+@test "update-pkg: the sync to the version of the AUR drops current_source and accept_moved" {
+  local c=0123456789abcdef0123456789abcdef01234567
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'
+current_source:
+  commit: $c
+accept_moved:
+  commit: $c"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+  [ "$(yq '.current_source // "none"' "$TEST_TMPDIR/packages/demo.yml")" = none ]
+  [ "$(yq '.accept_moved // "none"' "$TEST_TMPDIR/packages/demo.yml")" = none ]
+}
+
+@test "update-pkg: the run at current on the AUR keeps current_source and accept_moved" {
+  local c=0123456789abcdef0123456789abcdef01234567
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'
+last_updated: '2020-01-01'
+current_source:
+  commit: $c
+accept_moved:
+  commit: $c"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 2 ]
+  [ "$(yq '.current_source.commit' "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+  [ "$(yq '.accept_moved.commit' "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
+}
+
+@test "update-pkg: the sync to the version of the AUR dates last_updated by an own commit at the AUR head" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 git -C "$work" -c user.name=aurtomator \
+    -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 2026-11-12" ]
+}
+
+@test "update-pkg: the sync to the version of the AUR stops when git cannot read the AUR head" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 git -C "$work" -c user.name=aurtomator \
+    -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools
+  fail_git ' rev-parse HEAD^{commit} '
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 1 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "0.9.0 2020-01-01" ]
+}
+
 @test "update-pkg: commits the updated PKGBUILD and .SRCINFO" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
@@ -968,7 +1076,7 @@ current: '0.9.0'"
   make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
   mock_pkg_tools
   cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
-  fail_date '-u +%Y-%m-%d'
+  fail_date '-u +%F'
 
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
   [ "$status" -eq 1 ]
@@ -1800,6 +1908,28 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+@test "publish-pkg: with a relative TMPDIR, reads the signatures of the AUR log and lists an unsigned commit under the AUR author" {
+  local work="$TEST_TMPDIR/aur-work-demo" fpr other
+  setup_publish
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -S"$fpr" -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  mkdir "$TEST_TMPDIR/rel"
+  cd "$TEST_TMPDIR"
+  TMPDIR=rel GPG_KEY_ID="$fpr" run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  gpgconf --kill all
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\taurtomator\tunsigned\tFix the desktop file' ]
+}
+
 # Retries that find the push of an earlier attempt write to the YAML what that push writes
 @test "publish-pkg: a retry on its own push drops accept_moved and current_source" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
@@ -2061,7 +2191,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2618,7 +2748,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -3243,6 +3373,62 @@ use_source() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"Could not fetch commit=$id of https://example.com/demo.git"* ]]
   grep -q -- ' fetch -q --no-tags https://example.com/demo.git +refs/\*:refs/\*$' "$TEST_TMPDIR/git-fetch-args"
+}
+
+# Dumb http writes a file per object, which takes a block of the disk, and ulimit -f caps each file; the
+# git here refuses the shallow fetch and writes 500 objects of one byte in the fetch of every ref
+@test "_git_source_sum: stops the fetch of every ref when the repository passes the limit of one source" {
+  setup_verify
+  make_upstream
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-verify"
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" fetch "* ]]; then
+  [[ " \$* " != *" --depth "* ]] || exit 128
+  for arg; do
+    [[ "\${prev:-}" != -C ]] || dir=\$arg
+    prev=\$arg
+  done
+  for i in {1..500}; do
+    printf x >"\$dir/objects/flood-\$i"
+    sleep 0.01
+  done
+  : >"$TEST_TMPDIR/flood-done"
+  exit 1
+fi
+exec "$MOCK_DIR/git-verify" "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  SOURCE_FILE_MAX=65536 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The fetch of tag=v1.1.0 of https://example.com/demo.git passes the limit of 2 GiB of one source"* ]]
+  [ ! -e "$TEST_TMPDIR/flood-done" ]
+}
+
+# check-all ends a package under timeout, which signals its own process group alone; Ctrl+C sends
+# INT and a closed terminal HUP
+@test "git_fetch_capped: ends the fetch with the shell that a timeout ends" {
+  local i sig rc
+  mkdir "$TEST_TMPDIR/repo"
+  printf '#!/usr/bin/env bash\necho $$ >%q\nexec sleep 60\n' "$TEST_TMPDIR/fetch.child" >"$TEST_TMPDIR/fetch"
+  chmod +x "$TEST_TMPDIR/fetch"
+  for sig in TERM INT HUP; do
+    rc=0
+    rm -f "$TEST_TMPDIR/fetch.child"
+    # A file takes the output, since a pipe stays open while the fetch runs
+    timeout -s "$sig" 3 bash -c 'source "$1/scripts/lib.sh" && git_fetch_capped "$2" 1000000000 "$3"' _ \
+      "$TEST_TMPDIR" "$TEST_TMPDIR/repo" "$TEST_TMPDIR/fetch" >"$TEST_TMPDIR/fetch.out" 2>&1 || rc=$?
+    [ "$rc" -eq 124 ]
+    [ -s "$TEST_TMPDIR/fetch.child" ]
+    for i in {1..20}; do
+      ! child_ended fetch || break
+      sleep 0.1
+    done
+    child_ended fetch
+  done
 }
 
 # The pack goes into one file under a size limit of the budget left, and a stall ends
@@ -5990,6 +6176,57 @@ current: '1.0.0'"
   done
 }
 
+# makepkg prints the line in the translation of pacman-scripts that the locale gives
+@test "check-all --prepare: names the file in the translated download line of makepkg" {
+  locale -a | grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  [[ -e /usr/share/locale/de/LC_MESSAGES/pacman-scripts.mo ]] || locale_needed "no German translation of pacman-scripts"
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  printf '%s\n' 'source /usr/share/makepkg/util/message.sh' 'msg2 "$(gettext "Downloading %s...")" pkg-2.0.0.AppImage' \
+    >"$BATS_TEST_TMPDIR/message.sh"
+  # makepkg reads its libraries without the nounset that bashcov exports in SHELLOPTS
+  LC_ALL=en_US.UTF-8 LANGUAGE=de TEXTDOMAIN=pacman-scripts TEXTDOMAINDIR=/usr/share/locale \
+    env -u SHELLOPTS -u BASH_ENV bash "$BATS_TEST_TMPDIR/message.sh" >"$BATS_TEST_TMPDIR/makepkg.out"
+  [[ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" != *Downloading* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" = "  -> Lade pkg-2.0.0.AppImage herunter..." ]
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  checked_status pkg "new_version: 2.0.0"
+  LC_ALL=en_US.UTF-8 LANGUAGE=de AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
+# Translations without %s leave no place for the file, and the check reads the English line
+@test "check-all --prepare: names the file in the English download line when the translation has no %s" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  cat >"$MOCK_DIR/gettext" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == 'Downloading %s...' ]]; then
+  echo 'Lade herunter...'
+else
+  printf '%s' "$1"
+fi
+EOF
+  chmod +x "$MOCK_DIR/gettext"
+  printf '  -> Downloading pkg-2.0.0.AppImage...\n' >"$BATS_TEST_TMPDIR/makepkg.out"
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  checked_status pkg "new_version: 2.0.0"
+  AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
 @test "check-all --publish: a publish that hangs fails after its time budget" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
@@ -6210,6 +6447,63 @@ current: '1.0.0'"
   done
   [ ! -e "$TEST_TMPDIR/clone" ]
   [ ! -e "$TEST_TMPDIR/pwned" ]
+}
+
+# Helper: a hook at $TEST_TMPDIR/hook.sh that logs each run to $TEST_TMPDIR/hooks.log, adds a line to the
+# message it gets as prepare-commit-msg and exits 0, so every git call in the clone goes on past it; runs in
+# the bare remote aur<n>.git, whose receive-pack stands in for the AUR server, are left out
+write_logging_hook() {
+  printf '#!/bin/sh\ncase "$(pwd)" in */aur[0-9].git) exit 0 ;; esac\necho "${0##*/} $* in $(pwd)" >>"%s/hooks.log"\n[ "${0##*/}" != prepare-commit-msg ] || printf "\\nChange-Id: I0123\\n" >>"$1"\nexit 0\n' \
+    "$TEST_TMPDIR" >"$TEST_TMPDIR/hook.sh"
+  chmod +x "$TEST_TMPDIR/hook.sh"
+}
+
+@test "aur_clone and aur_commit_push: run no hook of the git config of the user in the AUR clone" {
+  local n=0 form event remote work fpr
+  local events="post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push reference-transaction post-index-change pre-auto-gc"
+  # The signature amends the commit, and the amend runs post-rewrite
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Hooks <hooks@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys hooks@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  write_logging_hook
+  mkdir -p "$TEST_TMPDIR/hooks" "$TEST_TMPDIR/tpl/hooks"
+  for event in $events; do
+    cp "$TEST_TMPDIR/hook.sh" "$TEST_TMPDIR/hooks/$event"
+    cp "$TEST_TMPDIR/hook.sh" "$TEST_TMPDIR/tpl/hooks/$event"
+  done
+  for form in hooksPath templateDir hookConfig; do
+    n=$((n + 1))
+    remote="$TEST_TMPDIR/aur$n.git" work="$TEST_TMPDIR/work$n"
+    : >"$GIT_CONFIG_GLOBAL"
+    git init -q -b master "$work"
+    printf 'pkgname=x\npkgver=1\n' >"$work/PKGBUILD"
+    git -C "$work" add PKGBUILD
+    git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+    git init -q --bare -b master "$remote"
+    git -C "$work" push -q "$remote" master
+    case "$form" in
+      hooksPath) git config --global core.hooksPath "$TEST_TMPDIR/hooks" ;;
+      templateDir) git config --global init.templateDir "$TEST_TMPDIR/tpl" ;;
+      hookConfig)
+        git config --global hook.probe.command "$TEST_TMPDIR/hook.sh"
+        for event in $events; do
+          git config --global --add hook.probe.event "$event"
+        done
+        ;;
+    esac
+    : >"$TEST_TMPDIR/hooks.log"
+    # The clone and the checkout of update-pkg.sh, then the staged update
+    aur_clone "file://$remote" "$TEST_TMPDIR/aur$n" --no-checkout
+    git -C "$TEST_TMPDIR/aur$n" checkout -q HEAD -- .
+    printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/aur$n/PKGBUILD"
+    git -C "$TEST_TMPDIR/aur$n" add PKGBUILD
+    GPG_KEY_ID="$fpr" run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$remote" log -1 --format=%B master)" = "2 release from test" ]
+    [ "$(git -C "$remote" log -1 --format=%GF master)" = "$fpr" ]
+    [ ! -s "$TEST_TMPDIR/hooks.log" ]
+  done
 }
 
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more
@@ -8306,6 +8600,25 @@ make_staged_aur_clone() {
     [ "$status" -eq 0 ]
     [ "$(git -C "$TEST_TMPDIR/aur$n.git" log -1 --format=%s master)" = "2 release from test" ]
   done
+}
+
+@test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
+  make_staged_aur_clone aur
+  git config --global author.name "Work Name"
+  git config --global author.email work@example.invalid
+  git config --global committer.name "Work Name"
+  git config --global committer.email work@example.invalid
+  # load_config sets the identity of .aurtomator.conf as shell variables, not exported
+  GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>|%cn <%ce>' master)" = "bot <bot@example.invalid>|bot <bot@example.invalid>" ]
+  # The next run, in CI without that config, takes the push as its own
+  : >"$GIT_CONFIG_GLOBAL"
+  git clone -q --no-checkout "file://$TEST_TMPDIR/aur.git" "$TEST_TMPDIR/next"
+  run aur_own_commit "$TEST_TMPDIR/next" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
 }
 
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
@@ -11730,4 +12043,96 @@ current: '1.0.0'"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = 1.1.0 ]
   [ ! -e "$PREPARED/others" ]
+}
+
+# The link that update-pkg.sh makes for a key path with % loads the key under a TMPDIR with % too. At the push
+# the mock git runs GIT_SSH_COMMAND through sh with the real ssh against a banner server on 127.0.0.1.
+@test "update-pkg: the key with % in its path loads under a TMPDIR with %" {
+  local key port i
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$port" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in {1..50}; do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '%s\n' \
+    '#!/bin/sh' \
+    'case " $* " in *" push "*) ;; *) exit 0 ;; esac' \
+    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1" \
+    >"$TEST_TMPDIR/ssh-try"
+  chmod +x "$TEST_TMPDIR/ssh-try"
+  mkdir -p "$TEST_TMPDIR/keys" "$TEST_TMPDIR/t%h"
+  key="$TEST_TMPDIR/keys/aur%h"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-real"
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    "\"$TEST_TMPDIR/ssh-try\" \"\$@\" || true" \
+    "exec \"$MOCK_DIR/git-real\" \"\$@\"" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  printf "AUR_SSH_KEY='%s'\n" "$key" >"$TEST_TMPDIR/.aurtomator.conf"
+  run env -u GIT_SSH_COMMAND TMPDIR="$TEST_TMPDIR/t%h" "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  grep -qE 'identity file .* type 2' "$TEST_TMPDIR/ssh-out"
+  ! grep -qE 'identity file .* type -1' "$TEST_TMPDIR/ssh-out"
+}
+
+# git runs GIT_SSH_COMMAND through sh, so sh splits it as git does
+@test "publish-pkg: pushes with the SSH key that setup saved" {
+  local key="$TEST_TMPDIR/it's aur key"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
+
+  run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
+}
+
+@test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {
+  local work="$TEST_TMPDIR/aur-work-demo" fpr other
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -S"$fpr" -m "1.0.0 release from github-nightly"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "Fix the desktop file"
+  other=$(git -C "$work" rev-parse HEAD)
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  mkdir "$TEST_TMPDIR/rel"
+  cd "$TEST_TMPDIR"
+  TMPDIR=rel GPG_KEY_ID="$fpr" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  gpgconf --kill all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${other:0:12} aurtomator, unsigned: Fix the desktop file"* ]]
 }

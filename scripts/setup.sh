@@ -25,6 +25,8 @@ AURTOMATOR_DIR="${AURTOMATOR_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 source "$SCRIPT_DIR/lib/version.sh"
 # shellcheck source=lib/config.sh
 source "$SCRIPT_DIR/lib/config.sh"
+# shellcheck source=lib/aur.sh
+source "$SCRIPT_DIR/lib/aur.sh"
 
 # The printed commands start with this; aurtomator.sh of the template sets
 # AURTOMATOR_RUNNER to the path it was run by
@@ -685,7 +687,12 @@ verify_all() {
   # The key alone, without the ssh config of this machine or an agent. AUR
   # returns exit 1 even on success, so check output for "Welcome".
   local ssh_out
-  ssh_out=$(ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY" aur@aur.archlinux.org 2>&1 || true)
+  if aur_ssh_key "$AUR_SSH_KEY"; then
+    ssh_out=$(ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY_PATH" aur@aur.archlinux.org 2>&1 || true)
+  else
+    ssh_out="'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path"
+  fi
+  [[ -z "$AUR_SSH_LINK_DIR" ]] || rm -rf -- "$AUR_SSH_LINK_DIR"
   if grep -qi "welcome" <<<"$ssh_out"; then
     ok "SSH: aur.archlinux.org accessible"
   else

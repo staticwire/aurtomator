@@ -1695,3 +1695,26 @@ EOF
   [ -f "$BATS_TEST_TMPDIR/-P/.aurtomator.conf" ]
   [[ "$output" == *"  Data directory: $BATS_TEST_TMPDIR/-P"$'\n'* ]]
 }
+
+# ssh expands % tokens in the path of -i, so verify gives it a path to the key file that setup uploads
+@test "setup verify: ssh loads the key file of AUR_SSH_KEY when its path holds %h" {
+  local i key
+  export SSH_ID_PORT SSH_ID_DIR="$TEST_TMPDIR"
+  SSH_ID_PORT=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$SSH_ID_PORT" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in {1..50}; do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  mkdir -p "$TEST_TMPDIR/ssh"
+  key="$TEST_TMPDIR/ssh/aur%h"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+  # another key under the name that %h gives for the host ssh connects to
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/ssh/aur127.0.0.1" >/dev/null
+  write_full_config ""
+  sed -i "s|^AUR_SSH_KEY=.*|AUR_SSH_KEY='$key'|" "$TEST_TMPDIR/.aurtomator.conf"
+  cp "$TESTS_DIR/helpers/ssh-identity.sh" "$TEST_TMPDIR/mock-bin/ssh"
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [[ -s "$TEST_TMPDIR/ssh.loaded" ]]
+  [[ "$(<"$TEST_TMPDIR/ssh.loaded")" == "$(readlink -f -- "$key")" ]]
+}

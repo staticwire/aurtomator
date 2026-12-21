@@ -231,14 +231,18 @@ jobs:
           pacman -Sy --noconfirm --needed archlinux-keyring
           pacman -Su --noconfirm --needed bats git go-yq jq openssh namcap python python-coverage ruby ruby-erb ruby-bundler shfmt
 
-      # The Arch image builds no locale and leaves out the locale sources but en_US, and the
-      # tests of locales fail in CI without en_US.UTF-8 and the source of tr_TR
+      # The Arch image builds no locale and installs no translation or locale source but en_US, and
+      # the tests of locales fail in CI without en_US.UTF-8, the source of tr_TR and the German
+      # translation of pacman-scripts
       - name: Build the locales of the tests
         run: |
           localedef -i en_US -f UTF-8 en_US.UTF-8
           pacman -Sw --noconfirm glibc
           pkg=$(pacman -Sp glibc)
           bsdtar -xf "/var/cache/pacman/pkg/${pkg##*/}" -C / usr/share/i18n/locales/tr_TR
+          pacman -Sw --noconfirm pacman
+          pkg=$(pacman -Sp pacman)
+          bsdtar -xf "/var/cache/pacman/pkg/${pkg##*/}" -C / usr/share/locale/de/LC_MESSAGES/pacman-scripts.mo
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -25,11 +25,11 @@ _pgp_gpg() {
   gpg --homedir "$home" --batch --no-tty --quiet "$@"
 }
 
-# Run git with OpenPGP as its one signature check and no gpg output in front of the format of a log:
-# X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
+# Run git with OpenPGP as its one signature check, no gpg output in front of the format of a log and
+# UTF-8 as the encoding of a log: X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
 pgp_git() {
   git -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
-    -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false "$@"
+    -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8 "$@"
 }
 
 # Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it
@@ -240,6 +240,13 @@ _pgp_status_check() {
   return 1
 }
 
+# Run command $1... under the limits of one source over https, with an ignored SIGXFSZ so that a write
+# past the limit fails; git prints its errors in the C locale, which the check for dumb http reads
+_pgp_fetch() {
+  (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" &&
+    export LC_ALL=C GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_ALLOW_PROTOCOL=https && "$@")
+}
+
 # Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
 # without blobs in directory $2; the fingerprints of validpgpkeys follow
 pgp_verify_tag() {
@@ -271,12 +278,28 @@ pgp_verify_tag() {
   git init --quiet --bare -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
-  if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
-    GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet --depth 1 \
-    --filter=blob:none --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>"$work/clone.err"; then
+  local refspec="+refs/tags/$tag:refs/tags/$tag" fetched=true size
+  local -a fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
+    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet)
+  if ! _pgp_fetch "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" 2>"$work/clone.err"; then
+    # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
+    # in the mirror clone of makepkg
+    fetched=false
+    if grep -qF 'dumb http transport does not support shallow capabilities' "$work/clone.err" &&
+      rm -rf -- "$work/clone" && git init --quiet --bare -- "$work/clone" &&
+      _pgp_fetch git_fetch_capped "$work/clone" "$SOURCE_FILE_MAX" "${fetch[@]}" --no-tags -- "$url" "$refspec" \
+        2>>"$work/clone.err"; then
+      fetched=true
+    fi
+  fi
+  if ! $fetched; then
     cat -- "$work/clone.err" >&2
-    log_err "Could not fetch the tag $tag of $url"
+    size=$(du -sB1 -- "$work/clone" | cut -f1)
+    if ((size >= SOURCE_FILE_MAX)); then
+      log_err "The fetch of the tag $tag of $url passes the limit of 2 GiB of one source"
+    else
+      log_err "Could not fetch the tag $tag of $url"
+    fi
     return 1
   fi
   # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id

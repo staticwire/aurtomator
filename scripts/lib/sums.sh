@@ -7,6 +7,8 @@
 # The byte limits of one download and of all the downloads of one package
 SOURCE_FILE_MAX=$((2 * 1024 * 1024 * 1024))
 SOURCES_MAX=$((4 * 1024 * 1024 * 1024))
+# The time limit of a fetch of every object of a repository
+GIT_FETCH_SECONDS=600
 # git archive reads the whole tree of a git source into memory before it writes a file
 GIT_TREE_MAX=1000000
 
@@ -93,13 +95,38 @@ _download_source() {
   printf '%s\n' "$file"
 }
 
+# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk or the command
+# passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
+git_fetch_capped() (
+  local repo=$1 max=$2 pid='' size
+  # timeout runs the fetch in a process group of its own, which the timeout of a package and Ctrl+C
+  # miss; this shell passes them on as TERM, since a background timeout ignores SIGINT
+  trap 'kill "$pid" 2>/dev/null; trap - TERM; kill -TERM "$BASHPID"' TERM
+  trap 'kill "$pid" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT
+  trap 'kill "$pid" 2>/dev/null; trap - HUP; kill -HUP "$BASHPID"' HUP
+  timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    size=$(du -sB1 -- "$repo" 2>/dev/null | cut -f1) || size=0
+    if ((${size:-0} > max)); then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    sleep 1
+  done
+  wait "$pid" && return 0
+  (($? != 124)) || log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
+  return 1
+)
+
 # Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
 # stopped short of the budget $4, and check that ref $3 names a commit; the git command is $5...
 _git_full_fetch() {
   local size
   size=$(du -sb -- "$1" | cut -f1)
   ((size < $4 / 1024 * 1024)) || return 1
-  "${@:5}" --no-tags "$2" '+refs/*:refs/*' && git -C "$1" cat-file -e "${3}^{commit}"
+  git_fetch_capped "$1" "$4" "${@:5}" --no-tags "$2" '+refs/*:refs/*' && git -C "$1" cat-file -e "${3}^{commit}"
 }
 
 # Print the checksum makepkg computes for a git source at #tag= or #commit=: that of the tar
@@ -169,7 +196,7 @@ _git_source_sum() {
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
     if ! (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
       { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }); then
-      size=$(du -sb -- "$dir" | cut -f1)
+      size=$(du -sB1 -- "$dir" | cut -f1)
       if ((size >= left / 1024 * 1024 && left < SOURCE_FILE_MAX)); then
         log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
       elif ((size >= left / 1024 * 1024)); then
