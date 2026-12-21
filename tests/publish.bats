@@ -6406,7 +6406,13 @@ write_logging_hook() {
 }
 
 @test "aur_clone and aur_commit_push: run no hook of the git config of the user in the AUR clone" {
-  local n=0 form event remote work events="post-checkout pre-commit prepare-commit-msg commit-msg post-commit pre-push reference-transaction post-index-change"
+  local n=0 form event remote work fpr
+  local events="post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push reference-transaction post-index-change pre-auto-gc"
+  # The signature amends the commit, and the amend runs post-rewrite
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Hooks <hooks@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys hooks@test | awk -F: '$1 == "fpr" { print $10; exit }')
   write_logging_hook
   mkdir -p "$TEST_TMPDIR/hooks" "$TEST_TMPDIR/tpl/hooks"
   for event in $events; do
@@ -6439,11 +6445,13 @@ write_logging_hook() {
     git -C "$TEST_TMPDIR/aur$n" checkout -q HEAD -- .
     printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/aur$n/PKGBUILD"
     git -C "$TEST_TMPDIR/aur$n" add PKGBUILD
-    run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
+    GPG_KEY_ID="$fpr" run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
     [ "$status" -eq 0 ]
     [ "$(git -C "$remote" log -1 --format=%B master)" = "2 release from test" ]
+    [ "$(git -C "$remote" log -1 --format=%GF master)" = "$fpr" ]
     [ ! -s "$TEST_TMPDIR/hooks.log" ]
   done
+  gpgconf --kill all
 }
 
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more
