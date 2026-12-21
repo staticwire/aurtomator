@@ -1366,8 +1366,8 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
-# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC, and for a ranged GET
-# prints $CURL_GET_W and exits $CURL_GET_RC, which default to the other two
+# Helper: a curl that logs its arguments and prints $CURL_W and exits $CURL_RC, or $CURL_GET_W and $CURL_GET_RC
+# for a ranged GET and $CURL_ALL_W and $CURL_ALL_RC for a GET without a range, which default to the first two
 mock_probe_curl() {
   cat >"$MOCK_DIR/curl" <<MOCKCURL
 #!/usr/bin/env bash
@@ -1375,6 +1375,10 @@ printf '%s\n' "\$*" >>"$TEST_TMPDIR/curl.args"
 if [[ " \$* " == *" -r 0-0 "* ]]; then
   printf '%s' "\${CURL_GET_W-\$CURL_W}"
   exit "\${CURL_GET_RC:-\${CURL_RC:-0}}"
+fi
+if [[ " \$* " == *" -qgsL "* ]]; then
+  printf '%s' "\${CURL_ALL_W-\$CURL_W}"
+  exit "\${CURL_ALL_RC:-\${CURL_RC:-0}}"
 fi
 printf '%s' "\$CURL_W"
 exit "\${CURL_RC:-0}"
@@ -1458,6 +1462,22 @@ MOCKCURL
   CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
   CURL_W="500 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
   [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 2 ]
+}
+
+# Empty files answer the ranged GET with 416, and the GET of the whole file keeps the limits of the ranged one
+@test "lib.sh: url_answer asks the whole file after a 416 with the limits of the ranged GET" {
+  mock_probe_curl
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  CURL_W="403 application/xml" CURL_GET_W="416 text/html" CURL_ALL_W="200 application/gzip" \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 0 ]
+  [ "$output" = "200 application/gzip" ]
+  [ "$(sed -n 3p "$TEST_TMPDIR/curl.args")" = "-qgsL --max-filesize 1048576 -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo.tar.gz" ]
+  # The exit code 63 of the ranged GET does not count for the GET of the whole file
+  CURL_W="403 application/xml" CURL_GET_RC=63 CURL_GET_W="416 text/html" CURL_ALL_W="302 " \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 0 ]
+  [ "$output" = "302 " ]
 }
 
 @test "arch.sh: probe_url names its request while curl runs" {
