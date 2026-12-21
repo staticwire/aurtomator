@@ -336,6 +336,60 @@ stage_aur_update() {
   git -C "$TEST_TMPDIR/aur-remote.git" verify-commit HEAD
 }
 
+# Helper: a key with a cert-only primary and two signing subkeys made a second apart; sets
+# TWO_FPR and TWO_SUB_A, the keyid of the older subkey
+two_signing_subkeys() {
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Two <two@test>' ed25519 cert never 2>/dev/null
+  TWO_FPR=$(key_fpr two@test)
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TWO_FPR" ed25519 sign never 2>/dev/null
+  sleep 1.1
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TWO_FPR" ed25519 sign never 2>/dev/null
+  TWO_SUB_A=$(gpg --with-colons --list-keys "$TWO_FPR" | awk -F: '$1 == "sub" { n++ } $1 == "sub" && n == 1 { print $5 }')
+}
+
+@test "aur_commit_push: signs with the subkey that GPG_KEY_ID names" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  GPG_KEY_ID="$TWO_SUB_A" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+# The form of CI: GPG_KEY_ID names the primary key, and the keyring holds the secret of the
+# exported subkey alone
+@test "aur_commit_push: signs with the exported subkey when GPG_KEY_ID names the primary key" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  gpg --batch --armor --export-secret-subkeys "$TWO_SUB_A!" >"$TEST_TMPDIR/sub_a.asc"
+  mkdir -m 700 "$TEST_TMPDIR/ci-gnupg"
+  GNUPGHOME="$TEST_TMPDIR/ci-gnupg" gpg --batch --import "$TEST_TMPDIR/sub_a.asc" 2>/dev/null
+  stage_aur_update
+  GNUPGHOME="$TEST_TMPDIR/ci-gnupg" GPG_KEY_ID="${TWO_FPR: -16}" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  end_ring "$TEST_TMPDIR/ci-gnupg"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+# Helper: push a signed commit with gpg.format $1 in the git config of the user
+signed_push_with_format() {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  export GIT_CONFIG_GLOBAL="$TEST_TMPDIR/gitconfig"
+  git config --global gpg.format "$1"
+  stage_aur_update
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [[ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%G?)" == [GU] ]]
+}
+
+@test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format ssh" {
+  signed_push_with_format ssh
+}
+
+@test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format x509" {
+  signed_push_with_format x509
+}
+
 # Setup GPG of publish gives builder a keyring with the public key alone, and a redirect to the
 # extra socket of the agent of root
 @test "aur_commit_push: signs through the extra socket of another keyring" {
