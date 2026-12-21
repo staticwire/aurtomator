@@ -8221,6 +8221,36 @@ make_unpushable_repo() {
   [ ! -e "$TEST_TMPDIR/sleeps" ]
 }
 
+# Helper: a bare remote $TEST_TMPDIR/<name>.git with one commit of PKGBUILD, cloned over file:// without a
+# checkout into $TEST_TMPDIR/<name> as update-pkg.sh does, with a PKGBUILD at pkgver=2 staged
+make_staged_aur_clone() {
+  local work="$TEST_TMPDIR/$1-work" remote="$TEST_TMPDIR/$1.git"
+  git init -q -b master "$work"
+  printf 'pkgname=x\npkgver=1\n' >"$work/PKGBUILD"
+  git -C "$work" add PKGBUILD
+  git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+  git init -q --bare -b master "$remote"
+  git -C "$work" push -q "$remote" master
+  git clone -q --no-checkout "file://$remote" "$TEST_TMPDIR/$1"
+  git -C "$TEST_TMPDIR/$1" checkout -q HEAD -- .
+  printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/$1/PKGBUILD"
+  git -C "$TEST_TMPDIR/$1" add PKGBUILD
+}
+
+@test "aur_commit_push: pushes HEAD to master of origin under the push config of the user" {
+  local n=0 config
+  for config in "push.default nothing" "remote.pushDefault github" "push.gpgSign true"; do
+    n=$((n + 1))
+    : >"$GIT_CONFIG_GLOBAL"
+    make_staged_aur_clone "aur$n"
+    # shellcheck disable=SC2086
+    git config --global $config
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_TMPDIR/aur$n.git" log -1 --format=%s master)" = "2 release from test" ]
+  done
+}
+
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
   mock_sleep_and_clone
   make_unpushable_repo
