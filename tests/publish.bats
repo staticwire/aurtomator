@@ -351,6 +351,26 @@ echo text of the AUR copy #'"
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+@test "update-pkg: stops on an AUR PKGBUILD whose pkgrel bash reads from a line the update does not read" {
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 0 ]
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')
+pkgrel=3"
+  [ "$(bash -c 'source "$1"; echo "$pkgrel"' -- "$OLD")" = 3 ]
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has lines the update cannot rewrite"* ]]
+  [[ "$output" == *": pkgrel=3"* ]]
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('$H1' '$H2')
+  pkgrel=3"
+  [ "$(bash -c 'source "$1"; echo "$pkgrel"' -- "$OLD")" = 3 ]
+  run _edit_parts_ok "$(_pkgbuild_parts "$OLD")" "AUR 'PKGBUILD'"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has lines the update cannot rewrite"* ]]
+  [[ "$output" == *":   pkgrel=3"* ]]
+}
+
 @test "update-pkg --prepare: refuses a pkgrel= line with more than one value and a comment" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
