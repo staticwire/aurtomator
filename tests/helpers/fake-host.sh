@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host commands of prepare-batch.sh, logged to $FAKE_HOST/calls.log; mounts are plain directories,
 # and $FAKE_MODES/<package> holds ok, loud, fail, failed-status, no-status, bare-status, own-status, oom, oom-ok, oom-status,
-# hang, slow, full, no-log, forged-peaks, own-peaks, early-peaks, cut-peaks, edge-log, glued-peaks, no-newline or forged-group
+# hang, slow, full, no-log, no-start, forged-peaks, own-peaks, early-peaks, cut-peaks, edge-log, glued-peaks, no-newline or forged-group
 
 set -euo pipefail
 
@@ -51,6 +51,11 @@ docker_run() {
       exit 137
       ;;
     hang) exit 124 ;;
+    # docker fails on an error of its own before the container runs
+    no-start)
+      echo 'docker: invalid argument "x" for "--pids-limit" flag' >&2
+      exit 125
+      ;;
     # timeout ends with 137 when it kills docker after the limit
     slow)
       sleep 1.1

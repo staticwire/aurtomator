@@ -9127,6 +9127,15 @@ second line of foo
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
 }
 
+# docker exits 125, 126 or 127 on an error of its own, before the container runs check-all.sh
+@test "prepare-batch: names docker run when the container of a package does not start" {
+  set_mode foo no-start
+  SLOTS=1 run_prepare_batch foo bar
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'foo': docker run exited with 125"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
+}
+
 # The disk of each package holds the files of builder, and the log of the runner user
 @test "prepare-batch: keeps the files of each package from other users" {
   local host="$BATS_TEST_TMPDIR/host" work="$BATS_TEST_TMPDIR/scratch/p0/disk/work"
