@@ -232,6 +232,24 @@ aur_commit_time() {
   TZ=UTC0 pgp_git -C "$1" log -1 --format=%cd --date="format-local:$3" "$2"
 }
 
+# Print the UTC day that dates commit $2 of AUR clone $1 for the cooldown, with keyring $3 and maintainers/ directory $4
+# for the signers: the day of the commit when it is an own commit, today at the latest, else today
+aur_head_day() {
+  local day today own commit rc=0
+  today=$(date -u +%F) || return 1
+  own=$(aur_signers "$3" "$4") || return 1
+  commit=$(GNUPGHOME="$3" aur_own_commit "$1" "$2" "$own") || rc=$?
+  ((rc == 0 || rc == 2)) || return 1
+  day=$today
+  if [[ "$commit" == "$(git -C "$1" rev-parse "$2^{commit}")" ]]; then
+    day=$(aur_commit_time "$1" "$2" %Y-%m-%d) || return 1
+    # git prints an empty day or a year of five digits for some commit times
+    valid_date "$day" || day=$today
+    [[ "$day" < "$today" ]] || day=$today
+  fi
+  printf '%s\n' "$day"
+}
+
 # Print the commits of others from $2 of AUR clone $1 above the newest own commit, or all when revoked keys made every
 # signature of fingerprint $4: commit, author, signature mark, subject; good signatures on keyring $3 are trusted
 aur_others() {

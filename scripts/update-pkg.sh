@@ -139,18 +139,19 @@ hand_over() {
 
 # Hand over the files of the AUR, which has the update, or write current, then exit 2
 already_on_aur() {
-  local today
+  local day
   log_ok "$PKG_NAME already at $NEW_VERSION on AUR, nothing to do"
   if [[ -n "$PREPARE_DIR" ]]; then
     hand_over
   elif [[ -z "$DRY_RUN" ]]; then
     yml_begin || exit 1
-    # The AUR holds this version without a commit of this YAML, so the cooldown of the
-    # next version starts today
+    # The AUR holds this version without a commit of this YAML: the cooldown of the next version
+    # starts at the day of the own head, and current_source and accept_moved belong to another version
     yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
     if [[ "$yml_current" != "$NEW_VERSION" ]]; then
-      today=$(date -u +%Y-%m-%d) || exit 1
-      pkg_set "$YML" .last_updated "$today" || exit 1
+      day=$(aur_head_day "$aur_dir" HEAD "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || exit 1
+      pkg_set "$YML" .last_updated "$day" || exit 1
+      yq -i 'del(.current_source) | del(.accept_moved)' "$YML" || exit 1
     fi
     pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
     yml_end
