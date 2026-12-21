@@ -1882,6 +1882,28 @@ current: '1.0.0'"
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+@test "publish-pkg: with a relative TMPDIR, reads the signatures of the AUR log and lists an unsigned commit under the AUR author" {
+  local work="$TEST_TMPDIR/aur-work-demo" fpr other
+  setup_publish
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -S"$fpr" -m "1.0.0-2 release from github-release"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  echo "$other" >"$PREPARED/base"
+  mkdir "$TEST_TMPDIR/rel"
+  cd "$TEST_TMPDIR"
+  TMPDIR=rel GPG_KEY_ID="$fpr" run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  gpgconf --kill all
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\taurtomator\tunsigned\tFix the desktop file' ]
+}
+
 # Retries that find the push of an earlier attempt write to the YAML what that push writes
 @test "publish-pkg: a retry on its own push drops accept_moved and current_source" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
