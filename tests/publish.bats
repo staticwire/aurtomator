@@ -795,6 +795,26 @@ last_updated: '2020-01-01'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 2026-11-12" ]
 }
 
+@test "update-pkg: the sync to the version of the AUR stops when git cannot read the AUR head" {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '0.9.0'
+last_updated: '2020-01-01'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 git -C "$work" -c user.name=aurtomator \
+    -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools
+  fail_git ' rev-parse HEAD^{commit} '
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0
+  [ "$status" -eq 1 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "0.9.0 2020-01-01" ]
+}
+
 @test "update-pkg: commits the updated PKGBUILD and .SRCINFO" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
