@@ -402,8 +402,8 @@ jobs:
         id: start
         run: echo "deadline=$((EPOCHSECONDS + 27 * 60))" >>"$GITHUB_OUTPUT"
 
-      # The image of the packages adds the tools of prepare and builder with the uid 2000 to the
-      # pinned image, and the host gets builder too, as which Hand over reads
+      # The image of the packages adds the tools of prepare and builder, with the uid 2000 and no
+      # subordinate ids, to the pinned image, and the host gets builder too, as which Hand over reads
       - name: Install dependencies
         env:
           BASE: ${{ needs.image.outputs.ref }}
@@ -413,11 +413,11 @@ jobs:
           pacman -Sy --noconfirm --needed archlinux-keyring
           pacman -Su --noconfirm --needed git openssh namcap jq go-yq pacman-contrib
           groupadd -g 2000 builder
-          useradd -m -u 2000 -g 2000 builder
+          useradd -m -u 2000 -g 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder
           EOF
           docker commit aurtomator-image aurtomator-prepare
           docker rm aurtomator-image
-          sudo useradd -M -U -u 2000 -s /usr/sbin/nologin builder
+          sudo useradd -M -U -u 2000 -s /usr/sbin/nologin -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

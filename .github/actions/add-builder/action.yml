@@ -9,11 +9,12 @@ description: >-
 runs:
   using: composite
   steps:
-    # builder must own no file that the runner mounts into the container
+    # builder must own no file that the runner mounts into the container, and no subordinate ids,
+    # which newuidmap maps into a user namespace
     - name: Add builder
       shell: sh
       run: |
-        useradd -m -u 2000 builder
+        useradd -m -u 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder
         if ! temp_owner=$(stat -c %u "$RUNNER_TEMP"); then
           echo "::error::Could not read the owner of $RUNNER_TEMP"
           exit 1

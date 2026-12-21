@@ -3105,7 +3105,7 @@ make_builder_inputs() {
   done
 }
 
-@test "check-updates: only Add builder and the image of prepare add a user, builder with the uid 2000" {
+@test "check-updates: only Add builder and the image of prepare add a user, builder with the uid 2000 and no subordinate ids" {
   local file
   # has() does not follow an alias, so explode() writes out each one first
   run yq 'explode(.) | .jobs | to_entries[] | .key as $job | .value.steps[] | select(has("run")) |
@@ -3114,11 +3114,11 @@ make_builder_inputs() {
   [ "$output" = "prepare: Install dependencies" ]
   run step_run prepare "Install dependencies"
   [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -oE 'useradd [^|]*builder')" = \
-    $'useradd -m -u 2000 -g 2000 builder\nuseradd -M -U -u 2000 -s /usr/sbin/nologin builder' ]
+    $'useradd -m -u 2000 -g 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder\nuseradd -M -U -u 2000 -s /usr/sbin/nologin -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder' ]
   for file in "$GITHUB_DIR"/actions/*/action.yml; do
     run yq '.runs.steps[] | select(has("run")) | .run' "$file"
     if [[ "$file" == */add-builder/action.yml ]]; then
-      [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep useradd)" = "useradd -m -u 2000 builder" ]
+      [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep useradd)" = "useradd -m -u 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder" ]
     else
       [ "$(grep -v '^[[:space:]]*#' <<<"$output" | grep -c useradd)" -eq 0 ]
     fi
@@ -3146,7 +3146,7 @@ run_add_builder_step() {
   run_add_builder_step
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  [ "$(cat "$CALLS/useradd")" = "-m -u 2000 builder" ]
+  [ "$(cat "$CALLS/useradd")" = "-m -u 2000 -K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0 builder" ]
   # Close files to builder closes the tool cache, so the search reads /__t and nothing under it
   [ "$(cat "$CALLS/find")" = "/__w /__e /__t ( -user builder -o -group builder ) -print -quit -o -path /__t -prune" ]
 }
