@@ -836,7 +836,7 @@ current: '1.0.0'"
 
 # ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
 @test "update-pkg: loads the SSH key whose path holds % or \$" {
-  local name key port i n=0
+  local key port i n=0
   write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
   write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
@@ -854,8 +854,9 @@ current: '1.0.0'"
     'exit 0' >"$TEST_TMPDIR/ssh-try"
   chmod +x "$TEST_TMPDIR/ssh-try"
   mkdir -p "$TEST_TMPDIR/keys"
-  for name in 'aur%h' 'aur%%' 'aur${HOME}'; do
-    key="$TEST_TMPDIR/keys/$name"
+  cd "$TEST_TMPDIR"
+  # The last path is relative to the directory of the run
+  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h'; do
     /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
     n=$((n + 1))
     create_test_package "demo" "github-nightly" "upstream:
