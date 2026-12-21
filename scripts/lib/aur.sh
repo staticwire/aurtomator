@@ -265,7 +265,7 @@ aur_commit_push() {
 
   # The AUR takes master alone, and the push config of the user does not apply
   for attempt in 1 2 3; do
-    if git -C "$dir" -c push.gpgSign=false push origin HEAD:refs/heads/master; then
+    if git -C "$dir" -c push.gpgSign=false -c push.pushOption= push origin HEAD:refs/heads/master; then
       return 0
     fi
     if [[ "$attempt" -eq 3 ]]; then

@@ -8282,7 +8282,7 @@ make_staged_aur_clone() {
 
 @test "aur_commit_push: pushes HEAD to master of origin under the push config of the user" {
   local n=0 config
-  for config in "push.default nothing" "remote.pushDefault github" "push.gpgSign true"; do
+  for config in "push.default nothing" "remote.pushDefault github" "push.gpgSign true" "push.pushOption ci.skip"; do
     n=$((n + 1))
     : >"$GIT_CONFIG_GLOBAL"
     make_staged_aur_clone "aur$n"
