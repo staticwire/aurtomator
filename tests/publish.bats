@@ -3388,22 +3388,27 @@ EOF
   [ ! -e "$TEST_TMPDIR/flood-done" ]
 }
 
-# check-all ends a package under timeout, which signals its own process group alone
+# check-all ends a package under timeout, which signals its own process group alone; Ctrl+C sends
+# INT and a closed terminal HUP
 @test "git_fetch_capped: ends the fetch with the shell that a timeout ends" {
-  local i rc=0
+  local i sig rc
   mkdir "$TEST_TMPDIR/repo"
   printf '#!/usr/bin/env bash\necho $$ >%q\nexec sleep 60\n' "$TEST_TMPDIR/fetch.child" >"$TEST_TMPDIR/fetch"
   chmod +x "$TEST_TMPDIR/fetch"
-  # A file takes the output, since a pipe stays open while the fetch runs
-  timeout 3 bash -c 'source "$1/scripts/lib.sh" && git_fetch_capped "$2" 1000000000 "$3"' _ \
-    "$TEST_TMPDIR" "$TEST_TMPDIR/repo" "$TEST_TMPDIR/fetch" >"$TEST_TMPDIR/fetch.out" 2>&1 || rc=$?
-  [ "$rc" -eq 124 ]
-  [ -s "$TEST_TMPDIR/fetch.child" ]
-  for i in {1..20}; do
-    ! child_ended fetch || break
-    sleep 0.1
+  for sig in TERM INT HUP; do
+    rc=0
+    rm -f "$TEST_TMPDIR/fetch.child"
+    # A file takes the output, since a pipe stays open while the fetch runs
+    timeout -s "$sig" 3 bash -c 'source "$1/scripts/lib.sh" && git_fetch_capped "$2" 1000000000 "$3"' _ \
+      "$TEST_TMPDIR" "$TEST_TMPDIR/repo" "$TEST_TMPDIR/fetch" >"$TEST_TMPDIR/fetch.out" 2>&1 || rc=$?
+    [ "$rc" -eq 124 ]
+    [ -s "$TEST_TMPDIR/fetch.child" ]
+    for i in {1..20}; do
+      ! child_ended fetch || break
+      sleep 0.1
+    done
+    child_ended fetch
   done
-  child_ended fetch
 }
 
 # The pack goes into one file under a size limit of the budget left, and a stall ends
