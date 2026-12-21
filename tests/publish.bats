@@ -850,7 +850,7 @@ current: '1.0.0'"
   done
   printf '%s\n' \
     '#!/bin/sh' \
-    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1" \
+    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1 || :" \
     'exit 0' >"$TEST_TMPDIR/ssh-try"
   chmod +x "$TEST_TMPDIR/ssh-try"
   mkdir -p "$TEST_TMPDIR/keys"
