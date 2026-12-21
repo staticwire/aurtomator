@@ -4467,12 +4467,12 @@ no_issue_write() {
   [ ! -s "$GH_LOG" ]
 }
 
-# Prints a name=status pair for each of $1 packages, named $3 and a number,
-# whose check failed on host $2, and the pair of its line of _hosts
+# Prints a name=status pair for each of $1 packages, named $3 and a number, whose
+# check, or $4 when it is update, failed on host $2, and the pair of its line of _hosts
 host_failures() {
   local i
   for ((i = 1; i <= $1; i++)); do
-    printf '%s\n' "$3$i=check_failed: https://$2/repos/o/$3$i/tags: The requested URL returned error: 503" \
+    printf '%s\n' "$3$i=${4:-check}_failed: https://$2/repos/o/$3$i/tags: The requested URL returned error: 503" \
       "_hosts=$3$i"$'\t'"$2"
   done
 }
@@ -4488,6 +4488,19 @@ host_failures() {
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "3" ]
   grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5' "$BODY_LOG"
+}
+
+@test "check-updates: 5 packages whose update failed on one host share one issue apart from its failed checks" {
+  local pairs
+  mapfile -t pairs < <(host_failures 5 aur.archlinux.org u update && host_failures 5 aur.archlinux.org c)
+  run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title ❌ aur.archlinux.org: 5 packages failed to update --label auto-update --body-file -' "$GH_LOG"
+  grep -qx 'issue create --title ❌ aur.archlinux.org: 5 packages failed to check --label auto-update --body-file -' "$GH_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "2" ]
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5' "$BODY_LOG"
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run c1 c2 c3 c4 c5' "$BODY_LOG"
 }
 
 @test "check-updates: 4 packages whose check failed on one host get an issue each" {
@@ -4517,6 +4530,36 @@ named_host_body() {
   for ((i = 1; i <= $1; i++)); do
     printf '\nPackage: `a%s`\n\n```\nerror\n```\n' "$i"
   done
+}
+
+# The body of the open issue of the failed updates of aur.archlinux.org names packages u1 to $1
+named_update_body() {
+  local i
+  printf 'Host: `aur.archlinux.org`\nStatus: update failed\nRun: https://example.invalid/old\n'
+  for ((i = 1; i <= $1; i++)); do
+    printf '\nPackage: `u%s`\n\n```\nerror\n```\n' "$i"
+  done
+}
+
+@test "check-updates: the open issue of the failed updates of a host holds back its failed updates alone" {
+  local pairs
+  mapfile -t pairs < <(host_failures 2 aur.archlinux.org u update)
+  GH_TITLES="❌ aur.archlinux.org: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  run grep -c '^issue create --title ❌ u[12]: update failed ' "$GH_LOG"
+  [ "$output" = "2" ]
+  # Runs under the count name the new package in a comment
+  GH_BODY=$(named_update_body 1) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  [[ "$(<"$BATS_TEST_TMPDIR/gh-body.log.last")" == *'`u2`'* && "$(<"$BATS_TEST_TMPDIR/gh-body.log.last")" != *'`u1`'* ]]
+  # Full runs rewrite the body and the title
+  mapfile -t pairs < <(host_failures 6 aur.archlinux.org u update)
+  GH_BODY=$(named_update_body 5) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -
+issue comment 41 --body-file -" ]
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5 u6' "$BODY_LOG"
 }
 
 # Packages that start to fail on a host with an open issue go into it, and a comment names them
@@ -4896,7 +4939,7 @@ EOF
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
     GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
-    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
+    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" PUBLISHED="${PUBLISHED:-true}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
@@ -6496,6 +6539,26 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -qx 'issue close 23 --comment Fewer than 5 packages of `gitlab.com` failed to check in https://example.invalid/run.' "$GH_LOG"
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "2" ]
+}
+
+@test "check-updates: closes the issues of the failed checks and updates of a host apart" {
+  local pairs
+  mapfile -t pairs < <(host_failures 4 aur.archlinux.org u update && host_failures 5 aur.archlinux.org c)
+  GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=u1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG")" = 'issue close 21 --comment Fewer than 5 packages of `aur.archlinux.org` failed to update in https://example.invalid/run.' ]
+  mapfile -t pairs < <(host_failures 5 aur.archlinux.org u update && host_failures 4 aur.archlinux.org c)
+  GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=u1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG")" = 'issue close 22 --comment Fewer than 5 packages of `aur.archlinux.org` failed to check in https://example.invalid/run.' ]
+  # Statuses of a failed publish job can lack its failed updates, so the issues of failed updates stay open
+  mapfile -t pairs < <(host_failures 4 aur.archlinux.org c)
+  PUBLISHED=false GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=c1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 1-3)" = 'issue close 22' ]
 }
 
 # Packages the check did not reach in this run tell nothing about their host

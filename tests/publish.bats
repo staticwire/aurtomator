@@ -6544,7 +6544,7 @@ MOCKCURL
   [ "$status" -eq 0 ]
   [ "$(grep -c . "$TEST_TMPDIR/curl.args")" -eq 1 ]
   source "$TEST_TMPDIR/scripts/lib.sh"
-  [ "$(failed_hosts "$TEST_TMPDIR/.status")" = "silent.example p1 p2 p3 p4 p5" ]
+  [ "$(failed_hosts "$TEST_TMPDIR/.status")" = "check silent.example p1 p2 p3 p4 p5" ]
 }
 
 # git prints the text of an ERR packet of the server, which can name any URL
@@ -7606,14 +7606,22 @@ EOF
   [ -z "$output" ]
 }
 
-@test "failure_host: prints nothing for a failed update or a line of _hosts that names no host" {
-  local line
+@test "failure_host: names the host that check-all.sh recorded for the failed update" {
   mkdir -p "$TEST_TMPDIR/st"
-  echo "update_failed: boom" >"$TEST_TMPDIR/st/demo"
-  printf 'demo\tapi.github.com\n' >"$TEST_TMPDIR/st/_hosts"
+  echo "update_failed: Failed to clone AUR repo https://aur.archlinux.org/demo.git after 3 attempts" >"$TEST_TMPDIR/st/demo"
+  printf 'demo\taur.archlinux.org\n' >"$TEST_TMPDIR/st/_hosts"
+  run failure_host "$TEST_TMPDIR/st/demo"
+  [ "$status" -eq 0 ]
+  [ "$output" = "aur.archlinux.org" ]
+  echo "up_to_date" >"$TEST_TMPDIR/st/demo"
   run failure_host "$TEST_TMPDIR/st/demo"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "failure_host: prints nothing for a line of _hosts that names no host" {
+  local line
+  mkdir -p "$TEST_TMPDIR/st"
   echo "check_failed: boom" >"$TEST_TMPDIR/st/demo"
   for line in $'demo\tapi.github.com x' $'demo\tGitHub.com' $'demo\t' $'demo\tgithub.com\textra' 'demo github.com' \
     $'demo\tgİthub.com'; do
@@ -7627,44 +7635,52 @@ EOF
   done
 }
 
-# Writes into $TEST_TMPDIR/st the statuses of $1 packages, named $3 and a
-# number, whose check failed on host $2, and their lines of _hosts
-fail_checks() {
+# Writes into $TEST_TMPDIR/st the statuses of $2 packages, named $4 and a number, whose
+# $1, check or update, failed on host $3, and their lines of _hosts
+fail_on() {
   local i
   mkdir -p "$TEST_TMPDIR/st"
-  for ((i = 1; i <= $1; i++)); do
-    echo "check_failed: https://$2/repos/o/$3$i/tags: The requested URL returned error: 503" >"$TEST_TMPDIR/st/$3$i"
-    printf '%s\t%s\n' "$3$i" "$2" >>"$TEST_TMPDIR/st/_hosts"
+  for ((i = 1; i <= $2; i++)); do
+    echo "$1_failed: https://$3/repos/o/$4$i/tags: The requested URL returned error: 503" >"$TEST_TMPDIR/st/$4$i"
+    printf '%s\t%s\n' "$4$i" "$3" >>"$TEST_TMPDIR/st/_hosts"
   done
 }
 
 @test "failed_hosts: names a host once the checks of 5 of its packages failed" {
-  fail_checks 4 api.github.com a
+  fail_on check 4 api.github.com a
   run failed_hosts "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  fail_checks 5 api.github.com a
+  fail_on check 5 api.github.com a
   run failed_hosts "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
-  [ "$output" = "api.github.com a1 a2 a3 a4 a5" ]
+  [ "$output" = "check api.github.com a1 a2 a3 a4 a5" ]
 }
 
 @test "failed_hosts: names each host on a line of its own" {
-  fail_checks 6 github.com g
-  fail_checks 5 api.github.com a
-  fail_checks 4 gitlab.com l
+  fail_on check 6 github.com g
+  fail_on check 5 api.github.com a
+  fail_on check 4 gitlab.com l
   run failed_hosts "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
-  [ "$output" = $'api.github.com a1 a2 a3 a4 a5\ngithub.com g1 g2 g3 g4 g5 g6' ]
+  [ "$output" = $'check api.github.com a1 a2 a3 a4 a5\ncheck github.com g1 g2 g3 g4 g5 g6' ]
 }
 
-@test "failed_hosts: counts no failed update" {
-  fail_checks 4 api.github.com a
-  echo "update_failed: https://api.github.com/x: error: 503" >"$TEST_TMPDIR/st/u"
+@test "failed_hosts: counts the failed updates of a host apart from its failed checks" {
+  fail_on check 4 aur.archlinux.org c
+  fail_on update 4 aur.archlinux.org u
   echo "up_to_date" >"$TEST_TMPDIR/st/b"
   run failed_hosts "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  fail_on update 5 aur.archlinux.org u
+  run failed_hosts "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$output" = "update aur.archlinux.org u1 u2 u3 u4 u5" ]
+  fail_on check 5 aur.archlinux.org c
+  run failed_hosts "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'check aur.archlinux.org c1 c2 c3 c4 c5\nupdate aur.archlinux.org u1 u2 u3 u4 u5' ]
 }
 
 @test "failed_hosts: prints nothing for a directory without statuses" {
@@ -7705,6 +7721,16 @@ Auto-created by update workflow, which closes it when fewer than 5 packages of t
 EOF
   )
   [ "$output" = "$expected" ]
+}
+
+@test "host_issue_body: names the failed update of its packages" {
+  mkdir -p "$TEST_TMPDIR/st"
+  echo "update_failed: Failed to clone AUR repo https://aur.archlinux.org/a.git after 3 attempts" >"$TEST_TMPDIR/st/a"
+  run host_issue_body "$TEST_TMPDIR/st" aur.archlinux.org https://example.invalid/run a
+  [ "$status" -eq 0 ]
+  [ "${lines[1]}" = "Status: update failed" ]
+  [[ "$output" == *$'\n```\nFailed to clone AUR repo https://aur.archlinux.org/a.git after 3 attempts\n```\n'* ]]
+  [[ "$output" == *" fail to update." ]]
 }
 
 # Writes into $TEST_TMPDIR/st the statuses of $1 packages, named $2 and a number,
@@ -7796,10 +7822,14 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ "$output" = $'a\nb' ]
   # Comments of the workflow name the packages that joined the issue
-  host_added_comment api.github.com https://example.invalid/run 0123456789abcdef c d >"$TEST_TMPDIR/comment"
+  host_added_comment check api.github.com https://example.invalid/run 0123456789abcdef c d >"$TEST_TMPDIR/comment"
   run host_named <"$TEST_TMPDIR/comment"
   [ "$status" -eq 0 ]
   [ "$output" = $'c\nd' ]
+  host_added_comment update aur.archlinux.org https://example.invalid/run "" e f >"$TEST_TMPDIR/comment"
+  run host_named <"$TEST_TMPDIR/comment"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'e\nf' ]
   long_failures 1000 package-name-of-30-characters- 4000
   mapfile -t packages < <(numbered 1000 package-name-of-30-characters-)
   host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}" >"$TEST_TMPDIR/body"
@@ -7817,9 +7847,12 @@ body_packages() {
 }
 
 @test "host_close_comment: names the least count of a host issue, the host and the run" {
-  run host_close_comment api.github.com https://example.invalid/run
+  run host_close_comment check api.github.com https://example.invalid/run
   [ "$status" -eq 0 ]
-  [[ "$output" == *" $HOST_ISSUE_MIN "*'`api.github.com`'*' https://example.invalid/run.' ]]
+  [[ "$output" == *" $HOST_ISSUE_MIN "*'`api.github.com` failed to check in https://example.invalid/run.' ]]
+  run host_close_comment update aur.archlinux.org https://example.invalid/run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *" $HOST_ISSUE_MIN "*'`aur.archlinux.org` failed to update in https://example.invalid/run.' ]]
 }
 
 # === status_label and run_summary ===

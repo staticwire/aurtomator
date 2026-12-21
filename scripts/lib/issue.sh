@@ -332,40 +332,44 @@ close_comment() {
   printf 'The status of `%s` in %s:\n\n%s\n' "${1##*/}" "$2" "$(_code_block "$status")"
 }
 
-# The packages of one host whose checks failed in a run share one issue
-# from this count on
+# The packages of one host whose checks failed in a run share one issue from this
+# count on, and so do those whose updates failed
 HOST_ISSUE_MIN=5
 
-# Print the host that the lines of _hosts on stdin give package $1: check-all.sh writes
-# the package and the host of the request its failed check failed on, split by a tab
+# Print the host that the lines of _hosts on stdin give package $1: check-all.sh writes the package
+# and the host of the request its failed check or update failed on, split by a tab
 recorded_host() {
   LC_ALL=C awk -F'\t' -v p="$1" '$1 "" == p "" && NF == 2 && $2 ~ /^[a-z0-9.-]+$/ { h = $2 } END { if (h != "") print h }'
 }
 
-# Print the host of check_failed status file $1 from _hosts beside it. The server writes part
-# of the error, so a URL in the text names no host.
+# Print the host of check_failed or update_failed status file $1 from _hosts beside it. The
+# server writes part of the error, so a URL in the text names no host.
 failure_host() {
   local status
   status=$(<"$1")
-  if [[ "$status" == check_failed:* && -f "${1%/*}/_hosts" ]]; then
+  if [[ "$status" == check_failed:* || "$status" == update_failed:* ]] && [[ -f "${1%/*}/_hosts" ]]; then
     recorded_host "${1##*/}" <"${1%/*}/_hosts"
   fi
 }
 
-# Print each host with HOST_ISSUE_MIN or more failed checks in status
-# directory $1, and its packages, on a line split by spaces
+# Print check or update, a host with HOST_ISSUE_MIN or more packages of status directory $1 whose
+# check or update failed on it, and these packages, on a line split by spaces
 failed_hosts() {
-  local file host list
+  local file host key status list
   local -A packages=()
   for file in "$1"/*; do
     [[ -f "$file" ]] || continue
     host=$(failure_host "$file")
-    [[ -z "$host" ]] || packages[$host]+=" ${file##*/}"
+    [[ -n "$host" ]] || continue
+    status=$(head -c 14 -- "$file")
+    key="update $host"
+    [[ "$status" == update_failed: ]] || key="check $host"
+    packages[$key]+=" ${file##*/}"
   done
-  for host in "${!packages[@]}"; do
-    read -ra list <<<"${packages[$host]}"
+  for key in "${!packages[@]}"; do
+    read -ra list <<<"${packages[$key]}"
     if ((${#list[@]} >= HOST_ISSUE_MIN)); then
-      printf '%s%s\n' "$host" "${packages[$host]}"
+      printf '%s%s\n' "$key" "${packages[$key]}"
     fi
   done | LC_ALL=C sort
 }
@@ -375,20 +379,23 @@ HOST_BODY_MAX=60000
 # Errors in a host issue keep at least this many characters, or their package is only named
 HOST_ERROR_MIN=500
 
-# Print the issue body for host $2, run URL $3 and packages $4... of status directory $1. Errors
-# share the room that the lines around them leave, and the packages past it are named in one line.
+# Print the issue body for host $2, run URL $3 and packages $4... of status directory $1, whose checks or
+# updates failed. Errors share the room that the lines around them leave, and a line names the packages past it.
 host_issue_body() {
-  local dir="$1" host="$2" url="$3" head foot status entry share room cost i k n limit names=""
+  local dir="$1" host="$2" url="$3" head foot status entry share room cost i k n limit names="" kind
   local lead=$'\nThis issue has no room for the errors of '
   shift 3
   # In the C locale of the job containers, bash counts bytes
   local LC_ALL=C.UTF-8
   local -a pkgs=("$@") texts=() least=() prefix=(0) suffix=()
   n=$#
+  status=$(head -c 14 -- "$dir/$1") || return 1
+  kind=check
+  [[ "$status" != update_failed: ]] || kind=update
   # The backticks are Markdown code around the host and the package names
   # shellcheck disable=SC2016
-  head=$(printf 'Host: `%s`\nStatus: check failed\nRun: %s' "$host" "$url")$'\n'
-  foot=$'\nAuto-created by update workflow, which closes it when fewer than '"$HOST_ISSUE_MIN"$' packages of the host fail to check.\n'
+  head=$(printf 'Host: `%s`\nStatus: %s failed\nRun: %s' "$host" "$kind" "$url")$'\n'
+  foot=$'\nAuto-created by update workflow, which closes it when fewer than '"$HOST_ISSUE_MIN"" packages of the host fail to $kind."$'\n'
   room=$((HOST_BODY_MAX - ${#head} - ${#foot}))
   for ((i = 0; i < n; i++)); do
     status=$(<"$dir/${pkgs[i]}")
@@ -481,11 +488,11 @@ _host_names() {
   printf '%s%s.' "$lead" "$line"
 }
 
-# Print the comment for host $1 and run URL $2 on a host issue a run closes
+# Print the comment for host $2 and run URL $3 on a host issue of failed checks or updates, $1, that a run closes
 host_close_comment() {
   # The backticks are Markdown code around the host
   # shellcheck disable=SC2016
-  printf 'Fewer than %s packages of `%s` failed to check in %s.\n' "$HOST_ISSUE_MIN" "$1" "$2"
+  printf 'Fewer than %s packages of `%s` failed to %s in %s.\n' "$HOST_ISSUE_MIN" "$2" "$1" "$3"
 }
 
 # Print the packages that the body or the comments of a host issue on stdin name, one per line, then "counted <n>"
@@ -503,8 +510,8 @@ host_named() {
     fence != "" { if ($0 == fence) fence = ""; next }
     /^```+$/ { fence = $0; next }
     /^Package: `[^`]+`$/ { print substr($0, 11, length($0) - 11); next }
-    /^Checks of `[^`]+`(, `[^`]+`)* fail on `[^`]+` too in / {
-      line = substr($0, 11)
+    /^(Checks|Updates) of `[^`]+`(, `[^`]+`)* fail on `[^`]+` too in / {
+      line = substr($0, index($0, " of ") + 4)
       sub(/ fail on `[^`]+` too in .*$/, "", line)
       names(line)
       next
@@ -518,16 +525,17 @@ host_named() {
     }'
 }
 
-# Print the comment for host $1 and run URL $2 on a host issue that the failed packages $4... join, and
-# mark $3, the hash of the body the run read, when it is set
+# Print the comment for host $2 and run URL $3 on a host issue of failed checks or updates, $1, that the
+# failed packages $5... join, and mark $4, the hash of the body the run read, when it is set
 host_added_comment() {
-  local host="$1" url="$2" mark="$3" names
-  shift 3
+  local host="$2" url="$3" mark="$4" names lead=Checks
+  [[ "$1" != update ]] || lead=Updates
+  shift 4
   # The backticks are Markdown code around the host and the package names
   # shellcheck disable=SC2016
   names=$(printf '`%s`, ' "$@")
   # shellcheck disable=SC2016
-  printf 'Checks of %s fail on `%s` too in %s.\n' "${names%, }" "$host" "$url"
+  printf '%s of %s fail on `%s` too in %s.\n' "$lead" "${names%, }" "$host" "$url"
   [[ -z "$mark" ]] || printf '\n<!-- body: %s -->\n' "$mark"
 }
 
