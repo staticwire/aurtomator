@@ -6115,8 +6115,9 @@ current: '1.0.0'"
   hanging_script hang.sh
   printf '%s\n' 'source /usr/share/makepkg/util/message.sh' 'msg2 "$(gettext "Downloading %s...")" pkg-2.0.0.AppImage' \
     >"$BATS_TEST_TMPDIR/message.sh"
+  # makepkg reads its libraries without the nounset that bashcov exports in SHELLOPTS
   LC_ALL=en_US.UTF-8 LANGUAGE=de TEXTDOMAIN=pacman-scripts TEXTDOMAINDIR=/usr/share/locale \
-    bash "$BATS_TEST_TMPDIR/message.sh" >"$BATS_TEST_TMPDIR/makepkg.out"
+    env -u SHELLOPTS -u BASH_ENV bash "$BATS_TEST_TMPDIR/message.sh" >"$BATS_TEST_TMPDIR/makepkg.out"
   [[ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" != *Downloading* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/makepkg.out")" = "  -> Lade pkg-2.0.0.AppImage herunter..." ]
   rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
