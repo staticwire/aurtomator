@@ -118,6 +118,6 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 4. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
 5. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
 6. `no signature found`: the tag of a `?signed` source carries no signature.
-7. `aurtomator checks the signatures of tags alone`, `aurtomator clones signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+7. `aurtomator checks the signatures of tags alone`, `aurtomator fetches signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
 
 Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so the update of this package asks it nothing more` name a keyserver that times out or fails, and the update asks the others.

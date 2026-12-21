@@ -258,27 +258,28 @@ pgp_verify_tag() {
   # makepkg takes the tag after the last =
   tag=${fragment##*=}
   if [[ "$url" != https://* ]]; then
-    log_err "$entry: aurtomator clones signed tags over https alone"
+    log_err "$entry: aurtomator fetches signed tags over https alone"
     return 1
   fi
   if [[ -z "$tag" || "$tag" == -* ]]; then
-    log_err "$entry names no tag that git can clone"
+    log_err "$entry names no tag that git can fetch"
     return 1
   fi
   mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
-  # The clone reads no git config of the user, as makepkg sets it for its clones
+  # The fetch reads no git config of the user, as makepkg sets it for its clones
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
-  # Servers send any pack, whatever the filter asks, so the clone stops at 2 GiB for the pack and
-  # for one object; an ignored SIGXFSZ makes a write past it fail
+  git init --quiet --bare -- "$work/clone" || return 1
+  # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
+  # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
   if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
     GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 clone --quiet --depth 1 --filter=blob:none \
-    --no-checkout --branch "$tag" -- "$url" "$work/clone") 2>"$work/clone.err"; then
-    grep -v 'is not a commit!$' "$work/clone.err" >&2 || true
-    log_err "Could not clone the tag $tag of $url"
+    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet --depth 1 \
+    --filter=blob:none --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>"$work/clone.err"; then
+    cat -- "$work/clone.err" >&2
+    log_err "Could not fetch the tag $tag of $url"
     return 1
   fi
-  status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
+  status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "refs/tags/$tag" 2>&1 || true)
   if reason=$(_pgp_status_check "$status" "$@"); then
     log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
     return 0
