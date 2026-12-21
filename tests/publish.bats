@@ -855,8 +855,9 @@ current: '1.0.0'"
   chmod +x "$TEST_TMPDIR/ssh-try"
   mkdir -p "$TEST_TMPDIR/keys"
   cd "$TEST_TMPDIR"
-  # Two paths are relative to the directory of the run, and ssh expands the ~ of the last one
-  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h' 'keys/rel' "~$(id -un)/keys/none"; do
+  # Two paths are relative to the directory of the run, ssh expands the ~ of the next one, and the
+  # last one stops the update
+  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h' 'keys/rel' "~$(id -un)/keys/none" '~/keys/aur%h'; do
     [[ "$key" == \~* ]] || /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
     n=$((n + 1))
     create_test_package "demo" "github-nightly" "upstream:
@@ -873,6 +874,12 @@ current: '1.0.0'"
     printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
     : >"$TEST_TMPDIR/ssh-out"
     run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+    if [[ "$key" == \~*[%$]* ]]; then
+      [ "$status" -eq 1 ]
+      [[ "$output" == *"'AUR_SSH_KEY' starts with ~"* ]]
+      [ ! -s "$TEST_TMPDIR/ssh-out" ]
+      continue
+    fi
     [ "$status" -eq 0 ]
     if [[ "$key" == \~* ]]; then
       [[ "$(<"$TEST_TMPDIR/ssh-cmd")" == "ssh -i '$key' "* ]]

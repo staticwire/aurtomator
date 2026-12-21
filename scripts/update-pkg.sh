@@ -107,6 +107,10 @@ else
     [[ "$ssh_key" == /* || "$ssh_key" == \~* ]] || ssh_key="$PWD/$ssh_key"
     # ssh expands % tokens and ${VAR} in the path of -i, so a link carries such a path
     if [[ "$ssh_key" == *[%$]* ]]; then
+      if [[ "$ssh_key" == \~* ]]; then
+        log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
+        exit 1
+      fi
       ln -s -- "$ssh_key" "$tmp_dir/aur-ssh-key" || exit 1
       ssh_key="$tmp_dir/aur-ssh-key"
     fi
