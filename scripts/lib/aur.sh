@@ -246,14 +246,17 @@ aur_others() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay
+  local dir="$1" version="$2" message attempt delay key
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
   [[ -z "${5:-}" ]] || message="Add $5 to $version"
   log_info "Pushing to AUR"
-  git -C "$dir" config user.name "${GIT_AUTHOR_NAME:-aurtomator}"
-  git -C "$dir" config user.email "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  # author.* and committer.* of any config file take precedence over user.*
+  for key in user author committer; do
+    git -C "$dir" config "$key.name" "${GIT_AUTHOR_NAME:-aurtomator}"
+    git -C "$dir" config "$key.email" "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  done
   git -C "$dir" config commit.gpgsign false
   git -C "$dir" commit -m "$message" || {
     log_err "git commit failed in $dir"

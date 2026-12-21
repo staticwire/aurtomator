@@ -8358,6 +8358,25 @@ make_staged_aur_clone() {
   done
 }
 
+@test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
+  make_staged_aur_clone aur
+  git config --global author.name "Work Name"
+  git config --global author.email work@example.invalid
+  git config --global committer.name "Work Name"
+  git config --global committer.email work@example.invalid
+  # load_config sets the identity of .aurtomator.conf as shell variables, not exported
+  GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>|%cn <%ce>' master)" = "bot <bot@example.invalid>|bot <bot@example.invalid>" ]
+  # The next run, in CI without that config, takes the push as its own
+  : >"$GIT_CONFIG_GLOBAL"
+  git clone -q --no-checkout "file://$TEST_TMPDIR/aur.git" "$TEST_TMPDIR/next"
+  run aur_own_commit "$TEST_TMPDIR/next" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
+}
+
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
   mock_sleep_and_clone
   make_unpushable_repo
