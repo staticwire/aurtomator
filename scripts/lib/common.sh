@@ -484,12 +484,12 @@ request_failed() {
 # after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
 url_answer() {
   local response code rc=0
-  response=$(curl -qgsIL -o /dev/null -w '%{http_code} %{content_type}' \
+  response=$(curl -qgsIL -o /dev/null -w '%{http_code} %header{content-type}' \
     --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || return 1
   read -r code _ <<<"$response"
   if [[ "$code" == 403 || "$code" == 405 ]]; then
     # Redirect bodies stay under the limit, and curl ends a file that ignores the range with 63 after its status
-    response=$(curl -qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %{content_type}' \
+    response=$(curl -qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %header{content-type}' \
       --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
     ((rc == 0 || rc == 63)) || return 1
     # Redirects past the limit end curl at the redirect, so the status is not that of the file

@@ -1115,7 +1115,7 @@ EOF
   # curl -w prints what curl read from the last response
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-[[ " $* " == *" -w %{http_code} %{content_type} "* ]] || exit 99
+[[ " $* " == *" -w %{http_code} %header{content-type} "* ]] || exit 99
 printf '%s\n' "$CURL_W"
 MOCKCURL
   chmod +x "$MOCK_DIR/curl"
@@ -1416,7 +1416,7 @@ MOCKCURL
     fi
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
-  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "-qgsIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "-qgsIL -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
 }
 
 # Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
@@ -1452,7 +1452,7 @@ MOCKCURL
     rc=$?
   [ "$rc" -eq 3 ]
   [ "$PROBE_CODE" = 429 ]
-  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "-qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "-qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
   # Other statuses of HEAD send no GET
   rm "$TEST_TMPDIR/curl.args"
   CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
@@ -1562,6 +1562,34 @@ MOCKCURL
   wait
   [ "$status" -eq 22 ]
   [ ! -e "$TEST_TMPDIR/traced" ]
+}
+
+# A redirect with a type and a final answer without one leave no type to read
+@test "lib.sh: url_answer reads the Content-Type of the last answer alone" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 4 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/chain-html" http
+  [ "$status" -eq 0 ]
+  [[ "$output" == "200 "* ]]
+  [[ "$output" != *text/html* ]]
+  cat >"$TEST_TMPDIR/PKGBUILD" <<EOF
+pkgname=test-chain
+pkgver=1.0.0
+pkgrel=1
+arch=('x86_64')
+source=("http://127.0.0.1:$port/chain-html")
+sha256sums=('abc123')
+EOF
+  run validate_source_urls "$TEST_TMPDIR/PKGBUILD"
+  wait
+  [ "$status" -eq 0 ]
 }
 
 @test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
