@@ -337,7 +337,7 @@ stage_aur_update() {
 }
 
 # Helper: a key with a cert-only primary and two signing subkeys made a second apart; sets
-# TWO_FPR and TWO_SUB_A, the keyid of the older subkey
+# TWO_FPR, TWO_SUB_A, the keyid of the older subkey, and TWO_SUB_A_FPR, its fingerprint
 two_signing_subkeys() {
   gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Two <two@test>' ed25519 cert never 2>/dev/null
   TWO_FPR=$(key_fpr two@test)
@@ -345,6 +345,7 @@ two_signing_subkeys() {
   sleep 1.1
   gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TWO_FPR" ed25519 sign never 2>/dev/null
   TWO_SUB_A=$(gpg --with-colons --list-keys "$TWO_FPR" | awk -F: '$1 == "sub" { n++ } $1 == "sub" && n == 1 { print $5 }')
+  TWO_SUB_A_FPR=$(gpg --with-colons --list-keys "$TWO_FPR" | awk -F: '$1 == "sub" { n++ } n == 1 && $1 == "fpr" { print $10; exit }')
 }
 
 @test "aur_commit_push: signs with the subkey that GPG_KEY_ID names" {
@@ -352,6 +353,16 @@ two_signing_subkeys() {
   two_signing_subkeys
   stage_aur_update
   GPG_KEY_ID="$TWO_SUB_A" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+@test "aur_commit_push: signs with the subkey whose fingerprint GPG_KEY_ID holds" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  [[ "$TWO_SUB_A_FPR" =~ ^[0-9A-F]{40}$ ]]
+  stage_aur_update
+  GPG_KEY_ID="$TWO_SUB_A_FPR" run aur_commit_push "$AUR_DIR" 2.0.0 test
   [ "$status" -eq 0 ]
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
