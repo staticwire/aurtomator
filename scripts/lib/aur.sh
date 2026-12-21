@@ -11,7 +11,7 @@ aur_clone() {
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git clone -q "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
@@ -32,7 +32,7 @@ aur_head() {
   local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
   git_request_begin "$url" || return 1
   refs=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-    git ls-remote "$url" refs/heads/master) || rc=$?
+    git -c credential.helper= ls-remote "$url" refs/heads/master) || rc=$?
   request_end "$rc"
   ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
@@ -263,8 +263,9 @@ aur_commit_push() {
     }
   fi
 
+  # The AUR takes master alone, and the push config of the user does not apply
   for attempt in 1 2 3; do
-    if git -C "$dir" push; then
+    if git -C "$dir" -c push.gpgSign=false -c push.pushOption= push origin HEAD:refs/heads/master; then
       return 0
     fi
     if [[ "$attempt" -eq 3 ]]; then

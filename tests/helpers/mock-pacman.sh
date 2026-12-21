@@ -44,15 +44,15 @@ if [[ "$1" == -Fx ]]; then
     echo "warning: database file for 'extra' does not exist (use '-Fy' to download)" >&2
     exit 1
   fi
-  found=1
-  shopt -s nocasematch
-  while IFS=$'\t' read -r repo pkgname pkgver path; do
-    if [[ "$path" =~ $3 ]]; then
-      printf '%s\0%s\0%s\0%s\n' "$repo" "$pkgname" "$pkgver" "$path"
-      found=0
-    fi
-  done <"${MOCK_PACMAN_FILES:-/dev/null}"
-  exit "$found"
+  # Perl matches the alternation of a long query in a trie, where [[ =~ ]] takes gigabytes to compile it
+  MOCK_PACMAN_RE=$3 perl -ne '
+    BEGIN { $re = qr/$ENV{MOCK_PACMAN_RE}/i; $found = 1 }
+    chomp;
+    my ($repo, $pkgname, $pkgver, $path) = split /\t/, $_, 4;
+    if (defined $path && $path =~ $re) { print "$repo\0$pkgname\0$pkgver\0$path\n"; $found = 0 }
+    END { $? = $found }
+  ' "${MOCK_PACMAN_FILES:-/dev/null}"
+  exit
 fi
 
 if [[ "$1" == -Sddp ]]; then

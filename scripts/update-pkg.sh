@@ -102,7 +102,19 @@ else
   aur_url="ssh://aur@aur.archlinux.org/${PKG_NAME}.git"
   # git runs the command through sh, so the path goes in single quotes
   if [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]]; then
-    export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+    ssh_key="$AUR_SSH_KEY"
+    # git runs ssh in the AUR clone, and ssh expands a leading ~ of -i itself
+    [[ "$ssh_key" == /* || "$ssh_key" == \~* ]] || ssh_key="$PWD/$ssh_key"
+    # ssh expands % tokens and ${VAR} in the path of -i, so a link carries such a path
+    if [[ "$ssh_key" == *[%$]* ]]; then
+      if [[ "$ssh_key" == \~* ]]; then
+        log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
+        exit 1
+      fi
+      ln -s -- "$ssh_key" "$tmp_dir/aur-ssh-key" || exit 1
+      ssh_key="$tmp_dir/aur-ssh-key"
+    fi
+    export GIT_SSH_COMMAND="ssh -i '${ssh_key//"'"/"'\\''"}' -o IdentitiesOnly=yes"
   fi
 fi
 log_info "Cloning AUR repo: $PKG_NAME"

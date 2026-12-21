@@ -243,7 +243,7 @@ _pgp_status_check() {
 # Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
 # without blobs in directory $2; the fingerprints of validpgpkeys follow
 pgp_verify_tag() {
-  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason
+  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason held
   shift 3
   url=${entry#*::}
   [[ "$url" != *#* ]] || fragment=${url#*#}
@@ -258,33 +258,40 @@ pgp_verify_tag() {
   # makepkg takes the tag after the last =
   tag=${fragment##*=}
   if [[ "$url" != https://* ]]; then
-    log_err "$entry: aurtomator clones signed tags over https alone"
+    log_err "$entry: aurtomator fetches signed tags over https alone"
     return 1
   fi
   if [[ -z "$tag" || "$tag" == -* ]]; then
-    log_err "$entry names no tag that git can clone"
+    log_err "$entry names no tag that git can fetch"
     return 1
   fi
   mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
-  # The clone reads no git config of the user, as makepkg sets it for its clones
+  # The fetch reads no git config of the user, as makepkg sets it for its clones
   local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
-  # Servers send any pack, whatever the filter asks, so the clone stops at 2 GiB for the pack and
-  # for one object; an ignored SIGXFSZ makes a write past it fail
+  git init --quiet --bare -- "$work/clone" || return 1
+  # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
+  # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
   if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
     GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 clone --quiet --depth 1 --filter=blob:none \
-    --no-checkout --branch "$tag" -- "$url" "$work/clone") 2>"$work/clone.err"; then
-    grep -v 'is not a commit!$' "$work/clone.err" >&2 || true
-    log_err "Could not clone the tag $tag of $url"
+    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet --depth 1 \
+    --filter=blob:none --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>"$work/clone.err"; then
+    cat -- "$work/clone.err" >&2
+    log_err "Could not fetch the tag $tag of $url"
     return 1
   fi
+  # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id
   status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
-  if reason=$(_pgp_status_check "$status" "$@"); then
-    log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
-    return 0
+  if ! reason=$(_pgp_status_check "$status" "$@"); then
+    log_err "The tag $tag of $url fails the signature check: $reason"
+    return 1
   fi
-  log_err "The tag $tag of $url fails the signature check: $reason"
-  return 1
+  # makepkg stops on a tag whose object names another tag
+  held=$(git -C "$work/clone" tag -l --format='%(tag)' "$tag") || return 1
+  if [[ -n "$held" && "$held" != "$tag" ]]; then
+    log_err "The tag $tag of $url holds the tag $held, and makepkg stops on such a forged tag"
+    return 1
+  fi
+  log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
 }
 
 # Print the primary fingerprint of the signature of gpg status lines $1

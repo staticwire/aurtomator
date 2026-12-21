@@ -87,6 +87,10 @@ setup_file() {
     'tagger up <up@example.invalid> 1700000000 +0000' '' 'release 1.1.0' '-----BEGIN SIGNED MESSAGE-----' \
     'MIIBAA==' '-----END SIGNED MESSAGE-----' >"$k/x509.tag"
   ugit -C "$k/up" update-ref refs/tags/x509-1.1.0 "$(ugit -C "$k/up" mktag <"$k/x509.tag")"
+  # The tag named by the id of the commit is signed by A, and git reads that name as the commit first
+  ugit -C "$k/up" tag -s -u "$A_FPR" -m 'release 1.1.0' "$(ugit -C "$k/up" rev-parse HEAD)"
+  # forged-1.1.0 points at the tag object of v1.1.0
+  ugit -C "$k/up" update-ref refs/tags/forged-1.1.0 "$(ugit -C "$k/up" rev-parse v1.1.0)"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -714,12 +718,12 @@ aur_commit_key() {
   [ "$(cat "$TEST_TMPDIR/out/demo/keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
 }
 
-# A git that clones https://example.com/up.git from KEYS/up and logs the GIT_ALLOW_PROTOCOL and the
-# arguments of each such clone to tag-clones; other calls go to the git of make_aur_remote, if any
+# A git that fetches https://example.com/up.git from KEYS/up and logs the GIT_ALLOW_PROTOCOL and the
+# arguments of each such fetch to tag-fetches; other calls go to the git of make_aur_remote, if any
 upstream_git() {
   [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
-  # Each such clone also logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT,
-  # and 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, to tag-clone-limits
+  # Each such fetch also logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT,
+  # and 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, to tag-fetch-limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
@@ -727,10 +731,10 @@ while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
   configs+=(-c "\$2")
   shift 2
 done
-if [[ "\${1:-}" == clone && " \$* " == *" https://example.com/up.git "* ]]; then
-  printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-clones"
+if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; then
+  printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-fetches"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
-  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-clone-limits"
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-fetch-limits"
   args=()
   for arg; do
     [[ "\$arg" != https://example.com/up.git ]] || arg="file://$KEYS/up"
@@ -768,19 +772,43 @@ g.tar.gz.asc::https://example.com/g
 https://example.com/h.tar.gz.sign" ]
 }
 
-@test "pgp: verifies a signed tag through a clone without blobs" {
+@test "pgp: verifies a signed tag through a fetch without blobs" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$B_FPR" "$A_FPR"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
-  [ "$(cat "$TEST_TMPDIR/tag-clones")" = "https clone --quiet --depth 1 --filter=blob:none --no-checkout --branch v1.1.0 -- https://example.com/up.git $TEST_TMPDIR/tag/clone" ]
-  # A server can send any pack whatever the filter asks, so the clone takes the limits of verify
-  [ "$(cat "$TEST_TMPDIR/tag-clone-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=2097152 alloc=2147483648 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/tag-fetches")" = "https -C $TEST_TMPDIR/tag/clone fetch --quiet --depth 1 --filter=blob:none --no-tags -- https://example.com/up.git +refs/tags/v1.1.0:refs/tags/v1.1.0" ]
+  # A server can send any pack whatever the filter asks, so the fetch takes the limits of verify
+  [ "$(cat "$TEST_TMPDIR/tag-fetch-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=2097152 alloc=2147483648 xfsz=1" ]
   [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
   [ -z "$(awk '$2 == "blob"' "$TEST_TMPDIR/objects")" ]
+}
+
+@test "pgp: verifies a signed tag when upstream has a branch of the same name" {
+  local up="$TEST_TMPDIR/same-up" ug=(/usr/bin/git -c user.name=up -c user.email=up@example.invalid -c commit.gpgsign=false)
+  /usr/bin/git clone -q --bare "$KEYS/up" "$up"
+  "${ug[@]}" clone -q "$up" "$TEST_TMPDIR/same-work"
+  GNUPGHOME="$KEYS/sign" "${ug[@]}" -C "$TEST_TMPDIR/same-work" tag -s -u "$A_FPR" -m 'release same' same
+  "${ug[@]}" -C "$TEST_TMPDIR/same-work" commit -q --allow-empty -m 'branch commit'
+  "${ug[@]}" -C "$TEST_TMPDIR/same-work" push -q origin HEAD:refs/heads/same refs/tags/same
+  /usr/bin/git -C "$up" config uploadpack.allowFilter true
+  # Every git call reads the local upstream for the https remote
+  [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$up.insteadOf" GIT_CONFIG_VALUE_0=https://example.com/up.git
+[[ -z "\${GIT_ALLOW_PROTOCOL:-}" ]] || export GIT_ALLOW_PROTOCOL="\$GIT_ALLOW_PROTOCOL:file"
+[[ ! -x "$MOCK_DIR/git-aur" ]] || exec "$MOCK_DIR/git-aur" "\$@"
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=same?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag same of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
 }
 
 @test "pgp: reads the signed tag of both forms of a source" {
@@ -818,6 +846,25 @@ https://example.com/h.tar.gz.sign" ]
   [[ "$output" == *"The tag bad-1.1.0 of https://example.com/up.git fails the signature check: bad signature from public key "* ]]
 }
 
+@test "pgp: fails a tag named by the id of a commit, which makepkg reads as the commit" {
+  local id
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  id=$(git -C "$KEYS/up" rev-parse HEAD)
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=$id?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag $id of https://example.com/up.git fails the signature check"* ]]
+}
+
+@test "pgp: fails a signed tag whose object names another tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=forged-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [[ "$output" != *"good signature"* ]]
+}
+
 @test "pgp: fails a tag with an X.509 signature and runs no X.509 verifier" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
@@ -837,11 +884,11 @@ EOF
   make_ring "$RING" "$KEYS/a-new.asc"
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"git+https://example.com/up.git#tag=?signed names no tag that git can clone"* ]]
+  [[ "$output" == *"git+https://example.com/up.git#tag=?signed names no tag that git can fetch"* ]]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=-v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"names no tag that git can clone"* ]]
-  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [[ "$output" == *"names no tag that git can fetch"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
 @test "pgp: fails a tag of a revoked key" {
@@ -872,27 +919,27 @@ EOF
   [[ "$output" == *"not of branch=main"* ]]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git?signed" "$A_FPR"
   [[ "$output" == *"not of the default branch"* ]]
-  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
-@test "pgp: clones a signed tag over https alone" {
+@test "pgp: fetches a signed tag over https alone" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0?signed: aurtomator clones signed tags over https alone"* ]]
+  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0?signed: aurtomator fetches signed tags over https alone"* ]]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+file://$KEYS/up#tag=v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"aurtomator clones signed tags over https alone"* ]]
-  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [[ "$output" == *"aurtomator fetches signed tags over https alone"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
-@test "pgp: reports a tag that the clone does not find" {
+@test "pgp: reports a tag that the fetch does not find" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v9.9.9?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Could not clone the tag v9.9.9 of https://example.com/up.git"* ]]
+  [[ "$output" == *"Could not fetch the tag v9.9.9 of https://example.com/up.git"* ]]
 }
 
 @test "update-pkg: checks a signed tag in a PKGBUILD whose checksums are all SKIP" {
@@ -903,7 +950,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
-  [ "$(wc -l <"$TEST_TMPDIR/tag-clones")" -eq 1 ]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetches")" -eq 1 ]
   [ ! -e "$TEST_TMPDIR/makepkg.log" ]
   [ "$(ls "$TEST_TMPDIR/out/demo/keys/pgp")" = "$A_FPR.asc" ]
 }
@@ -926,7 +973,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
   [[ "$output" == *"demo has signature files and 'SKIP' checksums alone, which aurtomator checks only beside real checksums: run 'updpkgsums' and push the 'PKGBUILD' with its checksums to the AUR"* ]]
-  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
@@ -937,7 +984,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ ! -e "$KS_DIR/requests" ]
-  [ ! -e "$TEST_TMPDIR/tag-clones" ]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
 # Prepares demo 1.1.0 of signed_demo into PREPARED, with the key of A that keyserver.ubuntu.com

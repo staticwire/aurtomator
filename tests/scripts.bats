@@ -1115,7 +1115,7 @@ EOF
   # curl -w prints what curl read from the last response
   cat >"$MOCK_DIR/curl" <<'MOCKCURL'
 #!/usr/bin/env bash
-[[ " $* " == *" -w %{http_code} %{content_type} "* ]] || exit 99
+[[ " $* " == *" -w %{http_code} %header{content-type} "* ]] || exit 99
 printf '%s\n' "$CURL_W"
 MOCKCURL
   chmod +x "$MOCK_DIR/curl"
@@ -1366,8 +1366,8 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
-# Helper: a curl that logs its arguments, prints $CURL_W and exits $CURL_RC, and for a ranged GET
-# prints $CURL_GET_W and exits $CURL_GET_RC, which default to the other two
+# Helper: a curl that logs its arguments and prints $CURL_W and exits $CURL_RC, or $CURL_GET_W and $CURL_GET_RC
+# for a ranged GET and $CURL_ALL_W and $CURL_ALL_RC for a GET without a range, which default to the first two
 mock_probe_curl() {
   cat >"$MOCK_DIR/curl" <<MOCKCURL
 #!/usr/bin/env bash
@@ -1375,6 +1375,10 @@ printf '%s\n' "\$*" >>"$TEST_TMPDIR/curl.args"
 if [[ " \$* " == *" -r 0-0 "* ]]; then
   printf '%s' "\${CURL_GET_W-\$CURL_W}"
   exit "\${CURL_GET_RC:-\${CURL_RC:-0}}"
+fi
+if [[ " \$* " == *" -qgsL "* ]]; then
+  printf '%s' "\${CURL_ALL_W-\$CURL_W}"
+  exit "\${CURL_ALL_RC:-\${CURL_RC:-0}}"
 fi
 printf '%s' "\$CURL_W"
 exit "\${CURL_RC:-0}"
@@ -1416,7 +1420,7 @@ MOCKCURL
     fi
   done
   [ ! -e "$TEST_TMPDIR/pwned" ]
-  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "-qgsIL -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(head -1 "$TEST_TMPDIR/curl.args")" = "-qgsIL -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
 }
 
 # Presigned URLs answer HEAD with 403 or 405 when signed for GET alone, and curl ends a transfer past
@@ -1452,12 +1456,33 @@ MOCKCURL
     rc=$?
   [ "$rc" -eq 3 ]
   [ "$PROBE_CODE" = 429 ]
-  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "-qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %{content_type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
+  [ "$(sed -n 2p "$TEST_TMPDIR/curl.args")" = "-qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo-aarch64.tar.gz" ]
   # Other statuses of HEAD send no GET
   rm "$TEST_TMPDIR/curl.args"
   CURL_W="404 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
   CURL_W="500 text/html" probe_url https://example.com/demo-aarch64.tar.gz || true
   [ "$(wc -l <"$TEST_TMPDIR/curl.args")" -eq 2 ]
+}
+
+# Empty files answer the ranged GET with 416, and the GET of the whole file keeps the limits of the ranged one
+@test "lib.sh: url_answer asks the whole file after a 416 with the limits of the ranged GET" {
+  mock_probe_curl
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  CURL_W="403 application/xml" CURL_GET_W="416 text/html" CURL_ALL_W="200 application/gzip" \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 0 ]
+  [ "$output" = "200 application/gzip" ]
+  [ "$(sed -n 3p "$TEST_TMPDIR/curl.args")" = "-qgsL --max-filesize 1048576 -o /dev/null -w %{http_code} %header{content-type} --max-time 10 --max-redirs 5 --proto =https --proto-redir =https https://example.com/demo.tar.gz" ]
+  # The exit code 63 of the ranged GET does not count for the GET of the whole file
+  CURL_W="403 application/xml" CURL_GET_RC=63 CURL_GET_W="416 text/html" CURL_ALL_W="302 " \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 0 ]
+  [ "$output" = "302 " ]
+  # The GET of the whole file that curl ends with an error gives no answer
+  CURL_W="403 application/xml" CURL_GET_W="416 text/html" CURL_ALL_RC=28 CURL_ALL_W="000 " \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
 }
 
 @test "arch.sh: probe_url names its request while curl runs" {
@@ -1562,6 +1587,78 @@ MOCKCURL
   wait
   [ "$status" -eq 22 ]
   [ ! -e "$TEST_TMPDIR/traced" ]
+}
+
+# A redirect with a type and a final answer without one leave no type to read
+@test "lib.sh: url_answer reads the Content-Type of the last answer alone" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 4 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/chain-html" http
+  [ "$status" -eq 0 ]
+  [[ "$output" == "200 "* ]]
+  [[ "$output" != *text/html* ]]
+  cat >"$TEST_TMPDIR/PKGBUILD" <<EOF
+pkgname=test-chain
+pkgver=1.0.0
+pkgrel=1
+arch=('x86_64')
+source=("http://127.0.0.1:$port/chain-html")
+sha256sums=('abc123')
+EOF
+  run validate_source_urls "$TEST_TMPDIR/PKGBUILD"
+  wait
+  [ "$status" -eq 0 ]
+}
+
+# A zero-length file has no byte 0, so a server that refuses HEAD answers the ranged GET with 416
+@test "lib.sh: url_answer takes an empty file behind a URL that refuses HEAD as a file" {
+  local port i code type
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 6 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/empty-416" http
+  [ "$status" -eq 0 ]
+  read -r code type <<<"$output"
+  [ "$code" = 200 ]
+  printf 'pkgname=x\npkgver=1\nsource=("http://127.0.0.1:%s/empty-416")\n' "$port" >"$TEST_TMPDIR/PKGBUILD"
+  run validate_source_urls "$TEST_TMPDIR/PKGBUILD"
+  wait
+  [ "$status" -eq 0 ]
+}
+
+# The GET after a 416 keeps the type, size and redirect checks of the ranged GET
+@test "lib.sh: url_answer checks type, size and redirects of the GET after a 416" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 10 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/html-416" http
+  [ "$status" -eq 0 ]
+  [[ "$output" == "200 "* ]]
+  [[ "$output" != *text/html* ]]
+  run url_answer "http://127.0.0.1:$port/bigredir-416" http
+  [ "$status" -eq 1 ]
+  run url_answer "http://127.0.0.1:$port/big-416" http
+  wait
+  [ "$status" -eq 0 ]
+  [ "$output" = "200 application/gzip" ]
 }
 
 @test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
@@ -2155,8 +2252,8 @@ MOCKGIT
   run aur_clone https://aur.archlinux.org/pkg.git "$TEST_TMPDIR/aur" --no-checkout
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
-clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
+-c credential.helper= clone -q --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -2190,7 +2287,7 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ "$output" = "$head" ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= ls-remote https://aur.archlinux.org/pkg.git refs/heads/master|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|0 102400 60" ]
   # Lines of another ref or of a longer commit name no head
   HEAD_SUFFIX=-old run aur_head pkg
   [ "$status" -eq 1 ]
@@ -2204,8 +2301,9 @@ MOCKGIT
   [ ! -s "$TEST_TMPDIR/git.log" ]
 }
 
-# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS and SSH_ASKPASS on, and KDE and VS Code set them
-@test "git requests: a 401 of an https remote starts no askpass program" {
+# GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS, SSH_ASKPASS and credential helpers on, and KDE, VS Code
+# and gh auth setup-git set them; the helper is set in the plain and in the per-host form
+@test "git requests: a 401 of an https remote starts no askpass program or credential helper" {
   local port i url
   port=$(shuf -i 20000-40000 -n 1)
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
@@ -2219,7 +2317,10 @@ MOCKGIT
   url="https://127.0.0.1:$port/repo.git"
   printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
   chmod +x "$TEST_TMPDIR/askpass"
-  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n' "https://127.0.0.1:$port" >"$GIT_CONFIG_GLOBAL"
+  printf '#!/bin/sh\necho "$*" >>"%s"\nprintf "username=u\\npassword=p\\n"\n' "$TEST_TMPDIR/helped" >"$TEST_TMPDIR/helper"
+  chmod +x "$TEST_TMPDIR/helper"
+  printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n[credential]\n\thelper = %s\n[credential "%s"]\n\thelper = %s\n' \
+    "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" >"$GIT_CONFIG_GLOBAL"
   # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
   export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
@@ -2270,6 +2371,7 @@ MOCKGIT
   [ -s "$TEST_TMPDIR/requests" ]
   [ ! -e "$TEST_TMPDIR/asked" ]
   [ "$(sort -u "$TEST_TMPDIR/prompt")" = 0 ]
+  [ ! -e "$TEST_TMPDIR/helped" ]
 }
 
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
@@ -3559,7 +3661,7 @@ python_files_db() {
 
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
   aur_srcinfo_remote ydiskarc "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_archdb 'aur_srcinfo ydiskarc && aur_srcinfo ydiskarc'
@@ -3568,7 +3670,7 @@ python_files_db() {
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
   # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }
@@ -5130,7 +5232,7 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo + >>"%s/clones"; sleep 0.3; echo - >>"%s/clones"; }\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo + >>"%s/clones"; sleep 0.3; echo - >>"%s/clones"; }\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_archdb 'requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
@@ -5151,7 +5253,7 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ "$1" != clone ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   keep_host_memory
@@ -8010,7 +8112,7 @@ current: '1.0.0'"
   # Mock git to fail on clone (but pass other git operations)
   cat >"$TEST_TMPDIR/mock-bin/git" <<'MOCKEOF'
 #!/usr/bin/env bash
-if [[ "$1" == "clone" ]]; then
+if [[ " $* " == *" clone "* ]]; then
   echo "fatal: unable to access repo" >&2
   exit 128
 fi
@@ -8054,7 +8156,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8105,7 +8207,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8153,7 +8255,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8217,7 +8319,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8287,7 +8389,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8365,7 +8467,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8440,7 +8542,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8496,7 +8598,7 @@ EOF
   mkdir -p "$MOCK_DIR"
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8544,7 +8646,7 @@ EOF
   # Mock git clone
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8594,7 +8696,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi
@@ -8656,7 +8758,7 @@ EOF
 
   cat >"$MOCK_DIR/git" <<MOCKGIT
 #!/usr/bin/env bash
-if [[ "\$1" == "clone" ]]; then
+if [[ " \$* " == *" clone "* ]]; then
   cp -r "$aur_dir" "\${@: -1}" 2>/dev/null || cp -r "$aur_dir/." "\${@: -1}" 2>/dev/null
   exit 0
 fi

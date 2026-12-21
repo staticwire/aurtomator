@@ -834,6 +834,63 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
 }
 
+# ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
+@test "update-pkg: loads the SSH key whose path is relative or holds % or \$" {
+  local key want port i n=0
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$port" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '%s\n' \
+    '#!/bin/sh' \
+    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1 || :" \
+    'exit 0' >"$TEST_TMPDIR/ssh-try"
+  chmod +x "$TEST_TMPDIR/ssh-try"
+  mkdir -p "$TEST_TMPDIR/keys"
+  cd "$TEST_TMPDIR"
+  # Two paths are relative to the directory of the run, ssh expands the ~ of the next one, and the
+  # last one stops the update
+  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h' 'keys/rel' "~$(id -un)/keys/none" '~/keys/aur%h'; do
+    [[ "$key" == \~* ]] || /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+    n=$((n + 1))
+    create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+    make_aur_remote "r$n" "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+    mv "$MOCK_DIR/git" "$MOCK_DIR/git-real"
+    # git runs ssh in the directory of -C
+    printf '%s\n' \
+      '#!/usr/bin/env bash' \
+      "[[ \" \$* \" != *\" push \"* ]] || ( [[ \$1 != -C ]] || cd \"\$2\"; echo \"\$GIT_SSH_COMMAND\" >\"$TEST_TMPDIR/ssh-cmd\"; \"$TEST_TMPDIR/ssh-try\" )" \
+      "exec \"$MOCK_DIR/git-real\" \"\$@\"" >"$MOCK_DIR/git"
+    chmod +x "$MOCK_DIR/git"
+    printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
+    : >"$TEST_TMPDIR/ssh-out"
+    run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+    if [[ "$key" == \~*[%$]* ]]; then
+      [ "$status" -eq 1 ]
+      [[ "$output" == *"'AUR_SSH_KEY' starts with ~"* ]]
+      [ ! -s "$TEST_TMPDIR/ssh-out" ]
+      continue
+    fi
+    [ "$status" -eq 0 ]
+    if [[ "$key" == \~* ]]; then
+      [[ "$(<"$TEST_TMPDIR/ssh-cmd")" == "ssh -i '$key' "* ]]
+      continue
+    fi
+    want=/aur-ssh-key
+    [[ "$key" == *[%$]* ]] || want=/keys/rel
+    grep -qE "identity file [^ ]*$want type [0-9]" "$TEST_TMPDIR/ssh-out"
+  done
+}
+
 @test "update-pkg --dry-run: shows the PKGBUILD diff and pushes nothing" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
@@ -8163,7 +8220,7 @@ print("x".join(" " if i in blank else chr(i) for i in cps))')
 # a git whose clone always fails
 mock_sleep_and_clone() {
   printf '#!/usr/bin/env bash\necho "$1" >>"%s/sleeps"\n' "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
-  printf '#!/usr/bin/env bash\n[[ "$1" == clone ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\n[[ " $* " == *" clone "* ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/sleep" "$MOCK_DIR/git"
 }
 
@@ -8199,7 +8256,7 @@ make_unpushable_repo() {
 # that git and the AUR give goes there, and the progress of the script does not
 @test "aur_clone and aur_commit_push: leave what git prints on a failure on stderr" {
   mock_sleep_and_clone
-  printf '#!/usr/bin/env bash\nif [[ "$1" == clone || "$*" == *" push"* ]]; then\n  echo "fatal: the remote hung up" >&2\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" clone "* || "$*" == *" push"* ]]; then\n  echo "fatal: the remote hung up" >&2\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   make_unpushable_repo
   AURTOMATOR_RETRY_DELAY=0 aur_clone ssh://aur@example.invalid/demo.git "$TEST_TMPDIR/other" \
     >"$TEST_TMPDIR/clone.out" 2>"$TEST_TMPDIR/clone.err" || true
@@ -8219,6 +8276,36 @@ make_unpushable_repo() {
   [[ "$output" == *"git commit failed in $TEST_TMPDIR/clone"* ]]
   [[ "$output" != *"Push attempt"* ]]
   [ ! -e "$TEST_TMPDIR/sleeps" ]
+}
+
+# Helper: a bare remote $TEST_TMPDIR/<name>.git with one commit of PKGBUILD, cloned over file:// without a
+# checkout into $TEST_TMPDIR/<name> as update-pkg.sh does, with a PKGBUILD at pkgver=2 staged
+make_staged_aur_clone() {
+  local work="$TEST_TMPDIR/$1-work" remote="$TEST_TMPDIR/$1.git"
+  git init -q -b master "$work"
+  printf 'pkgname=x\npkgver=1\n' >"$work/PKGBUILD"
+  git -C "$work" add PKGBUILD
+  git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+  git init -q --bare -b master "$remote"
+  git -C "$work" push -q "$remote" master
+  git clone -q --no-checkout "file://$remote" "$TEST_TMPDIR/$1"
+  git -C "$TEST_TMPDIR/$1" checkout -q HEAD -- .
+  printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/$1/PKGBUILD"
+  git -C "$TEST_TMPDIR/$1" add PKGBUILD
+}
+
+@test "aur_commit_push: pushes HEAD to master of origin under the push config of the user" {
+  local n=0 config
+  for config in "push.default nothing" "remote.pushDefault github" "push.gpgSign true" "push.pushOption ci.skip"; do
+    n=$((n + 1))
+    : >"$GIT_CONFIG_GLOBAL"
+    make_staged_aur_clone "aur$n"
+    # shellcheck disable=SC2086
+    git config --global $config
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_TMPDIR/aur$n.git" log -1 --format=%s master)" = "2 release from test" ]
+  done
 }
 
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {

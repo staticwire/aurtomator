@@ -481,20 +481,30 @@ request_failed() {
 }
 
 # Print the status and Content-Type of the answer of URL $1 to HEAD over protocols $2, or to GET of byte 0
-# after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
+# after HEAD 403 or 405, which presigned URLs signed for GET alone give, and to GET without a range after
+# 416 of that; fail without an answer
 url_answer() {
   local response code rc=0
-  response=$(curl -qgsIL -o /dev/null -w '%{http_code} %{content_type}' \
+  response=$(curl -qgsIL -o /dev/null -w '%{http_code} %header{content-type}' \
     --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || return 1
   read -r code _ <<<"$response"
   if [[ "$code" == 403 || "$code" == 405 ]]; then
     # Redirect bodies stay under the limit, and curl ends a file that ignores the range with 63 after its status
-    response=$(curl -qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %{content_type}' \
+    response=$(curl -qgsL -r 0-0 --max-filesize 1048576 -o /dev/null -w '%{http_code} %header{content-type}' \
       --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
     ((rc == 0 || rc == 63)) || return 1
     # Redirects past the limit end curl at the redirect, so the status is not that of the file
     read -r code _ <<<"$response"
     [[ "$rc" == 0 || "$code" != 3[0-9][0-9] ]] || return 1
+    if [[ "$code" == 416 ]]; then
+      # Empty files have no byte 0, so the answer to the range is 416
+      rc=0
+      response=$(curl -qgsL --max-filesize 1048576 -o /dev/null -w '%{http_code} %header{content-type}' \
+        --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
+      ((rc == 0 || rc == 63)) || return 1
+      read -r code _ <<<"$response"
+      [[ "$rc" == 0 || "$code" != 3[0-9][0-9] ]] || return 1
+    fi
   fi
   printf '%s\n' "$response"
 }
@@ -1135,10 +1145,11 @@ remote_tags() {
     return 1
   fi
   # The refs take at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
-  # An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS, which GIT_TERMINAL_PROMPT=0 leaves on
+  # Empty GIT_ASKPASS and credential.helper turn off core.askPass, SSH_ASKPASS and the credential helpers
+  # of the user, which GIT_TERMINAL_PROMPT=0 leaves on
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
-    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c http.lowSpeedLimit=102400 \
-      -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
+    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c credential.helper= \
+      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
   request_end "$rc"
   if ((rc == 0)) && ((${#only[@]} == 0)); then
     # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object

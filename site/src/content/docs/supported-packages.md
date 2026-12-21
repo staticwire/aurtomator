@@ -54,7 +54,7 @@ sha256sums=('abc123def456...'
 
 makepkg gives `SKIP` to every source whose file name ends in `.sig`, `.sign` or `.asc`, and for sources with a name before `::` it reads that name. When every `SKIP` of the PKGBUILD belongs to such sources, the other sources get new checksums as in packages without `SKIP`.
 
-PKGBUILDs with `validpgpkeys` get their signatures checked as makepkg checks them: each signature must come from a key of `validpgpkeys`, by its primary fingerprint, and a bad signature, a revoked key or a key outside the list stops the update. The check covers the sources of every arch of `arch=()` and git sources with `?signed`, as `git+https://example.com/app.git#tag=v1.2.3?signed`. It runs in prepare and in `./aurtomator.sh update-pkg`, and verify checks the checksums alone. PKGBUILDs without `validpgpkeys` get no check of their signatures, because makepkg then needs a key that the keyring trusts.
+PKGBUILDs with `validpgpkeys` get their signatures checked as makepkg checks them: each signature must come from a key of `validpgpkeys`, by its primary fingerprint, and a bad signature, a revoked key or a key outside the list stops the update. The check covers the sources of every arch of `arch=()` and git sources with `?signed`, as `git+https://example.com/app.git#tag=v1.2.3?signed`. Such a source also stops the update when its tag object names another tag, which makepkg takes for a forged tag. The check runs in prepare and in `./aurtomator.sh update-pkg`, and verify checks the checksums alone. PKGBUILDs without `validpgpkeys` get no check of their signatures, because makepkg then needs a key that the keyring trusts.
 
 The keys come from `keys/pgp/<fingerprint>.asc` of the AUR repository, the file that `export-pkgbuild-keys` of devtools writes and the [PKGBUILD page of the Arch Wiki](https://wiki.archlinux.org/title/PKGBUILD#validpgpkeys) suggests, and from keyserver.ubuntu.com, keys.openpgp.org, openpgp.circl.lu and pgpkeys.eu, asked in this order until one holds the key. Each copy counts with the self-signatures of that key alone, copies that hold any other key count as none, and the copies merge, so a new subkey or a revocation on a keyserver reaches the check. Keyservers get 15 seconds and 1 MiB for an answer, and those that time out or fail get no more requests in the update of that package.
 
@@ -66,7 +66,7 @@ gpg --with-colons --list-keys <key> | awk -F: '$1 == "fpr" { print $10; exit }'
 
 When the keyservers add to the AUR copy, or the repository has no copy, the push of the update commits the key as `keys/pgp/<fingerprint>.asc`, merged with the AUR copy, so the file keeps every subkey and revocation it holds. Keys that no source holds stop nothing until a signature needs them, and then the update stops with `No source holds the key <fingerprint> of validpgpkeys: add keys/pgp/<fingerprint>.asc to the AUR repository of <package>`.
 
-Packages with `validpgpkeys` for which aurtomator skips `updpkgsums`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a clone of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.
+Packages with `validpgpkeys` for which aurtomator skips `updpkgsums`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a fetch of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.
 
 ### Other tag formats, dashes and fixed text
 
@@ -244,7 +244,7 @@ arch=('x86_64' 'aarch64')
 
 Upstream moves or renames a release, and the old URL redirects to an HTML error or download page.
 
-**Detection:** `HEAD` requests to every `http` and `https` URL of `source` and `source_<arch>`, whatever its checksum, with up to 5 redirects, and a `GET` of the first byte after a `HEAD` answer of 403 or 405. Statuses of 400 or more, no status, and `Content-Type: text/html` block the update. The check reads the PKGBUILD with `CARCH` set, so URLs built from `$CARCH` are the ones makepkg downloads. It skips VCS sources and local files. Without it, `updpkgsums` would hash the HTML page, and the package would fail to install with matching checksums.
+**Detection:** `HEAD` requests to every `http` and `https` URL of `source` and `source_<arch>`, whatever its checksum, with up to 5 redirects, and a `GET` of the first byte after a `HEAD` answer of 403 or 405. When the `GET` of the first byte answers 416, as empty files do, a `GET` without a range follows. Statuses of 400 or more, no status, and `Content-Type: text/html` block the update. The check reads the PKGBUILD with `CARCH` set, so URLs built from `$CARCH` are the ones makepkg downloads. It skips VCS sources and local files. Without it, `updpkgsums` would hash the HTML page, and the package would fail to install with matching checksums.
 
 ### Checksums verify cannot compute (BLOCKED)
 
