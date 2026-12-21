@@ -357,6 +357,15 @@ two_signing_subkeys() {
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
 
+@test "aur_commit_push: signs with the subkey that a short GPG_KEY_ID names" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  GPG_KEY_ID="${TWO_SUB_A: -8}" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
 @test "aur_commit_push: signs with the subkey whose fingerprint GPG_KEY_ID holds" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   two_signing_subkeys

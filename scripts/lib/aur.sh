@@ -316,9 +316,15 @@ aur_commit_push() {
     sign_key="$GPG_KEY_ID"
     key_list=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
     if awk -F: -v id="${GPG_KEY_ID^^}" '
-      $1 == "ssb" { in_sub = 1; if ($5 == id) found = 1; next }
       $1 == "sec" { in_sub = 0; next }
-      $1 == "fpr" && in_sub && $10 == id { found = 1 }
+      $1 == "ssb" { in_sub = 1; next }
+      $1 == "fpr" && in_sub {
+        in_sub = 0
+        fpr = toupper($10)
+        if (length(fpr) == 64) named = index(fpr, id) == 1
+        else named = substr(fpr, length(fpr) - length(id) + 1) == id
+        if (named) found = 1
+      }
       END { exit !found }' <<<"$key_list"; then
       sign_key+="!"
     fi
