@@ -376,6 +376,23 @@ two_signing_subkeys() {
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
 
+# Key IDs of a v5 key are the first 64 bits of its fingerprint; the older of two signing subkeys
+@test "aur_commit_push: signs with the subkey of a v5 key that GPG_KEY_ID names" {
+  local fpr sub
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  v5_gpg --quick-gen-key "Test V5 <v5@test>" ed448 cert never
+  fpr=$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  v5_gpg --quick-add-key "$fpr" ed448 sign never
+  sleep 1.1
+  v5_gpg --quick-add-key "$fpr" ed448 sign never
+  sub=$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "ssb" { print $5; exit }')
+  [ "$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "fpr" { n++ } n == 2 { print substr($10, 1, 16); exit }')" = "$sub" ]
+  stage_aur_update
+  GPG_KEY_ID="$sub" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$sub" ]
+}
+
 # The form of CI: GPG_KEY_ID names the primary key, and the keyring holds the secret of the
 # exported subkey alone
 @test "aur_commit_push: signs with the exported subkey when GPG_KEY_ID names the primary key" {
