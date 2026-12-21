@@ -294,7 +294,7 @@ pgp_verify_tag() {
   fi
   if ! $fetched; then
     cat -- "$work/clone.err" >&2
-    size=$(du -sb -- "$work/clone" | cut -f1)
+    size=$(du -sB1 -- "$work/clone" | cut -f1)
     if ((size >= SOURCE_FILE_MAX)); then
       log_err "The fetch of the tag $tag of $url passes the limit of 2 GiB of one source"
     else

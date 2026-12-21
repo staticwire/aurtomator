@@ -3327,8 +3327,8 @@ use_source() {
   grep -q -- ' fetch -q --no-tags https://example.com/demo.git +refs/\*:refs/\*$' "$TEST_TMPDIR/git-fetch-args"
 }
 
-# Dumb http writes a file per object, and ulimit -f caps each file alone; the git here refuses the
-# shallow fetch and writes 500 objects of 4 KiB in the fetch of every ref
+# Dumb http writes a file per object, which takes a block of the disk, and ulimit -f caps each file; the
+# git here refuses the shallow fetch and writes 500 objects of one byte in the fetch of every ref
 @test "_git_source_sum: stops the fetch of every ref when the repository passes the limit of one source" {
   setup_verify
   make_upstream
@@ -3342,7 +3342,7 @@ if [[ " \$* " == *" fetch "* ]]; then
     prev=\$arg
   done
   for i in {1..500}; do
-    head -c 4096 /dev/zero >"\$dir/objects/flood-\$i"
+    printf x >"\$dir/objects/flood-\$i"
     sleep 0.01
   done
   : >"$TEST_TMPDIR/flood-done"

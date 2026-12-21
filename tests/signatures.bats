@@ -747,11 +747,11 @@ if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; 
     fi
     exit 128
   fi
-  # A whole fetch can write 500 objects of 4 KiB, or wait 10 s, as a server that sends without end
+  # A whole fetch can write 500 objects of one byte, or wait 10 s, as a server that sends without end
   if [[ -e "$TEST_TMPDIR/whole-fetch" && " \$* " != *" --depth "* ]]; then
     if [[ "\$(cat "$TEST_TMPDIR/whole-fetch")" == flood ]]; then
       for i in {1..500}; do
-        head -c 4096 /dev/zero >"$TEST_TMPDIR/tag/clone/objects/flood-\$i"
+        printf x >"$TEST_TMPDIR/tag/clone/objects/flood-\$i"
         sleep 0.01
       done
     else
@@ -843,7 +843,7 @@ https://example.com/h.tar.gz.sign" ]
   [ "$(wc -l <"$TEST_TMPDIR/tag-fetches")" -eq 1 ]
 }
 
-# Dumb http writes a file per object, and ulimit -f caps each file alone
+# Dumb http writes a file per object, which takes a block of the disk, and ulimit -f caps each file alone
 @test "pgp: stops the whole fetch when the repository passes the limit of one source" {
   local count
   upstream_git

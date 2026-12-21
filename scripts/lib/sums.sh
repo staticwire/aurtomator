@@ -95,14 +95,14 @@ _download_source() {
   printf '%s\n' "$file"
 }
 
-# Run git command $3... and end it when repo $1 passes $2 bytes or the command passes
-# GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
+# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk or the command
+# passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
 git_fetch_capped() {
   local repo=$1 max=$2 pid size
   timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
-    size=$(du -sb -- "$repo" 2>/dev/null | cut -f1) || size=0
+    size=$(du -sB1 -- "$repo" 2>/dev/null | cut -f1) || size=0
     if ((${size:-0} > max)); then
       kill "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null
@@ -191,7 +191,7 @@ _git_source_sum() {
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
     if ! (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
       { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }); then
-      size=$(du -sb -- "$dir" | cut -f1)
+      size=$(du -sB1 -- "$dir" | cut -f1)
       if ((size >= left / 1024 * 1024 && left < SOURCE_FILE_MAX)); then
         log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
       elif ((size >= left / 1024 * 1024)); then
