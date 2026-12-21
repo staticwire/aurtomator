@@ -531,6 +531,24 @@ lines_of() {
   [ "$output" = "$(lines_of HEAD unsigned)" ]
 }
 
+@test "aur_others: takes the commits of an AUR author outside ASCII as own under a log encoding of the user" {
+  local own other
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit 'Jürgen Müller' juergen@example.invalid "1.0.0 release from github-release"
+  own=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  sig_commit Mallory mallory@example.invalid "Fix the desktop file"
+  other=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  git config --global i18n.logOutputEncoding ISO-8859-1
+  GIT_AUTHOR_NAME='Jürgen Müller' GIT_AUTHOR_EMAIL=juergen@example.invalid \
+    run aur_own_commit "$TEST_TMPDIR/others" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$own" ]
+  GIT_AUTHOR_NAME='Jürgen Müller' GIT_AUTHOR_EMAIL=juergen@example.invalid \
+    run aur_others "$TEST_TMPDIR/others" HEAD "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$other	Mallory	unsigned	Fix the desktop file" ]
+}
+
 # Helper: key $1 of keyring $TEST_TMPDIR/expired, made ten days ago with a signing subkey of one day, whose gpg
 # signs inside that day; prints the fingerprint of the key
 expired_subkey() {
