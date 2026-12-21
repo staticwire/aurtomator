@@ -834,6 +834,48 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
 }
 
+# ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
+@test "update-pkg: loads the SSH key whose path holds % or \$" {
+  local name key port i n=0
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$port" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '%s\n' \
+    '#!/bin/sh' \
+    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1" \
+    'exit 0' >"$TEST_TMPDIR/ssh-try"
+  chmod +x "$TEST_TMPDIR/ssh-try"
+  mkdir -p "$TEST_TMPDIR/keys"
+  for name in 'aur%h' 'aur%%' 'aur${HOME}'; do
+    key="$TEST_TMPDIR/keys/$name"
+    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+    n=$((n + 1))
+    create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+    make_aur_remote "r$n" "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+    mv "$MOCK_DIR/git" "$MOCK_DIR/git-real"
+    printf '%s\n' \
+      '#!/usr/bin/env bash' \
+      "[[ \" \$* \" != *\" push \"* ]] || \"$TEST_TMPDIR/ssh-try\"" \
+      "exec \"$MOCK_DIR/git-real\" \"\$@\"" >"$MOCK_DIR/git"
+    chmod +x "$MOCK_DIR/git"
+    printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
+    : >"$TEST_TMPDIR/ssh-out"
+    run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+    [ "$status" -eq 0 ]
+    grep -qE 'identity file .* type [0-9]' "$TEST_TMPDIR/ssh-out"
+  done
+}
+
 @test "update-pkg --dry-run: shows the PKGBUILD diff and pushes nothing" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo

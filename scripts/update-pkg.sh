@@ -102,7 +102,14 @@ else
   aur_url="ssh://aur@aur.archlinux.org/${PKG_NAME}.git"
   # git runs the command through sh, so the path goes in single quotes
   if [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]]; then
-    export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+    ssh_key="$AUR_SSH_KEY"
+    # ssh expands % tokens and ${VAR} in the path of -i, so a link carries such a path
+    if [[ "$ssh_key" == *[%$]* ]]; then
+      [[ "$ssh_key" == /* ]] || ssh_key="$PWD/$ssh_key"
+      ln -s -- "$ssh_key" "$tmp_dir/aur-ssh-key" || exit 1
+      ssh_key="$tmp_dir/aur-ssh-key"
+    fi
+    export GIT_SSH_COMMAND="ssh -i '${ssh_key//"'"/"'\\''"}' -o IdentitiesOnly=yes"
   fi
 fi
 log_info "Cloning AUR repo: $PKG_NAME"
