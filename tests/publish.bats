@@ -2061,7 +2061,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2618,7 +2618,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -6210,6 +6210,56 @@ current: '1.0.0'"
   done
   [ ! -e "$TEST_TMPDIR/clone" ]
   [ ! -e "$TEST_TMPDIR/pwned" ]
+}
+
+# Helper: a hook at $TEST_TMPDIR/hook.sh that logs each run to $TEST_TMPDIR/hooks.log, adds a line to the
+# message it gets as prepare-commit-msg and exits 0, so every git call in the clone goes on past it; runs in
+# the bare remote aur<n>.git, whose receive-pack stands in for the AUR server, are left out
+write_logging_hook() {
+  printf '#!/bin/sh\ncase "$(pwd)" in */aur[0-9].git) exit 0 ;; esac\necho "${0##*/} $* in $(pwd)" >>"%s/hooks.log"\n[ "${0##*/}" != prepare-commit-msg ] || printf "\\nChange-Id: I0123\\n" >>"$1"\nexit 0\n' \
+    "$TEST_TMPDIR" >"$TEST_TMPDIR/hook.sh"
+  chmod +x "$TEST_TMPDIR/hook.sh"
+}
+
+@test "aur_clone and aur_commit_push: run no hook of the git config of the user in the AUR clone" {
+  local n=0 form event remote work events="post-checkout pre-commit prepare-commit-msg commit-msg post-commit pre-push reference-transaction post-index-change"
+  write_logging_hook
+  mkdir -p "$TEST_TMPDIR/hooks" "$TEST_TMPDIR/tpl/hooks"
+  for event in $events; do
+    cp "$TEST_TMPDIR/hook.sh" "$TEST_TMPDIR/hooks/$event"
+    cp "$TEST_TMPDIR/hook.sh" "$TEST_TMPDIR/tpl/hooks/$event"
+  done
+  for form in hooksPath templateDir hookConfig; do
+    n=$((n + 1))
+    remote="$TEST_TMPDIR/aur$n.git" work="$TEST_TMPDIR/work$n"
+    : >"$GIT_CONFIG_GLOBAL"
+    git init -q -b master "$work"
+    printf 'pkgname=x\npkgver=1\n' >"$work/PKGBUILD"
+    git -C "$work" add PKGBUILD
+    git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+    git init -q --bare -b master "$remote"
+    git -C "$work" push -q "$remote" master
+    case "$form" in
+      hooksPath) git config --global core.hooksPath "$TEST_TMPDIR/hooks" ;;
+      templateDir) git config --global init.templateDir "$TEST_TMPDIR/tpl" ;;
+      hookConfig)
+        git config --global hook.probe.command "$TEST_TMPDIR/hook.sh"
+        for event in $events; do
+          git config --global --add hook.probe.event "$event"
+        done
+        ;;
+    esac
+    : >"$TEST_TMPDIR/hooks.log"
+    # The clone and the checkout of update-pkg.sh, then the staged update
+    aur_clone "file://$remote" "$TEST_TMPDIR/aur$n" --no-checkout
+    git -C "$TEST_TMPDIR/aur$n" checkout -q HEAD -- .
+    printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/aur$n/PKGBUILD"
+    git -C "$TEST_TMPDIR/aur$n" add PKGBUILD
+    run aur_commit_push "$TEST_TMPDIR/aur$n" 2 test
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$remote" log -1 --format=%B master)" = "2 release from test" ]
+    [ ! -s "$TEST_TMPDIR/hooks.log" ]
+  done
 }
 
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more

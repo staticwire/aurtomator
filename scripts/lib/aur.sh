@@ -7,11 +7,17 @@
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
 # AURTOMATOR_RETRY_DELAY seconds apart
 aur_clone() {
-  local attempt delay
+  local attempt delay event
+  # No hook of the git config of the user runs in the clone, whatever form sets it
+  local -a no_hooks=(--config core.hooksPath=/dev/null)
+  for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
+    reference-transaction post-index-change pre-auto-gc; do
+    no_hooks+=(--config "hook.$event.enabled=false")
+  done
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   git_request_begin "$1" || return 1
   for attempt in 1 2 3; do
-    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
