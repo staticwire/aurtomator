@@ -235,13 +235,14 @@ aur_commit_time() {
 # Print the UTC day that dates commit $2 of AUR clone $1 for the cooldown, with keyring $3 and maintainers/ directory $4
 # for the signers: the day of the commit when it is an own commit, today at the latest, else today
 aur_head_day() {
-  local day today own commit rc=0
+  local day today own commit head rc=0
   today=$(date -u +%F) || return 1
   own=$(aur_signers "$3" "$4") || return 1
   commit=$(GNUPGHOME="$3" aur_own_commit "$1" "$2" "$own") || rc=$?
   ((rc == 0 || rc == 2)) || return 1
+  head=$(git -C "$1" rev-parse "$2^{commit}") || return 1
   day=$today
-  if [[ "$commit" == "$(git -C "$1" rev-parse "$2^{commit}")" ]]; then
+  if [[ "$commit" == "$head" ]]; then
     day=$(aur_commit_time "$1" "$2" %Y-%m-%d) || return 1
     # git prints an empty day or a year of five digits for some commit times
     valid_date "$day" || day=$today
