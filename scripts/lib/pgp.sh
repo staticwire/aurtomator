@@ -240,6 +240,13 @@ _pgp_status_check() {
   return 1
 }
 
+# Run command $1... under the limits of one source over https, with an ignored SIGXFSZ so that a write
+# past the limit fails; git prints its errors in the C locale, which the check for dumb http reads
+_pgp_fetch() {
+  (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" &&
+    export LC_ALL=C GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_ALLOW_PROTOCOL=https && "$@")
+}
+
 # Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
 # without blobs in directory $2; the fingerprints of validpgpkeys follow
 pgp_verify_tag() {
@@ -271,30 +278,28 @@ pgp_verify_tag() {
   git init --quiet --bare -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
-  # Servers without shallow fetches, such as dumb http, get the whole history of the tag, as the
-  # mirror clone of makepkg does
-  local -a shallow
-  local attempt
-  local fetched=false
-  : >"$work/clone.err"
-  for attempt in 1 2; do
-    if ((attempt == 1)); then
-      shallow=(--depth 1 --filter=blob:none)
-    else
-      shallow=()
-      rm -rf -- "$work/clone" && git init --quiet --bare -- "$work/clone" || return 1
-    fi
-    if (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
-      GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet "${shallow[@]}" \
-      --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>>"$work/clone.err"; then
+  local refspec="+refs/tags/$tag:refs/tags/$tag" fetched=true size
+  local -a fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
+    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet)
+  if ! _pgp_fetch "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" 2>"$work/clone.err"; then
+    # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
+    # in the mirror clone of makepkg
+    fetched=false
+    if grep -qF 'dumb http transport does not support shallow capabilities' "$work/clone.err" &&
+      rm -rf -- "$work/clone" && git init --quiet --bare -- "$work/clone" &&
+      _pgp_fetch git_fetch_capped "$work/clone" "$SOURCE_FILE_MAX" "${fetch[@]}" --no-tags -- "$url" "$refspec" \
+        2>>"$work/clone.err"; then
       fetched=true
-      break
     fi
-  done
+  fi
   if ! $fetched; then
     cat -- "$work/clone.err" >&2
-    log_err "Could not fetch the tag $tag of $url"
+    size=$(du -sb -- "$work/clone" | cut -f1)
+    if ((size >= SOURCE_FILE_MAX)); then
+      log_err "The fetch of the tag $tag of $url passes the limit of 2 GiB of one source"
+    else
+      log_err "Could not fetch the tag $tag of $url"
+    fi
     return 1
   fi
   # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id

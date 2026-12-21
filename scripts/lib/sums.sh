@@ -7,6 +7,8 @@
 # The byte limits of one download and of all the downloads of one package
 SOURCE_FILE_MAX=$((2 * 1024 * 1024 * 1024))
 SOURCES_MAX=$((4 * 1024 * 1024 * 1024))
+# The time limit of a fetch of every object of a repository
+GIT_FETCH_SECONDS=600
 # git archive reads the whole tree of a git source into memory before it writes a file
 GIT_TREE_MAX=1000000
 
@@ -91,6 +93,26 @@ _download_source() {
     fi
   fi
   printf '%s\n' "$file"
+}
+
+# Run git command $3... and end it when repo $1 passes $2 bytes or the command passes
+# GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
+git_fetch_capped() {
+  local repo=$1 max=$2 pid size
+  timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    size=$(du -sb -- "$repo" 2>/dev/null | cut -f1) || size=0
+    if ((${size:-0} > max)); then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      return 1
+    fi
+    sleep 1
+  done
+  wait "$pid" && return 0
+  (($? != 124)) || log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
+  return 1
 }
 
 # Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
