@@ -2,7 +2,11 @@
 """Local server for the bats tests: raw answers by path, to HEAD and GET alike. `/chain-html` answers 302
 with Content-Type text/html and Location /final-noct, and `/final-noct` answers 200 with 3 bytes and no
 Content-Type. `/empty-416` answers HEAD with 403, a GET with a Range header with 416 and Content-Type
-application/xml, and a GET without one with 200, Content-Type application/gzip and 0 bytes. Usage: answer-server.py <port> <ready file> [requests]; it exits after that many requests,
+application/xml, and a GET without one with 200, Content-Type application/gzip and 0 bytes. `/html-416`,
+`/bigredir-416` and `/big-416` answer HEAD with 403 and a GET with a Range header with 416 as well. Their GET
+without a range answers 302 with Content-Type text/html and Location /final-noct, 302 with Content-Length
+2097152, no Location and no body, and 200 with Content-Type application/gzip, Content-Length
+2097152 and no body. Usage: answer-server.py <port> <ready file> [requests]; it exits after that many requests,
 two by default, or after 20 seconds without a request."""
 import socket
 import sys
@@ -27,6 +31,20 @@ def route(method, path, ranged):
             headers = [b"Content-Type: application/xml", b"Content-Length: 0"]
             return answer(b"HTTP/1.1 416 Range Not Satisfiable", headers, b"", head)
         headers = [b"Content-Type: application/gzip", b"Content-Length: 0"]
+        return answer(b"HTTP/1.1 200 OK", headers, b"", head)
+    if path in ("/html-416", "/bigredir-416", "/big-416"):
+        if head:
+            return answer(b"HTTP/1.1 403 Forbidden", [b"Content-Length: 0"], b"", head)
+        if ranged:
+            headers = [b"Content-Type: application/xml", b"Content-Length: 0"]
+            return answer(b"HTTP/1.1 416 Range Not Satisfiable", headers, b"", head)
+        if path == "/html-416":
+            headers = [b"Content-Type: text/html", b"Content-Length: 0", b"Location: /final-noct"]
+            return answer(b"HTTP/1.1 302 Found", headers, b"", head)
+        if path == "/bigredir-416":
+            headers = [b"Content-Length: 2097152"]
+            return answer(b"HTTP/1.1 302 Found", headers, b"", head)
+        headers = [b"Content-Type: application/gzip", b"Content-Length: 2097152"]
         return answer(b"HTTP/1.1 200 OK", headers, b"", head)
     return answer(b"HTTP/1.1 404 Not Found", [b"Content-Length: 0"], b"", head)
 
@@ -56,5 +74,8 @@ for _ in range(int(sys.argv[3]) if len(sys.argv) > 3 else 2):
     except socket.timeout:
         break
     with conn:
-        handle(conn)
+        try:
+            handle(conn)
+        except OSError:
+            pass
 server.close()

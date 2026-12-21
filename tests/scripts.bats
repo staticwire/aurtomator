@@ -1613,6 +1613,29 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# The GET after a 416 keeps the type, size and redirect checks of the ranged GET
+@test "lib.sh: url_answer checks type, size and redirects of the GET after a 416" {
+  local port i
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 10 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/html-416" http
+  [ "$status" -eq 0 ]
+  [[ "$output" == "200 "* ]]
+  [[ "$output" != *text/html* ]]
+  run url_answer "http://127.0.0.1:$port/bigredir-416" http
+  [ "$status" -eq 1 ]
+  run url_answer "http://127.0.0.1:$port/big-416" http
+  wait
+  [ "$status" -eq 0 ]
+  [ "$output" = "200 application/gzip" ]
+}
+
 @test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
   local long
   long=$(printf 'é%.0s' {1..250})
