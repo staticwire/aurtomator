@@ -89,6 +89,8 @@ setup_file() {
   ugit -C "$k/up" update-ref refs/tags/x509-1.1.0 "$(ugit -C "$k/up" mktag <"$k/x509.tag")"
   # The tag named by the id of the commit is signed by A, and git reads that name as the commit first
   ugit -C "$k/up" tag -s -u "$A_FPR" -m 'release 1.1.0' "$(ugit -C "$k/up" rev-parse HEAD)"
+  # forged-1.1.0 points at the tag object of v1.1.0
+  ugit -C "$k/up" update-ref refs/tags/forged-1.1.0 "$(ugit -C "$k/up" rev-parse v1.1.0)"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -852,6 +854,15 @@ EOF
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=$id?signed" "$A_FPR"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The tag $id of https://example.com/up.git fails the signature check"* ]]
+}
+
+@test "pgp: fails a signed tag whose object names another tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=forged-1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [[ "$output" != *"good signature"* ]]
 }
 
 @test "pgp: fails a tag with an X.509 signature and runs no X.509 verifier" {

@@ -243,7 +243,7 @@ _pgp_status_check() {
 # Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
 # without blobs in directory $2; the fingerprints of validpgpkeys follow
 pgp_verify_tag() {
-  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason
+  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason held
   shift 3
   url=${entry#*::}
   [[ "$url" != *#* ]] || fragment=${url#*#}
@@ -281,12 +281,17 @@ pgp_verify_tag() {
   fi
   # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id
   status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
-  if reason=$(_pgp_status_check "$status" "$@"); then
-    log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
-    return 0
+  if ! reason=$(_pgp_status_check "$status" "$@"); then
+    log_err "The tag $tag of $url fails the signature check: $reason"
+    return 1
   fi
-  log_err "The tag $tag of $url fails the signature check: $reason"
-  return 1
+  # makepkg stops on a tag whose object names another tag
+  held=$(git -C "$work/clone" tag -l --format='%(tag)' "$tag") || return 1
+  if [[ -n "$held" && "$held" != "$tag" ]]; then
+    log_err "The tag $tag of $url holds the tag $held, and makepkg stops on such a forged tag"
+    return 1
+  fi
+  log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
 }
 
 # Print the primary fingerprint of the signature of gpg status lines $1
