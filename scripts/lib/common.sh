@@ -481,7 +481,8 @@ request_failed() {
 }
 
 # Print the status and Content-Type of the answer of URL $1 to HEAD over protocols $2, or to GET of byte 0
-# after HEAD 403 or 405, which presigned URLs signed for GET alone give; fail without an answer
+# after HEAD 403 or 405, which presigned URLs signed for GET alone give, and to GET without a range after
+# 416 of that; fail without an answer
 url_answer() {
   local response code rc=0
   response=$(curl -qgsIL -o /dev/null -w '%{http_code} %header{content-type}' \
@@ -495,6 +496,15 @@ url_answer() {
     # Redirects past the limit end curl at the redirect, so the status is not that of the file
     read -r code _ <<<"$response"
     [[ "$rc" == 0 || "$code" != 3[0-9][0-9] ]] || return 1
+    if [[ "$code" == 416 ]]; then
+      # Empty files have no byte 0, so the answer to the range is 416
+      rc=0
+      response=$(curl -qgsL --max-filesize 1048576 -o /dev/null -w '%{http_code} %header{content-type}' \
+        --max-time 10 --max-redirs 5 --proto "=$2" --proto-redir "=$2" "$1" 2>/dev/null) || rc=$?
+      ((rc == 0 || rc == 63)) || return 1
+      read -r code _ <<<"$response"
+      [[ "$rc" == 0 || "$code" != 3[0-9][0-9] ]] || return 1
+    fi
   fi
   printf '%s\n' "$response"
 }

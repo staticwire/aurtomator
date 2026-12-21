@@ -1592,6 +1592,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+# A zero-length file has no byte 0, so a server that refuses HEAD answers the ranged GET with 416
+@test "lib.sh: url_answer takes an empty file behind a URL that refuses HEAD as a file" {
+  local port i code type
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 6 >/dev/null 2>&1 3>&- &
+  for i in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\nexec /usr/bin/curl "$@"\n' >"$MOCK_DIR/curl"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run url_answer "http://127.0.0.1:$port/empty-416" http
+  [ "$status" -eq 0 ]
+  read -r code type <<<"$output"
+  [ "$code" = 200 ]
+  printf 'pkgname=x\npkgver=1\nsource=("http://127.0.0.1:%s/empty-416")\n' "$port" >"$TEST_TMPDIR/PKGBUILD"
+  run validate_source_urls "$TEST_TMPDIR/PKGBUILD"
+  wait
+  [ "$status" -eq 0 ]
+}
+
 @test "lib.sh: http_get gives the message of an error answer as one line of 200 characters" {
   local long
   long=$(printf 'é%.0s' {1..250})

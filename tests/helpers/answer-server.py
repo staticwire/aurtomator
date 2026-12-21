@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Local server for the bats tests: raw answers by path, to HEAD and GET alike. `/chain-html` answers 302
 with Content-Type text/html and Location /final-noct, and `/final-noct` answers 200 with 3 bytes and no
-Content-Type. Usage: answer-server.py <port> <ready file> [requests]; it exits after that many requests,
+Content-Type. `/empty-416` answers HEAD with 403, a GET with a Range header with 416 and Content-Type
+application/xml, and a GET without one with 200, Content-Type application/gzip and 0 bytes. Usage: answer-server.py <port> <ready file> [requests]; it exits after that many requests,
 two by default, or after 20 seconds without a request."""
 import socket
 import sys
@@ -12,13 +13,21 @@ def answer(status, headers, body, head):
     return out if head else out + body
 
 
-def route(method, path):
+def route(method, path, ranged):
     head = method == "HEAD"
     if path == "/chain-html":
         headers = [b"Location: /final-noct", b"Content-Type: text/html", b"Content-Length: 0"]
         return answer(b"HTTP/1.1 302 Found", headers, b"", head)
     if path == "/final-noct":
         return answer(b"HTTP/1.1 200 OK", [b"Content-Length: 3"], b"abc", head)
+    if path == "/empty-416":
+        if head:
+            return answer(b"HTTP/1.1 403 Forbidden", [b"Content-Length: 0"], b"", head)
+        if ranged:
+            headers = [b"Content-Type: application/xml", b"Content-Length: 0"]
+            return answer(b"HTTP/1.1 416 Range Not Satisfiable", headers, b"", head)
+        headers = [b"Content-Type: application/gzip", b"Content-Length: 0"]
+        return answer(b"HTTP/1.1 200 OK", headers, b"", head)
     return answer(b"HTTP/1.1 404 Not Found", [b"Content-Length: 0"], b"", head)
 
 
@@ -30,7 +39,9 @@ def handle(conn):
             return
         data += chunk
     method, path, _ = data.split(b"\r\n")[0].decode("latin-1").split(" ", 2)
-    conn.sendall(route(method, path))
+    lines = data.decode("latin-1").split("\r\n")[1:]
+    ranged = any(line.lower().startswith("range:") for line in lines)
+    conn.sendall(route(method, path, ranged))
 
 
 server = socket.socket()
