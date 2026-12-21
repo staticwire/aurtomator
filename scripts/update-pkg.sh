@@ -103,9 +103,10 @@ else
   # git runs the command through sh, so the path goes in single quotes
   if [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]]; then
     ssh_key="$AUR_SSH_KEY"
+    # git runs ssh in the AUR clone, and ssh expands a leading ~ of -i itself
+    [[ "$ssh_key" == /* || "$ssh_key" == \~* ]] || ssh_key="$PWD/$ssh_key"
     # ssh expands % tokens and ${VAR} in the path of -i, so a link carries such a path
     if [[ "$ssh_key" == *[%$]* ]]; then
-      [[ "$ssh_key" == /* ]] || ssh_key="$PWD/$ssh_key"
       ln -s -- "$ssh_key" "$tmp_dir/aur-ssh-key" || exit 1
       ssh_key="$tmp_dir/aur-ssh-key"
     fi

@@ -835,8 +835,8 @@ current: '1.0.0'"
 }
 
 # ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
-@test "update-pkg: loads the SSH key whose path holds % or \$" {
-  local key port i n=0
+@test "update-pkg: loads the SSH key whose path is relative or holds % or \$" {
+  local key want port i n=0
   write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
   write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
@@ -855,25 +855,32 @@ current: '1.0.0'"
   chmod +x "$TEST_TMPDIR/ssh-try"
   mkdir -p "$TEST_TMPDIR/keys"
   cd "$TEST_TMPDIR"
-  # The last path is relative to the directory of the run
-  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h'; do
-    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+  # Two paths are relative to the directory of the run, and ssh expands the ~ of the last one
+  for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h' 'keys/rel' "~$(id -un)/keys/none"; do
+    [[ "$key" == \~* ]] || /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
     n=$((n + 1))
     create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
 current: '1.0.0'"
     make_aur_remote "r$n" "$OLD" "$TEST_TMPDIR/old.SRCINFO"
     mv "$MOCK_DIR/git" "$MOCK_DIR/git-real"
+    # git runs ssh in the directory of -C
     printf '%s\n' \
       '#!/usr/bin/env bash' \
-      "[[ \" \$* \" != *\" push \"* ]] || \"$TEST_TMPDIR/ssh-try\"" \
+      "[[ \" \$* \" != *\" push \"* ]] || ( [[ \$1 != -C ]] || cd \"\$2\"; echo \"\$GIT_SSH_COMMAND\" >\"$TEST_TMPDIR/ssh-cmd\"; \"$TEST_TMPDIR/ssh-try\" )" \
       "exec \"$MOCK_DIR/git-real\" \"\$@\"" >"$MOCK_DIR/git"
     chmod +x "$MOCK_DIR/git"
     printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
     : >"$TEST_TMPDIR/ssh-out"
     run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
     [ "$status" -eq 0 ]
-    grep -qE 'identity file .* type [0-9]' "$TEST_TMPDIR/ssh-out"
+    if [[ "$key" == \~* ]]; then
+      [[ "$(<"$TEST_TMPDIR/ssh-cmd")" == "ssh -i '$key' "* ]]
+      continue
+    fi
+    want=/aur-ssh-key
+    [[ "$key" == *[%$]* ]] || want=/keys/rel
+    grep -qE "identity file [^ ]*$want type [0-9]" "$TEST_TMPDIR/ssh-out"
   done
 }
 
