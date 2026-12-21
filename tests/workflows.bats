@@ -9122,7 +9122,7 @@ second line of foo
   set_mode foo fail
   SLOTS=1 run_prepare_batch foo bar
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::'foo'"* ]]
+  [[ "$output" == *"::error::'foo': check-all.sh exited with 1"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "update_failed: broken" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
 }
