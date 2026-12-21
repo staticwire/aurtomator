@@ -3327,6 +3327,39 @@ use_source() {
   grep -q -- ' fetch -q --no-tags https://example.com/demo.git +refs/\*:refs/\*$' "$TEST_TMPDIR/git-fetch-args"
 }
 
+# Dumb http writes a file per object, and ulimit -f caps each file alone; the git here refuses the
+# shallow fetch and writes 500 objects of 4 KiB in the fetch of every ref
+@test "_git_source_sum: stops the fetch of every ref when the repository passes the limit of one source" {
+  setup_verify
+  make_upstream
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-verify"
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" fetch "* ]]; then
+  [[ " \$* " != *" --depth "* ]] || exit 128
+  for arg; do
+    [[ "\${prev:-}" != -C ]] || dir=\$arg
+    prev=\$arg
+  done
+  for i in {1..500}; do
+    head -c 4096 /dev/zero >"\$dir/objects/flood-\$i"
+    sleep 0.01
+  done
+  : >"$TEST_TMPDIR/flood-done"
+  exit 1
+fi
+exec "$MOCK_DIR/git-verify" "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  SOURCE_FILE_MAX=65536 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The fetch of tag=v1.1.0 of https://example.com/demo.git passes the limit of 2 GiB of one source"* ]]
+  [ ! -e "$TEST_TMPDIR/flood-done" ]
+}
+
 # The pack goes into one file under a size limit of the budget left, and a stall ends
 # the fetch as it ends a download
 @test "_git_source_sum: stops a fetch at the budget left" {

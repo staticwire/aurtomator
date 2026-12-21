@@ -121,7 +121,7 @@ _git_full_fetch() {
   local size
   size=$(du -sb -- "$1" | cut -f1)
   ((size < $4 / 1024 * 1024)) || return 1
-  "${@:5}" --no-tags "$2" '+refs/*:refs/*' && git -C "$1" cat-file -e "${3}^{commit}"
+  git_fetch_capped "$1" "$4" "${@:5}" --no-tags "$2" '+refs/*:refs/*' && git -C "$1" cat-file -e "${3}^{commit}"
 }
 
 # Print the checksum makepkg computes for a git source at #tag= or #commit=: that of the tar
