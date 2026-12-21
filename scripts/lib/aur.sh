@@ -2,7 +2,36 @@
 #
 # aur.sh - Clone, export and push of the AUR git repo of a package
 #
-# Sourced by lib.sh, after common.sh.
+# Sourced by lib.sh, after common.sh; setup.sh sources it alone, so aur_ssh_key calls no function of common.sh.
+
+# Set AUR_SSH_KEY_PATH to the path of key $1 for ssh -i, and AUR_SSH_LINK_DIR to the directory of its link, which the caller removes
+# ssh expands % and $ in the path of -i, so such a path goes through a link under /tmp; fails on ~ with % or $
+aur_ssh_key() {
+  local key="$1"
+  AUR_SSH_KEY_PATH="$key"
+  AUR_SSH_LINK_DIR=""
+  [[ -n "$key" ]] || return 0
+  [[ "$key" == /* || "$key" == \~* ]] || key="$PWD/$key"
+  if [[ "$key" == *[%$]* ]]; then
+    [[ "$key" != \~* ]] || return 1
+    AUR_SSH_LINK_DIR=$(mktemp -d -p /tmp) || return 1
+    ln -s -- "$key" "$AUR_SSH_LINK_DIR/aur-ssh-key" || return 1
+    key="$AUR_SSH_LINK_DIR/aur-ssh-key"
+  fi
+  AUR_SSH_KEY_PATH="$key"
+}
+
+# Export GIT_SSH_COMMAND for AUR_SSH_KEY unless the user sets one; the caller removes AUR_SSH_LINK_DIR
+# git runs the command through sh, so the path goes in single quotes
+aur_git_ssh() {
+  AUR_SSH_LINK_DIR=""
+  [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]] || return 0
+  if ! aur_ssh_key "$AUR_SSH_KEY"; then
+    log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
+    return 1
+  fi
+  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+}
 
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
 # AURTOMATOR_RETRY_DELAY seconds apart

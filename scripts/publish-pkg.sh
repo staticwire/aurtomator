@@ -135,11 +135,15 @@ write_others() {
 
 # === CLONE AUR REPO ===
 
+AUR_SSH_LINK_DIR=""
+# Relative TMPDIR paths name other directories in the clone, where git runs its children
+[[ -z "${TMPDIR:-}" || "$TMPDIR" == /* ]] || export TMPDIR="$PWD/$TMPDIR"
 tmp_dir=$(mktemp -d)
 # Failed writes of the YAML leave it unchanged, so the next run finds the push
-trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
+trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
+aur_git_ssh || exit 1
 log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "ssh://aur@aur.archlinux.org/${PKG_NAME}.git" "$aur_dir" --no-checkout || exit 1
 aur_reanchor "$aur_dir" --no-checkout

@@ -11800,3 +11800,95 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = 1.1.0 ]
   [ ! -e "$PREPARED/others" ]
 }
+
+# The link that update-pkg.sh makes for a key path with % loads the key under a TMPDIR with % too. At the push
+# the mock git runs GIT_SSH_COMMAND through sh with the real ssh against a banner server on 127.0.0.1.
+@test "update-pkg: the key with % in its path loads under a TMPDIR with %" {
+  local key port i
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  port=$(shuf -i 20000-40000 -n 1)
+  python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$port" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
+  for i in {1..50}; do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '%s\n' \
+    '#!/bin/sh' \
+    'case " $* " in *" push "*) ;; *) exit 0 ;; esac' \
+    "sh -c \"\$GIT_SSH_COMMAND\"' \"\$@\"' sh -F /dev/null -v -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$TEST_TMPDIR/known_hosts -p $port aur@127.0.0.1 true >$TEST_TMPDIR/ssh-out 2>&1" \
+    >"$TEST_TMPDIR/ssh-try"
+  chmod +x "$TEST_TMPDIR/ssh-try"
+  mkdir -p "$TEST_TMPDIR/keys" "$TEST_TMPDIR/t%h"
+  key="$TEST_TMPDIR/keys/aur%h"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-real"
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    "\"$TEST_TMPDIR/ssh-try\" \"\$@\" || true" \
+    "exec \"$MOCK_DIR/git-real\" \"\$@\"" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  printf "AUR_SSH_KEY='%s'\n" "$key" >"$TEST_TMPDIR/.aurtomator.conf"
+  run env -u GIT_SSH_COMMAND TMPDIR="$TEST_TMPDIR/t%h" "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  grep -qE 'identity file .* type 2' "$TEST_TMPDIR/ssh-out"
+  ! grep -qE 'identity file .* type -1' "$TEST_TMPDIR/ssh-out"
+}
+
+# git runs GIT_SSH_COMMAND through sh, so sh splits it as git does
+@test "publish-pkg: pushes with the SSH key that setup saved" {
+  local key="$TEST_TMPDIR/it's aur key"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
+
+  run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  [ "$status" -eq 0 ]
+  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
+}
+
+@test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {
+  local work="$TEST_TMPDIR/aur-work-demo" fpr other
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
+  fpr=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -S"$fpr" -m "1.0.0 release from github-nightly"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "Fix the desktop file"
+  other=$(git -C "$work" rev-parse HEAD)
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  mkdir "$TEST_TMPDIR/rel"
+  cd "$TEST_TMPDIR"
+  TMPDIR=rel GPG_KEY_ID="$fpr" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  gpgconf --kill all
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${other:0:12} aurtomator, unsigned: Fix the desktop file"* ]]
+}
