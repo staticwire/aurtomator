@@ -6129,6 +6129,32 @@ current: '1.0.0'"
   child_ended hang.sh
 }
 
+# Translations without %s leave no place for the file, and the check reads the English line
+@test "check-all --prepare: names the file in the English download line when the translation has no %s" {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  hanging_script hang.sh
+  cat >"$MOCK_DIR/gettext" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == 'Downloading %s...' ]]; then
+  echo 'Lade herunter...'
+else
+  printf '%s' "$1"
+fi
+EOF
+  chmod +x "$MOCK_DIR/gettext"
+  printf '  -> Downloading pkg-2.0.0.AppImage...\n' >"$BATS_TEST_TMPDIR/makepkg.out"
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '#!/usr/bin/env bash\ncat %q\nexec %q/scripts/hang.sh\n' "$BATS_TEST_TMPDIR/makepkg.out" "$TEST_TMPDIR" \
+    >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+  checked_status pkg "new_version: 2.0.0"
+  AURTOMATOR_UPDATE_TIMEOUT=1 run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/out/status/pkg")" = "update_failed: pkg-2.0.0.AppImage: timed out after 1 s" ]
+  child_ended hang.sh
+}
+
 @test "check-all --publish: a publish that hangs fails after its time budget" {
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
