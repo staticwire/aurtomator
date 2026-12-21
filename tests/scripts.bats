@@ -1478,6 +1478,11 @@ MOCKCURL
     run url_answer https://example.com/demo.tar.gz https
   [ "$status" -eq 0 ]
   [ "$output" = "302 " ]
+  # The GET of the whole file that curl ends with an error gives no answer
+  CURL_W="403 application/xml" CURL_GET_W="416 text/html" CURL_ALL_RC=28 CURL_ALL_W="000 " \
+    run url_answer https://example.com/demo.tar.gz https
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
 }
 
 @test "arch.sh: probe_url names its request while curl runs" {
