@@ -97,8 +97,13 @@ _download_source() {
 
 # Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk or the command
 # passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
-git_fetch_capped() {
-  local repo=$1 max=$2 pid size
+git_fetch_capped() (
+  local repo=$1 max=$2 pid='' size
+  # timeout runs the fetch in a process group of its own, which the timeout of a package and Ctrl+C
+  # miss; this shell passes them on as TERM, since a background timeout ignores SIGINT
+  trap 'kill "$pid" 2>/dev/null; trap - TERM; kill -TERM "$BASHPID"' TERM
+  trap 'kill "$pid" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT
+  trap 'kill "$pid" 2>/dev/null; trap - HUP; kill -HUP "$BASHPID"' HUP
   timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
@@ -113,7 +118,7 @@ git_fetch_capped() {
   wait "$pid" && return 0
   (($? != 124)) || log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
   return 1
-}
+)
 
 # Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
 # stopped short of the budget $4, and check that ref $3 names a commit; the git command is $5...
