@@ -735,6 +735,10 @@ if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; 
   printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-fetches"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
   echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-fetch-limits"
+  if [[ -e "$TEST_TMPDIR/dumb-http" && " \$* " == *" --depth "* ]]; then
+    echo 'fatal: dumb http transport does not support shallow capabilities' >&2
+    exit 128
+  fi
   args=()
   for arg; do
     [[ "\$arg" != https://example.com/up.git ]] || arg="file://$KEYS/up"
@@ -785,6 +789,18 @@ https://example.com/h.tar.gz.sign" ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
   [ -z "$(awk '$2 == "blob"' "$TEST_TMPDIR/objects")" ]
+}
+
+@test "pgp: fetches the whole tag when the server has no shallow fetch" {
+  upstream_git
+  : >"$TEST_TMPDIR/dumb-http"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetch-limits")" -eq 2 ]
+  [ "$(sort -u "$TEST_TMPDIR/tag-fetch-limits" | wc -l)" -eq 1 ]
+  [[ "$(tail -n 1 "$TEST_TMPDIR/tag-fetches")" != *"--depth"* ]]
 }
 
 @test "pgp: verifies a signed tag when upstream has a branch of the same name" {

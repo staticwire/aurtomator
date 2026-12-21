@@ -271,10 +271,28 @@ pgp_verify_tag() {
   git init --quiet --bare -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
-  if ! (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
-    GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet --depth 1 \
-    --filter=blob:none --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>"$work/clone.err"; then
+  # Servers without shallow fetches, such as dumb http, get the whole history of the tag, as the
+  # mirror clone of makepkg does
+  local -a shallow
+  local attempt
+  local fetched=false
+  : >"$work/clone.err"
+  for attempt in 1 2; do
+    if ((attempt == 1)); then
+      shallow=(--depth 1 --filter=blob:none)
+    else
+      shallow=()
+      rm -rf -- "$work/clone" && git init --quiet --bare -- "$work/clone" || return 1
+    fi
+    if (trap '' XFSZ && ulimit -f "$((SOURCE_FILE_MAX / 1024))" && GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX \
+      GIT_ALLOW_PROTOCOL=https git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
+      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet "${shallow[@]}" \
+      --no-tags -- "$url" "+refs/tags/$tag:refs/tags/$tag") 2>>"$work/clone.err"; then
+      fetched=true
+      break
+    fi
+  done
+  if ! $fetched; then
     cat -- "$work/clone.err" >&2
     log_err "Could not fetch the tag $tag of $url"
     return 1
