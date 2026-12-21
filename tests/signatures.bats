@@ -87,8 +87,8 @@ setup_file() {
     'tagger up <up@example.invalid> 1700000000 +0000' '' 'release 1.1.0' '-----BEGIN SIGNED MESSAGE-----' \
     'MIIBAA==' '-----END SIGNED MESSAGE-----' >"$k/x509.tag"
   ugit -C "$k/up" update-ref refs/tags/x509-1.1.0 "$(ugit -C "$k/up" mktag <"$k/x509.tag")"
-  # The tag named by the id of the commit points at v1.1.0, and git reads that name as the commit first
-  ugit -C "$k/up" update-ref "refs/tags/$(ugit -C "$k/up" rev-parse HEAD)" "$(ugit -C "$k/up" rev-parse v1.1.0)"
+  # The tag named by the id of the commit is signed by A, and git reads that name as the commit first
+  ugit -C "$k/up" tag -s -u "$A_FPR" -m 'release 1.1.0' "$(ugit -C "$k/up" rev-parse HEAD)"
   ugit -C "$k/up" config uploadpack.allowFilter true
   sed 's/^:-----/-----/' "$k/sign/openpgp-revocs.d/$A_FPR.rev" >"$k/revocation.asc"
   tgpg "$k/revoke" --import "$k/a-new.asc" "$k/revocation.asc" 2>/dev/null
@@ -844,14 +844,14 @@ EOF
   [[ "$output" == *"The tag bad-1.1.0 of https://example.com/up.git fails the signature check: bad signature from public key "* ]]
 }
 
-@test "pgp: verifies a tag named by the id of a commit through its ref" {
+@test "pgp: fails a tag named by the id of a commit, which makepkg reads as the commit" {
   local id
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
   id=$(git -C "$KEYS/up" rev-parse HEAD)
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=$id?signed" "$A_FPR"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"The tag $id of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag $id of https://example.com/up.git fails the signature check"* ]]
 }
 
 @test "pgp: fails a tag with an X.509 signature and runs no X.509 verifier" {

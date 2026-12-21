@@ -279,7 +279,8 @@ pgp_verify_tag() {
     log_err "Could not fetch the tag $tag of $url"
     return 1
   fi
-  status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "refs/tags/$tag" 2>&1 || true)
+  # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id
+  status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
   if reason=$(_pgp_status_check "$status" "$@"); then
     log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
     return 0
