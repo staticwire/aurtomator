@@ -7904,6 +7904,16 @@ EOF
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
 }
 
+@test "requirements_issue_body: links the section of each language in the list" {
+  printf 'foo\truby\n' >"$TEST_TMPDIR/req"
+  run requirements_issue_body "$TEST_TMPDIR/req"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'#gems'* && "$output" != *'#python-packages'* ]]
+  printf 'bar\tpython\n' >>"$TEST_TMPDIR/req"
+  run requirements_issue_body "$TEST_TMPDIR/req"
+  [[ "$output" == *'#python-packages and '*'#gems'* ]]
+}
+
 # === failure_key ===
 
 # Temp names of mktemp, the bytes curl had left and the bytes cut in front differ from run to run
