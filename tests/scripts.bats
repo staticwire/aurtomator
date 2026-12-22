@@ -6494,6 +6494,16 @@ ${4:-}"
   [[ "$output" == $'notice\truby_version >= 3.5: '* ]]
 }
 
+@test "rbrules.sh: ruby_unmet gives a notice for a requirement that it cannot compare" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.2' 'bigx|>= x'
+  printf 'ruby-bigx 1.5-1 extra\n' >>"$MOCK_PACMAN_SYNC"
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby ruby-bigx
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\tbigx >= x: ruby-bigx has 1.5 (pkgver)'* ]]
+}
+
 @test "rbrules.sh: ruby_unmet leaves out ruby.skip, compares the version of the gem and names pkgver otherwise" {
   gems_env 1.3.2
   gem_v2 demo 1.0 '>= 3.2' 'win32ole|>= 0' 'google-protobuf|>= 4.36, < 5' 'rexml|~> 3.4' 'json|>= 2.9' 'bigx|>= 2'
