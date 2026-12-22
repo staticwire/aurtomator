@@ -214,6 +214,8 @@ if [[ "$audit_rc" -eq 1 ]]; then
   log_err "PKGBUILD audit failed, aborting update"
   exit 1
 fi
+audit_version_parts "$aur_dir" "${tmp_dir}/probe" "$(pkgver_dash "$PKG_FILE")" \
+  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR"
 
 log_info "Updating pkgver to $NEW_VERSION"
 pkgrel=$(_update_pkgrel "${aur_dir}/PKGBUILD" "$NEW_VERSION")

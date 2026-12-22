@@ -137,6 +137,69 @@ audit_pkgbuild() {
   return 0
 }
 
+# Print version $1 with every digit changed, and the hex letters of a commit hash after its last + too;
+# the fixed text of pkgver_format $2 stays. Fails when the version does not fit the format
+_probe_version() {
+  local LC_ALL=C part="$1" prefix="" suffix="" hash="" hash_re='^g?[0-9a-f]{7,40}$'
+  if [[ -n "$2" ]]; then
+    part=$(_unformat_version "$1" "$2")
+    [[ -n "$part" ]] || return 1
+    prefix="${2%%"%s"*}" suffix="${2#*"%s"}"
+  fi
+  if [[ "$part" == *+* && "${part##*+}" =~ $hash_re ]]; then
+    hash=$(tr 0123456789abcdef 1234567890bcdefa <<<"${part##*+}") || return 1
+    part="${part%+*}+"
+  fi
+  part=$(tr 0123456789 1234567898 <<<"$part") || return 1
+  printf '%s\n' "$prefix$part$hash$suffix"
+}
+
+# The probe of audit_version_parts, with the same arguments
+# Returns: 1 when the probe says nothing about the PKGBUILD, 0 otherwise
+_probe_version_parts() {
+  local aur="$1" copy="$2" dash="$3" format="$4" asset_var="$5"
+  local version probe printed text reason entry asset=""
+  for entry in PKGBUILD .SRCINFO; do
+    [[ -f "$aur/$entry" && ! -L "$aur/$entry" ]] || return 1
+  done
+  version=$(srcinfo_pkgver "$aur/.SRCINFO") && [[ -n "$version" ]] || return 1
+  probe=$(_probe_version "$version" "$format") || return 1
+  [[ "$probe" != "$version" ]] || return 0
+  # The probe version goes into a sed replacement
+  aur_pkgver_ok "$version" 2>/dev/null || return 1
+  if [[ -n "$asset_var" ]]; then
+    asset=$(_asset_line_value "$aur/PKGBUILD" "$asset_var" "AUR 'PKGBUILD'" 2>/dev/null) || return 1
+  fi
+
+  mkdir "$copy" || return 1
+  for entry in "$aur"/* "$aur"/.[!.]*; do
+    [[ "$entry" != "$aur/.git" && (-e "$entry" || -L "$entry") ]] || continue
+    cp -a -- "$entry" "$copy/" || return 1
+  done
+  sed -i "s/^pkgver=.*/pkgver=${probe}/; s/^pkgrel=.*/pkgrel=1/" "$copy/PKGBUILD" || return 1
+  (cd "$copy" && SRCDEST="$PWD" makepkg --printsrcinfo) >"$copy.printed" 2>/dev/null || return 1
+  printed=$(srcinfo_pkgver "$copy.printed") && [[ "$printed" == "$probe" ]] || return 1
+
+  local -x LC_ALL=C
+  # Files of another version have other checksums
+  awk '/^[ \t]*(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)? = [0-9a-fA-F]+$/ {
+      if (!sub(/ = 0/, " = 1")) sub(/ = [^0]/, " = 0")
+    }
+    { print }' "$copy.printed" >"$copy.SRCINFO" || return 1
+  text=$(_pkgbuild_text "$aur/PKGBUILD" "$asset_var") || return 1
+  if ! reason=$(check_prepared_srcinfo "$text" "$aur/.SRCINFO" "$copy.SRCINFO" "$probe" "$dash" "$format" 1 "$asset" "$asset" 2>&1); then
+    log_warn "Verify would stop an update to '$probe', a version with every digit of '$version' changed: $(_shown_line "${reason#"❌ "}")"
+  fi
+}
+
+# Warn when verify would stop an update of AUR copy $1 that changes every digit of the version, tried in
+# new directory $2; $3 to $5 are pkgver_dash, pkgver_format and asset_var. Failed probes stop no update
+audit_version_parts() {
+  (_probe_version_parts "$@") ||
+    log_info "The audit could not try the 'PKGBUILD' at another version, so it does not check the parts of the version"
+  return 0
+}
+
 # Succeeds when every http URL of source and source_<arch> of PKGBUILD $1 answers with a file
 # and no HTML page; $2 names the arches whose arrays it skips
 validate_source_urls() {
