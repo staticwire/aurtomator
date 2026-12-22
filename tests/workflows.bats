@@ -2028,6 +2028,22 @@ run_take_step() {
   done
 }
 
+@test "check-updates: verify takes the host of a failed update from the attempt of its status" {
+  local dir="$BATS_TEST_TMPDIR/ws/handoffs"
+  add_attempt 2 foo new
+  mkdir -p "$dir/1/status" "$dir/1/hosts"
+  echo "update_failed: clone" | tee "$dir/1/status/foo" "$dir/1/status/bar" "$dir/1/status/baz" >/dev/null
+  echo github.com >"$dir/1/hosts/foo"
+  echo aur.archlinux.org >"$dir/1/hosts/bar"
+  printf '%0257d' 0 >"$dir/1/hosts/baz"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/1/hosts/baz is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1" && find hosts -type f' _ "$BATS_TEST_TMPDIR/ws/handoff"
+  [ "$output" = hosts/bar ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ws/handoff/hosts/bar")" = aur.archlinux.org ]
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
@@ -2727,6 +2743,23 @@ make_builder_inputs() {
   [ "$(stat -c %a "$work/handoff/prepared/foo/PKGBUILD")" = "644" ]
 }
 
+@test "run-as-builder: gives builder the host of each failed update within 256 bytes" {
+  local work="$BATS_TEST_TMPDIR/work" ho="$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ho/hosts/sub"
+  echo aur.archlinux.org >"$ho/hosts/foo"
+  printf '%0257d' 0 >"$ho/hosts/bar"
+  echo x | tee "$ho/hosts/_x" "$ho/hosts/sub/x" >/dev/null
+  ln -s "$BATS_TEST_TMPDIR/secret" "$ho/hosts/baz"
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/hosts/bar is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1/handoff" && find hosts -type f' _ "$work"
+  [ "$output" = hosts/foo ]
+  [ "$(cat "$work/handoff/hosts/foo")" = aur.archlinux.org ]
+}
+
 # verify gets no status/ from a prepare in which no update failed
 @test "run-as-builder: copies a handoff without statuses" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work"
@@ -3393,6 +3426,28 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$output" = $'./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/foo' ]
   [ "$(stat -c %a "$BATS_TEST_TMPDIR/data/upload/prepared/foo/PKGBUILD")" = "644" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "updated: 2.0" ]
+}
+
+@test "check-updates: Hand over takes the host of each failed update within 256 bytes" {
+  local work="$BATS_TEST_TMPDIR/work"
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  make_handoff
+  mkdir -p "$work/handoff/hosts/sub"
+  echo aur.archlinux.org >"$work/handoff/hosts/foo"
+  echo github.com >"$work/handoff/hosts/bar"
+  echo x | tee "$work/handoff/hosts/_x" "$work/handoff/hosts/sub/x" >/dev/null
+  HAND_OVER_PACKAGE=foo run_hand_over_step
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1/upload" && find hosts -type f' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = hosts/foo ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/hosts/foo")" = aur.archlinux.org ]
+  printf '%0257d' 0 >"$work/handoff/hosts/foo"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$work/handoff/hosts/baz"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/hosts/foo is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1/upload" && find hosts -type f' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = hosts/bar ]
 }
 
 @test "check-updates: Hand over takes only the package of its job" {
@@ -4467,12 +4522,12 @@ no_issue_write() {
   [ ! -s "$GH_LOG" ]
 }
 
-# Prints a name=status pair for each of $1 packages, named $3 and a number,
-# whose check failed on host $2, and the pair of its line of _hosts
+# Prints a name=status pair for each of $1 packages, named $3 and a number, whose
+# check, or $4 when it is update, failed on host $2, and the pair of its line of _hosts
 host_failures() {
   local i
   for ((i = 1; i <= $1; i++)); do
-    printf '%s\n' "$3$i=check_failed: https://$2/repos/o/$3$i/tags: The requested URL returned error: 503" \
+    printf '%s\n' "$3$i=${4:-check}_failed: https://$2/repos/o/$3$i/tags: The requested URL returned error: 503" \
       "_hosts=$3$i"$'\t'"$2"
   done
 }
@@ -4488,6 +4543,19 @@ host_failures() {
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "3" ]
   grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5' "$BODY_LOG"
+}
+
+@test "check-updates: 5 packages whose update failed on one host share one issue apart from its failed checks" {
+  local pairs
+  mapfile -t pairs < <(host_failures 5 aur.archlinux.org u update && host_failures 5 aur.archlinux.org c)
+  run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue create --title ❌ aur.archlinux.org: 5 packages failed to update --label auto-update --body-file -' "$GH_LOG"
+  grep -qx 'issue create --title ❌ aur.archlinux.org: 5 packages failed to check --label auto-update --body-file -' "$GH_LOG"
+  run grep -c '^issue create' "$GH_LOG"
+  [ "$output" = "2" ]
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5' "$BODY_LOG"
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run c1 c2 c3 c4 c5' "$BODY_LOG"
 }
 
 @test "check-updates: 4 packages whose check failed on one host get an issue each" {
@@ -4517,6 +4585,36 @@ named_host_body() {
   for ((i = 1; i <= $1; i++)); do
     printf '\nPackage: `a%s`\n\n```\nerror\n```\n' "$i"
   done
+}
+
+# The body of the open issue of the failed updates of aur.archlinux.org names packages u1 to $1
+named_update_body() {
+  local i
+  printf 'Host: `aur.archlinux.org`\nStatus: update failed\nRun: https://example.invalid/old\n'
+  for ((i = 1; i <= $1; i++)); do
+    printf '\nPackage: `u%s`\n\n```\nerror\n```\n' "$i"
+  done
+}
+
+@test "check-updates: the open issue of the failed updates of a host holds back its failed updates alone" {
+  local pairs
+  mapfile -t pairs < <(host_failures 2 aur.archlinux.org u update)
+  GH_TITLES="❌ aur.archlinux.org: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  run grep -c '^issue create --title ❌ u[12]: update failed ' "$GH_LOG"
+  [ "$output" = "2" ]
+  # Runs under the count name the new package in a comment
+  GH_BODY=$(named_update_body 1) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  [[ "$(<"$BATS_TEST_TMPDIR/gh-body.log.last")" == *'`u2`'* && "$(<"$BATS_TEST_TMPDIR/gh-body.log.last")" != *'`u1`'* ]]
+  # Full runs rewrite the body and the title
+  mapfile -t pairs < <(host_failures 6 aur.archlinux.org u update)
+  GH_BODY=$(named_update_body 5) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -
+issue comment 41 --body-file -" ]
+  grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5 u6' "$BODY_LOG"
 }
 
 # Packages that start to fail on a host with an open issue go into it, and a comment names them
@@ -4896,7 +4994,7 @@ EOF
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
     GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
-    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" \
+    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" UPDATED="${UPDATED:-true}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
@@ -6496,6 +6594,37 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -qx 'issue close 23 --comment Fewer than 5 packages of `gitlab.com` failed to check in https://example.invalid/run.' "$GH_LOG"
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "2" ]
+}
+
+@test "check-updates: closes the issues of the failed checks and updates of a host apart" {
+  local pairs
+  mapfile -t pairs < <(host_failures 4 aur.archlinux.org u update && host_failures 5 aur.archlinux.org c)
+  GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=u1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG")" = 'issue close 21 --comment Fewer than 5 packages of `aur.archlinux.org` failed to update in https://example.invalid/run.' ]
+  mapfile -t pairs < <(host_failures 5 aur.archlinux.org u update && host_failures 4 aur.archlinux.org c)
+  GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=u1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG")" = 'issue close 22 --comment Fewer than 5 packages of `aur.archlinux.org` failed to check in https://example.invalid/run.' ]
+  # Statuses of a failed prepare, verify or publish job can lack failed updates, so the issues of failed updates stay open
+  mapfile -t pairs < <(host_failures 4 aur.archlinux.org c)
+  UPDATED=false GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+    CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=c1
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 1-3)" = 'issue close 22' ]
+}
+
+# Publish keeps the statuses of the check run after a failed verify job, so no update of the run ran
+@test "check-updates: closes host issues of failed updates after prepare, verify and publish succeeded or were skipped" {
+  local want job
+  for job in prepare verify publish; do
+    want+="${want:+ && }(needs.$job.result == 'success' || needs.$job.result == 'skipped')"
+  done
+  run yq '.jobs.issues.steps[] | select(.name == "Close resolved host issues") | .env.UPDATED' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "\${{ $want }}" ]
 }
 
 # Packages the check did not reach in this run tell nothing about their host

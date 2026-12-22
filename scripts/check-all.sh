@@ -196,6 +196,12 @@ makepkg_download() {
     END { if (file != "") print file }' "$1"
 }
 
+# Prints the URL of the last line "==> ERROR: Failure while downloading <url>" of makepkg in output
+# file $1; the lines of VCS sources name no URL
+makepkg_failed() {
+  LC_ALL=C awk '/^==> ERROR: Failure while downloading [^ ]+$/ { url = $NF } END { if (url != "") print url }' "$1"
+}
+
 # Succeeds when a check that failed with exit code $1 gets a second pass: none
 # after a timeout, none when the host of its failed request $2 is silent
 second_pass() {
@@ -253,18 +259,19 @@ if [[ -n "$RULES_LATER" && "$MODE" != check ]]; then
   exit 1
 fi
 
-# The memory of the hosts that did not answer in this run, for the requests of the checks, and
-# the run cache of archdb.sh; the modes that run no strategy keep neither
+# The memory of the hosts that did not answer in this run, for the requests of the checks and the
+# updates, and the run cache of archdb.sh for the modes that run strategies or rules
 unset AURTOMATOR_HOSTS_DIR AURTOMATOR_RUN_CACHE
+AURTOMATOR_HOSTS_DIR=$(mktemp -d)
+export AURTOMATOR_HOSTS_DIR
 if [[ "$MODE" == check || "$MODE" == update || "$MODE" == rules ]]; then
-  AURTOMATOR_HOSTS_DIR=$(mktemp -d)
   AURTOMATOR_RUN_CACHE=$(mktemp -d)
-  export AURTOMATOR_HOSTS_DIR AURTOMATOR_RUN_CACHE
-  trap 'rm -rf "$AURTOMATOR_HOSTS_DIR" "$AURTOMATOR_RUN_CACHE"' EXIT
-  : >"$AURTOMATOR_HOSTS_DIR/silent"
-  : >"$AURTOMATOR_HOSTS_DIR/request"
-  : >"$AURTOMATOR_HOSTS_DIR/failed"
+  export AURTOMATOR_RUN_CACHE
 fi
+trap 'rm -rf "$AURTOMATOR_HOSTS_DIR" ${AURTOMATOR_RUN_CACHE:+"$AURTOMATOR_RUN_CACHE"}' EXIT
+: >"$AURTOMATOR_HOSTS_DIR/silent"
+: >"$AURTOMATOR_HOSTS_DIR/request"
+: >"$AURTOMATOR_HOSTS_DIR/failed"
 
 STATUS_DIR="${AURTOMATOR_DATA_DIR}/.status"
 
@@ -340,6 +347,7 @@ if [[ "$MODE" == "verify" ]]; then
     arch_record=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { l = $0 } END { print l }' <<<"${CHECKED[_arches]:-}")
     arch_out=""
     verify_rc=0
+    in_flight=""
     if ! validate_pkgver "$version" 2>/dev/null; then
       verify_rc=1
       verify_err="no new version from the check run"
@@ -357,11 +365,14 @@ if [[ "$MODE" == "verify" ]]; then
         "$pkg_name" "$version" "$prepared" ${asset:+--asset} ${asset:+"$asset"} ${arch_record:+--arch-out} ${arch_record:+"$arch_out"} ${rebuild_flag:+"$rebuild_flag"} \
         ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
         ${accepted_tag:+--source-tag} ${accepted_tag:+"$accepted_tag"} 2>"$err_file" || verify_rc=$?
+      in_flight=$(request_done "$verify_rc")
       verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$(head -n 1 -- "$download_note")")
       rm -f "$err_file" "$download_note"
     fi
     [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
 
+    # Publish takes the host of the request a verify failed on for the host issues
+    rm -f "${WORK_DIR}/hosts/${pkg_name}"
     case "$verify_rc" in
       0) ;;
       # The AUR keeps its files, and the issue of the moved source names the checksums
@@ -387,6 +398,10 @@ if [[ "$MODE" == "verify" ]]; then
         mkdir -p "${WORK_DIR}/status"
         rm -f "${WORK_DIR}/status/${pkg_name}"
         status_text "update_failed: ${verify_err}" >"${WORK_DIR}/status/${pkg_name}"
+        if host=$(url_host "$in_flight"); then
+          mkdir -p "${WORK_DIR}/hosts"
+          printf '%s\n' "$host" >"${WORK_DIR}/hosts/${pkg_name}"
+        fi
         ;;
     esac
   done
@@ -495,6 +510,19 @@ handed_failure() {
     fi
   fi
   echo "update_failed: prepare and verify handed over no update"
+}
+
+# Prints the host that prepare or verify handed over as hosts/$1 for the failed update of package $1.
+# PKGBUILD code of prepare can write the file, so it counts for its own package and names one plain host.
+handed_host() {
+  local dir="${WORK_DIR}/hosts" host
+  if [[ ! -d "$dir" || -L "$dir" || ! -f "$dir/$1" || -L "$dir/$1" ]] || _has_nul "$dir/$1"; then
+    return 0
+  fi
+  host=$(head -c 256 -- "$dir/$1") || return 0
+  if (LC_ALL=C && [[ "$host" =~ ^[a-z0-9.-]+$ ]]); then
+    printf '%s\n' "$host"
+  fi
 }
 
 # Succeeds when status/_unverified of the handoff lists package $1: verify lists the packages it had no time
@@ -1068,7 +1096,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines synced source_diff accepted current_asset arch_out_keys flag
+  local stem yaml_name host rules_lines="" held_lines synced source_diff accepted current_asset arch_out_keys flag failed_url
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1131,6 +1159,8 @@ run_package() {
             printf '%s\n' "$found" >"${STATUS_DIR}/${pkg_name}"
           else
             handed_failure "$pkg_name" >"${STATUS_DIR}/${pkg_name}"
+            host=$(handed_host "$pkg_name")
+            [[ -z "$host" ]] || FAILED_HOSTS[$pkg_name]=$host
           fi
           return
         fi
@@ -1469,7 +1499,10 @@ run_package() {
   update_rc=0
   # The output of makepkg and git shares the file, so the log keeps the order of the lines
   bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
+  in_flight=$(request_done "$update_rc")
   update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT" "$(makepkg_download "$err_file")")
+  # makepkg downloads the sources outside host memory, so its line of the failure names the host
+  failed_url=$(makepkg_failed "$err_file")
   shown_text <"$err_file" >&2
   rm -f "$err_file"
 
@@ -1523,6 +1556,7 @@ run_package() {
     *)
       log_err "Failed to update $pkg_name to $latest"
       status_text "update_failed: ${update_err}" >"${STATUS_DIR}/${pkg_name}"
+      note_failed_host "$pkg_name" "${failed_url:-$in_flight}"
       ;;
   esac
 }
@@ -1786,12 +1820,12 @@ for pkg_file in "${check_files[@]}"; do
   fi
 done >"${STATUS_DIR}/_packages"
 
-# The host of the request each failed check failed on, for the host issues
+# The host of the request each failed check or update failed on, for the host issues
 hosts=$(
   for pkg_name in "${!FAILED_HOSTS[@]}"; do
     file_status=""
     [[ ! -f "${STATUS_DIR}/${pkg_name}" ]] || file_status=$(<"${STATUS_DIR}/${pkg_name}") || exit 1
-    if [[ "$file_status" == check_failed:* ]]; then
+    if [[ "$file_status" == check_failed:* || "$file_status" == update_failed:* ]]; then
       printf '%s\t%s\n' "$pkg_name" "${FAILED_HOSTS[$pkg_name]}"
     fi
   done | LC_ALL=C sort
@@ -1850,8 +1884,12 @@ summary="Checked: $checked, Updated: $updated"
 [[ -z "$DRY_RUN" ]] || summary+=", Dry runs: $dry_runs"
 log_info "$summary, Errors: $errors"
 
-# Hand the statuses to the publish run
+# Hand the statuses, and the host of each failed update as hosts/<package>, to the publish run
 if [[ "$MODE" == "prepare" ]]; then
   mkdir -p "${WORK_DIR}/status"
   cp "${STATUS_DIR}"/* "${WORK_DIR}/status/"
+  for pkg_name in "${!FAILED_HOSTS[@]}"; do
+    mkdir -p "${WORK_DIR}/hosts"
+    printf '%s\n' "${FAILED_HOSTS[$pkg_name]}" >"${WORK_DIR}/hosts/${pkg_name}"
+  done
 fi

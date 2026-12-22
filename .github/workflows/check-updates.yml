@@ -672,7 +672,7 @@ jobs:
           done
           for name in "${!newest[@]}"; do
             src="handoffs/${prepared[$name]:-${newest[$name]}}"
-            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
+            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name" "hosts/$name")
             # The key files of the package, under no linked directory, at most 32 of 256 KiB in all
             dir="$src/prepared/$name"
             if [[ ! -L "$src/prepared" && ! -L "$dir" && ! -L "$dir/keys" && ! -L "$dir/keys/pgp" ]]; then
@@ -697,6 +697,7 @@ jobs:
               # The limits of Hand over in prepare
               case "$file" in
                 */base) max=64 ;;
+                hosts/*) max=256 ;;
                 status/* | */keys/pgp/*) max=65536 ;;
                 *) max=1048576 ;;
               esac
@@ -1683,13 +1684,14 @@ jobs:
             done <<<"$releases"
           fi
 
-      # Host issues rest on the statuses of check alone, so they close after a failed publish too,
-      # and before Create issues, which opens no package issue under an open host issue
+      # Host issues of failed checks rest on check alone, those of failed updates close after prepare, verify and publish
+      # succeeded or were skipped; they close before Create issues, which opens no package issue under them
       - name: Close resolved host issues
         if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPDATED: ${{ (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1714,15 +1716,16 @@ jobs:
           open=$(lib open_issues auto-update)
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
 
-          # Host issues close when fewer than HOST_ISSUE_MIN packages of the host failed to check
+          # Host issues close when fewer than HOST_ISSUE_MIN packages of the host failed to check, or to update
           hosts=$(lib failed_hosts "$STATUS_DIR")
-          failing=$(cut -d ' ' -f 1 <<<"$hosts")
-          host_re='^([a-z0-9.-]+): [0-9]+ packages failed to check$'
+          failing=$(cut -d ' ' -f 1,2 <<<"$hosts")
+          host_re='^([a-z0-9.-]+): [0-9]+ packages failed to (check|update)$'
           while read -r number title; do
             [[ "$title" == "❌ "* && "${title#"❌ "}" =~ $host_re ]] || continue
-            host=${BASH_REMATCH[1]}
-            grep -qxF -e "$host" <<<"$failing" && continue
-            comment=$(lib host_close_comment "$host" "$RUN_URL")
+            host=${BASH_REMATCH[1]} verb=${BASH_REMATCH[2]}
+            [[ "$verb" == check || "$UPDATED" == true ]] || continue
+            grep -qxF -e "$verb $host" <<<"$failing" && continue
+            comment=$(lib host_close_comment "$verb" "$host" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
           done <<<"$open"
 
@@ -1987,7 +1990,8 @@ jobs:
             done <<<"${numbered[update-notice]}"
           }
 
-          # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue
+          # The packages of a host with HOST_ISSUE_MIN or more failed checks share one issue, and so do those with
+          # HOST_ISSUE_MIN or more failed updates
           hosts=""
           [[ "$NOTICES_ONLY" == true ]] || hosts=$(lib failed_hosts "$STATUS_DIR")
           declare -A shared=() host_number=() host_names=() host_mark=() host_commented=() host_new=() host_unread=()
@@ -2001,24 +2005,25 @@ jobs:
           done
           # grep reads the names as fixed lines from this file
           printf '%s' "$unchecked" >"$RUNNER_TEMP/unchecked"
-          # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body,
-          # of the open issue of host $1; fails when GitHub gives no body, and the run leaves that issue as it is
+          # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body, of the open issue
+          # of key $1, check or update and a host; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
-            local body
+            local body verb host
+            read -r verb host <<<"$1"
             [[ -z "${host_unread[$1]:-}" ]] || return 1
             [[ -z "${host_number[$1]:-}" ]] || return 0
-            host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${1//./\\.}: [0-9]+ packages failed to check$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
+            host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${host//./\\.}: [0-9]+ packages failed to $verb$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
             if ! body=$(gh issue view "${host_number[$1]}" --json body --jq .body); then
               host_unread[$1]=1
               lost=$((lost + 1))
-              echo "::error::The run read no body of the issue of $1, so it leaves the issue as it is"
+              echo "::error::The run read no body of the issue of the failed packages of $host, so it leaves the issue as it is"
               return 1
             fi
             host_names[$1]=$(lib host_named <<<"$body")
             host_mark[$1]=$(printf '%s' "$body" | sha256sum | cut -c 1-16)
           }
           # Sets host_commented, the packages that comments of the workflow on the body the run read of the open
-          # issue of host $1 name, so a package that a rewrite of the body drops gets a comment again
+          # issue of key $1 name, so a package that a rewrite of the body drops gets a comment again
           read_host_comments() {
             local comments
             [[ -z "${host_commented[$1]+set}" ]] || return 0
@@ -2026,20 +2031,21 @@ jobs:
               --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))"); then
               host_unread[$1]=1
               lost=$((lost + 1))
-              echo "::error::The run read no comments of the issue of $1, so it leaves the issue as it is"
+              echo "::error::The run read no comments of the issue of the failed packages of ${1#* }, so it leaves the issue as it is"
               return 1
             fi
             host_commented[$1]=$(lib host_named <<<"$comments")
           }
-          # Rewrites the open issue of host $1 for its failed packages $2... when they differ from those it
-          # names, and names the new ones in a comment, which reaches the subscribers of the issue
+          # Rewrites the open issue of key $1, check or update and a host, for its failed packages $2... when they
+          # differ from those it names, and names the new ones in a comment, which reaches the subscribers of the issue
           host_open() {
-            local host="$1" pkg named counted body comment names
+            local key="$1" verb host pkg named counted body comment names
             local -a added=()
+            read -r verb host <<<"$key"
             shift
-            read_host_issue "$host" || return 0
-            named=$(grep -v '^counted ' <<<"${host_names[$host]}") || true
-            counted=$(sed -n 's/^counted //p' <<<"${host_names[$host]}")
+            read_host_issue "$key" || return 0
+            named=$(grep -v '^counted ' <<<"${host_names[$key]}") || true
+            counted=$(sed -n 's/^counted //p' <<<"${host_names[$key]}")
             if [[ -z "$counted" ]]; then
               for pkg in "$@"; do
                 grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
@@ -2048,9 +2054,9 @@ jobs:
             # Packages that the run left unchecked stay in the body, so such runs name the packages that join it in a
             # comment alone, as runs under the count do
             if grep -qxF -f "$RUNNER_TEMP/unchecked" <<<"$named"; then
-              ((${#added[@]} > 0)) && read_host_comments "$host" || return 0
+              ((${#added[@]} > 0)) && read_host_comments "$key" || return 0
               for pkg in "${added[@]}"; do
-                grep -qxF -e "$pkg" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg"
+                grep -qxF -e "$pkg" <<<"${host_commented[$key]}" || host_new[$key]+=" $pkg"
               done
               return 0
             fi
@@ -2064,26 +2070,26 @@ jobs:
               ((${#added[@]} > 0 || names != $#)) || return 0
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
-            printf '%s' "$body" | lib issue_write issue edit "${host_number[$host]}" \
-              --title "❌ $host: $# packages failed to check" --body-file - || (($? == 3))
+            printf '%s' "$body" | lib issue_write issue edit "${host_number[$key]}" \
+              --title "❌ $host: $# packages failed to $verb" --body-file - || (($? == 3))
             ((${#added[@]} > 0)) || return 0
-            comment=$(lib host_added_comment "$host" "$RUN_URL" "" "${added[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
+            comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "" "${added[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
           }
-          while read -r host packages; do
+          while read -r verb host packages; do
             [[ -n "$host" ]] || continue
             read -ra list <<<"$packages"
             for pkg_name in "${list[@]}"; do
               shared[$pkg_name]=1
             done
             use_label auto-update d73a4a "Automated update failure"
-            if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
-              echo "Issue already open for $host"
-              [[ "$NEWER" == true ]] || host_open "$host" "${list[@]}"
+            if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to $verb" <<<"${titles[auto-update]}"; then
+              echo "Issue of the failed packages of $host already open"
+              [[ "$NEWER" == true ]] || host_open "$verb $host" "${list[@]}"
               continue
             fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "${list[@]}")
-            create_issue auto-update "❌ $host: ${#list[@]} packages failed to check" "$body"
+            create_issue auto-update "❌ $host: ${#list[@]} packages failed to $verb" "$body"
             # The packages of a refused host issue get issues of their own below
             if [[ "$created" != true ]]; then
               for pkg_name in "${list[@]}"; do
@@ -2109,16 +2115,18 @@ jobs:
                   comment_failure "$pkg_name" "$status_file"
                   continue
                 fi
-                # The open issue of its host holds the failed check of a package, also in a run that
-                # left packages of the host unchecked and so counted fewer than HOST_ISSUE_MIN of them
+                # The open issue of its host for its kind holds the failed check or update of a package, also in a run
+                # that left packages of the host unchecked and so counted fewer than HOST_ISSUE_MIN of them
                 host=$(lib failure_host "$status_file")
-                if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to check" <<<"${titles[auto-update]}"; then
-                  echo "Issue of $host open, so $pkg_name gets none"
-                  # The run checked too few packages of the host to rewrite its issue, so a comment names the new ones
-                  if [[ "$NEWER" != true ]] && read_host_issue "$host"; then
-                    if [[ "${host_names[$host]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$host]}" &&
-                      read_host_comments "$host"; then
-                      grep -qxF -e "$pkg_name" <<<"${host_commented[$host]}" || host_new[$host]+=" $pkg_name"
+                verb=${kind%_failed}
+                if [[ -n "$host" ]] && grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to $verb" <<<"${titles[auto-update]}"; then
+                  echo "Issue of the failed packages of $host open, so $pkg_name gets none"
+                  key="$verb $host"
+                  # The run counted too few packages of the host to rewrite its issue, so a comment names the new ones
+                  if [[ "$NEWER" != true ]] && read_host_issue "$key"; then
+                    if [[ "${host_names[$key]}" != *"counted "* ]] && ! grep -qxF -e "$pkg_name" <<<"${host_names[$key]}" &&
+                      read_host_comments "$key"; then
+                      grep -qxF -e "$pkg_name" <<<"${host_commented[$key]}" || host_new[$key]+=" $pkg_name"
                     fi
                   fi
                   continue
@@ -2172,10 +2180,11 @@ jobs:
                 ;;
             esac
           done
-          for host in "${!host_new[@]}"; do
-            read -ra list <<<"${host_new[$host]}"
-            comment=$(lib host_added_comment "$host" "$RUN_URL" "${host_mark[$host]}" "${list[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$host]}" --body-file - || (($? == 3))
+          for key in "${!host_new[@]}"; do
+            read -ra list <<<"${host_new[$key]}"
+            read -r verb host <<<"$key"
+            comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "${host_mark[$key]}" "${list[@]}")
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
           done
 
           # Packages published without some arches have one issue, whatever version its title names

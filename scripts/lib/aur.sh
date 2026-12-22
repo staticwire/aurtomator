@@ -33,6 +33,16 @@ aur_git_ssh() {
   export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes"
 }
 
+# Print URL $1 of a git repo, or for an AUR repo over ssh the https URL of the same repo, since
+# host memory names the hosts of https URLs alone
+aur_request_url() {
+  if [[ "$1" == ssh://aur@aur.archlinux.org/* ]]; then
+    printf 'https://aur.archlinux.org/%s\n' "${1#ssh://aur@aur.archlinux.org/}"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
 # AURTOMATOR_RETRY_DELAY seconds apart
 aur_clone() {
@@ -44,7 +54,7 @@ aur_clone() {
     no_hooks+=(--config "hook.$event.enabled=false")
   done
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
-  git_request_begin "$1" || return 1
+  git_request_begin "$(aur_request_url "$1")" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
@@ -294,7 +304,7 @@ aur_others() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay key sign_key key_list
+  local dir="$1" version="$2" message attempt delay key sign_key key_list url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
@@ -337,12 +347,16 @@ aur_commit_push() {
     }
   fi
 
+  url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=""
+  git_request_begin "$(aur_request_url "$url")" || return 1
   # The AUR takes master alone, and the push config of the user does not apply
   for attempt in 1 2 3; do
     if git -C "$dir" -c push.gpgSign=false -c push.pushOption= push origin HEAD:refs/heads/master; then
+      request_end
       return 0
     fi
     if [[ "$attempt" -eq 3 ]]; then
+      request_end 1
       log_err "git push to AUR failed after 3 attempts"
       return 1
     fi
