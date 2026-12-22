@@ -7847,16 +7847,18 @@ EOF
 }
 
 # Errors hold text of upstream, so each goes in a code span without backticks, where @ mentions no one
-@test "grouped_issue_body: lists each package with the first line of its error" {
+@test "grouped_issue_body: lists each package with the end of its error in one line" {
   mkdir -p "$TEST_TMPDIR/st"
   printf 'check_failed: `boom` @octocat [x](https://evil.example)\nsecond line\n' >"$TEST_TMPDIR/st/c"
   echo "update_failed: $(printf 'x%.0s' {1..300})" >"$TEST_TMPDIR/st/d"
-  run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run c d
+  printf 'update_failed: [first 120 bytes cut]\nof makepkg\nreason\n' >"$TEST_TMPDIR/st/e"
+  run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run c d e
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in https://example.invalid/run. The log of its step Write the run summary holds each whole error." ]
-  [ "${lines[1]}" = "- \`c\`: \`'boom' @octocat [x](https://evil.example)\`" ]
-  [ "${lines[2]}" = "- \`d\`: \`$(printf 'x%.0s' {1..200})\`" ]
-  [ "${lines[3]}" = "Auto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML." ]
+  [ "${lines[1]}" = "- \`c\`: \`'boom' @octocat [x](https://evil.example) / second line\`" ]
+  [ "${lines[2]}" = "- \`d\`: \`...$(printf 'x%.0s' {1..197})\`" ]
+  [ "${lines[3]}" = "- \`e\`: \`of makepkg / reason\`" ]
+  [ "${lines[4]}" = "Auto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML." ]
 }
 
 # GitHub refuses an issue body past 65536 characters

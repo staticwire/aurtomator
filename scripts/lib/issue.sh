@@ -631,17 +631,20 @@ issue_write() {
 # Print the body of the issue for failed packages $3 on, whose statuses are in directory $1, that the run $2
 # had no writes left for; errors hold text of upstream, so each goes in a code span without backticks
 grouped_issue_body() {
-  local dir=$1 run=$2 name error entry head foot left items="" kept=0 LC_ALL=C.UTF-8
+  local dir=$1 run=$2 name error entry head foot left items="" kept=0 LC_ALL=C.UTF-8 re=$'^\\[first [0-9]+ bytes cut\\]\n'
   shift 2
   head="The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in $run. The log of its step Write the run summary holds each whole error."$'\n\n'
   foot=$'\nAuto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML.\n'
   for name in "$@"; do
-    error=""
-    IFS= read -r error <"$dir/$name" || true
+    error=$(<"$dir/$name") || error=""
     error=${error#*: }
+    # Output of a tool can stand before the reason and its details after it, so the end shows
+    [[ ! "$error" =~ $re ]] || error=${error#*$'\n'}
+    error=${error//$'\n'/ / }
     error=${error//\`/\'}
+    ((${#error} <= 200)) || error="...${error: -197}"
     # shellcheck disable=SC2016 # Markdown code, not expansions
-    printf -v entry -- '- `%s`: `%s`\n' "$name" "${error:0:200}"
+    printf -v entry -- '- `%s`: `%s`\n' "$name" "$error"
     _issue_item_fits "$head$items$foot" "$entry" || break
     items+=$entry
     kept=$((kept + 1))
