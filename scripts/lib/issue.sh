@@ -75,11 +75,21 @@ only_waits() {
 # Print text $1 as a code block, where links, images and mentions do not
 # render. Longer texts keep their last $2 characters, 4000 by default.
 _code_block() {
-  local text="$1" fence='```' limit="${2:-4000}"
+  local text="$1" fence='```' limit="${2:-4000}" cut=0 gone="" re=$'^\\[first ([0-9]+) bytes cut\\]\n'
   # In the C locale of the job containers, bash counts bytes
   local LC_ALL=C.UTF-8
   if ((${#text} > limit)); then
-    text="[first $((${#text} - limit)) characters cut]"$'\n'"${text:${#text}-limit}"
+    # last_bytes of check-all.sh cuts an error too, and its count takes in the bytes cut here
+    if [[ "$text" =~ $re ]]; then
+      cut=${BASH_REMATCH[1]}
+      text=${text#*$'\n'}
+    fi
+    if ((${#text} > limit)); then
+      gone=${text:0:${#text}-limit}
+      text=${text:${#text}-limit}
+    fi
+    LC_ALL=C
+    text="[first $((cut + ${#gone})) bytes cut]"$'\n'"$text"
   fi
   # No run of backticks in the text can close a longer fence
   while [[ "$text" == *"$fence"* ]]; do

@@ -7985,13 +7985,27 @@ EOF
   echo "update_failed: HEAD${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[5]}" = "[first 4 characters cut]" ]
+  [ "${lines[5]}" = "[first 4 bytes cut]" ]
   [ "${lines[6]}" = "$tail" ]
 
   # Errors of exactly 4000 characters stay whole
   echo "update_failed: ${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "${lines[5]}" = "$tail" ]
+}
+
+# The scripts keep the last bytes of an error, under a line that counts the others
+@test "host_issue_body: counts the bytes that the script and the issue cut" {
+  local i packages=()
+  mkdir -p "$TEST_TMPDIR/st"
+  for ((i = 1; i <= 60; i++)); do
+    printf 'update_failed: [first 91234 bytes cut]\n%s\n' "$(printf 'x%.0s' {1..3850})" >"$TEST_TMPDIR/st/q$i"
+    packages+=("q$i")
+  done
+  run host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "[first "([0-9]+)" bytes cut]"$'\n'(x+)$'\n' ]]
+  [ "$((BASH_REMATCH[1] + ${#BASH_REMATCH[2]}))" -eq $((91234 + 3850)) ]
 }
 
 @test "failure_issue_body: cuts a long error by characters in the C locale" {
@@ -8002,7 +8016,7 @@ EOF
   LC_ALL=C
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[5]}" = "[first 2 characters cut]" ]
+  [ "${lines[5]}" = "[first 2 bytes cut]" ]
   [ "${lines[6]}" = "$tail" ]
   printf '%s' "$output" | iconv -f UTF-8 -t UTF-8 >/dev/null
   # The caller keeps its locale
@@ -8026,7 +8040,7 @@ EOF
   echo "update_failed: ${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines close_comment "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[3]}" = "[first 15 characters cut]" ]
+  [ "${lines[3]}" = "[first 15 bytes cut]" ]
   [ "${lines[4]}" = "$tail" ]
 }
 
@@ -8256,14 +8270,14 @@ numbered() {
   mapfile -t packages < <(numbered 5 p)
   run --keep-empty-lines host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
   [ "$status" -eq 0 ]
-  [ "${lines[7]}" = "[first 4 characters cut]" ]
-  [ "$(grep -c '^\[first 4 characters cut\]$' <<<"$output")" -eq 5 ]
+  [ "${lines[7]}" = "[first 4 bytes cut]" ]
+  [ "$(grep -c '^\[first 4 bytes cut\]$' <<<"$output")" -eq 5 ]
   long_failures 20 p 4004
   mapfile -t packages < <(numbered 20 p)
   run host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -c '^Package: `p[0-9]*`$' <<<"$output")" -eq 20 ]
-  [ "$(grep -c '^\[first 10[0-9][0-9] characters cut\]$' <<<"$output")" -eq 20 ]
+  [ "$(grep -c '^\[first 10[0-9][0-9] bytes cut\]$' <<<"$output")" -eq 20 ]
   [[ "$output" != *"no room"* ]]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000 && ${#output} > 59900))
@@ -8289,7 +8303,7 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ "$(body_packages "$output")" -eq 1000 ]
   [[ "$output" == *$'\n\nThis issue has no room for the errors of `package-name-of-30-characters-'*$'` and `package-name-of-30-characters-1000`.\n\nAuto-created by update workflow,'* ]]
-  [ "$(grep -c '^Package: `' <<<"$output")" -eq 41 ]
+  [ "$(grep -c '^Package: `' <<<"$output")" -eq 42 ]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000))
 }
