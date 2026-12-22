@@ -7658,12 +7658,19 @@ moved_statuses() {
 
 # Names of sources and tags come from the AUR and from upstream
 @test "moved_issue_body: puts the names of other sources and tags in code spans they cannot close" {
-  moved_statuses 1.1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
+  moved_statuses 1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
   GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
   [ "$status" -eq 0 ]
-  [ "${lines[1]}" = 'Published version: `0.16.0-1.1`' ]
+  [ "${lines[1]}" = 'Published version: `0.16.0-1`' ]
   [ "${lines[3]}" = 'The sha256 of ``x`y`.tar.gz`` in the AUR does not match its source.' ]
-  [[ "$output" == *'To publish `0.16.0` from these sources, add the lines to'* ]]
+  [[ "$output" == *'To publish `0.16.0-2` from these sources, add the lines to'* ]]
+}
+
+@test "moved_issue_body: gives no accept_moved lines for a pkgrel that no rebuild takes" {
+  moved_statuses 1.1 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`0.16.0-1.1`'*'<!-- aur: '* && "$output" != *accept_moved* && "$output" != *'removes the lines'* ]]
 }
 
 # === others_issue_body ===

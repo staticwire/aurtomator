@@ -136,6 +136,7 @@ _line_field() {
 moved_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
   local cause from next block close source_assets aur_value upstream_value names=""
+  local foot="The run that publishes the accepted source removes the lines and closes this issue."
   version=$(<"$1")
   version=${version#moved: }
   rel=$(_line_field "$dir/_moved" "$pkg" 2)
@@ -204,10 +205,14 @@ moved_issue_body() {
   close=$(printf 'To publish `%s` from %s, add the lines to [`packages/%s.yml`](https://github.com/%s/edit/%s/packages/%s.yml):\n\n```yaml\n%s\n```' \
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
+  if [[ "$next" == "$version" ]]; then
+    close="Rebuilds need an integer \`pkgrel\`, and the AUR has \`$version-$rel\`. Push a \`PKGBUILD\` with the upstream checksums and an integer \`pkgrel\` to the AUR by hand."
+    foot="The run that finds the upstream checksums in the AUR closes this issue."
+  fi
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
+  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. %s\n<!-- aur: %s -->\n' \
     "$pkg" "$version" "$rel" "$2" "$cause" "$aur_value" "$upstream_value" "$close" \
-    "$head"
+    "$foot" "$head"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
