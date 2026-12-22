@@ -9825,6 +9825,8 @@ write_srcinfo_line() {
   [ "$status" -eq 0 ]
   run _bump_version "https://example.com/1.2/demo-1.2.3/dep-1.2.9/1.2.3.tar.gz" 1.2.3 1.3.0 "" "" ""
   [ "$output" = "https://example.com/1.3/demo-1.3.0/dep-1.2.9/1.3.0.tar.gz" ]
+  run _bump_version "https://example.com/demo-1.2.3.7z" 1.2.3 1.3.0
+  [ "$output" = "https://example.com/demo-1.3.0.7z" ]
 }
 
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
@@ -9892,12 +9894,23 @@ hash_source() {
 }
 
 @test "_bump_version: keeps the part after the last plus sign that is no commit hash in both versions" {
-  run _bump_version "https://example.com/21/demo-28+21.tar.gz" 28+21 28+22
-  [ "$output" = "https://example.com/21/demo-28+22.tar.gz" ]
-  run _bump_version "https://example.com/ce29402fe272/demo.tar.gz" 1.0+ce29402fe272 1.1+22
-  [ "$output" = "https://example.com/ce29402fe272/demo.tar.gz" ]
-  run _bump_version "https://example.com/21/demo.tar.gz" 28+21 29+ce29402fe272
-  [ "$output" = "https://example.com/21/demo.tar.gz" ]
+  local pair old line long
+  long=$(printf 'a%.0s' {1..40})
+  for pair in "28+21 28+22" "28+21 29+ce29402fe272" "1.0+ce29402fe272 1.1+22" "1.0+123456 1.1+123457" \
+    "1.0+${long}a 1.1+${long}b" "1.0+rc1234567 1.1+rc1234568" "1.0+1234567rc 1.1+1234568rc"; do
+    old=${pair% *}
+    line="https://example.com/${old##*+}/demo.tar.gz"
+    echo "$pair"
+    run _bump_version "$line" "$old" "${pair#* }"
+    [ "$output" = "$line" ]
+  done
+  # Hashes hold 7 to 40 digits
+  for pair in "1.0+ce29402 1.1+7cc75ff" "1.0+$long 1.1+${long//a/b}"; do
+    old=${pair% *}
+    echo "$pair"
+    run _bump_version "https://example.com/${old##*+}/demo.tar.gz" "$old" "${pair#* }"
+    [ "$output" = "https://example.com/${pair##*+}/demo.tar.gz" ]
+  done
 }
 
 @test "check_prepared_srcinfo: replaces each version form once" {
