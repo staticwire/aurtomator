@@ -191,7 +191,7 @@ _python_unmet_one() {
       if ((rc == 2)); then
         printf 'notice\t%s, which PEP 440 cannot compare\n' "$text"
       elif ((rc == 1)); then
-        # Upper caps that Arch exceeds give a notice: Arch ships such pairs, as sympy and mpmath
+        # Failed <, <= and != give a notice, since Arch ships such pairs, as sympy and mpmath; ~= holds
         action=notice
         [[ ",$PEP440_FAILED" != *,[\>=~]* ]] || action=hold
         printf '%s\t%s\n' "$action" "$text"
