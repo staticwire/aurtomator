@@ -658,8 +658,12 @@ _bump_version() {
       # component before a dot and a digit is part of another, as in dep-1.2.9
       if ((i == hash)); then
         [[ "$before" != [0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
-      elif [[ "$before" == [0-9.] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
+      elif [[ "$before" == [0-9] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
         continue
+      elif [[ "$before" == . ]]; then
+        # Names can join words and the whole version with dots, as Demo.Reader.1.2.3.AppImage
+        # does; demo.1 is a man page
+        [[ "$i" == 0 && "${olds[0]}" == *.* && "${lead:${#1}-${#rest}-1:1}" == [A-Za-z] ]] || continue
       fi
       out+="${news[$i]}"
       rest="${rest:${#olds[$i]}}"

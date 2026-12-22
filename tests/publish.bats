@@ -9829,6 +9829,31 @@ write_srcinfo_line() {
   [ "$output" = "https://example.com/demo-1.3.0.7z" ]
 }
 
+@test "check_prepared_srcinfo: accepts the version after a letter and a dot" {
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 1.3.1 "source = https://example.com/v1.3.1/Demo.Reader.1.3.1.AppImage"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.4.2 "source = https://example.com/v2.4.2/Demo.Reader.2.4.2.AppImage"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.4.2
+  [ "$status" -eq 0 ]
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.4.2 "source = https://example.com/v2.4.2/Demo.Reader.1.3.1.AppImage"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.4.2
+  [ "$status" -eq 1 ]
+}
+
+@test "_bump_version: replaces the whole version alone after a letter and a dot" {
+  local line
+  run _bump_version "Demo.1.3.1.zip" 1.3.1 2.4.2
+  [ "$output" = "Demo.2.4.2.zip" ]
+  # The last line holds an e with an acute accent, a letter outside ASCII
+  for line in 2.1.3.1 x-.1.3.1 .1.3.1 libdemo.so.1.3 demo.1_3_1 $'\xc3\xa9.1.3.1'; do
+    echo "$line"
+    LC_ALL=C.UTF-8 run _bump_version "$line" 1.3.1 2.4.2
+    [ "$output" = "$line" ]
+  done
+  # Man pages end in a dot and a section
+  run _bump_version "demo.1" 1 2
+  [ "$output" = "demo.1" ]
+}
+
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
   write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.13.0+dev+1853+g6edb38ca98 "provides = neovim=0.13.0"
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.14.0+dev+5+gabcdef0 "provides = neovim=0.14.0"
