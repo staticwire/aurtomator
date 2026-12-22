@@ -8416,6 +8416,30 @@ make_staged_aur_clone() {
   [ "$(cat "$TEST_TMPDIR/sleeps")" = $'5\n5\n5\n5' ]
 }
 
+# The AUR takes pushes over ssh, and host memory names the hosts of https URLs
+@test "aur_clone and aur_commit_push: count a request to the AUR over ssh under its host" {
+  mock_sleep_and_clone
+  printf '#!/usr/bin/env bash\nif [[ " $* " == *" clone "* || "$*" == *" push"* ]]; then\n  echo "$*" >>"%s/remote-calls"\n  exit 128\nfi\nexec /usr/bin/git "$@"\n' "$TEST_TMPDIR" >"$MOCK_DIR/git"
+  make_unpushable_repo
+  git -C "$TEST_TMPDIR/clone" remote add origin ssh://aur@aur.archlinux.org/demo.git
+  keep_host_memory
+  AURTOMATOR_RETRY_DELAY=0 run aur_clone ssh://aur@aur.archlinux.org/demo.git "$TEST_TMPDIR/other"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$AURTOMATOR_HOSTS_DIR/failed")" = https://aur.archlinux.org/demo.git ]
+  rm "$AURTOMATOR_HOSTS_DIR/failed"
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/clone" 1.0.0 test
+  [ "$status" -eq 1 ]
+  [ "$(cat "$AURTOMATOR_HOSTS_DIR/failed")" = https://aur.archlinux.org/demo.git ]
+  # Silent hosts of the AUR get no push
+  rm "$TEST_TMPDIR/remote-calls"
+  echo aur.archlinux.org >"$AURTOMATOR_HOSTS_DIR/silent"
+  git -C "$TEST_TMPDIR/clone" update-ref -d HEAD
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/clone" 1.0.0 test
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"aur.archlinux.org did not answer earlier in this run"* ]]
+  [ ! -e "$TEST_TMPDIR/remote-calls" ]
+}
+
 # === _plain_value ===
 
 @test "_plain_value: reads a value in quotes or before a comment as bash does" {
