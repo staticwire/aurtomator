@@ -1168,14 +1168,19 @@ remote_tags() {
   return "$rc"
 }
 
-# Print the tag names of GitHub repository $1, owner/repo, as remote_tags with its $2, with GITHUB_TOKEN
-# when it is set. git reads the token from the environment, because ps shows arguments.
+# Print the tag names of GitHub repository $1, owner/repo, as remote_tags with its $2. GITHUB_TOKEN goes in
+# the environment, hidden from ps, after the GIT_CONFIG_COUNT keys, so insteadOf and proxy of the user stay.
 github_tags() {
   (
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
-      GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-      export GIT_CONFIG_VALUE_0
+      local n=${GIT_CONFIG_COUNT:-0} basic
+      if [[ ! "$n" =~ ^[0-9]+$ ]]; then
+        echo "GIT_CONFIG_COUNT is no number: $n" >&2
+        return 1
+      fi
+      basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0) || return 1
+      export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/.extraHeader"
+      export "GIT_CONFIG_VALUE_$((10#$n))=Authorization: Basic $basic" GIT_CONFIG_COUNT=$((10#$n + 1))
     fi
     remote_tags "https://github.com/$1.git" "${2:-}"
   )
