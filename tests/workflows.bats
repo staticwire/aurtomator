@@ -471,11 +471,11 @@ EOF
     'echo "$(date)" 2>/dev/null' 'printf "%s" "$(date)" >&2' 'cd "$(dirname "$0")"')
   local -a refused=('cat "$(date)"' 'echo "$(date)" >file' 'printf x >>"$(date)"' 'for x in $(date); do :; done'
     'X=$(date) true' 'cd "$(date)"' 'cd "$(dirname "$0" | cat)"' 'printf "%s" "$(date)" 2>&1 >>file' 'cat "$(' '  echo "$(date)"'
-    ')" "$(date)" <"$(date)"' 'log_err "$(cat "$(date)")"')
+    ')" "$(date)" <"$(date)"' 'log_err "$(cat "$(date)")"' 'cd "$(dirname "$0"; date)"' '>"$(date)"')
   local -a named=('1: $(...) in an argument' '2: $(...) in an argument' '3: $(...) in a redirect'
     '4: $(...) in the list of a for loop' '5: $(...) in an assignment before a command' '6: $(...) in an argument'
     '7: $(...) in an argument' '8: $(...) in an argument' '9: $(...) in an argument' '11: $(...) in a redirect'
-    '11: $(...) in an argument' '12: $(...) in an argument')
+    '11: $(...) in an argument' '12: $(...) in an argument' '13: $(...) in an argument' '14: $(...) in a redirect')
   shfmt_bin=$(command -v shfmt)
   mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
   printf '%s\n' "${passed[@]}" '[[ -n "$x" ]]' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
