@@ -1547,20 +1547,20 @@ check_rules() {
   check_files "$cores" rules ""
 }
 
-# Check each entry of maintainers/ directory $1 as publish takes it, and count the bad ones in BAD_KEYS
+# Check each entry of maintainers/ directory $1 as verify takes it, and count the bad ones in BAD_KEYS
 check_maintainers() {
   local dir="$1" ring path entry why
   local -a paths
   BAD_KEYS=0
   [[ -e "$dir" || -L "$dir" ]] || return 0
   if [[ -L "$dir" || ! -d "$dir" ]]; then
-    log_err "maintainers/: a link or no directory, so publish trusts none of its keys"
+    log_err "maintainers/: a link or no directory, so verify trusts none of its keys"
     BAD_KEYS=1
     return 0
   fi
   nul_fields paths find "$dir" -mindepth 1 -maxdepth 1 -print0 || exit 1
   if ((${#paths[@]} > AUR_MAINTAINERS_MAX)); then
-    log_err "maintainers/: ${#paths[@]} entries, past the $AUR_MAINTAINERS_MAX that publish takes"
+    log_err "maintainers/: ${#paths[@]} entries, past the $AUR_MAINTAINERS_MAX that verify takes"
     BAD_KEYS=1
     return 0
   fi
@@ -1704,7 +1704,7 @@ if [[ "${1:-}" == --maintainers ]]; then
     log_err "The check of maintainers/ failed"
     exit 1
   fi
-  log_ok "maintainers/ holds no entry that publish refuses"
+  log_ok "maintainers/ holds no entry that verify refuses"
   exit 0
 fi
 

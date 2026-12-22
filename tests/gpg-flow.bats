@@ -846,7 +846,7 @@ EOF
   [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
 }
 
-@test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
+@test "aur_others: lists the commits of a key whose file of maintainers/ verify refuses" {
   local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere" kind
   source "$TEST_TMPDIR/scripts/lib.sh"
   own_commit 1.0.0
