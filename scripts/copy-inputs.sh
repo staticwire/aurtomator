@@ -34,6 +34,7 @@ take() {
 handoff_max() {
   case "$1" in
     */base) echo 64 ;;
+    hosts/*) echo 256 ;;
     status/* | rules/* | */keys/pgp/*) echo 65536 ;;
     *) echo 1048576 ;;
   esac
@@ -133,11 +134,11 @@ else
         echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'builder' gets none of them"
       fi
     done
-    (cd "$HANDOFF" && find prepared status rules -type f -print0 2>/dev/null || true) |
+    (cd "$HANDOFF" && find prepared status rules hosts -type f -print0 2>/dev/null || true) |
       while IFS= read -r -d '' f; do
         # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
         if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
-          [[ "$f" =~ ^(status/(${name_re}|_unverified|_moved)|rules/${name_re})$ ]]; then
+          [[ "$f" =~ ^(status/(${name_re}|_unverified|_moved)|rules/${name_re}|hosts/${name_re})$ ]]; then
           [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
           take "$HANDOFF/$f" "handoff/$f" "$(handoff_max "$f")"
         fi

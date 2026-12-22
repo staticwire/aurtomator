@@ -23,11 +23,12 @@ take() {
     echo "::warning::$1 is larger than $3 bytes, so 'Hand over' skips it"
   fi
 }
-# No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base holds
-# one commit id, a status keeps at most 3900 bytes of an error, and keys are export-minimal
+# No real file comes near these sizes: the AUR takes no blob above 256,000 bytes, base and hosts/ hold
+# one commit id or host, a status keeps at most 3900 bytes of an error, and keys are export-minimal
 handoff_max() {
   case "$1" in
     */base) echo 64 ;;
+    hosts/*) echo 256 ;;
     status/* | */keys/pgp/*) echo 65536 ;;
     *) echo 1048576 ;;
   esac
@@ -55,12 +56,12 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
       echo "::warning::handoff/prepared/$name/keys/pgp holds $count key files of $bytes bytes, past 32 files or 262144 bytes, so 'Hand over' takes none of them"
     fi
   done
-  # find follows no link. It fails on a missing prepared/ or status/, and the step goes on.
-  (cd "$WORK/handoff" && find prepared status -type f -print0 2>/dev/null || true) |
+  # find follows no link. It fails on a missing prepared/, status/ or hosts/, and the step goes on.
+  (cd "$WORK/handoff" && find prepared status hosts -type f -print0 2>/dev/null || true) |
     while IFS= read -r -d '' f; do
       # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
       if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
-        [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]]; then
+        [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]] || [[ "$f" =~ ^hosts/(${name_re})$ ]]; then
         # Packages of prepare hand over their own files alone
         [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
         [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue

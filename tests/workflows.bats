@@ -2028,6 +2028,22 @@ run_take_step() {
   done
 }
 
+@test "check-updates: verify takes the host of a failed update from the attempt of its status" {
+  local dir="$BATS_TEST_TMPDIR/ws/handoffs"
+  add_attempt 2 foo new
+  mkdir -p "$dir/1/status" "$dir/1/hosts"
+  echo "update_failed: clone" | tee "$dir/1/status/foo" "$dir/1/status/bar" "$dir/1/status/baz" >/dev/null
+  echo github.com >"$dir/1/hosts/foo"
+  echo aur.archlinux.org >"$dir/1/hosts/bar"
+  printf '%0257d' 0 >"$dir/1/hosts/baz"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoffs/1/hosts/baz is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1" && find hosts -type f' _ "$BATS_TEST_TMPDIR/ws/handoff"
+  [ "$output" = hosts/bar ]
+  [ "$(cat "$BATS_TEST_TMPDIR/ws/handoff/hosts/bar")" = aur.archlinux.org ]
+}
+
 @test "check-updates: verify takes nothing without handoffs" {
   run run_take_step
   [ "$status" -eq 0 ]
@@ -2727,6 +2743,23 @@ make_builder_inputs() {
   [ "$(stat -c %a "$work/handoff/prepared/foo/PKGBUILD")" = "644" ]
 }
 
+@test "run-as-builder: gives builder the host of each failed update within 256 bytes" {
+  local work="$BATS_TEST_TMPDIR/work" ho="$BATS_TEST_TMPDIR/data/handoff"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  mkdir -p "$ho/hosts/sub"
+  echo aur.archlinux.org >"$ho/hosts/foo"
+  printf '%0257d' 0 >"$ho/hosts/bar"
+  echo x | tee "$ho/hosts/_x" "$ho/hosts/sub/x" >/dev/null
+  ln -s "$BATS_TEST_TMPDIR/secret" "$ho/hosts/baz"
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/hosts/bar is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1/handoff" && find hosts -type f' _ "$work"
+  [ "$output" = hosts/foo ]
+  [ "$(cat "$work/handoff/hosts/foo")" = aur.archlinux.org ]
+}
+
 # verify gets no status/ from a prepare in which no update failed
 @test "run-as-builder: copies a handoff without statuses" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work"
@@ -3393,6 +3426,28 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   [ "$output" = $'./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/foo' ]
   [ "$(stat -c %a "$BATS_TEST_TMPDIR/data/upload/prepared/foo/PKGBUILD")" = "644" ]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" = "updated: 2.0" ]
+}
+
+@test "check-updates: Hand over takes the host of each failed update within 256 bytes" {
+  local work="$BATS_TEST_TMPDIR/work"
+  echo secret >"$BATS_TEST_TMPDIR/secret"
+  make_handoff
+  mkdir -p "$work/handoff/hosts/sub"
+  echo aur.archlinux.org >"$work/handoff/hosts/foo"
+  echo github.com >"$work/handoff/hosts/bar"
+  echo x | tee "$work/handoff/hosts/_x" "$work/handoff/hosts/sub/x" >/dev/null
+  HAND_OVER_PACKAGE=foo run_hand_over_step
+  [ "$status" -eq 0 ]
+  run bash -c 'cd "$1/upload" && find hosts -type f' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = hosts/foo ]
+  [ "$(cat "$BATS_TEST_TMPDIR/data/upload/hosts/foo")" = aur.archlinux.org ]
+  printf '%0257d' 0 >"$work/handoff/hosts/foo"
+  ln -s "$BATS_TEST_TMPDIR/secret" "$work/handoff/hosts/baz"
+  run_hand_over_step
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::warning::handoff/hosts/foo is larger than 256 bytes"* ]]
+  run bash -c 'cd "$1/upload" && find hosts -type f' _ "$BATS_TEST_TMPDIR/data"
+  [ "$output" = hosts/bar ]
 }
 
 @test "check-updates: Hand over takes only the package of its job" {

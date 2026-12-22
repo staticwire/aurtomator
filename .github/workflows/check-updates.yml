@@ -672,7 +672,7 @@ jobs:
           done
           for name in "${!newest[@]}"; do
             src="handoffs/${prepared[$name]:-${newest[$name]}}"
-            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name")
+            files=("prepared/$name/PKGBUILD" "prepared/$name/.SRCINFO" "prepared/$name/base" "status/$name" "hosts/$name")
             # The key files of the package, under no linked directory, at most 32 of 256 KiB in all
             dir="$src/prepared/$name"
             if [[ ! -L "$src/prepared" && ! -L "$dir" && ! -L "$dir/keys" && ! -L "$dir/keys/pgp" ]]; then
@@ -697,6 +697,7 @@ jobs:
               # The limits of Hand over in prepare
               case "$file" in
                 */base) max=64 ;;
+                hosts/*) max=256 ;;
                 status/* | */keys/pgp/*) max=65536 ;;
                 *) max=1048576 ;;
               esac
