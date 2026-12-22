@@ -4,7 +4,7 @@ title: Issues
 
 Job `status` of the workflow opens and closes issues in your repository after every run in which `check` succeeded. Run pages list it as `check-updates / status`. It reads the final status of each package: that of `publish` when `publish` handed over its statuses, and that of `check` otherwise, as after a `publish` job that failed before it reached the packages.
 
-Before it touches issues, the job writes the run summary, which the run page shows under `check-updates / status summary`: counts of all packages and of those up to date, the other packages in a table with their README labels, and the errors of failed packages for as many as 1,000,000 bytes hold, since GitHub shows no summary of a step past 1 MiB. The log of the step Write the run summary holds the last 3900 bytes of each error, and the log of `prepare` or `publish` the whole output of a failed update.
+Before it touches issues, the job writes the run summary, which the run page shows under `check-updates / status summary`: counts of all packages and of those up to date, the other packages in a table with their README labels, and the errors of failed packages for as many as 1,000,000 bytes hold, since GitHub shows no summary of a step past 1 MiB. The line `Not checked in this run:` names the packages that the check left out. The log of the step Write the run summary holds the last 3900 bytes of each error, and the log of `prepare` or `publish` the whole output of a failed update.
 
 | Title | Label | Opens on | Closes on |
 |---|---|---|---|
