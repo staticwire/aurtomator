@@ -815,7 +815,7 @@ _bumped_any_rel() {
 _moves_version() {
   local line="$1" bumped
   [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
-  if [[ "$line" == *"${2:0:1}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
+  if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
     bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
     [[ "$bumped" == "$line" ]] || return 0
   fi

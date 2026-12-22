@@ -10029,6 +10029,12 @@ write_srcinfo_lookalike() {
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.1.0"
   run check_prepared_srcinfo "depends=('glibc>=2.0.1')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 0 ]
+  # The hash after the last + shares no character with the start of the version
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 1.0+ce29402fe272 "source = https://example.com/ce29402fe272.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 1.1+7cc75ff7579a "source = https://example.com/7cc75ff7579a.tar.gz"
+  run check_prepared_srcinfo "_commit=ce29402fe272" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1+7cc75ff7579a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps: _commit=ce29402fe272."* ]]
 }
 
 # Sources that hold the old version as text download the old file at every update
