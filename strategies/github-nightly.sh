@@ -76,7 +76,8 @@ elif [[ "$nightly_tag" == *"-"* && "$nightly_tag" != "nightly" ]]; then
   release=$(echo "$releases_json" | NIGHTLY_TAG="$nightly_tag" yq -p json -o json -I0 -r '[.[] | select(.tag_name | contains(strenv(NIGHTLY_TAG)))][0]')
 else
   # Pattern A: fixed tag (default)
-  release=$(github_api "${api}/releases/tags/$(url_path "$nightly_tag")") || {
+  tag_path=$(url_path "$nightly_tag")
+  release=$(github_api "${api}/releases/tags/${tag_path}") || {
     echo "Failed to fetch release tag '${nightly_tag}' for ${owner_repo}" >&2
     exit 1
   }
@@ -99,7 +100,8 @@ case "$version_source" in
     if [[ -n "$tag_version_regex" ]]; then
       published=""
       if [[ "$tag_version_replace" == *'\p'* ]]; then
-        published=$(format_date "$(echo "$release" | yq -p json -r '.published_at')")
+        published_at=$(echo "$release" | yq -p json -r '.published_at')
+        published=$(format_date "$published_at")
         if [[ -z "$published" ]]; then
           echo "Release ${version} of ${owner_repo} has no 'published_at' for \\p of 'tag_version_replace'" >&2
           exit 1
@@ -135,7 +137,8 @@ case "$version_source" in
     version="${version//-/+}"
     ;;
   published_date)
-    version=$(format_date "$(echo "$release" | yq -p json -r '.published_at')")
+    published_at=$(echo "$release" | yq -p json -r '.published_at')
+    version=$(format_date "$published_at")
     ;;
   *)
     echo "Unknown 'version_source': $version_source" >&2

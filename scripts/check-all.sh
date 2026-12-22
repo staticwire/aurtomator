@@ -366,7 +366,8 @@ if [[ "$MODE" == "verify" ]]; then
         ${sources_flag:+"$sources_flag"} ${accepted:+--source} ${accepted:+"${accepted%%$'\t'*}"} ${accepted:+"${accepted#*$'\t'}"} \
         ${accepted_tag:+--source-tag} ${accepted_tag:+"$accepted_tag"} 2>"$err_file" || verify_rc=$?
       in_flight=$(request_done "$verify_rc")
-      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$(head -n 1 -- "$download_note")")
+      download_url=$(head -n 1 -- "$download_note") || exit 1
+      verify_err=$(script_error "$verify_rc" "$err_file" "$UPDATE_TIMEOUT" "$download_url")
       rm -f "$err_file" "$download_note"
     fi
     [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
@@ -428,8 +429,10 @@ if [[ "$MODE" == rules ]]; then
     if ! validate_pkgver "$version" 2>/dev/null; then
       rules_rc=1
       echo "no new version from the check run" >"$err_file"
+    elif ! current=$(pkg_get "$pkg_file" '.current // ""' 2>"$err_file"); then
+      rules_rc=1
     else
-      lines=$(bounded_alerts "$pkg_file" "$(pkg_get "$pkg_file" '.current // ""')" "$version" requires 2>"$err_file") ||
+      lines=$(bounded_alerts "$pkg_file" "$current" "$version" requires 2>"$err_file") ||
         rules_rc=$?
     fi
     if ((rules_rc != 0)); then
@@ -599,7 +602,7 @@ LINKED_FILES=""
 PROJECTS_READ=""
 
 read_projects() {
-  local file name stem strategy
+  local file name stem strategy registry
   [[ -z "$PROJECTS_READ" ]] || return 0
   PROJECTS_READ=1
   for file in "${plain_files[@]}"; do
@@ -613,7 +616,8 @@ read_projects() {
       continue
     fi
     [[ -f "$file" ]] && strategy=$(pkg_get "$file" '.strategy // ""' 2>/dev/null) && [[ "$strategy" == pypi ]] || continue
-    name=$(pypi_name "$(pkg_get "$file" '.upstream.registry // ""' 2>/dev/null)") || continue
+    registry=$(pkg_get "$file" '.upstream.registry // ""' 2>/dev/null) || continue
+    name=$(pypi_name "$registry") || continue
     PROJECT_FILES[$name]+="$file"$'\n'
   done
 }
@@ -802,11 +806,12 @@ source_strategy() {
 # Sets SOURCE_COMMIT, SOURCE_ASSETS, SOURCE_TAG and SOURCE_NAMES to what check-source.sh reads for version $2 of
 # package $1. Failures leave them empty with a warning, and the status stays as it is.
 observe_source() {
-  local rc=0 err_file err line re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?\t([^\t]+)\t([^\t]*)$'
+  local rc=0 err_file err line in_flight re=$'^([0-9a-f]{40})\t([0-9a-f]{64})?\t([^\t]+)\t([^\t]*)$'
   SOURCE_COMMIT="" SOURCE_ASSETS="" SOURCE_TAG="" SOURCE_NAMES="" SOURCE_SEEN=1
   err_file=$(mktemp)
   line=$(bounded "$CHECK_TIMEOUT" "${AURTOMATOR_DIR}/scripts/check-source.sh" "$1" "$2" 2>"$err_file") || rc=$?
-  err=$(script_error "$rc" "$err_file" "$CHECK_TIMEOUT" "$(request_done "$rc")")
+  in_flight=$(request_done "$rc") || return 1
+  err=$(script_error "$rc" "$err_file" "$CHECK_TIMEOUT" "$in_flight")
   rm -f "$err_file"
   if ((rc == 0)) && [[ "$line" =~ $re ]] && ! has_control "$line"; then
     SOURCE_COMMIT=${BASH_REMATCH[1]} SOURCE_ASSETS=${BASH_REMATCH[2]} SOURCE_TAG=${BASH_REMATCH[3]}
@@ -969,15 +974,16 @@ moved_confirmed() {
 # Appends to _sources package $1 with SOURCE_COMMIT, SOURCE_ASSETS, accept for SOURCE_FLAG accept, SOURCE_TAG,
 # the project and current_source of package file $2, which the issue of a moved source names, and SOURCE_NAMES
 record_source() {
-  local flag="" commit="" assets=""
+  local flag="" commit="" assets="" project
   [[ -n "$SOURCE_COMMIT" ]] || return 0
   [[ "$SOURCE_FLAG" != accept ]] || flag=accept
   if source_map_ok "$2" current_source; then
     commit=$(pkg_get "$2" '.current_source.commit // ""')
     assets=$(pkg_get "$2" '.current_source.assets // ""')
   fi
+  project=$(pkg_get "$2" '.upstream.project // ""') || return 1
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "$flag" "$SOURCE_TAG" \
-    "$(pkg_get "$2" '.upstream.project // ""')" "$commit" "$assets" "$SOURCE_NAMES" >>"${STATUS_DIR}/_sources"
+    "$project" "$commit" "$assets" "$SOURCE_NAMES" >>"${STATUS_DIR}/_sources"
 }
 
 # Appends to _others the commits of others under the push of package $1, which publish-pkg.sh lists
@@ -1099,7 +1105,7 @@ run_package() {
   local pkg_file="$1" pass="$2"
   local pkg_name found check_cmd err_file check_rc latest check_err current asset_regex arches_read=false in_flight
   local is_downgrade cmp alerts fired line held action note push_day available pushed cmd update_rc update_err needed
-  local stem yaml_name host rules_lines="" held_lines synced source_diff accepted current_asset arch_out_keys flag failed_url
+  local stem yaml_name host checked_ver download rules_lines="" held_lines synced source_diff accepted current_asset arch_out_keys flag failed_url
   # The write-back of current takes regular files alone, so a linked YAML keeps its old current
   if [[ -L "$pkg_file" ]]; then
     stem="${pkg_file##*/}"
@@ -1138,7 +1144,7 @@ run_package() {
     found="${CHECKED[$pkg_name]:-}"
     case "$found" in
       "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "* | "arch_back: "*)
-        if ! checked_version "$pkg_name" >/dev/null 2>&1; then
+        if ! checked_ver=$(checked_version "$pkg_name" 2>/dev/null); then
           echo "check_failed: invalid status from the check run" >"${STATUS_DIR}/${pkg_name}"
           return
         fi
@@ -1153,7 +1159,7 @@ run_package() {
           # changed against the AUR does in prepare
           record_alerts "$pkg_name" "$rules_lines"
           if [[ $'\n'"$rules_lines" == *$'\nhold\t'* ]]; then
-            echo "held: $(checked_version "$pkg_name")" >"${STATUS_DIR}/${pkg_name}"
+            echo "held: $checked_ver" >"${STATUS_DIR}/${pkg_name}"
             return
           fi
           # The check run left it for a later run, past the 100 jobs of a run, verify past its budget, or
@@ -1503,7 +1509,8 @@ run_package() {
   # The output of makepkg and git shares the file, so the log keeps the order of the lines
   bounded "$UPDATE_TIMEOUT" "${cmd[@]}" 2>"$err_file" >&2 || update_rc=$?
   in_flight=$(request_done "$update_rc")
-  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT" "$(makepkg_download "$err_file")")
+  download=$(makepkg_download "$err_file") || return 1
+  update_err=$(script_error "$update_rc" "$err_file" "$UPDATE_TIMEOUT" "$download")
   # makepkg downloads the sources outside host memory, so its line of the failure names the host
   failed_url=$(makepkg_failed "$err_file")
   shown_text <"$err_file" >&2

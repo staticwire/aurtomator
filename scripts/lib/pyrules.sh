@@ -97,14 +97,15 @@ _python_provides() {
 # Print the pin that release headers $3 of project $2 give package $1 of the repository of package
 # file $4 when its upstream.pin_from names that project, which the run publishes beside it
 python_companion_pin() {
-  local file want pin
+  local file want pin registry
   _pypi_norm "$2" || return 1
   want=$PYPI_NORM
   for file in "${4%/*}"/*.yml; do
     [[ -f "$file" && "${file##*/}" == "$1.yml" ]] || continue
     pin=$(pkg_get "$file" '.upstream.pin_from // ""') || return 1
     _pypi_norm "$pin" && [[ "$PYPI_NORM" == "$want" ]] || return 1
-    requires_pin "$3" "$2" "$(pkg_get "$file" '.upstream.registry // ""')" 2>/dev/null
+    registry=$(pkg_get "$file" '.upstream.registry // ""') || return 1
+    requires_pin "$3" "$2" "$registry" 2>/dev/null
     return
   done
   return 1
@@ -258,7 +259,7 @@ python_imports() {
 # python_imports for package file $1, .SRCINFO $2, project $3, release $4, work directory $5 and
 # the pkgnames after it: reads the files of the release and prints the notes of each pkgname
 _python_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml="" sum text
+  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml="" sum text seconds
   local -a pkgnames=("${@:6}") files skip
   local -a include=(--include '*.py' --include '*/scripts/*' --include 'scripts/*' --include '*/bin/*' --include 'bin/*'
     --include '*entry_points.txt')
@@ -339,10 +340,12 @@ _python_imports_read() {
   helper="${BASH_SOURCE[0]%/*}/py_imports.py"
   printf '%s\0' "${files[@]}" >"$work/names"
   ! rules_late || return 3
-  timeout "$(rules_seconds 60)" python3 -I -S "$helper" "$root" <"$work/names" >"$work/imports" 2>/dev/null || rc=$?
+  seconds=$(rules_seconds 60) || return 1
+  timeout "$seconds" python3 -I -S "$helper" "$root" <"$work/names" >"$work/imports" 2>/dev/null || rc=$?
   if ((rc == 0)); then
     ! rules_late || return 3
-    timeout "$(rules_seconds 60)" python3 -I -S "$helper" --stdlib >"$work/stdlib" 2>/dev/null || rc=$?
+    seconds=$(rules_seconds 60) || return 1
+    timeout "$seconds" python3 -I -S "$helper" --stdlib >"$work/stdlib" 2>/dev/null || rc=$?
   fi
   case $rc in
     0) ;;

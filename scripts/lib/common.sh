@@ -438,7 +438,7 @@ host_pace() {
 # Wait until the pace of host $1 allows a request, and note the time of this one in directory $2; the
 # lock, which a killed process gives up, makes processes that share the directory wait for each other
 request_pace() {
-  local file now last wait lock
+  local file now last wait lock seconds
   host_pace "$1"
   ((PACE_MS > 0)) || return 0
   file="$2/paced-$1"
@@ -448,7 +448,8 @@ request_pace() {
   if [[ -f "$file" ]] && read -r last <"$file" && [[ "$last" =~ ^[0-9]+$ ]]; then
     wait=$((last + PACE_MS * 1000 - now))
     if ((wait > 0)); then
-      sleep "$((wait / 1000000)).$(printf '%06d' "$((wait % 1000000))")"
+      printf -v seconds '%d.%06d' "$((wait / 1000000))" "$((wait % 1000000))"
+      sleep "$seconds"
       now=${EPOCHREALTIME/[.,]/}
     fi
   fi
@@ -631,7 +632,7 @@ _json_answer() {
 # Print the name of the file that keeps the answer to URL $1, its SHA-256
 url_key() {
   local key
-  key=$(printf '%s' "$1" | sha256sum)
+  key=$(printf '%s' "$1" | sha256sum) || return 1
   printf '%s\n' "${key%% *}"
 }
 
@@ -660,11 +661,12 @@ gitlab_token_var() {
 # GET a GitLab API URL. In the workflow builder reads the answer that root fetched with the token of its
 # host from the directory AURTOMATOR_GITLAB_ANSWERS, and other runs send the token of the host, from stdin.
 gitlab_api() {
-  local file var token="" auth=()
+  local file key answer host var token="" auth=()
   if [[ -n "${AURTOMATOR_GITLAB_ANSWERS:-}" ]]; then
-    file="${AURTOMATOR_GITLAB_ANSWERS}/$(url_key "$1")"
+    key=$(url_key "$1") || return 1
+    file="${AURTOMATOR_GITLAB_ANSWERS}/$key"
     if [[ -f "$file" && ! -L "$file" ]]; then
-      if ! _json_answer "$1" "$(<"$file")"; then
+      if ! answer=$(<"$file") || ! _json_answer "$1" "$answer"; then
         request_failed "$1"
         return 1
       fi
@@ -672,7 +674,7 @@ gitlab_api() {
     fi
   fi
   # On a redirect to another host curl drops the Authorization header alone, so the token goes there
-  if var=$(gitlab_token_var "$(url_host "$1")") && [[ -n "${!var:-}" ]]; then
+  if host=$(url_host "$1") && var=$(gitlab_token_var "$host") && [[ -n "${!var:-}" ]]; then
     token=${!var}
     auth=(-H @-)
   fi
@@ -702,7 +704,7 @@ package_rows() {
 # Keep in directory $1 the answers of GITLAB_HOSTS to the gitlab-tag packages of files $2..., each asked with
 # the token of its host. Root runs it in the workflow and parses none, and builder never holds a token.
 gitlab_prefetch() {
-  local LC_ALL=C dir=$1 file rows strategy host project url var part budget end i
+  local LC_ALL=C dir=$1 file rows strategy host project url var part key budget end i
   local -a files=() urls=() vars=()
   local -A seen=()
   local -x AURTOMATOR_HOSTS_DIR
@@ -749,8 +751,8 @@ gitlab_prefetch() {
     url=${urls[i]}
     var=${vars[i]}
     part=$(mktemp -p "$dir" .part.XXXXXX) || break
-    if http_get "$url" -H @- -o "$part" <<<"Authorization: Bearer ${!var}"; then
-      mv -- "$part" "$dir/$(url_key "$url")"
+    if http_get "$url" -H @- -o "$part" <<<"Authorization: Bearer ${!var}" && key=$(url_key "$url"); then
+      mv -- "$part" "$dir/$key"
     else
       rm -f -- "$part"
     fi
@@ -763,7 +765,7 @@ gitlab_prefetch() {
 github_api() {
   local auth=() cached
   if [[ -n "${AURTOMATOR_RUN_CACHE:-}" && -d "$AURTOMATOR_RUN_CACHE/github" ]]; then
-    cached=$(_github_cached "$1")
+    cached=$(_github_cached "$1") || return 1
     if [[ -f "$cached" ]]; then
       cat -- "$cached"
       return 0
@@ -777,13 +779,15 @@ github_api() {
 
 # Print the path in the run cache of the answer that github_prefetch keeps for URL $1
 _github_cached() {
-  printf '%s/github/%s\n' "$AURTOMATOR_RUN_CACHE" "$(url_key "$1")"
+  local key
+  key=$(url_key "$1") || return 1
+  printf '%s/github/%s\n' "$AURTOMATOR_RUN_CACHE" "$key"
 }
 
 # Keep /releases/latest, and /releases of at most 100 releases, of the github-release packages of files
 # $@ from GraphQL in the run cache for github_api; github-nightly reads notes in lists, so it keeps REST
 github_prefetch() {
-  local LC_ALL=C file rows strategy project regex repo dir header query body answer lines i n kind json now
+  local LC_ALL=C file rows strategy project regex repo dir header query body answer lines i n kind json now cached
   local -A latest=() list=() nightly=()
   local -a files=() repos=() batch=()
   [[ -n "${GITHUB_TOKEN:-}" && -n "${AURTOMATOR_RUN_CACHE:-}" ]] || return 0
@@ -858,13 +862,17 @@ github_prefetch() {
       repo=${batch[n]}
       # check-source.sh reads the latest release of packages with tag_version_regex as well
       if [[ "$kind" == latest ]]; then
-        printf '%s\n' "$json" >"$(_github_cached "https://api.github.com/repos/$repo/releases/latest")"
+        cached=$(_github_cached "https://api.github.com/repos/$repo/releases/latest") || break 2
+        printf '%s\n' "$json" >"$cached"
       elif [[ "$kind" == list && -n "${list[$repo]:-}" ]]; then
-        printf '%s\n' "$json" >"$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=100&page=1")"
+        cached=$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=100&page=1") || break 2
+        printf '%s\n' "$json" >"$cached"
         # The list holds every release, and a check outside the REST budget reads more pages of it only here
-        printf '[]\n' >"$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=100&page=2")"
+        cached=$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=100&page=2") || break 2
+        printf '[]\n' >"$cached"
       elif [[ "$kind" == first && -n "${list[$repo]:-}" ]]; then
-        printf '%s\n' "$json" >"$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=1")"
+        cached=$(_github_cached "https://api.github.com/repos/$repo/releases?per_page=1") || break 2
+        printf '%s\n' "$json" >"$cached"
       fi
     done <<<"$lines"
   done

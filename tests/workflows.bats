@@ -2222,6 +2222,17 @@ run_take_rules() {
   [ "$output" = "$(printf '%s\n' "::warning::rules-in/1/big is larger than 65536 bytes, so 'publish' skips it" './bar first' './foo new')" ]
 }
 
+@test "check-updates: publish takes no rules of an unknown size" {
+  local bin="$BATS_TEST_TMPDIR/bin" ws="$BATS_TEST_TMPDIR/ws"
+  mkdir -p "$bin"
+  printf '#!/bin/sh\nexit 1\n' >"$bin/stat"
+  chmod +x "$bin/stat"
+  add_rules_attempt 1 foo new
+  PATH="$bin:$PATH" run run_take_rules
+  [ "$status" -ne 0 ]
+  [ ! -e "$ws/handoff/rules/foo" ]
+}
+
 @test "check-updates: publish takes no rules without them or through a link" {
   run run_take_rules
   [ "$status" -eq 0 ]
@@ -2789,6 +2800,21 @@ make_builder_inputs() {
   run bash -c 'cd "$1" && find . -type f | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status/_upstream ./README.md ./handoff/prepared/foo/.SRCINFO \
     ./handoff/status/_moved ./handoff/status/_unverified ./packages/foo.yml)" ]
+}
+
+# The echo here fails on the limit of base, 64 bytes
+@test "run-as-builder: gives builder no cut file when the limit of a file cannot be read" {
+  local work="$BATS_TEST_TMPDIR/work"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  echo() {
+    [[ "$*" != 64 ]] && builtin echo "$@"
+  }
+  export -f echo
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  unset -f echo
+  [ "$status" -ne 0 ]
+  [ ! -e "$work/handoff/prepared/foo/base" ]
 }
 
 @test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
@@ -3731,6 +3757,16 @@ EOF
   [ -z "$(ls -A "$BATS_TEST_TMPDIR/data/statuses")" ]
   [ -z "$(ls -A "$ws")" ]
   [ ! -s "$SUDO_LOG" ]
+}
+
+@test "check-updates: Hand over fails when stat fails on a copy" {
+  make_handoff
+  truncate -s $((64 * 1024 + 1)) "$BATS_TEST_TMPDIR/work/handoff/status/foo"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/stat"
+  chmod +x "$BATS_TEST_TMPDIR/bin/stat"
+  run_hand_over_step
+  [ "$status" -ne 0 ]
 }
 
 # PKGBUILD code of prepare writes the handoff, and verify copies the files of every package
@@ -7706,12 +7742,12 @@ EOF
 # Runs Stop the key agents with AGENT_PID=$1, /run/aurtomator in KEYS_DIR and a wait of $2
 # seconds, 10 by default
 run_stop_agents_step() {
-  local block
+  local block tries="{1..${2:-10}}"
   [[ -n "${KEYS_DIR:-}" ]] || make_keys_dir
   block=$(step_run publish "Stop the key agents")
-  [[ "$block" == *'KEYS="/run/aurtomator"'* && "$block" == *'$(seq 10)'* ]]
+  [[ "$block" == *'KEYS="/run/aurtomator"'* && "$block" == *'{1..10}'* ]]
   block=${block//'KEYS="/run/aurtomator"'/"KEYS=\"$KEYS_DIR/run\""}
-  printf '%s\n' "${block//'$(seq 10)'/"\$(seq ${2:-10})"}" >"$BATS_TEST_TMPDIR/step.sh"
+  printf '%s\n' "${block//'{1..10}'/"$tries"}" >"$BATS_TEST_TMPDIR/step.sh"
   run env PATH="$KEYS_DIR/bin:$PATH" AGENT_PID="$1" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 

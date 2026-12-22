@@ -18,6 +18,7 @@ mem_reserve=2048 disk_reserve=8192
 mem_least=1024 disk_least=2048
 # The log of a package fills its own disk, and the job log gets this many bytes of it
 log_max=16777216
+gid=$(id -g) || exit 1
 # The container prints the peaks of its own cgroup after check-all.sh, and keeps its exit code
 # shellcheck disable=SC2016 # the container expands these
 inner='/opt/aurtomator/scripts/check-all.sh --prepare handoff
@@ -50,7 +51,7 @@ check_host() {
   driver=$(docker info -f '{{.CgroupDriver}}') || die "'docker info' failed"
   [[ "$driver" == systemd ]] || die "Prepare needs the systemd cgroup driver of Docker, and Docker runs '$driver'"
   sudo -n true || die "Prepare needs sudo without a password"
-  sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0711 "$SCRATCH"
+  sudo install -d -o "$EUID" -g "$gid" -m 0711 "$SCRATCH"
   truncate -s 1M "$SCRATCH/check.img"
   dev=$(attach "$SCRATCH/check.img") || die "Prepare needs loop devices with direct I/O"
   sudo losetup -d "$dev"
@@ -89,7 +90,7 @@ make_disk() {
     return 1
   fi
   sudo chmod 0711 "$1/disk" >&2 &&
-    sudo install -m 0600 -o "$(id -u)" -g "$(id -g)" /dev/null "$1/disk/log" >&2 && echo "$dev"
+    sudo install -m 0600 -o "$EUID" -g "$gid" /dev/null "$1/disk/log" >&2 && echo "$dev"
 }
 
 # Prints the status of cause $1

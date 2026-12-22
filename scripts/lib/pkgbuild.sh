@@ -208,8 +208,9 @@ validate_source_urls() {
 
   # makepkg sets CARCH from makepkg.conf, which on x86_64 and aarch64 is what
   # uname -m prints, and a PKGBUILD may build a URL from it
-  local urls
-  urls=$(CARCH="${CARCH:-$(uname -m)}" bash -c '
+  local urls carch=${CARCH:-}
+  [[ -n "$carch" ]] || carch=$(uname -m) || return 1
+  urls=$(CARCH="$carch" bash -c '
     source "$1" 2>/dev/null
     for arr in source $(compgen -A variable | grep "^source_"); do
       [[ " $2 " != *" ${arr#source_} "* ]] || continue

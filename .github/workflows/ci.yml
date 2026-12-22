@@ -97,7 +97,8 @@ jobs:
           IMAGE: ${{ steps.images.outputs.shellcheck }}
         run: |
           for action in .github/actions/*/action.yml; do
-            for shell in $(yq '[.runs.steps[] | select(has("run")) | .shell] | unique | .[]' "$action"); do
+            shells=$(yq '[.runs.steps[] | select(has("run")) | .shell] | unique | .[]' "$action")
+            for shell in $shells; do
               SHELL_NAME=$shell yq '.runs.steps[] | select(has("run") and .shell == strenv(SHELL_NAME)) | .run' "$action" |
                 docker run --rm -i "$IMAGE" -s "$shell" -
             done

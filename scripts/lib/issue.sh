@@ -125,7 +125,7 @@ _line_field() {
 # _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
 moved_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
-  local cause from next block close source_assets
+  local cause from next block close source_assets names=""
   version=$(<"$1")
   version=${version#moved: }
   rel=$(_line_field "$dir/_moved" "$pkg" 2)
@@ -139,7 +139,11 @@ moved_issue_body() {
   url=${src#*::}
   name=${src%%::*}
   [[ "$src" == *::* ]] || name=${url##*/}
-  if [[ -n "$commit" ]] && release_asset_source "$src" "$(_line_field "$dir/_sources" "$pkg" 9)"; then
+  if [[ -n "$commit" ]] && ! names=$(_line_field "$dir/_sources" "$pkg" 9); then
+    log_err "Failed to read the asset names of $pkg from _sources"
+    return 1
+  fi
+  if [[ -n "$commit" ]] && release_asset_source "$src" "$names"; then
     kind=assets
   elif [[ -n "$commit" ]]; then
     case "${url,,}" in
@@ -232,11 +236,16 @@ others_key() {
 
 # Comment on the open notice of the commits by others for the push of status file $1 in run URL $2
 others_comment() {
-  local dir="${1%/*}" pkg="${1##*/}"
+  local dir="${1%/*}" pkg="${1##*/}" release list
+  if ! release=$(_line_field "$dir/_others" "$pkg" 2); then
+    log_err "Failed to read the version of $pkg from _others"
+    return 1
+  fi
+  list=$(others_issue_list "$1") || return 1
   # The backticks are Markdown code
   # shellcheck disable=SC2016
   printf 'Version %s of `%s` in %s builds on these commits by others in the AUR:\n\n%s\n\n<!-- others: %s -->\n' \
-    "$(_code_span "$(_line_field "$dir/_others" "$pkg" 2)")" "$pkg" "$2" "$(_code_block "$(others_issue_list "$1")" 60000)" \
+    "$(_code_span "$release")" "$pkg" "$2" "$(_code_block "$list" 60000)" \
     "$(others_key "$1")"
 }
 
@@ -569,7 +578,7 @@ open_issues() {
 # Run gh with $@, an issue write, ISSUE_WRITE_PAUSE_MS after the last one, while ISSUE_WRITES counts at most
 # ISSUE_WRITE_MAX writes and ISSUE_POINTS_KEEP GraphQL points stay; fail with 3 past these or GitHub limits
 issue_write() {
-  local count=0 last=0 points=- since=10 cost=1 now wait err rc=0 pause=$((${ISSUE_WRITE_PAUSE_MS:-1000} * 1000))
+  local count=0 last=0 points=- since=10 cost=1 now wait seconds err rc=0 pause=$((${ISSUE_WRITE_PAUSE_MS:-1000} * 1000))
   [[ ! -f "${ISSUE_WRITES:?}" ]] || read -r count last points since <"$ISSUE_WRITES" || true
   [[ "$count" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] || count=0 last=0
   [[ "$since" =~ ^[0-9]+$ ]] || since=10
@@ -591,7 +600,8 @@ issue_write() {
   now=${EPOCHREALTIME/[.,]/}
   wait=$((last + pause * cost - now))
   if ((wait > 0)); then
-    sleep "$((wait / 1000000)).$(printf '%06d' "$((wait % 1000000))")"
+    printf -v seconds '%d.%06d' "$((wait / 1000000))" "$((wait % 1000000))"
+    sleep "$seconds"
   fi
   printf '%s %s %s %s\n' "$((count + cost))" "${EPOCHREALTIME/[.,]/}" "${points:--}" "$((since + 1))" >"$ISSUE_WRITES"
   { err=$(gh "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?

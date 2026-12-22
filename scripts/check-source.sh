@@ -80,7 +80,8 @@ if [[ -z "$release" ]]; then
   release='{"assets": []}'
   # Tags of one commit give the first of them with a release, or the first, as in check-asset.sh
   for name in "${twins[@]}"; do
-    if answer=$(github_api "${api}/releases/tags/$(url_path "$name")" 2>"$err_file"); then
+    path=$(url_path "$name") || exit 1
+    if answer=$(github_api "${api}/releases/tags/$path" 2>"$err_file"); then
       release=$answer tag=$name
       break
     fi

@@ -70,8 +70,9 @@ trap 'rm -f "$err_file"' EXIT
 # Print the release of tag $1; fail with 2 for a tag without a release and for a draft, which GitHub
 # answers with 404, and http_get adds its message
 release_of() {
-  local not_found='returned error: 404(, .*)?$' err
-  github_api "${api}/releases/tags/$(url_path "$1")" 2>"$err_file" && return 0
+  local not_found='returned error: 404(, .*)?$' err path
+  path=$(url_path "$1") || return 1
+  github_api "${api}/releases/tags/$path" 2>"$err_file" && return 0
   err=$(<"$err_file") || err=""
   [[ "$err" =~ $not_found ]] && return 2
   cat "$err_file" >&2
@@ -82,8 +83,9 @@ release_of() {
 # Print the date of tag $1; commits/<ref> would also take a branch of that name, and annotated tags
 # point at a tag object, which carries the time of the tag
 tag_date() {
-  local object="" date="" ref commit
-  if ref=$(github_api "${api}/git/ref/tags/$(url_path "$1")"); then
+  local object="" date="" ref commit path
+  path=$(url_path "$1") || return 1
+  if ref=$(github_api "${api}/git/ref/tags/$path"); then
     object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
     if [[ "$object" =~ ^tag\ ([0-9a-f]{40})$ ]] && ref=$(github_api "${api}/git/tags/${BASH_REMATCH[1]}"); then
       object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")

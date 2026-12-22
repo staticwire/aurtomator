@@ -89,11 +89,11 @@ gem_release_part() {
 gem_bump() {
   local release last
   local -a parts
-  release=$(gem_release_part "$1")
+  release=$(gem_release_part "$1") || return 1
   IFS=. read -ra parts <<<"$release"
   ((${#parts[@]} < 2)) || unset 'parts[${#parts[@]}-1]'
   last=${parts[${#parts[@]} - 1]}
-  parts[${#parts[@]} - 1]=$(_gem_inc "$last")
+  parts[${#parts[@]} - 1]=$(_gem_inc "$last") || return 1
   (IFS=. && printf '%s\n' "${parts[*]}")
 }
 
@@ -114,7 +114,7 @@ _gem_inc() {
 # GEM_FAILED, GEM_TILDE_UPPER set when each fails the upper bound of ~> alone, and 2 for unreadable text
 # shellcheck disable=SC2034 # rbrules.sh reads GEM_FAILED and GEM_TILDE_UPPER
 gem_holds() {
-  local LC_ALL=C clause op x rc=0 upper_only=1 failed=""
+  local LC_ALL=C clause op x rc=0 upper_only=1 failed="" release upper
   local -a clauses
   GEM_FAILED="" GEM_TILDE_UPPER=""
   # Gem::Requirement reads no clause as >= 0, which pre-releases of 0 fail
@@ -136,7 +136,9 @@ gem_holds() {
       "<=") ((GEM_ORDER <= 0)) && continue ;;
       "~>")
         if ((GEM_ORDER >= 0)); then
-          gem_cmp "$(gem_release_part "$1")" "$(gem_bump "$x")" || return 2
+          release=$(gem_release_part "$1") || return 2
+          upper=$(gem_bump "$x") || return 2
+          gem_cmp "$release" "$upper" || return 2
           ((GEM_ORDER >= 0)) || continue
         else
           upper_only=""

@@ -215,10 +215,11 @@ if ((handed_rc == 0)); then
     [[ -z "$lost" ]] || mapfile -t lost_out <<<"$lost"
   fi
   arch_state_after "$YML" "$final_words" "${lost_out[0]:-}" "${lost_out[1]:-}" "${PREPARED}/PKGBUILD"
+  prepared_rel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1
   if [[ "$head" == "$base" ]]; then
     # The run of an own push on the head can end before its YAML commit and its notice, so
     # the sync reports that push, as exit code 4 reports the push of an earlier attempt
-    [[ -z "$lags" ]] || write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" lost || exit 1
+    [[ -z "$lags" ]] || write_others "$prepared_rel" lost || exit 1
     if [[ -n "$own_head" ]]; then
       # The notice of the run of that push, created after its commit, holds back the notice of the sync
       aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
@@ -233,7 +234,7 @@ if ((handed_rc == 0)); then
   [[ -n "$SOURCE" ]] || yq -i 'del(.current_source)' "$YML"
   yq -i 'del(.accept_moved)' "$YML"
   [[ -z "$REBUILD" ]] || date_by_head || exit 1
-  write_others "$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)" || exit 1
+  write_others "$prepared_rel" || exit 1
   yml_end
   exit 4
 fi
@@ -273,7 +274,8 @@ aur_version=$(srcinfo_pkgver "$aur_files/.SRCINFO" 2>/dev/null) || aur_version="
 yml_current=$(pkg_get "$PKG_FILE" '.current // ""') || exit 1
 if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$yml_current" ]] &&
   validate_pkgver "$aur_version" 2>/dev/null; then
-  write_others "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" lost "$aur_version" || exit 1
+  aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+  write_others "$aur_rel" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
     # Runs push the versions that upstream gives, so an own head above the update is a push of no run
     aur_order=$(vercmp "$aur_version" "$VERSION") || exit 1
@@ -328,8 +330,10 @@ if [[ "$prepared_ver" != "$VERSION" ]]; then
 fi
 # As in verify-pkg.sh, the rules of the update compare with the AUR pkgver again
 aur_version_ok "$PKG_NAME" "$PKG_FILE" "$aur_files/.SRCINFO" "$VERSION" offline || exit 1
-check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
+version_dash=$(pkgver_dash "$PKG_FILE") || exit 1
+version_format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""') || exit 1
+check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$version_dash" \
+  "$version_format" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 
 # The keys that update-pkg.sh fetched for validpgpkeys go beside the prepared files, as verify-pkg.sh
 # merged them with their AUR copy: gpg parses none of them where the agents of the push run
@@ -351,7 +355,8 @@ taken_out=""
 put_back=""
 if [[ -n "$arch_words" ]]; then
   aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')
-  taken_out=$(srcinfo_built "$aur_files/.SRCINFO" "$(arch_minus "$aur_arches" "$arch_words")")
+  gone=$(arch_minus "$aur_arches" "$arch_words") || exit 1
+  taken_out=$(srcinfo_built "$aur_files/.SRCINFO" "$gone") || exit 1
   # Arches put back at the pkgver and pkgrel of the AUR make no new release
   aur_ver=$(_plain_value "$aur_files/PKGBUILD" pkgver) || exit 1
   aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1

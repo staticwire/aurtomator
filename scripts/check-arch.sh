@@ -194,7 +194,8 @@ now_epoch=$(date -u -d "$now" +%s)
 start_epoch=$(date -u -d "$start" +%s)
 if ((now_epoch - start_epoch < ARCH_WAIT)); then
   log_warn "$PKG_NAME $VERSION: no archive for ${leaving[*]}, pending for $((ARCH_WAIT / 3600)) h from $start"
-  printf '%s\n%s\n%s\n' "$start" "${leaving[*]}" "$(git -C "$aur" rev-parse HEAD)"
+  aur_head=$(git -C "$aur" rev-parse HEAD) || exit 1
+  printf '%s\n%s\n%s\n' "$start" "${leaving[*]}" "$aur_head"
   exit 3
 fi
 finish "${leaving[*]}${staying[*]:+ ${staying[*]}}" "$start"

@@ -566,11 +566,13 @@ jobs:
           # Copies $WORK/$1 to $2 when it is a regular file of at most $3 bytes. builder reads it,
           # so a link reaches only what builder can read, and head stops one byte past the limit.
           take() {
+            local size
             [[ -d "$WORK/rules" && ! -L "$WORK/rules" && -f "$WORK/$1" && ! -L "$WORK/$1" ]] || return 0
             # The redirect is root's on purpose
             # shellcheck disable=SC2024
             sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
-            if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
+            size=$(stat -c %s -- "$2") || return 1
+            if ((size > $3)); then
               rm -f -- "$2"
               echo "::warning::$1 is larger than $3 bytes, so 'Hand over the rules' skips it"
             fi
@@ -701,7 +703,8 @@ jobs:
                 status/* | */keys/pgp/*) max=65536 ;;
                 *) max=1048576 ;;
               esac
-              if [ "$(stat -c %s -- "$src/$file")" -gt "$max" ]; then
+              size=$(stat -c %s -- "$src/$file")
+              if ((size > max)); then
                 echo "::warning::$src/$file is larger than $max bytes, so 'verify' skips it"
                 continue
               fi
@@ -851,7 +854,8 @@ jobs:
           for name in "${!newest[@]}"; do
             file="rules-in/${newest[$name]}/$name"
             [[ -f "$file" && ! -L "$file" ]] || continue
-            if [ "$(stat -c %s -- "$file")" -gt 65536 ]; then
+            size=$(stat -c %s -- "$file")
+            if ((size > 65536)); then
               echo "::warning::$file is larger than 65536 bytes, so 'publish' skips it"
               continue
             fi
@@ -901,7 +905,9 @@ jobs:
             [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]] || continue
             file="packages/$name.yml"
             if [[ -z "$all_wait" ]]; then
-              grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file" 2>/dev/null)" <<<"$remote" && continue
+              if sha=$(git_ws rev-parse "HEAD:$file" 2>/dev/null) && grep -qxF -- "$file $sha" <<<"$remote"; then
+                continue
+              fi
               # The YAML commit of an earlier attempt of this run writes the state of its pushes alone
               blob=$(awk -v f="$file" '$1 == f { print $2 }' <<<"$remote")
               if [[ -n "$blob" ]]; then
@@ -1129,9 +1135,9 @@ jobs:
             if [[ "$AGENT_PID" =~ ^[1-9][0-9]*$ ]] && state=$(ps -o stat= -p "$AGENT_PID") && [[ "$state" =~ ^[^Z] ]]; then
               return 0
             fi
-            pgrep -u "$(id -u)" -f -- "--homedir $KEYS/gnupg" >/dev/null
+            pgrep -u "$EUID" -f -- "--homedir $KEYS/gnupg" >/dev/null
           }
-          for _ in $(seq 10); do
+          for _ in {1..10}; do
             alive || exit 0
             sleep 1
           done
@@ -1251,7 +1257,8 @@ jobs:
             remote_paths=$(cut -d ' ' -f 1 <<<"$remote")
             for file in "${changed[@]}"; do
               if [[ -e "$file" ]]; then
-                grep -qxF -- "$file $(git_ws rev-parse "HEAD:$file")" <<<"$remote" && continue
+                sha=$(git_ws rev-parse "HEAD:$file")
+                grep -qxF -- "$file $sha" <<<"$remote" && continue
               else
                 grep -qxF -- "$file" <<<"$remote_paths" || continue
               fi

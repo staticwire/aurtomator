@@ -75,7 +75,8 @@ jobs:
           done
 
           gh label create auto-update --color d73a4a --description "Automated update failure" 2>/dev/null || true
-          gh issue create --title "$title" --label auto-update --body "$(printf '%s\n' \
+          body=$(printf '%s\n' \
             "Run $RUN_URL on $fence $RUN_BRANCH $fence failed in ${failed:-jobs that could not be listed}." \
             "" \
-            "Packages may be left unchecked or unpublished until a run succeeds, and that run closes this issue.")"
+            "Packages may be left unchecked or unpublished until a run succeeds, and that run closes this issue.")
+          gh issue create --title "$title" --label auto-update --body "$body"

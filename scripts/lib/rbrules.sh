@@ -380,7 +380,7 @@ _rb_bsdtar_failed() {
 # ruby_imports for package file $1, .SRCINFO $2, gem $3, release $4, work directory $5 and the
 # pkgnames after it: reads the files of the .gem and prints the notes of each pkgname
 _ruby_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname sum text
+  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname sum text seconds
   local -a pkgnames=("${@:6}") paths=() tree_paths=() exes=() exts=() files=() include found
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
   MAX_ANSWER_MB=$(max_answer_mb "$file") || return 1
@@ -467,10 +467,12 @@ _ruby_imports_read() {
   helper="${BASH_SOURCE[0]%/*}/rb_requires.rb"
   printf '%s\0' "${files[@]}" >"$work/names"
   ! rules_late || return 3
-  timeout "$(rules_seconds 60)" ruby --disable-gems "$helper" "$work/tree" <"$work/names" >"$work/requires" 2>/dev/null || rc=$?
+  seconds=$(rules_seconds 60) || return 1
+  timeout "$seconds" ruby --disable-gems "$helper" "$work/tree" <"$work/names" >"$work/requires" 2>/dev/null || rc=$?
   if ((rc == 0)); then
     ! rules_late || return 3
-    timeout "$(rules_seconds 60)" ruby --disable-gems "$helper" --builtin >"$work/builtin" 2>/dev/null || rc=$?
+    seconds=$(rules_seconds 60) || return 1
+    timeout "$seconds" ruby --disable-gems "$helper" --builtin >"$work/builtin" 2>/dev/null || rc=$?
   fi
   case $rc in
     0) ;;

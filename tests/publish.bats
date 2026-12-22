@@ -419,6 +419,22 @@ pkgver=1.1.0
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+@test "update-pkg --prepare: hands over nothing when awk fails on the lines the update rewrites" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  refuse_cmd awk NOEDIT
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo/PKGBUILD" ]
+}
+
 @test "update-pkg --prepare: rewrites a pkgver= line with quotes and a comment" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
@@ -1998,6 +2014,22 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "publish-pkg: pushes nothing when yq fails on pkgver_dash" {
+  setup_publish
+  refuse_yq '.pkgver_dash'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "publish-pkg: pushes nothing when awk fails on the text of the AUR PKGBUILD" {
+  setup_publish
+  refuse_cmd awk '!/^SKEL\t/ { next }'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
 @test "publish-pkg: fails when git fails on the tree of the AUR head past base" {
   local head
   setup_publish
@@ -2784,6 +2816,14 @@ commit_aur_state() {
   [ "$status" -eq 0 ]
   grep -qx 'https://aur.archlinux.org/demo.git' "$TEST_TMPDIR/clone-urls"
   grep -q -- '--proto =https --proto-redir =https .* https://example.com/demo-1.1.0.tar.gz$' "$TEST_TMPDIR/curl.args"
+}
+
+@test "verify-pkg: downloads nothing when yq fails on pkgver_format" {
+  setup_verify
+  refuse_yq '.pkgver_format'
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  ! grep -qs 'demo-1.1.0.tar.gz' "$TEST_TMPDIR/curl.args"
 }
 
 # check-source.sh prints an empty fingerprint for release assets without a digest
@@ -5584,6 +5624,19 @@ current: 0.0.74"
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 
+# The echo here prints no version once publish has recorded the lines of the hold
+@test "check-all --publish: writes no held status without its version" {
+  stub_script publish-pkg.sh 0
+  rules_package $'hold\tdrops deepmerge\n' unprepared
+  echo() {
+    [[ "$*" != 0.1.3 || ! -s "$TEST_TMPDIR/.status/_alerts" ]] && builtin echo "$@"
+  }
+  export -f echo
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  unset -f echo
+  [ "$(cat "$TEST_TMPDIR/.status/zensical-bin")" = "held: 0.1.3" ]
+}
+
 # Companions run after the other packages, so they see the hold that publish writes
 @test "check-all --publish: a companion waits for its project package that the rules job holds" {
   rules_package $'hold\tdrops deepmerge\n'
@@ -7572,6 +7625,14 @@ moved_statuses() {
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   [ ! -e "$TEST_TMPDIR/gh.args" ]
+}
+
+@test "moved_issue_body: fails when awk fails on the asset names" {
+  moved_statuses 1 "demo.tar.gz::https://github.com/owner/repo/releases/download/v1/demo.tar.gz" "" v1 owner/repo "" "" demo.tar.gz
+  refuse_cmd awk 'n=9'
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -ne 0 ]
+  [[ "$output" == *_sources* && "$output" != *accept_moved* ]]
 }
 
 # Names of sources and tags come from the AUR and from upstream

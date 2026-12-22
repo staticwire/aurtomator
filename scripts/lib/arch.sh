@@ -277,7 +277,7 @@ arch_refs() {
 # Print the words $1 without the arches of list $2 that $3 does not keep, and
 # with each arch of $4 back at the place its commit in $5/<arch>/ gives it
 arch_update_words() {
-  local arch words=""
+  local arch words="" listed
   local -a old_words back_words
   read -ra old_words <<<"$1"
   read -ra back_words <<<"$4"
@@ -285,7 +285,8 @@ arch_update_words() {
     [[ " $2 " == *" $arch "* && " $3 " != *" $arch "* ]] || words+="${words:+ }$arch"
   done
   for arch in "${back_words[@]}"; do
-    words=$(arch_order "$words" "$arch" "$(srcinfo_arches "$5/$arch/.SRCINFO" | tr '\n' ' ')")
+    listed=$(srcinfo_arches "$5/$arch/.SRCINFO" | tr '\n' ' ') || return 1
+    words=$(arch_order "$words" "$arch" "$listed") || return 1
   done
   printf '%s\n' "$words"
 }

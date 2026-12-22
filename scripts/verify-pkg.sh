@@ -145,7 +145,9 @@ if ((handed_rc == 0)); then
     log_err "The AUR has $PKG_NAME $VERSION already, and the check of its checksums against its sources failed"
     [[ -s "${tmp_dir}/moved" ]] || exit 1
     # The issue of the moved source names the release that the AUR has, and its head, which later checks compare
-    printf '%s\t%s\t%s\n' "$(_plain_value "$aur_files/PKGBUILD" pkgrel)" "$(<"${tmp_dir}/moved")" "$head" >"$PREPARED/moved"
+    aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+    moved=$(<"${tmp_dir}/moved") || exit 1
+    printf '%s\t%s\t%s\n' "$aur_rel" "$moved" "$head" >"$PREPARED/moved"
     exit 4
   fi
   log_ok "The prepared files of $PKG_NAME are those of the AUR, and their checksums match the sources"
@@ -161,8 +163,10 @@ fi
 # The PKGBUILD code that prepare runs can write the prepared files, so the rules of the update compare
 # with the AUR pkgver again, without the requires rules, which download and parse releases
 aur_version_ok "$PKG_NAME" "$PKG_FILE" "$aur_files/.SRCINFO" "$VERSION" offline || exit 1
-check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
+version_dash=$(pkgver_dash "$PKG_FILE") || exit 1
+version_format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""') || exit 1
+check_prepared_files "$aur_files" "$PREPARED" "$VERSION" "$version_dash" \
+  "$version_format" "$ASSET_VAR" "$ASSET" "$arch_words" "${tmp_dir}/ref" "$REBUILD" || exit 1
 prepared_keys "$aur_dir" "$PREPARED" "$key_dir" || exit 1
 hand_keys || exit 1
 mkdir "${tmp_dir}/downloads"

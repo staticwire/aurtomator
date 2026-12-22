@@ -106,7 +106,7 @@ add_row() {
 # The rows of package $1 in the run. Pushes are always written, moves to
 # another class or to another version are, and nothing else
 record_package() {
-  local name="$1" before after mapped event version last class order
+  local name="$1" before after status mapped event version last class order
   before=$(current_of "${YAML[$name]}")
   after="$before"
   [[ ! -f "${ARG[after]}/$name.yml" ]] || after=$(current_of "${ARG[after]}/$name.yml")
@@ -118,7 +118,8 @@ record_package() {
   fi
 
   [[ -f "${ARG[statuses]}/$name" ]] || return 0
-  if ! mapped=$(stats_event "$(<"${ARG[statuses]}/$name")" "$after"); then
+  status=$(<"${ARG[statuses]}/$name") || return 1
+  if ! mapped=$(stats_event "$status" "$after"); then
     log_warn "The status of $name maps to no journal event"
     return 0
   fi

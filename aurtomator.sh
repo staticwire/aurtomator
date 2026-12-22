@@ -101,8 +101,10 @@ check_tags() {
 }
 # git for the copy of aurtomator, without the variables that hooks of the user repository set
 cache_git() (
-  # shellcheck disable=SC2046
-  unset $(git rev-parse --local-env-vars)
+  local names
+  names=$(git rev-parse --local-env-vars) || exit 1
+  # shellcheck disable=SC2086
+  unset $names
   git "$@"
 )
 # The repository of aurtomator, which every pin of the calling workflows names; a
@@ -352,7 +354,9 @@ if [[ "${1:-}" == check-pins ]]; then
   # of one commit leaves out and GitHub serves by the SHA of the merge commit
   base=""
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request* ]] && ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
-    git fetch -q --no-tags --depth=2 origin "$(git rev-parse HEAD)" 2>/dev/null || true
+    if merge=$(git rev-parse HEAD); then
+      git fetch -q --no-tags --depth=2 origin "$merge" 2>/dev/null || true
+    fi
     if ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
       echo "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" >&2
       exit 1

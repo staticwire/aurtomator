@@ -90,13 +90,17 @@ ${extra}
 EOF
 }
 
-# yq that fails on the calls whose arguments hold $1 and runs the real yq for the rest
-refuse_yq() {
+# Command $1 that fails on the calls whose arguments hold $2 and runs the real one for the rest
+refuse_cmd() {
   local real
-  real=$(PATH=${PATH#"$MOCK_DIR:"} command -v yq)
-  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$1" "$real" >"$MOCK_DIR/yq"
-  chmod +x "$MOCK_DIR/yq"
+  real=$(PATH=${PATH#"$MOCK_DIR:"} command -v "$1")
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$2" "$real" >"$MOCK_DIR/$1"
+  chmod +x "$MOCK_DIR/$1"
   hash -r
+}
+
+refuse_yq() {
+  refuse_cmd yq "$1"
 }
 
 # git of the scripts that fails with 128 on the calls whose arguments hold $1, with $2 on the first of them alone
