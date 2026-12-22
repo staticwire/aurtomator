@@ -7635,6 +7635,18 @@ moved_statuses() {
   [[ "$output" == *_sources* && "$output" != *accept_moved* ]]
 }
 
+@test "moved_issue_body: fails when awk fails on the checksums of the source" {
+  local n
+  moved_statuses 1 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  for n in 5 6; do
+    refuse_cmd awk "n=$n "'$1 "" == p "" { v = $n } END { print v } '"$TEST_TMPDIR/_moved"
+    GITHUB_REPOSITORY=owner/aur-packages run bash -c 'source "$0/scripts/lib.sh" && "$@"' "$TEST_TMPDIR" \
+      moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+  done
+}
+
 # Names of sources and tags come from the AUR and from upstream
 @test "moved_issue_body: puts the names of other sources and tags in code spans they cannot close" {
   moved_statuses 1.1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
@@ -7688,6 +7700,18 @@ moved_statuses() {
   [ "$(others_key "$TEST_TMPDIR/pkg")" = "$key" ]
   printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '6%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
   [ "$(others_key "$TEST_TMPDIR/pkg")" != "$key" ]
+}
+
+@test "others_key: the notice and its comments fail when awk fails on the commits" {
+  local body
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '3%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  refuse_cmd awk '{ print $3 }'
+  for body in others_issue_body others_comment; do
+    run bash -c 'source "$0/scripts/lib.sh" && "$@"' "$TEST_TMPDIR" "$body" "$TEST_TMPDIR/pkg" https://example.invalid/run
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+  done
 }
 
 # === upstream_issue_body ===
