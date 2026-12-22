@@ -4722,6 +4722,41 @@ issue comment 41 --body-file -" ]
   no_call '^issue \(edit\|comment\|create\)'
 }
 
+# Packages whose update waits for a later run passed their check, so they stay in the issue of failed updates alone
+@test "check-updates: keeps the packages of a host issue whose update waits for a later run" {
+  local pairs next_failures
+  mapfile -t pairs < <(host_failures 5 aur.archlinux.org u update)
+  mapfile -t next_failures < <(host_failures 1 aur.archlinux.org w update)
+  GH_BODY=$(named_update_body 6) GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" \
+    run_issue_step "${pairs[@]}" "u6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # The packages that join it get a comment alone
+  GH_BODY=$(named_update_body 6) GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" \
+    run_issue_step "${pairs[@]}" "${next_failures[@]}" "u6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -" ]
+  # Bodies that count packages without names can count the waiting package
+  GH_BODY=$(named_update_body 2)$'\n\nThis issue has no room for the errors of `u3` and 3 more packages.' \
+  GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" run_issue_step "${pairs[@]}" "u6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  # Unchecked packages stay in the issue of failed updates too
+  GH_BODY=$(named_update_body 6) GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" \
+    run_issue_step "${pairs[@]}" "u6=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
+  mapfile -t pairs < <(host_failures 5 api.github.com a)
+  GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
+    run_issue_step "${pairs[@]}" "a6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 5 packages failed to check --body-file -" ]
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "a6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 5 packages failed to check --body-file -" ]
+}
+
 # Runs leave a host issue that GitHub gives no body or comments of as it is, open the other issues and fail at the end
 @test "check-updates: goes on after a failed read of the open issue of a host" {
   local pairs
@@ -6636,6 +6671,18 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   [ "$status" -eq 0 ]
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Updates that wait for a later run did not run, so they tell nothing about the host of an earlier failure
+@test "check-updates: closes no issue of the failed updates of a host in a run that left an update waiting" {
+  local pairs open=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check'
+  mapfile -t pairs < <(host_failures 4 aur.archlinux.org u update)
+  GH_OPEN=$open CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=late "late=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 1-3)" = 'issue close 22' ]
+  GH_OPEN=$open CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=late "late=updated: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 1-3)" = $'issue close 21\nissue close 22' ]
 }
 
 @test "check-updates: an unchecked line in the error of a failed check closes host issues all the same" {
@@ -9262,6 +9309,11 @@ second line of foo
   run uploaded
   [ "$output" = $'./status/bar\n./status/foo' ]
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+  # The issues job takes these updates as waiting for a later run
+  # shellcheck disable=SC2016 # bash -c expands $1 and $2
+  run bash -c 'source "$1" && waiting_updates "$2"' _ "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" "$BATS_TEST_TMPDIR/data/upload/status"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bar\nfoo' ]
 }
 
 @test "prepare-batch: gives a package killed for memory a status and goes on" {

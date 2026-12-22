@@ -1724,11 +1724,13 @@ jobs:
           # Host issues close when fewer than HOST_ISSUE_MIN packages of the host failed to check, or to update
           hosts=$(lib failed_hosts "$STATUS_DIR")
           failing=$(cut -d ' ' -f 1,2 <<<"$hosts")
+          # Updates that wait for a later run did not reach their host
+          waiting=$(lib waiting_updates "$STATUS_DIR")
           host_re='^([a-z0-9.-]+): [0-9]+ packages failed to (check|update)$'
           while read -r number title; do
             [[ "$title" == "❌ "* && "${title#"❌ "}" =~ $host_re ]] || continue
             host=${BASH_REMATCH[1]} verb=${BASH_REMATCH[2]}
-            [[ "$verb" == check || "$UPDATED" == true ]] || continue
+            [[ "$verb" == check || ("$UPDATED" == true && -z "$waiting") ]] || continue
             grep -qxF -e "$verb $host" <<<"$failing" && continue
             comment=$(lib host_close_comment "$verb" "$host" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
@@ -2008,8 +2010,9 @@ jobs:
             [[ "$file_status" == "unchecked: "* ]] || continue
             unchecked+="${status_file##*/}"$'\n'
           done
-          # grep reads the names as fixed lines from this file
-          printf '%s' "$unchecked" >"$RUNNER_TEMP/unchecked"
+          # grep reads the names as fixed lines from these files, one for each kind of host issue
+          printf '%s' "$unchecked" | tee "$RUNNER_TEMP/left-check" >"$RUNNER_TEMP/left-update"
+          lib waiting_updates "$STATUS_DIR" >>"$RUNNER_TEMP/left-update"
           # Sets host_number, host_names, the packages that the body names, and host_mark, the hash of the body, of the open issue
           # of key $1, check or update and a host; fails when GitHub gives no body, and the run leaves that issue as it is
           read_host_issue() {
@@ -2056,9 +2059,9 @@ jobs:
                 grep -qxF -e "$pkg" <<<"$named" || added+=("$pkg")
               done
             fi
-            # Packages that the run left unchecked stay in the body, so such runs name the packages that join it in a
-            # comment alone, as runs under the count do
-            if grep -qxF -f "$RUNNER_TEMP/unchecked" <<<"$named"; then
+            # Packages that the run left unchecked, or whose update waits, stay in the body, so such runs name the
+            # packages that join it in a comment alone, as runs under the count do
+            if grep -qxF -f "$RUNNER_TEMP/left-$verb" <<<"$named"; then
               ((${#added[@]} > 0)) && read_host_comments "$key" || return 0
               for pkg in "${added[@]}"; do
                 grep -qxF -e "$pkg" <<<"${host_commented[$key]}" || host_new[$key]+=" $pkg"
@@ -2067,9 +2070,9 @@ jobs:
             fi
             names=$(grep -c . <<<"$named") || (($? == 1))
             if [[ -n "$counted" ]]; then
-              # Bodies that count packages without names show changes of the count alone, in runs that checked
-              # every package, because the count can hold one that the run left unchecked
-              [[ -z "$unchecked" ]] || return 0
+              # Bodies that count packages without names show changes of the count alone, in runs that left no
+              # package, because the count can hold one that the run left
+              [[ ! -s "$RUNNER_TEMP/left-$verb" ]] || return 0
               ((names + counted != $#)) || return 0
             else
               ((${#added[@]} > 0 || names != $#)) || return 0

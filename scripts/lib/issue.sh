@@ -374,6 +374,20 @@ failed_hosts() {
   done | LC_ALL=C sort
 }
 
+# Print the packages of status directory $1 whose update waits for a later run, a line each: publish leaves them
+# the status of the check run, and prepare-batch.sh writes the last status for those past its deadline
+waiting_updates() {
+  local file status
+  for file in "$1"/*; do
+    [[ -f "$file" ]] || continue
+    status=$(<"$file")
+    case "$status" in
+      "new_version: "* | "available_downgrade: "* | "new_build: "* | "arch_back: "* | "source_check: "* | \
+        "update_failed: the prepare job had no time left for this package") printf '%s\n' "${file##*/}" ;;
+    esac
+  done
+}
+
 # Bodies of host issues stay within this many characters, under the 65536 that GitHub accepts
 HOST_BODY_MAX=60000
 # Errors in a host issue keep at least this many characters, or their package is only named
