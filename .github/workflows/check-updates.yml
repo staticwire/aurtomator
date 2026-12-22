@@ -1055,6 +1055,7 @@ jobs:
         if: steps.handoff.outputs.packages == 'true'
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          SIGNER_ID: ${{ needs.image.outputs.signer-id }}
         run: |
           if [[ -z "$GPG_SIGNING_KEY" ]]; then
             echo "No GPG key configured, skipping signing"
@@ -1095,6 +1096,11 @@ jobs:
             else
               echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
             fi
+            exit 1
+          fi
+          # Without the public key verify tells the own AUR commits by their author, whom anyone can name
+          if [[ -z "$SIGNER_ID" ]]; then
+            echo "::error::Job 'image' could not export the public key of 'GPG_SIGNING_KEY', which 'verify' needs"
             exit 1
           fi
           if [[ ! -S "$KEYS/S.gpg-agent.extra" ]]; then

@@ -7332,7 +7332,7 @@ run_setup_gpg_step() {
   : >"$BATS_TEST_TMPDIR/gpg-output"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL -u GNUPGHOME \
     PATH="$KEYS_DIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env" \
-    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/gpg-output" GPG_SIGNING_KEY="$1" sh -e "$step"
+    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/gpg-output" GPG_SIGNING_KEY="$1" SIGNER_ID="${SIGNER_ID-4711}" sh -e "$step"
 }
 
 # Prints the armored secret subkeys of a new key $1 whose signing subkey expires after $2, made at
@@ -7450,6 +7450,18 @@ key_records() {
   [ "$status" -eq 0 ]
   [[ "$(<"$BATS_TEST_TMPDIR/env")" =~ ^GPG_KEY_ID=[0-9A-F]{16}$ ]]
   [ "$(as_builder git config --global user.signingkey)" = "$(cut -d= -f2 "$BATS_TEST_TMPDIR/env")" ]
+}
+
+# verify tells the own AUR commits by their author alone without the public key
+@test "check-updates: Setup GPG fails for a key that signs when the image job exported no public key" {
+  [ "$(yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .env.SIGNER_ID' "$CHECK_UPDATES")" = \
+    '${{ needs.image.outputs.signer-id }}' ]
+  SIGNER_ID="" run_setup_gpg_step "$(make_gpg_key secret)"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"'image'"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/env" ]
+  SIGNER_ID="" run_setup_gpg_step ""
+  [ "$status" -eq 0 ]
 }
 
 @test "check-updates: Setup GPG keeps the secret key in the keyring of root" {
