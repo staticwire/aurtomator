@@ -4741,9 +4741,18 @@ issue comment 41 --body-file -" ]
   GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" run_issue_step "${pairs[@]}" "u6=new_version: 2.0"
   [ "$status" -eq 0 ]
   no_call '^issue \(edit\|comment\|create\)'
+  # Unchecked packages stay in the issue of failed updates too
+  GH_BODY=$(named_update_body 6) GH_TITLES="❌ aur.archlinux.org: 6 packages failed to update" \
+    run_issue_step "${pairs[@]}" "u6=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  no_call '^issue \(edit\|comment\|create\)'
   mapfile -t pairs < <(host_failures 5 api.github.com a)
   GH_BODY=$(named_host_body 6) GH_TITLES="❌ api.github.com: 6 packages failed to check" \
     run_issue_step "${pairs[@]}" "a6=new_version: 2.0"
+  [ "$status" -eq 0 ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 5 packages failed to check --body-file -" ]
+  GH_BODY=$(named_host_body 2)$'\n\nThis issue has no room for the errors of `a3` and 3 more packages.' \
+  GH_TITLES="❌ api.github.com: 6 packages failed to check" run_issue_step "${pairs[@]}" "a6=new_version: 2.0"
   [ "$status" -eq 0 ]
   [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 5 packages failed to check --body-file -" ]
 }
