@@ -590,8 +590,8 @@ _rebuild_pkgrel() {
   echo "$((10#$old_rel + 1))"
 }
 
-# Replace the old version in line $1 by the new one, also in the forms _ for . and +, before the
-# first +, the commit hash after the last +, and without the last component while a dot stays;
+# Replace the old version in line $1 by the new one, also in the forms _ for . and +, the commit
+# hash after the last +, before the first +, and without the last component while a dot stays;
 # longest first, never inside a number, and a hash never inside a word
 # Args: $1=line, $2=old version, $3=new version, $4=old upstream version, $5=new upstream version,
 #       $6=arch names, which stay as they are, separated by spaces
@@ -613,13 +613,13 @@ _bump_version() {
     news+=("${new//[.+]/_}")
   fi
   if [[ "$old" == *+* ]]; then
-    olds+=("${old%%+*}")
-    news+=("${new%%+*}")
     if [[ "${old##*+}" =~ $hash_re && "${new##*+}" =~ $hash_re ]]; then
       hash=${#olds[@]}
       olds+=("${old##*+}")
       news+=("${new##*+}")
     fi
+    olds+=("${old%%+*}")
+    news+=("${new%%+*}")
   fi
   old="${old%%+*}"
   new="${new%%+*}"

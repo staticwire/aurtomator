@@ -9886,6 +9886,9 @@ hash_source() {
   run _bump_version "$line/ce29402fe272/dev.ce29402fe272-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" \
     1.0+ce29402fe272 1.1+7cc75ff7579a
   [ "$output" = "$line/7cc75ff7579a/dev.7cc75ff7579a-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" ]
+  # The hash can start with the part before the first +
+  run _bump_version "$line/7cc75ff7579a/7/dev-7cc75ff7579a.tar.gz" 7+7cc75ff7579a 8+ce29402fe272
+  [ "$output" = "$line/ce29402fe272/8/dev-ce29402fe272.tar.gz" ]
 }
 
 @test "_bump_version: keeps the part after the last plus sign that is no commit hash in both versions" {
