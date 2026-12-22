@@ -1022,7 +1022,10 @@ find_arches() {
   ARCH_OUT=""
   ARCH_RECORD=""
   if [[ "$MODE" == "prepare" || "$MODE" == "publish" ]]; then
-    line=$(arch_record_line "$2")
+    if ! line=$(arch_record_line "$2"); then
+      echo "check_failed: awk cannot read the arch record of the check run" >"${STATUS_DIR}/$2"
+      return 1
+    fi
     if [[ "${CHECKED[$2]:-}" == "pending: "* ]]; then
       printf '%s\n' "${CHECKED[$2]}" >"${STATUS_DIR}/$2"
       [[ -z "$line" ]] || printf '%s\n' "$line" >>"${STATUS_DIR}/_arches"
