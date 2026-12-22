@@ -6509,24 +6509,6 @@ MOCKCURL
   [ "$(cat "$TEST_TMPDIR/.status/b")" = "check_failed: https://silent.example/b: silent.example did not answer earlier in this run" ]
 }
 
-@test "check-all --prepare, --verify and --publish keep no memory of hosts" {
-  local script
-  setup_check_verify
-  for script in update-pkg.sh verify-pkg.sh publish-pkg.sh; do
-    rm -f "$TEST_TMPDIR/scripts/$script"
-    printf '#!/usr/bin/env bash\necho "%s ${AURTOMATOR_HOSTS_DIR:-unset}" >>"$TEST_TMPDIR/hosts-dirs"\n' "$script" >"$TEST_TMPDIR/scripts/$script"
-    chmod +x "$TEST_TMPDIR/scripts/$script"
-  done
-  keep_host_memory
-  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/hosts-dirs")" = $'update-pkg.sh unset\nverify-pkg.sh unset\npublish-pkg.sh unset' ]
-}
-
 @test "check-all: removes its memory of hosts at the end of the run" {
   local dir
   host_checks "a git https://live.example/a.git"
@@ -6576,6 +6558,88 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/checks")" = $'a\nb\nb' ]
   [ "$(cat "$TEST_TMPDIR/.status/_hosts")" = $'a\tsilent.example\nb\tlive.example' ]
+}
+
+# === check-all.sh: hosts of failed updates ===
+
+# Helper: package pkg at 1.0.0 whose check found 2.0.0, and update-pkg.sh lines $@ after lib.sh
+failing_update() {
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  rm -f "$TEST_TMPDIR/scripts/update-pkg.sh"
+  printf '%s\n' '#!/usr/bin/env bash' "source $TEST_TMPDIR/scripts/lib.sh" "$@" >"$TEST_TMPDIR/scripts/update-pkg.sh"
+  chmod +x "$TEST_TMPDIR/scripts/update-pkg.sh"
+}
+
+@test "check-all --prepare: hands over the host of the request its failed update failed on" {
+  failing_update 'git_request_begin https://aur.archlinux.org/pkg.git' 'request_end 1' \
+    'echo "Failed to clone AUR repo https://aur.archlinux.org/pkg.git after 3 attempts" >&2' 'exit 1'
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/out/status/pkg")" == update_failed:* ]]
+  [ "$(cat "$TEST_TMPDIR/out/hosts/pkg")" = aur.archlinux.org ]
+  [ "$(cat "$TEST_TMPDIR/.status/_hosts")" = $'pkg\taur.archlinux.org' ]
+}
+
+# makepkg downloads the sources outside the requests of aurtomator, so its line of the failure names the host
+@test "check-all --prepare: takes the host of the download that makepkg failed on" {
+  failing_update 'request_begin https://api.github.com/repos/owner/repo' 'request_end 1' \
+    "printf '==> ERROR: Failure while downloading https://github.com/owner/repo/archive/v2.0.0.tar.gz\n    Aborting...\n' >&2" 'exit 1'
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/out/hosts/pkg")" = github.com ]
+  # VCS sources name a repository there, and no host
+  rm -rf "$TEST_TMPDIR/out"
+  failing_update 'request_begin https://api.github.com/repos/owner/repo' 'request_end 0' \
+    "printf '==> ERROR: Failure while downloading repo git repo\n    Aborting...\n' >&2" 'exit 1'
+  run "$TEST_TMPDIR/scripts/check-all.sh" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/out/status/pkg")" == update_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/out/hosts/pkg" ]
+}
+
+@test "check-all --verify: hands over the host of the download its failed verify failed on" {
+  setup_verify
+  mkdir -p "$TEST_TMPDIR/out/prepared"
+  mv "$PREPARED" "$TEST_TMPDIR/out/prepared/demo"
+  checked_status demo "new_version: 1.1.0"
+  touch "$TEST_TMPDIR/curl.fail"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/out/status/demo")" == "update_failed: "*"Could not download https://example.com/demo-1.1.0.tar.gz"* ]]
+  [ "$(cat "$TEST_TMPDIR/out/hosts/demo")" = example.com ]
+}
+
+# PKGBUILD code of prepare can write the host files, so each counts for its own failed update alone
+@test "check-all --publish: takes the host that prepare or verify handed over with a failed update" {
+  local host
+  create_test_package "pkg" "github-release" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  checked_status pkg "new_version: 2.0.0"
+  mkdir -p "$TEST_TMPDIR/out/status" "$TEST_TMPDIR/out/hosts"
+  echo "update_failed: Failed to clone AUR repo https://aur.archlinux.org/pkg.git after 3 attempts" >"$TEST_TMPDIR/out/status/pkg"
+  echo aur.archlinux.org >"$TEST_TMPDIR/out/hosts/pkg"
+  echo github.com >"$TEST_TMPDIR/out/hosts/other"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/_hosts")" = $'pkg\taur.archlinux.org' ]
+  for host in GitHub.com $'aur.archlinux.org\ngithub.com' 'aur archlinux org' ''; do
+    printf '%s\n' "$host" >"$TEST_TMPDIR/out/hosts/pkg"
+    run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TEST_TMPDIR/.status/_hosts" ] || {
+      echo "taken: ${host@Q}"
+      return 1
+    }
+  done
+  echo aur.archlinux.org >"$TEST_TMPDIR/elsewhere"
+  ln -sf "$TEST_TMPDIR/elsewhere" "$TEST_TMPDIR/out/hosts/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
 }
 
 # === check-all.sh --verify ===

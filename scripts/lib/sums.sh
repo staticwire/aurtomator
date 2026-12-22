@@ -73,11 +73,16 @@ _download_source() {
   file="${2}/$(printf '%s' "$1" | sha256sum | cut -d' ' -f1)"
   if [[ ! -f "$file" ]]; then
     left=$(_download_left "$2") || return 1
+    # Host memory counts the download under its host, and URLs whose host it cannot name go without it
+    if url_host "$1" >/dev/null; then
+      request_begin "$1" || return 1
+    fi
     # Retried and with the cookie engine on, as makepkg does. The AUR copy
     # picks the URL, so redirects stay on https and size and stalls are bounded.
     curl -qgfsSL -b '' --retry 3 --retry-delay 3 --proto '=https' \
       --proto-redir '=https' --max-filesize "$left" --speed-limit 102400 \
       --speed-time 60 -o "$file" "$1" || rc=$?
+    request_end "$rc"
     if ((rc != 0)); then
       rm -f "$file"
       if ((rc == 63 && left < SOURCE_FILE_MAX)); then
@@ -165,10 +170,16 @@ _git_source_sum() {
     fi
     fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
       -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$dir" fetch -q)
+    if url_host "$url" >/dev/null && ! git_request_begin "$url"; then
+      rm -rf "$dir"
+      return 1
+    fi
     # The pack goes into one file under a size limit of the budget left, and a stall ends the
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
-    if ! (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
-      { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }); then
+    (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
+      { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }) || rc=$?
+    request_end "$rc"
+    if ((rc != 0)); then
       size=$(du -sb -- "$dir" | cut -f1)
       if ((size >= left / 1024 * 1024 && left < SOURCE_FILE_MAX)); then
         log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
