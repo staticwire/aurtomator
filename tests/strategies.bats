@@ -426,6 +426,80 @@ EOF
   run ! grep -qE '^GIT_CONFIG_(COUNT|KEY_0|VALUE_0)=' "$TEST_TMPDIR/ls-remote.env"
 }
 
+# Real git with the file transport alone, so a listing of a github.com URL that no insteadOf rewrites
+# fails. Each call of git writes its environment to git.env.
+local_github_repo() {
+  local up="$TEST_TMPDIR/up"
+  local g=(/usr/bin/git -c user.name=u -c user.email=u@example.invalid -c commit.gpgsign=false)
+  printf '#!/usr/bin/env bash\nenv >"%s"\nexport GIT_ALLOW_PROTOCOL=file\nexec /usr/bin/git "$@"\n' \
+    "$TEST_TMPDIR/git.env" >"$MOCK_DIR/git"
+  "${g[@]}" init -q -b main "$up"
+  "${g[@]}" -C "$up" commit -q --allow-empty -m A
+  "${g[@]}" -C "$up" tag v1.2.0
+  mkdir -p "$TEST_TMPDIR/hub/owner"
+  /usr/bin/git clone -q --bare "$up" "$TEST_TMPDIR/hub/owner/repo.git"
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+}
+
+@test "github-tag: keeps the git config of the user in GIT_CONFIG_COUNT with GITHUB_TOKEN" {
+  local_github_repo
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$TEST_TMPDIR/hub/.insteadOf"
+  export GIT_CONFIG_VALUE_0=https://github.com/
+  unset GITHUB_TOKEN
+
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "1.2.0" ]
+
+  export GITHUB_TOKEN=standin-token
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "1.2.0" ]
+}
+
+@test "github-tag: sends the token header next to the git config of the user" {
+  local_github_repo
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$TEST_TMPDIR/hub/.insteadOf"
+  export GIT_CONFIG_VALUE_0=https://github.com/ GITHUB_TOKEN=standin-token
+  local basic
+  basic=$(printf 'x-access-token:standin-token' | base64 -w0)
+
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  grep -qx 'GIT_CONFIG_COUNT=2' "$TEST_TMPDIR/git.env"
+  grep -qx "GIT_CONFIG_KEY_0=url.file://$TEST_TMPDIR/hub/.insteadOf" "$TEST_TMPDIR/git.env"
+  grep -qx 'GIT_CONFIG_KEY_1=http.https://github.com/.extraHeader' "$TEST_TMPDIR/git.env"
+  grep -qx "GIT_CONFIG_VALUE_1=Authorization: Basic $basic" "$TEST_TMPDIR/git.env"
+}
+
+@test "github-tag: runs no git when GIT_CONFIG_COUNT is not decimal digits" {
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  export GITHUB_TOKEN=standin-token
+
+  local count
+  for count in abc 1+1; do
+    GIT_CONFIG_COUNT=$count run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+    [ "$status" -eq 1 ]
+    [ ! -e "$TEST_TMPDIR/ls-remote.env" ]
+  done
+}
+
+@test "github-tag: reads GIT_CONFIG_COUNT with a leading zero as decimal" {
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  export GITHUB_TOKEN=standin-token GIT_CONFIG_COUNT=010
+  local basic
+  basic=$(printf 'x-access-token:standin-token' | base64 -w0)
+
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  grep -qx 'GIT_CONFIG_COUNT=11' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx 'GIT_CONFIG_KEY_10=http.https://github.com/.extraHeader' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx "GIT_CONFIG_VALUE_10=Authorization: Basic $basic" "$TEST_TMPDIR/ls-remote.env"
+}
+
 # === git-tag ===
 
 @test "git-tag: returns the latest release tag of any git host" {
