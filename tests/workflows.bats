@@ -9300,6 +9300,11 @@ second line of foo
   run uploaded
   [ "$output" = $'./status/bar\n./status/foo' ]
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
+  # The issues job takes these updates as waiting for a later run
+  # shellcheck disable=SC2016 # bash -c expands $1 and $2
+  run bash -c 'source "$1" && waiting_updates "$2"' _ "$BATS_TEST_DIRNAME/../scripts/lib/issue.sh" "$BATS_TEST_TMPDIR/data/upload/status"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'bar\nfoo' ]
 }
 
 @test "prepare-batch: gives a package killed for memory a status and goes on" {

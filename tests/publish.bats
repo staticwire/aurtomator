@@ -8074,7 +8074,7 @@ fail_on() {
   [ -z "$output" ]
 }
 
-@test "waiting_updates: prints the packages that keep a version to push" {
+@test "waiting_updates: prints the packages whose update did not start" {
   local st="$TEST_TMPDIR/st"
   mkdir -p "$st"
   echo "new_version: 2.0" >"$st/a"
@@ -8089,10 +8089,11 @@ fail_on() {
   echo "unchecked: the check ran out of its 20 minutes in this run" >"$st/j"
   # Errors of failed updates hold lines of upstream
   printf 'update_failed: fatal: remote error\nnew_version: 2.0\n' >"$st/k"
+  echo "update_failed: the prepare job had no time left for this package" >"$st/l"
   echo "newer: 1.0.0" >"$st/_upstream"
   run waiting_updates "$st"
   [ "$status" -eq 0 ]
-  [ "$output" = $'a\nb\nc\nd\ne' ]
+  [ "$output" = $'a\nb\nc\nd\ne\nl' ]
 }
 
 @test "waiting_updates: prints nothing for a directory without statuses" {
