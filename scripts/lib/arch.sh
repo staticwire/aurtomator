@@ -380,7 +380,7 @@ check_arches_back() {
 # versions, pkgver_dash and asset values. Fails on a dash form of the version that _bump_dash_form refuses
 arch_urls() {
   local key=$'\tsource_'"$2"' = ' old="$3" new="$4" dash="$7" url urls arch_words
-  arch_words="$(_srcinfo_arch_words "$1") $2"
+  arch_words="$(_srcinfo_arch_words "$1") $2" || return 1
   urls=$(awk -v k="$key" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$1") || return 1
   while IFS= read -r url; do
     url="${url#*::}"

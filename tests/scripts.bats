@@ -1589,6 +1589,15 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
+@test "arch.sh: arch_urls fails when the read of the arch names fails" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = aarch64' \
+    $'\tsource_aarch64 = https://example.com/v64/demo-64-aarch64.tar.gz' >"$TEST_TMPDIR/.SRCINFO"
+  refuse_cmd awk 'words[key]'
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 64 65 "" "" "" "" ""
+  [ "$status" -eq 1 ]
+}
+
 # Helper: a curl that logs its arguments and prints $CURL_W and exits $CURL_RC, or $CURL_GET_W and $CURL_GET_RC
 # for a ranged GET and $CURL_ALL_W and $CURL_ALL_RC for a GET without a range, which default to the first two
 mock_probe_curl() {
