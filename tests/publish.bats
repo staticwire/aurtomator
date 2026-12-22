@@ -7871,7 +7871,7 @@ EOF
   run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run "${names[@]}"
   [ "$status" -eq 0 ]
   ((${#output} <= HOST_BODY_MAX))
-  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the log of the step Write the run summary lists"$'\n' ]]
+  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the log of the step Write the run summary lists"$'\n\n' ]]
   [ "$((BASH_REMATCH[1] + $(grep -c '^- `p' <<<"$output")))" = 600 ]
   for i in $(seq 601 1000); do
     printf 'p%s\tpython\n' "$i" >>"$TEST_TMPDIR/req"
@@ -7879,7 +7879,7 @@ EOF
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   ((${#output} <= HOST_BODY_MAX))
-  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the run summary of the step Create issues lists"$'\n' ]]
+  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the run summary of the step Create issues lists"$'\n\n' ]]
   [ "$((BASH_REMATCH[1] + $(grep -c '^- `p' <<<"$output")))" = 1000 ]
 }
 
