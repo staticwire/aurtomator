@@ -6469,6 +6469,22 @@ ${4:-}"
   [ "$output" = $'hold\truby_version >= 3.5: ruby has 3.4.13' ]
 }
 
+@test "rbrules.sh: ruby_unmet gives a notice for a ruby_version that it cannot compare" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.5'
+  gem_v2 demo 2.0 '>= x'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\truby_version >= x: '* ]]
+  # pacman gives no X.Y.Z of ruby
+  sed -i 's/^ruby 3.4.13-1/ruby 3.4-1/' "$MOCK_PACMAN_SYNC"
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\truby_version >= 3.5: '* ]]
+}
+
 @test "rbrules.sh: ruby_unmet leaves out ruby.skip, compares the version of the gem and names pkgver otherwise" {
   gems_env 1.3.2
   gem_v2 demo 1.0 '>= 3.2' 'win32ole|>= 0' 'google-protobuf|>= 4.36, < 5' 'rexml|~> 3.4' 'json|>= 2.9' 'bigx|>= 2'

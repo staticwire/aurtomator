@@ -302,10 +302,16 @@ _ruby_unmet_one() {
   local file=$1 srcinfo=$2 pkgname=$3 name req rc relax text skip
   relax=$(pkg_bool "$file" .ruby.relax) || return 1
   skip=" $(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') "
-  if [[ -n "$GEM_RUBY" && -n "$RUBY_FULL" ]]; then
+  if [[ -n "$GEM_RUBY" && -z "$RUBY_FULL" ]]; then
+    printf 'notice\truby_version %s: pacman gives no version of ruby\n' "$GEM_RUBY"
+  elif [[ -n "$GEM_RUBY" ]]; then
     rc=0
     gem_holds "$RUBY_FULL" "$GEM_RUBY" || rc=$?
-    ((rc != 1)) || printf 'hold\truby_version %s: ruby has %s\n' "$GEM_RUBY" "$RUBY_FULL"
+    if ((rc == 1)); then
+      printf 'hold\truby_version %s: ruby has %s\n' "$GEM_RUBY" "$RUBY_FULL"
+    elif ((rc == 2)); then
+      printf 'notice\truby_version %s: ruby has %s, which RubyGems cannot compare\n' "$GEM_RUBY" "$RUBY_FULL"
+    fi
   fi
   while IFS=$'\t' read -r name req; do
     [[ -n "$name" && "$skip" != *" $name "* ]] || continue
