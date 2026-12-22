@@ -10314,6 +10314,18 @@ write_srcinfo_sources() {
   [[ "$output" == *"Prepared '.SRCINFO' line 4 saves the download of the old version under a new name: player-1.5.0.zip::https://example.com/archive/0123abc.zip"* ]]
 }
 
+@test "check_prepared_srcinfo: shows the control character of a renamed download" {
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.4.0 \
+    $'player\r-1.4.0.zip::https://example.com/archive/0123abc.zip' "$H1" \
+    "player.desktop::https://example.com/raw/v1.4.0/player.desktop" "$H2"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.5.0 \
+    $'player\r-1.5.0.zip::https://example.com/archive/0123abc.zip' "$H1" \
+    "player.desktop::https://example.com/raw/v1.5.0/player.desktop" "$H3"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.5.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"under a new name: "* && "$output" == *'player\r-1.5.0.zip'* && "$output" != *$'\r'* ]]
+}
+
 @test "check_prepared_srcinfo: accepts a renamed download with a new checksum" {
   write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.4.0 \
     "player-1.4.0.tar.gz::https://example.com/latest/player.tar.gz" "$H1"

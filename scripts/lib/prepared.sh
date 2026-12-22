@@ -1074,7 +1074,7 @@ check_prepared_srcinfo() {
           changed_in["$group"]=1
         elif [[ "$new_name" != "$old_name" && -n "${hashed_sources["${key#source}:$n"]:-}" ]] &&
           _is_download "$old_val"; then
-          renamed["${key#source}:$n"]="line $((i + 1)) saves the download of the old version under a new name: $new_val"
+          renamed["${key#source}:$n"]="line $((i + 1)) saves the download of the old version under a new name: $(_shown_line "$new_val")"
         fi
         if { [[ -n "${hashed_sources["${key#source}:$n"]:-}" ]] && _is_download "$old_val"; } ||
           _is_vcs_pin "$old_val"; then
