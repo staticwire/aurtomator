@@ -6492,6 +6492,18 @@ ${4:-}"
   [ "$output" = $'adds new; drops old\nrubygems.org has no release 0.1 of bashcov to compare with' ]
 }
 
+@test "rbrules.sh: ruby_change leaves out the gems of ruby.skip" {
+  gem_v2 demo 1.0 '>= 3.2' 'wdm|>= 0' 'old|>= 1'
+  gem_v2 demo 2.0 '>= 3.2' 'win32ole|>= 0' 'new|>= 0'
+  create_test_package "pkg" "rubygems" "upstream:
+  registry: demo
+ruby:
+  skip: [win32ole, wdm]"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 0 ]
+  [ "$output" = 'adds new; drops old' ]
+}
+
 @test "lib.sh: fired_alerts runs listed requires rules on the gems of a package of strategy rubygems" {
   gems_env
   bashcov_gem

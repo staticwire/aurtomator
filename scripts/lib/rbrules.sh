@@ -223,13 +223,14 @@ ruby_match() {
 }
 
 # Print how the names of the runtime requirements change from release $3 to release $4 of gem $2 of
-# package file $1, as adds a, b; drops c, and nothing when they match
+# package file $1, as adds a, b; drops c, without the gems of ruby.skip, and nothing when they match
 ruby_change() {
-  local old new name added dropped rc=0
+  local old new name added dropped skip rc=0
   local -A in_old=() in_new=()
   local -a adds=() drops=()
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
   MAX_ANSWER_MB=$(max_answer_mb "$1") || return 1
+  skip=" $(pkg_get "$1" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') " || return 1
   gem_release "$2" "$4" || return 1
   new=$(cut -f1 <<<"$GEM_RUNTIME")
   gem_release "$2" "$3" 2>/dev/null || rc=$?
@@ -247,10 +248,10 @@ ruby_change() {
   done <<<"$old"
   while IFS= read -r name; do
     [[ -z "$name" ]] || in_new[$name]=1
-    [[ -z "$name" || -n "${in_old[$name]:-}" ]] || adds+=("$name")
+    [[ -z "$name" || -n "${in_old[$name]:-}" || "$skip" == *" $name "* ]] || adds+=("$name")
   done <<<"$new"
   while IFS= read -r name; do
-    [[ -z "$name" || -n "${in_new[$name]:-}" ]] || drops+=("$name")
+    [[ -z "$name" || -n "${in_new[$name]:-}" || "$skip" == *" $name "* ]] || drops+=("$name")
   done <<<"$old"
   printf -v added '%s, ' "${adds[@]}"
   printf -v dropped '%s, ' "${drops[@]}"
