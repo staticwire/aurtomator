@@ -228,7 +228,7 @@ run_summary() {
   printf '%s' "$tail"
 }
 
-# Print each whole error of the failed packages of status directory $1 to the log of the step; errors
+# Print the error of each failed package of status directory $1 to the log of the step; errors
 # hold text from upstream, so workflow commands stop until a token that no upstream knows
 log_errors() {
   local file status kind token=""

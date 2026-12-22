@@ -633,7 +633,7 @@ issue_write() {
 grouped_issue_body() {
   local dir=$1 run=$2 name error entry head foot left items="" kept=0 LC_ALL=C.UTF-8 re=$'^\\[first [0-9]+ bytes cut\\]\n'
   shift 2
-  head="The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in $run. The log of its step Write the run summary holds each whole error."$'\n\n'
+  head="The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in $run. The log of its step Write the run summary holds the last 3900 bytes of each error."$'\n\n'
   foot=$'\nAuto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML.\n'
   for name in "$@"; do
     error=$(<"$dir/$name") || error=""

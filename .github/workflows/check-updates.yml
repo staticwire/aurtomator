@@ -1411,7 +1411,7 @@ jobs:
         id: clean
         run: bash -c 'source ./aurtomator/scripts/lib.sh && clean_statuses .status'
 
-      # The summary holds the errors that fit, and the log of the step each whole error
+      # The summary holds the errors that fit, and the log of the step the error of each failed package
       - name: Write the run summary
         run: |
           bash -c 'source ./aurtomator/scripts/lib.sh && run_summary .status' >>"$GITHUB_STEP_SUMMARY"
@@ -2323,7 +2323,7 @@ jobs:
           fi
 
           # Failed packages past the writes of the run share one issue, beyond the limit of the other
-          # writes, and the log of the step Write the run summary holds each whole error
+          # writes, and the log of the step Write the run summary holds the last 3900 bytes of each error
           # Re-runs of a run can fail on other packages, so an open issue of the run holds back one of any count
           if ((${#grouped[@]} > 0)) && grep -qxE "❌ [0-9]+ failed packages of run $GITHUB_RUN_NUMBER" <<<"${titles[auto-update]}"; then
             echo "Issue already open for the failed packages of run $GITHUB_RUN_NUMBER"
@@ -2343,7 +2343,7 @@ jobs:
               fi
             fi
             if [[ "$created" != true ]]; then
-              echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds each whole error"
+              echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds the errors"
               lost=$((lost + 1))
             fi
           fi

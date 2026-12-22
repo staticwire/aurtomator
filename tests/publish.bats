@@ -7854,7 +7854,7 @@ EOF
   printf 'update_failed: [first 120 bytes cut]\nof makepkg\nreason\n' >"$TEST_TMPDIR/st/e"
   run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run c d e
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in https://example.invalid/run. The log of its step Write the run summary holds each whole error." ]
+  [ "${lines[0]}" = "The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in https://example.invalid/run. The log of its step Write the run summary holds the last 3900 bytes of each error." ]
   [ "${lines[1]}" = "- \`c\`: \`'boom' @octocat [x](https://evil.example) / second line\`" ]
   [ "${lines[2]}" = "- \`d\`: \`...$(printf 'x%.0s' {1..197})\`" ]
   [ "${lines[3]}" = "- \`e\`: \`of makepkg / reason\`" ]
