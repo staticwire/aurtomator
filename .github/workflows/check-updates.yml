@@ -1503,7 +1503,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RUN_OK: ${{ (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (needs.rules.result == 'success' || needs.rules.result == 'skipped') }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1647,14 +1646,6 @@ jobs:
           $held
           $arched
           $noticed"
-          fi
-
-          # notify-failure opens this issue, and a run without a failed job closes it
-          if [[ "$RUN_OK" == true ]]; then
-            while read -r number title; do
-              [[ "$title" == "❌ Check AUR Package Updates failed" ]] || continue
-              close_issue "$number" "Run $RUN_URL succeeded."
-            done <<<"$open"
           fi
 
           # Arch issues close when _without lists their package no more. Only publish writes
@@ -2395,3 +2386,28 @@ jobs:
             body=$(lib signing_issue_body "$KEY_EXPIRES" "$RUN_URL" "$KEY_ENDING")
             printf '%s' "$body" | lib issue_write issue create --title "$title" --label signing-key --body-file - || (($? == 3))
           fi
+
+      # notify-failure opens this issue for a failed job, this one included, so its close is the last step
+      - name: Close the issue of a failed run
+        if: >-
+          steps.newer.outputs.newer != 'true' &&
+          (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') &&
+          (needs.verify.result == 'success' || needs.verify.result == 'skipped') &&
+          (needs.rules.result == 'success' || needs.rules.result == 'skipped') &&
+          (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
+          [[ "$has_issues" != "false" ]] || exit 0
+
+          lib() {
+            bash -c 'source ./aurtomator/scripts/lib.sh && "$@"' _ "$@"
+          }
+          export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
+          open=$(lib open_issues auto-update)
+          while read -r number title; do
+            [[ "$title" == "❌ Check AUR Package Updates failed" ]] || continue
+            lib issue_write issue close "$number" --comment "Run $RUN_URL succeeded." || (($? == 3))
+          done <<<"$open"
