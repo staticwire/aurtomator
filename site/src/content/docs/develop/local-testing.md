@@ -24,7 +24,7 @@ The log goes to stderr, and a new version to stdout:
 
 ```text
 ℹ️  Checking my-package (strategy: github-release, current: 1.0.0)
-✨ my-package: update available 1.0.0 → 2.0.0
+✨  my-package: update available 1.0.0 → 2.0.0
 2.0.0
 ```
 
@@ -32,7 +32,7 @@ Up-to-date packages leave stdout empty:
 
 ```text
 ℹ️  Checking my-package (strategy: github-release, current: 2.0.0)
-✅ my-package is up to date (2.0.0)
+✅  my-package is up to date (2.0.0)
 ```
 
 ## Dry-run an update

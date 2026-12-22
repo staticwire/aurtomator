@@ -1396,7 +1396,7 @@ rules_package() {
   out=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && requires_rules "$2"' _ "$AURTOMATOR_DIR" "$file" 2>"$err") || rc=$?
   tenths=$(((${EPOCHREALTIME/[.,]/} - start + 50000) / 100000))
   errors=$(<"$err")
-  message=$(LC_ALL=C sed 's/^❌ //' -- "$err")
+  message=$(LC_ALL=C sed 's/^❌  //' -- "$err")
   rm -rf -- "$err" "$AURTOMATOR_RUN_CACHE"
   case $rc in
     0) [[ -z "$errors" ]] || printf '%s\n' "$errors" >&2 ;;
@@ -1762,7 +1762,7 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
       name=${name%.yml}
       (LC_ALL=C && [[ "$name" =~ ^[a-z0-9][a-z0-9.+_-]*$ ]]) || continue
       while IFS= read -r line; do
-        [[ "$line" != "❌ "* ]] || printf 'failed\t%s\t%s\n' "$name" "${line#"❌ "}"
+        [[ "$line" != "❌  "* ]] || printf 'failed\t%s\t%s\n' "$name" "${line#"❌  "}"
       done <"$CHECK_OUT/$i"
     done >"$2"
   fi

@@ -743,7 +743,7 @@ alerts:
   create_test_package "mypkg" "archpkg" ""
   run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
   [ "$status" -eq 0 ]
-  [ "$output" = "✅ mypkg: valid" ]
+  [ "$output" = "✅  mypkg: valid" ]
 }
 
 @test "validate: testing for another strategy rejected" {
@@ -3796,6 +3796,15 @@ rules_env() {
   PATH="$slow:$PATH" AURTOMATOR_CHECK_TIMEOUT=2 run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
   [ "$status" -eq 1 ]
   [[ "$output" == *"packages/demo.yml: 'requires' rules: timed out after 2 s"* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
+}
+
+@test "validate --rules: gives the error of the requires rules without its mark" {
+  rules_env
+  requires_package 1.2.0 $'python:\n  pypi: KubeDiagrams' bash python python-yaml
+  run "$TEST_TMPDIR/scripts/validate-pkg.sh" --rules "$BATS_TEST_TMPDIR/names" "$BATS_TEST_TMPDIR/results"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"packages/demo.yml: 'requires' rules: KubeDiagrams: PyPI has no release 1.2.0"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/results")" = $'failed\tdemo' ]
 }
 

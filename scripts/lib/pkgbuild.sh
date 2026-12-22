@@ -188,7 +188,7 @@ _probe_version_parts() {
     { print }' "$copy.printed" >"$copy.SRCINFO" || return 1
   text=$(_pkgbuild_text "$aur/PKGBUILD" "$asset_var") || return 1
   if ! reason=$(check_prepared_srcinfo "$text" "$aur/.SRCINFO" "$copy.SRCINFO" "$probe" "$dash" "$format" 1 "$asset" "$asset" 2>&1); then
-    log_warn "Verify would stop an update to '$probe', a version with every digit of '$version' changed: $(_shown_line "${reason#"❌ "}")"
+    log_warn "Verify would stop an update to '$probe', a version with every digit of '$version' changed: $(_shown_line "${reason#"❌  "}")"
   fi
 }
 

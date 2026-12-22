@@ -154,7 +154,7 @@ run_package() {
     ((size <= log_max)) || peaks=""
     head -c "$log_max" "$dir/disk/log" | sed "s/##\[/# #[/g; $peaks" >"$log"
     if ((size > log_max)); then
-      echo "ℹ️ The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
+      echo "ℹ️  The job log shows the first $((log_max / 1048576)) MiB of the output of '$pkg'" >>"$host"
     fi
     figures=$(tail -c 4096 "$dir/disk/log" | awk 'match($0, /aurtomator-peaks [0-9]+ [0-9]+$/) { split(substr($0, RSTART), p, " ")
       f = ", at most " int(p[2] / 1048576) " MiB of memory and " p[3] " processes" } END { print f }')
@@ -227,7 +227,7 @@ run_package() {
     echo "::$token::"
     cat "$host"
     echo "::endgroup::"
-    echo "$mark '$pkg': $line, $((SECONDS - start)) s$figures"
+    echo "$mark  '$pkg': $line, $((SECONDS - start)) s$figures"
     if [[ "$mark" == "❌" ]]; then
       echo "::error::'$pkg': $line"
       : >"$tmp/failed"
@@ -283,7 +283,7 @@ echo 0 >"$tmp/next"
 mkdir "$DATA/upload"
 word=packages
 ((${#pkgs[@]} > 1)) || word=package
-echo "ℹ️ ${#pkgs[@]} $word, $slots at a time, each with $mem MiB of memory, $disk MiB of disk and $limit s"
+echo "ℹ️  ${#pkgs[@]} $word, $slots at a time, each with $mem MiB of memory, $disk MiB of disk and $limit s"
 pids=()
 for ((slot = 1; slot <= slots; slot++)); do
   run_slot "$slot" &
