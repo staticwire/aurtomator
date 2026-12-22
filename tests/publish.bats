@@ -8074,6 +8074,34 @@ fail_on() {
   [ -z "$output" ]
 }
 
+@test "waiting_updates: prints the packages that keep a version to push" {
+  local st="$TEST_TMPDIR/st"
+  mkdir -p "$st"
+  echo "new_version: 2.0" >"$st/a"
+  echo "available_downgrade: 1.0" >"$st/b"
+  echo "new_build: 1.0" >"$st/c"
+  echo "arch_back: 1.0 aarch64" >"$st/d"
+  echo "source_check: 1.0" >"$st/e"
+  echo "up_to_date" >"$st/f"
+  echo "updated: 2.0" >"$st/g"
+  echo "held: 2.0" >"$st/h"
+  echo "cooldown: 2026-12-24" >"$st/i"
+  echo "unchecked: the check ran out of its 20 minutes in this run" >"$st/j"
+  # Errors of failed updates hold lines of upstream
+  printf 'update_failed: fatal: remote error\nnew_version: 2.0\n' >"$st/k"
+  echo "newer: 1.0.0" >"$st/_upstream"
+  run waiting_updates "$st"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'a\nb\nc\nd\ne' ]
+}
+
+@test "waiting_updates: prints nothing for a directory without statuses" {
+  mkdir -p "$TEST_TMPDIR/st"
+  run waiting_updates "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 # === host_issue_body and host_close_comment ===
 
 @test "host_issue_body: lists each package with its error in a code block" {
