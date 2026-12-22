@@ -335,8 +335,8 @@ check_arches_back() {
       old_up=$(_unformat_version "$old_ver" "$6")
       new_up=$(_unformat_version "$4" "$6")
     fi
-    [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7")
-    text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}")
+    [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7") || return 1
+    text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}") || return 1
     arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch"
     output_lines ref_lines srcinfo_arch_lines "$ref/.SRCINFO" "$arch" || return 1
     output_lines new_lines srcinfo_arch_lines "$2/.SRCINFO" "$arch" || return 1

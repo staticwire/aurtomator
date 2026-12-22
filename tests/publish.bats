@@ -10761,6 +10761,19 @@ write_srcinfo_archs() {
   [[ "$output" == *"puts aarch64 back with depends_aarch64 = foo>=1.1 in pkgbase = demo, expected depends_aarch64 = foo>=1.0 in pkgbase = demo"* ]]
 }
 
+@test "check_arches_back: fails when awk fails on the text of the PKGBUILD of the commit" {
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf "pkgname=demo\ndepends_aarch64=('foo>=1.0')\nsha256sums_aarch64=(SKIP)\n" >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tdepends_aarch64 = foo>=1.0' $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" \
+    >"$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  sed 's/pkgver = 1.0/pkgver = 1.1/; s/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/arches/aarch64/.SRCINFO" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk '!/^SKEL\t/ { next }'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
+  [ "$status" -eq 1 ]
+}
+
 @test "check_arches_back: keeps a source line whose value the PKGBUILD of the commit holds as text" {
   local url=https://example.com/demo-1.0-aarch64.tar.gz
   mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"

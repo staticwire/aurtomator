@@ -125,7 +125,7 @@ _line_field() {
 # _moved and _sources beside it, for run URL $2 and default branch $3, with the counts $4 of the compare of commits
 moved_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
-  local cause from next block close source_assets names=""
+  local cause from next block close source_assets aur_value upstream_value names=""
   version=$(<"$1")
   version=${version#moved: }
   rel=$(_line_field "$dir/_moved" "$pkg" 2)
@@ -185,6 +185,8 @@ moved_issue_body() {
   if [[ -n "$assets" && ("$kind" == assets || -n "$source_assets") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
+  aur_value=$(_line_field "$dir/_moved" "$pkg" 5)
+  upstream_value=$(_line_field "$dir/_moved" "$pkg" 6)
   # update-pkg.sh takes an own rebuild on top of the AUR head of the move for the push of this block
   head=$(_line_field "$dir/_moved" "$pkg" 7)
   [[ ! "$head" =~ ^[0-9a-f]{40}$ ]] || block+=$'\n'"  aur: $head"
@@ -194,7 +196,7 @@ moved_issue_body() {
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
   # shellcheck disable=SC2016
   printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
-    "$pkg" "$version" "$rel" "$2" "$cause" "$(_line_field "$dir/_moved" "$pkg" 5)" "$(_line_field "$dir/_moved" "$pkg" 6)" "$close" \
+    "$pkg" "$version" "$rel" "$2" "$cause" "$aur_value" "$upstream_value" "$close" \
     "$head"
 }
 
@@ -236,17 +238,18 @@ others_key() {
 
 # Comment on the open notice of the commits by others for the push of status file $1 in run URL $2
 others_comment() {
-  local dir="${1%/*}" pkg="${1##*/}" release list
+  local dir="${1%/*}" pkg="${1##*/}" release list key
   if ! release=$(_line_field "$dir/_others" "$pkg" 2); then
     log_err "Failed to read the version of $pkg from _others"
     return 1
   fi
   list=$(others_issue_list "$1") || return 1
+  key=$(others_key "$1") || return 1
   # The backticks are Markdown code
   # shellcheck disable=SC2016
   printf 'Version %s of `%s` in %s builds on these commits by others in the AUR:\n\n%s\n\n<!-- others: %s -->\n' \
     "$(_code_span "$release")" "$pkg" "$2" "$(_code_block "$list" 60000)" \
-    "$(others_key "$1")"
+    "$key"
 }
 
 # Comment on the open issue of the held update of status file $1 whose body names held version $2, or none, in
@@ -264,14 +267,15 @@ held_comment() {
 # Body of the issue of the commits by others under the push of status file $1, from the lines of its package in
 # _others beside it, for run URL $2; names and subjects come from other people, so they go into a code block
 others_issue_body() {
-  local dir="${1%/*}" pkg="${1##*/}" release list
+  local dir="${1%/*}" pkg="${1##*/}" release list key
   release=$(_line_field "$dir/_others" "$pkg" 2)
   list=$(others_issue_list "$1")
+  key=$(others_key "$1")
   # The backticks are Markdown code
   # shellcheck disable=SC2016
   printf 'Package: `%s`\nPublished version: %s\nRun: %s\n\nThe AUR repository has commits by others since the last push of aurtomator, and this push builds on them:\n\n%s\n\nCommits signed by a key in `maintainers/` of this repository open no such issue: %s\n\nHistory: https://aur.archlinux.org/cgit/aur.git/log/?h=%s\n\nAuto-created by update workflow, which closes it with the next run.\n\n<!-- others: %s -->\n' \
     "$pkg" "$(_code_span "$release")" "$2" "$(_code_block "$list" 60000)" "$(_docs_url features/issues commits-of-others-in-the-aur)" "$pkg" \
-    "$(others_key "$1")"
+    "$key"
 }
 
 # Print the comment for package $1, version $2 and run URL $3 on a notice of another version that a run closes
