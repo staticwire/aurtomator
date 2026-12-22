@@ -6598,6 +6598,21 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   [ "$output" = "1" ]
 }
 
+@test "check-updates: the close of a failed run lists nothing when Issues are disabled" {
+  GH_HAS_ISSUES=false GH_FAIL=1 CLOSE_STEP="Close the issue of a failed run" run_close_step foo=up_to_date
+  [ "$status" -eq 0 ]
+  run grep -c '^issue ' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "check-updates: the close of a failed run waits for the next run past the writes of the run" {
+  GH_OPEN='13 ❌ Check AUR Package Updates failed' ISSUE_WRITE_MAX=1 \
+    CLOSE_STEP="Close the issue of a failed run" run_close_step foo=up_to_date
+  [ "$status" -eq 0 ]
+  run grep -c '^issue close' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
 # Steps without always() run only after no step of the job failed
 @test "check-updates: keeps the issue of a failed run after a failed job, the job of the step included" {
   local job condition
