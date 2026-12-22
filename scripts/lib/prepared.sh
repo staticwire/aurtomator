@@ -590,12 +590,14 @@ _rebuild_pkgrel() {
   echo "$((10#$old_rel + 1))"
 }
 
-# Replace the old version in line $1 by the new one, also in the forms _ for . and +, before
-# the first +, and without the last component while a dot stays; longest first, never inside a number
+# Replace the old version in line $1 by the new one, also in the forms _ for . and +, the commit
+# hash after the last +, before the first +, and without the last component while a dot stays;
+# longest first, never inside a number, and a hash never inside a word
 # Args: $1=line, $2=old version, $3=new version, $4=old upstream version, $5=new upstream version,
 #       $6=arch names, which stay as they are, separated by spaces
 _bump_version() {
-  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept short=-1
+  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept before after
+  local short=-1 hash=-1 hash_re='^g?[0-9a-f]{7,40}$'
   if [[ -z "$old" ]]; then
     printf '%s\n' "$rest"
     return 0
@@ -611,6 +613,11 @@ _bump_version() {
     news+=("${new//[.+]/_}")
   fi
   if [[ "$old" == *+* ]]; then
+    if [[ "${old##*+}" =~ $hash_re && "${new##*+}" =~ $hash_re ]]; then
+      hash=${#olds[@]}
+      olds+=("${old##*+}")
+      news+=("${new##*+}")
+    fi
     olds+=("${old%%+*}")
     news+=("${new%%+*}")
   fi
@@ -642,16 +649,22 @@ _bump_version() {
       continue
     fi
     matched=false
+    before="${lead:${#1}-${#rest}:1}"
     for i in "${!olds[@]}"; do
-      # Empty forms, as before the + of +1, would match at every position and never move on; the
-      # version without its last component before a dot and a digit is part of another, as in dep-1.2.9
-      if [[ -n "${olds[$i]}" && "${lead:${#1}-${#rest}:1}" != [0-9.] && "$rest" == "${olds[$i]}"* && "${rest:${#olds[$i]}:1}" != [0-9] ]] &&
-        { ((i != short)) || [[ "${rest:${#olds[$i]}:2}" != .[0-9] ]]; }; then
-        out+="${news[$i]}"
-        rest="${rest:${#olds[$i]}}"
-        matched=true
-        break
+      # Empty forms, as before the + of +1, would match at every position and never move on
+      [[ -n "${olds[$i]}" && "$rest" == "${olds[$i]}"* ]] || continue
+      after="${rest:${#olds[$i]}:2}"
+      # Tags put a dot before a hash, as v1.0-dev.ce29402 does; the version without its last
+      # component before a dot and a digit is part of another, as in dep-1.2.9
+      if ((i == hash)); then
+        [[ "$before" != [0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
+      elif [[ "$before" == [0-9.] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
+        continue
       fi
+      out+="${news[$i]}"
+      rest="${rest:${#olds[$i]}}"
+      matched=true
+      break
     done
     if [[ "$matched" == false ]]; then
       out+="${rest:0:1}"
@@ -802,7 +815,7 @@ _bumped_any_rel() {
 _moves_version() {
   local line="$1" bumped
   [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
-  if [[ "$line" == *"${2:0:1}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
+  if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
     bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
     [[ "$bumped" == "$line" ]] || return 0
   fi

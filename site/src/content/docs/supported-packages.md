@@ -189,12 +189,13 @@ PKGBUILDs that derive from `pkgver` a part that none of the version forms in ste
 - the last number, `${pkgver##*.}`
 - the version without its dots, `${pkgver//./}` or `${pkgver/./}`, and with dashes in place of dots, `${pkgver//./-}`, without `pkgver_dash`
 - substrings, as `${pkgver:0:2}`
+- the part before a word, as `${pkgver%%dev*}` of `0.1.0dev20261220+ce29402fe272`
 
 Updates that keep the derived part pass, as `1.9 → 1.10` does for the soname, and the update that changes it stops, as `1.9 → 2.0` does.
 
 **Detection:** verify compares each line of the prepared `.SRCINFO` with the AUR line, where the old version in the covered forms takes the new one. The derived part keeps its old value there, so the update stops with `does not follow the version as the 'PKGBUILD' does` or `is not the AUR source with the new version`, names the AUR line as the expected one and links this section. Per-arch sources with such a part make the check of missing arches look for the archive at the URL with the old part, so the package waits as `pending` for 24 hours before the update stops the same way. The requires rules of `python.pyproject` build the URL of the new version the same way and fail the check. The audit passes these PKGBUILDs, and so does a dry run at a version that keeps the derived part.
 
-**Correct approach:** derive only the covered forms, as `${pkgver//./_}` for underscores, and take dashes through `pkgver_dash`. Parts that change at some updates alone, as the first number of a soname, can stay: an alert holds those updates, and the maintainer publishes them by hand and sets `current`, see [Update alerts](/features/update-alerts/):
+**Correct approach:** derive only the covered forms, as `${pkgver//./_}` for underscores and `${pkgver##*+}` for the commit hash after the last `+`, and take dashes through `pkgver_dash`. Parts that change at some updates alone, as the first number of a soname, can stay: an alert holds those updates, and the maintainer publishes them by hand and sets `current`, see [Update alerts](/features/update-alerts/):
 
 ```yaml
 alerts:

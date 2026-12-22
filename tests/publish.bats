@@ -9825,6 +9825,8 @@ write_srcinfo_line() {
   [ "$status" -eq 0 ]
   run _bump_version "https://example.com/1.2/demo-1.2.3/dep-1.2.9/1.2.3.tar.gz" 1.2.3 1.3.0 "" "" ""
   [ "$output" = "https://example.com/1.3/demo-1.3.0/dep-1.2.9/1.3.0.tar.gz" ]
+  run _bump_version "https://example.com/demo-1.2.3.7z" 1.2.3 1.3.0
+  [ "$output" = "https://example.com/demo-1.3.0.7z" ]
 }
 
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
@@ -9856,6 +9858,59 @@ temurin_source() {
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 29+1 "$(temurin_source 29+1)"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 29+1
   [ "$status" -eq 0 ]
+}
+
+# Nightly builds under a tag of the commit hash, as v0.1.0-dev.ce29402fe272, with pkgver $1
+hash_source() {
+  printf 'source = demo-%s.tar.gz::https://example.com/releases/download/v0.1.0-dev.%s/demo-0.1.0.tar.gz' "$1" "${2:-${1##*+}}"
+}
+
+@test "check_prepared_srcinfo: accepts the commit hash after the last plus sign" {
+  local old=0.1.0dev20261220045718+ce29402fe272 new=0.1.0dev20261222071326+7cc75ff7579a
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$old" "$(hash_source "$old")"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new")"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 0 ]
+  # The hash of a third commit
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new" 5f41b8b97acd)"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 1 ]
+  # git describe puts a g before the hash
+  old=0.13.0+dev+1853+g6edb38ca98 new=0.14.0+dev+92+ge429699ffe
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$old" "$(hash_source "$old")"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new")"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 0 ]
+}
+
+@test "_bump_version: replaces a commit hash apart from letters and digits alone" {
+  local line=https://example.com
+  run _bump_version "$line/ce29402fe272/dev.ce29402fe272-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" \
+    1.0+ce29402fe272 1.1+7cc75ff7579a
+  [ "$output" = "$line/7cc75ff7579a/dev.7cc75ff7579a-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" ]
+  # The hash can start with the part before the first +
+  run _bump_version "$line/7cc75ff7579a/7/dev-7cc75ff7579a.tar.gz" 7+7cc75ff7579a 8+ce29402fe272
+  [ "$output" = "$line/ce29402fe272/8/dev-ce29402fe272.tar.gz" ]
+}
+
+@test "_bump_version: keeps the part after the last plus sign that is no commit hash in both versions" {
+  local pair old line long
+  long=$(printf 'a%.0s' {1..40})
+  for pair in "28+21 28+22" "28+21 29+ce29402fe272" "1.0+ce29402fe272 1.1+22" "1.0+123456 1.1+123457" \
+    "1.0+${long}a 1.1+${long}b" "1.0+rc1234567 1.1+rc1234568" "1.0+1234567rc 1.1+1234568rc"; do
+    old=${pair% *}
+    line="https://example.com/${old##*+}/demo.tar.gz"
+    echo "$pair"
+    run _bump_version "$line" "$old" "${pair#* }"
+    [ "$output" = "$line" ]
+  done
+  # Hashes hold 7 to 40 digits
+  for pair in "1.0+ce29402 1.1+7cc75ff" "1.0+$long 1.1+${long//a/b}"; do
+    old=${pair% *}
+    echo "$pair"
+    run _bump_version "https://example.com/${old##*+}/demo.tar.gz" "$old" "${pair#* }"
+    [ "$output" = "https://example.com/${pair##*+}/demo.tar.gz" ]
+  done
 }
 
 @test "check_prepared_srcinfo: replaces each version form once" {
@@ -9990,6 +10045,12 @@ write_srcinfo_lookalike() {
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.1.0 "depends = glibc>=2.0.1"$'\n\t'"source = git+https://example.com/demo.git#tag=v2.1.0"
   run check_prepared_srcinfo "depends=('glibc>=2.0.1')" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.1.0
   [ "$status" -eq 0 ]
+  # The hash after the last + shares no character with the start of the version
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 1.0+ce29402fe272 "source = https://example.com/ce29402fe272.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 1.1+7cc75ff7579a "source = https://example.com/7cc75ff7579a.tar.gz"
+  run check_prepared_srcinfo "_commit=ce29402fe272" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1+7cc75ff7579a
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps: _commit=ce29402fe272."* ]]
 }
 
 # Sources that hold the old version as text download the old file at every update
