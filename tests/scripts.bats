@@ -735,6 +735,174 @@ EOF
   done
 }
 
+# === audit_version_parts ===
+
+# Helper: a makepkg that prints the .SRCINFO of the PKGBUILD in its directory, fails without its
+# install file and logs each call
+mock_srcinfo_makepkg() {
+  printf '#!/usr/bin/env bash\necho "$*" >>%q\n' "$TEST_TMPDIR/makepkg.log" >"$MOCK_DIR/makepkg"
+  cat >>"$MOCK_DIR/makepkg" <<'EOF'
+source ./PKGBUILD
+[[ -f "$install" ]] || exit 1
+printf 'pkgbase = %s\n\tpkgver = %s\n\tpkgrel = %s\n\tinstall = %s\n' "$pkgname" "$pkgver" "$pkgrel" "$install"
+printf '\tarch = %s\n' "${arch[@]}"
+printf '\tprovides = %s\n' "${provides[@]}"
+printf '\tsource = %s\n' "${source[@]}"
+printf '\tsha256sums = %s\n' "${sha256sums[@]}"
+printf '\npkgname = %s\n' "$pkgname"
+EOF
+  chmod +x "$MOCK_DIR/makepkg"
+}
+
+# Helper: the AUR copy $TEST_TMPDIR/aur of a package at version $1 with provides entry $2, source $3
+# and the line $4, and a copy of it in aur.before
+write_parts_copy() {
+  local aur="$TEST_TMPDIR/aur"
+  rm -rf "$aur" "$aur.before" "$TEST_TMPDIR/probe"*
+  mkdir -p "$aur/.git"
+  echo 'ref: refs/heads/master' >"$aur/.git/HEAD"
+  echo 'post_install() { :; }' >"$aur/demo.install"
+  cat >"$aur/PKGBUILD" <<EOF
+# Maintainer: test
+pkgname=demo
+pkgver=$1
+pkgrel=3
+${4:-}
+arch=('x86_64')
+install=demo.install
+provides=("$2")
+source=("$3"
+        "demo.install")
+sha256sums=('$(printf '1%.0s' {1..64})'
+            '$(printf '0%.0s' {1..64})')
+EOF
+  mock_srcinfo_makepkg
+  (cd "$aur" && makepkg --printsrcinfo >"$TEST_TMPDIR/aur.SRCINFO")
+  mv "$TEST_TMPDIR/aur.SRCINFO" "$aur/.SRCINFO"
+  rm "$TEST_TMPDIR/makepkg.log"
+  cp -a "$aur" "$aur.before"
+}
+
+@test "audit_version_parts: passes the parts of the version that verify derives" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local version source
+  while read -r version source; do
+    echo "$version $source"
+    write_parts_copy "$version" 'demo=${pkgver}' "$source"
+    run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ -s "$TEST_TMPDIR/makepkg.log" ]
+  done <<'EOF'
+1.9 https://example.com/v${pkgver}/demo.tar.gz
+1.9 https://example.com/demo-${pkgver//./_}.tar.gz
+1.9 demo-${pkgver}.tar.gz::https://example.com/latest.tar.gz
+0.1.0+ce29402fe272 https://example.com/demo-${pkgver##*+}.tar.gz
+0.1.0+gabcdefa https://example.com/${pkgver%%+*}/demo-${pkgver##*+}.tar.gz
+EOF
+}
+
+@test "audit_version_parts: warns about parts of the version that verify does not derive" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local version probe provides source
+  while read -r version probe provides source; do
+    echo "$version $provides $source"
+    write_parts_copy "$version" "$provides" "$source"
+    run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == "⚠️ "*"'$probe'"* ]]
+    [[ "$output" != *"❌"* ]]
+    diff -r "$TEST_TMPDIR/aur.before" "$TEST_TMPDIR/aur"
+  done <<'EOF'
+1.9 2.8 libdemo.so=${pkgver%%.*}-64 https://example.com/demo-${pkgver}.tar.gz
+1.9 2.8 demo=${pkgver} https://example.com/demo-${pkgver//./}.tar.gz
+0.1.0+abcdefabc 1.2.1+bcdefabcd demo=${pkgver} https://example.com/demo-${pkgver: -3}.tar.gz
+EOF
+}
+
+@test "audit_version_parts: keeps control characters of the AUR out of the log" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy 1.9 $'lib\e[2Jdemo.so=${pkgver%%.*}-64' 'https://example.com/demo-${pkgver}.tar.gz'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"'2.8'"* ]]
+  [[ "$output" != *$'\e'* ]]
+}
+
+@test "audit_version_parts: keeps the fixed text of pkgver_format" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy 4.4216 'demo=${pkgver}' 'https://example.com/demo-${pkgver#4.}.tar.gz'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "4.%s" ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -s "$TEST_TMPDIR/makepkg.log" ]
+}
+
+@test "audit_version_parts: runs no makepkg for a version without digits" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy latest 'demo=${pkgver%%.*}' 'https://example.com/demo.tar.gz'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$TEST_TMPDIR/makepkg.log" ]
+}
+
+@test "audit_version_parts: gives no warning when makepkg fails or prints another pkgver" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  local body
+  for body in 'echo "makepkg broke" >&2; exit 1' "cat '$TEST_TMPDIR/aur/.SRCINFO'"; do
+    echo "$body"
+    write_parts_copy 1.9 'libdemo.so=${pkgver%%.*}-64' 'https://example.com/demo-${pkgver}.tar.gz'
+    printf '#!/usr/bin/env bash\n%s\n' "$body" >"$MOCK_DIR/makepkg"
+    run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == "ℹ️ "* ]]
+    [[ "$output" != *"⚠️"* && "$output" != *"makepkg broke"* ]]
+  done
+}
+
+@test "audit_version_parts: gives no warning when the AUR copy lacks a file or the asset line" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy 1.9 'libdemo.so=${pkgver%%.*}-64' 'https://example.com/demo-${pkgver}.tar.gz'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" _deb
+  [ "$status" -eq 0 ]
+  [[ "$output" == "ℹ️ "* && "$output" != *"⚠️"* ]]
+  rm "$TEST_TMPDIR/aur/.SRCINFO"
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe-2" "" "" ""
+  [ "$status" -eq 0 ]
+  [[ "$output" == "ℹ️ "* && "$output" != *"⚠️"* ]]
+}
+
+@test "audit_version_parts: keeps the AUR value of asset_var" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy 2.4.6 'demo=${pkgver}' 'https://example.com/v${pkgver}/demo_${_deb}_amd64.deb' \
+    '_deb=2.4.6-debian-forky-3'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" _deb
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -s "$TEST_TMPDIR/makepkg.log" ]
+}
+
+@test "update-pkg: a dry run at the AUR version warns about a part that verify does not derive" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '1.9'"
+  local part
+  for part in '${pkgver}' '${pkgver%%.*}'; do
+    echo "$part"
+    rm -rf "$TEST_TMPDIR/aur-remote" "$TEST_TMPDIR/aur-work-demo"
+    write_parts_copy 1.9 "libdemo.so=$part-64" 'https://example.com/demo-${pkgver}.tar.gz'
+    make_aur_remote demo "$TEST_TMPDIR/aur/PKGBUILD" "$TEST_TMPDIR/aur/.SRCINFO" "$TEST_TMPDIR/aur/demo.install"
+    run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.9 --dry-run
+    [ "$status" -eq 2 ]
+    if [[ "$part" == '${pkgver}' ]]; then
+      [[ "$output" != *"'2.8'"* ]]
+    else
+      [[ "$output" == *"⚠️ "*"'2.8'"* ]]
+    fi
+  done
+}
+
 # === has_skip_checksums ===
 
 @test "has_skip_checksums: finds SKIP in arch-specific arrays" {
