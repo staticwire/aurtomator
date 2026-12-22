@@ -1622,7 +1622,7 @@ jobs:
             [[ -n "$number" && "$title" =~ $notice_re ]] || continue
             pkg_name=${BASH_REMATCH[1]}
             [[ "$number" != "${newest[$pkg_name]}" ]] || continue
-            comment=$(lib notice_close_comment "$pkg_name" "${newest_version[$pkg_name]}" "$RUN_URL")
+            comment=$(lib notice_close_comment "$pkg_name" "${newest_version[$pkg_name]}" "#${newest[$pkg_name]}")
             close_issue "$number" "$comment"
           done <<<"$noticed"
 

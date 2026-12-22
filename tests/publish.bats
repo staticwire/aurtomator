@@ -7547,6 +7547,15 @@ current: '1.0.0'"
   [ "${lines[-1]}" = "<!-- held: 29+2 -->" ]
 }
 
+# === notice_close_comment ===
+
+@test "notice_close_comment: names the newer notice by its number or by the run that opened it" {
+  run notice_close_comment foo 1.2 '#18'
+  [ "$output" = 'The notice of version 1.2 of `foo`, #18, replaces this one.' ]
+  run notice_close_comment foo 1.2 https://example.invalid/run
+  [ "$output" = 'The notice of version 1.2 of `foo`, opened in https://example.invalid/run, replaces this one.' ]
+}
+
 # === moved_issue_body ===
 
 # Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,

@@ -6796,7 +6796,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'16\n17' ]
-  [ "$(grep -c '^notice_close_comment foo 1.2 https://example.invalid/run$' "$BODY_LOG")" -eq 2 ]
+  [ "$(grep -c '^notice_close_comment foo 1.2 #18$' "$BODY_LOG")" -eq 2 ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {

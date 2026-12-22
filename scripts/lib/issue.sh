@@ -288,11 +288,14 @@ others_issue_body() {
     "$key"
 }
 
-# Print the comment for package $1, version $2 and run URL $3 on a notice of another version that a run closes
+# Print the comment on a notice that a run closes for the one of version $2 of package $1, given as the URL $3 of
+# the run that opened it or as its number, #<n>
 notice_close_comment() {
+  local place="opened in $3"
+  [[ "$3" != '#'* ]] || place=$3
   # The backticks are Markdown code around the package
   # shellcheck disable=SC2016
-  printf 'The notice of version %s of `%s`, opened in %s, replaces this one.\n' "$2" "$1" "$3"
+  printf 'The notice of version %s of `%s`, %s, replaces this one.\n' "$2" "$1" "$place"
 }
 
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
