@@ -5244,7 +5244,7 @@ $1"
 
 # The proxy of the AUR takes 50 connections in 10 s from one address, and the 4 clones share one pace.
 # The memory of the hosts holds the one request of a check.
-@test "alerts.sh: requirements_missing paces the AUR clones 300 ms apart, out of the memory of the hosts" {
+@test "alerts.sh: requirements_missing starts each AUR clone by the pace of the run, out of the memory of the hosts" {
   local name meta=()
   for name in p1 p2 p3 p4 p5 p6; do
     create_test_package "$name" step "current: '1.0'"
@@ -5253,16 +5253,17 @@ $1"
     meta+=("{\"Name\":\"$name\",\"PackageBase\":\"$name\",\"Depends\":[\"python\"]}")
   done
   aur_meta "${meta[@]}"
-  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo "${EPOCHREALTIME/[.,]/}" >>"%s/starts"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || { echo clone >>"%s/steps"; cat "%s/hosts/request" >>"%s/requests"; }\nexec "%s/aur-bin/git" "$@"\n' \
     "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" "$TEST_TMPDIR" >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   keep_host_memory
-  run_archdb 'requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
+  # Times between starts depend on the load of the machine, so request_pace writes its calls and waits for nothing
+  run_archdb 'request_pace() { echo "$*" >>"$0/steps"; }; requirements_missing "$@"' "$TEST_TMPDIR"/packages/p?.yml
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\tpython\n' p1 p2 p3 p4 p5 p6)" ]
-  [ "$(wc -l <"$TEST_TMPDIR/starts")" -eq 6 ]
-  # The pace holds the time of each start, and the git of a clone writes its own a moment later
-  [ "$(sort -n "$TEST_TMPDIR/starts" | awk 'NR > 1 && $1 - last < 250000 { n++ } { last = $1 } END { print n + 0 }')" -eq 0 ]
+  [ "$(grep -cx clone "$TEST_TMPDIR/steps")" -eq 6 ]
+  # The metadata file of the AUR takes the pace once and each clone once
+  [ "$(grep -cxF "aur.archlinux.org $TEST_TMPDIR/hosts" "$TEST_TMPDIR/steps")" -eq 7 ]
   [ -e "$TEST_TMPDIR/requests" ]
   [ ! -s "$TEST_TMPDIR/requests" ]
 }
@@ -5690,6 +5691,9 @@ paced_ms() {
   ms=$(paced_ms https://example.org/page)
   echo "example.org: $ms ms"
   ((ms >= 400))
+  ms=$(paced_ms https://aur.archlinux.org/p.git)
+  echo "aur.archlinux.org: $ms ms"
+  ((ms >= 600))
   # Hosts without a pace keep no file of their pace
   run bash -c 'source "$0/scripts/lib.sh"
     AURTOMATOR_HOSTS_DIR=$(mktemp -d -p "$BATS_TEST_TMPDIR")
