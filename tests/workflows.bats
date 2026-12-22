@@ -7398,6 +7398,31 @@ EOF
   [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
 }
 
+# The step takes digits with other text right after them as no code, and a leading 0 as decimal
+@test "check-updates: Setup GPG reads the sign error code in decimal up to its end" {
+  local key
+  key=$(make_gpg_key secret)
+  make_keys_dir
+  cat >"$KEYS_DIR/bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " == *" --status-fd 3 "*" --sign "* ]] || exec /usr/bin/gpg "$@"
+cat >/dev/null
+echo "[GNUPG:] FAILURE sign $SIGN_CODE" >&3
+exit 2
+EOF
+  chmod 0755 "$KEYS_DIR/bin/gpg"
+  export SIGN_CODE=33587309x
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
+  # 125 in decimal, 85 in octal
+  export SIGN_CODE=0125
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"holds no secret key that can sign"* ]]
+  [[ "$output" == *"::error::"* ]]
+}
+
 # A key on a card lists the serial number of the card in field 15
 @test "check-updates: Setup GPG takes a key on a card that fails to sign as one that cannot sign" {
   local key
