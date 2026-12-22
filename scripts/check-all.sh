@@ -1889,8 +1889,6 @@ if [[ "$MODE" == "prepare" ]]; then
   mkdir -p "${WORK_DIR}/status"
   cp "${STATUS_DIR}"/* "${WORK_DIR}/status/"
   for pkg_name in "${!FAILED_HOSTS[@]}"; do
-    file_status=$(head -c 14 -- "${STATUS_DIR}/${pkg_name}" 2>/dev/null) || continue
-    [[ "$file_status" == update_failed: ]] || continue
     mkdir -p "${WORK_DIR}/hosts"
     printf '%s\n' "${FAILED_HOSTS[$pkg_name]}" >"${WORK_DIR}/hosts/${pkg_name}"
   done
