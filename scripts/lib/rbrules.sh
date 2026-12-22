@@ -328,7 +328,7 @@ _ruby_unmet_one() {
     rc=0
     gem_holds "$MATCH_VERSION" "$req" || rc=$?
     if ((rc == 2)); then
-      printf 'notice\t%s: %s has %s, which RubyGems cannot compare\n' "$name" "$MATCH_PKG" "$MATCH_VERSION"
+      printf 'notice\t%s, which RubyGems cannot compare\n' "$text"
     elif ((rc == 1)); then
       # RubyGems checks every clause at start; a PKGBUILD that rewrites ~> sets ruby.relax
       if [[ "$relax" == true && -n "$GEM_TILDE_UPPER" ]]; then

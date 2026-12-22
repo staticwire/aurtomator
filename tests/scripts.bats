@@ -4431,7 +4431,7 @@ ${4:-}"
   run_unmet "$TEST_TMPDIR/demo.SRCINFO" demo 1.0 "python:
   map:
     KubeDiagrams: kube-diagrams-git"
-  [ "$output" = $'notice\tkubediagrams>=0.9: kube-diagrams-git has r675.70e1dda, which PEP 440 cannot compare\nnotice\tpip @ URL: cannot compare' ]
+  [ "$output" = $'notice\tkubediagrams>=0.9: kube-diagrams-git has r675.70e1dda (AUR pkgver), which PEP 440 cannot compare\nnotice\tpip @ URL: cannot compare' ]
 }
 
 @test "pyrules.sh: python_unmet takes the pin of this release for a package of the repository with pin_from" {

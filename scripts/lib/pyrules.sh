@@ -189,7 +189,7 @@ _python_unmet_one() {
       rc=0
       pep440_holds "$MATCH_VERSION" "$spec" || rc=$?
       if ((rc == 2)); then
-        printf 'notice\t%s: %s has %s, which PEP 440 cannot compare\n' "$name$spec" "$MATCH_PKG" "$MATCH_VERSION"
+        printf 'notice\t%s, which PEP 440 cannot compare\n' "$text"
       elif ((rc == 1)); then
         # Upper caps that Arch exceeds give a notice: Arch ships such pairs, as sympy and mpmath
         action=notice
