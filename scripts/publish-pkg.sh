@@ -135,11 +135,15 @@ write_others() {
 
 # === CLONE AUR REPO ===
 
+AUR_SSH_LINK_DIR=""
+# Relative TMPDIR paths name other directories in the clone, where git runs its children
+[[ -z "${TMPDIR:-}" || "$TMPDIR" == /* ]] || export TMPDIR="$PWD/$TMPDIR"
 tmp_dir=$(mktemp -d)
 # Failed writes of the YAML leave it unchanged, so the next run finds the push
-trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
+trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
+aur_git_ssh || exit 1
 log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "ssh://aur@aur.archlinux.org/${PKG_NAME}.git" "$aur_dir" --no-checkout || exit 1
 aur_reanchor "$aur_dir" --no-checkout
@@ -180,17 +184,8 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 # Write to last_updated the UTC day of an own commit at the head, today at the latest, as the cooldown of the next
 # version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
-  local day today own is_own
-  today=$(date -u +%F) || return 1
-  day=$today
-  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
-  is_own=$(head_own "$own") || return 1
-  if [[ -n "$is_own" ]]; then
-    day=$(aur_commit_time "$aur_dir" "$head" %Y-%m-%d) || return 1
-    # git prints an empty day or a year of five digits for some commit times
-    valid_date "$day" || day=$today
-    [[ "$day" < "$today" ]] || day=$today
-  fi
+  local day
+  day=$(aur_head_day "$aur_dir" "$head" "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   pkg_set "$YML" .last_updated "$day"
 }
 if ((handed_rc == 0)); then

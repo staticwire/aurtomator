@@ -33,9 +33,12 @@ _pkgbuild_parts() {
     }
     # update-pkg.sh writes these lines whole, which leaves the text around them as bash read it
     # only for one value of an assignment among the leading ones; $col is the column of the value
-    function edit(col) {
-      if (inside || (col && !one_value(substr($0, col)))) print "NOEDIT\t" NR ": " $0
+    function edit(col,   key) {
+      key = substr($0, 1, index($0, "="))
+      if (inside || (col && !one_value(substr($0, col))) || (col && seen[key]++)) print "NOEDIT\t" NR ": " $0
     }
+    # bash reads indented pkgver= and pkgrel= lines among the leading ones too, which the update leaves
+    lead && /^[ \t]+(pkgver|pkgrel)=/ { print "NOEDIT\t" NR ": " $0 }
     function tokens(text,   n, i, t, parts) {
       n = split(text, parts, /[ \t]+/)
       for (i = 1; i <= n; i++) {
@@ -217,7 +220,7 @@ _updpkgsums_cuts() {
 # Succeeds when the parts $1 of a PKGBUILD hold no NOEDIT line; $2 names the file in the message
 _edit_parts_ok() {
   grep -q $'^NOEDIT\t' <<<"$1" || return 0
-  log_err "$2 has lines the update cannot rewrite: 'pkgver=', 'pkgrel=', 'arch=' and 'asset_var' lines inside a quote or an array or below a line that holds more than assignments and comments, or 'pkgver=' and 'pkgrel=' lines with more than one value and a comment:"
+  log_err "$2 has lines the update cannot rewrite: 'pkgver=', 'pkgrel=', 'arch=' and 'asset_var' lines inside a quote or an array or below a line that holds more than assignments and comments, or 'pkgver=' and 'pkgrel=' lines with more than one value and a comment, and a second or an indented 'pkgver=' or 'pkgrel=' line among the leading assignments:"
   grep $'^NOEDIT\t' <<<"$1" | cut -f2- >&2
   return 1
 }

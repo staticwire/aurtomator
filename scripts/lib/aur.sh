@@ -2,7 +2,36 @@
 #
 # aur.sh - Clone, export and push of the AUR git repo of a package
 #
-# Sourced by lib.sh, after common.sh.
+# Sourced by lib.sh, after common.sh; setup.sh sources it alone, so aur_ssh_key calls no function of common.sh.
+
+# Set AUR_SSH_KEY_PATH to the path of key $1 for ssh -i, and AUR_SSH_LINK_DIR to the directory of its link, which the caller removes
+# ssh expands % and $ in the path of -i, so such a path goes through a link under /tmp; fails on ~ with % or $
+aur_ssh_key() {
+  local key="$1"
+  AUR_SSH_KEY_PATH="$key"
+  AUR_SSH_LINK_DIR=""
+  [[ -n "$key" ]] || return 0
+  [[ "$key" == /* || "$key" == \~* ]] || key="$PWD/$key"
+  if [[ "$key" == *[%$]* ]]; then
+    [[ "$key" != \~* ]] || return 1
+    AUR_SSH_LINK_DIR=$(mktemp -d -p /tmp) || return 1
+    ln -s -- "$key" "$AUR_SSH_LINK_DIR/aur-ssh-key" || return 1
+    key="$AUR_SSH_LINK_DIR/aur-ssh-key"
+  fi
+  AUR_SSH_KEY_PATH="$key"
+}
+
+# Export GIT_SSH_COMMAND for AUR_SSH_KEY unless the user sets one; the caller removes AUR_SSH_LINK_DIR
+# git runs the command through sh, so the path goes in single quotes
+aur_git_ssh() {
+  AUR_SSH_LINK_DIR=""
+  [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]] || return 0
+  if ! aur_ssh_key "$AUR_SSH_KEY"; then
+    log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
+    return 1
+  fi
+  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+}
 
 # Print URL $1 of a git repo, or for an AUR repo over ssh the https URL of the same repo, since
 # host memory names the hosts of https URLs alone
@@ -17,11 +46,17 @@ aur_request_url() {
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
 # AURTOMATOR_RETRY_DELAY seconds apart
 aur_clone() {
-  local attempt delay
+  local attempt delay event
+  # No hook of the git config of the user runs in the clone, whatever form sets it
+  local -a no_hooks=(--config core.hooksPath=/dev/null)
+  for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
+    reference-transaction post-index-change pre-auto-gc; do
+    no_hooks+=(--config "hook.$event.enabled=false")
+  done
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   git_request_begin "$(aur_request_url "$1")" || return 1
   for attempt in 1 2 3; do
-    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
@@ -207,6 +242,25 @@ aur_commit_time() {
   TZ=UTC0 pgp_git -C "$1" log -1 --format=%cd --date="format-local:$3" "$2"
 }
 
+# Print the UTC day that dates commit $2 of AUR clone $1 for the cooldown, with keyring $3 and maintainers/ directory $4
+# for the signers: the day of the commit when it is an own commit, today at the latest, else today
+aur_head_day() {
+  local day today own commit head rc=0
+  today=$(date -u +%F) || return 1
+  own=$(aur_signers "$3" "$4") || return 1
+  commit=$(GNUPGHOME="$3" aur_own_commit "$1" "$2" "$own") || rc=$?
+  ((rc == 0 || rc == 2)) || return 1
+  head=$(git -C "$1" rev-parse "$2^{commit}") || return 1
+  day=$today
+  if [[ "$commit" == "$head" ]]; then
+    day=$(aur_commit_time "$1" "$2" %Y-%m-%d) || return 1
+    # git prints an empty day or a year of five digits for some commit times
+    valid_date "$day" || day=$today
+    [[ "$day" < "$today" ]] || day=$today
+  fi
+  printf '%s\n' "$day"
+}
+
 # Print the commits of others from $2 of AUR clone $1 above the newest own commit, or all when revoked keys made every
 # signature of fingerprint $4: commit, author, signature mark, subject; good signatures on keyring $3 are trusted
 aur_others() {
@@ -250,14 +304,17 @@ aur_others() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay url
+  local dir="$1" version="$2" message attempt delay key sign_key key_list url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
   [[ -z "${5:-}" ]] || message="Add $5 to $version"
   log_info "Pushing to AUR"
-  git -C "$dir" config user.name "${GIT_AUTHOR_NAME:-aurtomator}"
-  git -C "$dir" config user.email "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  # author.* and committer.* of any config file take precedence over user.*
+  for key in user author committer; do
+    git -C "$dir" config "$key.name" "${GIT_AUTHOR_NAME:-aurtomator}"
+    git -C "$dir" config "$key.email" "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  done
   git -C "$dir" config commit.gpgsign false
   git -C "$dir" commit -m "$message" || {
     log_err "git commit failed in $dir"
@@ -265,8 +322,25 @@ aur_commit_push() {
   }
 
   if [[ -n "${GPG_KEY_ID:-}" ]]; then
-    git -C "$dir" -c user.signingkey="$GPG_KEY_ID" \
-      -c commit.gpgsign=true \
+    # The ! on a subkey ID makes gpg sign with that subkey, as setup checks and exports it;
+    # gpg.format=openpgp overrides the format of the user config
+    sign_key="$GPG_KEY_ID"
+    key_list=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
+    if awk -F: -v id="${GPG_KEY_ID^^}" '
+      $1 == "sec" { in_sub = 0; next }
+      $1 == "ssb" { in_sub = 1; next }
+      $1 == "fpr" && in_sub {
+        in_sub = 0
+        fpr = toupper($10)
+        if (length(fpr) == 64) named = index(fpr, id) == 1
+        else named = substr(fpr, length(fpr) - length(id) + 1) == id
+        if (named) found = 1
+      }
+      END { exit !found }' <<<"$key_list"; then
+      sign_key+="!"
+    fi
+    git -C "$dir" -c user.signingkey="$sign_key" \
+      -c gpg.format=openpgp -c commit.gpgsign=true \
       commit --amend --no-edit || {
       log_err "GPG signing with key $GPG_KEY_ID failed, nothing pushed"
       return 1

@@ -228,7 +228,7 @@ package() {
 
 ### Lines the update cannot rewrite (BLOCKED)
 
-Lines of `pkgver=`, `pkgrel=`, `arch=` and of the variable of `upstream.asset_var` below the first line of the PKGBUILD that holds more than assignments and comments, or inside a quote or an array, and `pkgver=` and `pkgrel=` lines with more than one word and a comment, such as a second assignment, a quote left open or `$(...)`. The word may expand variables, as `pkgver="${_pkgver//-/.}"` does.
+Lines of `pkgver=`, `pkgrel=`, `arch=` and of the variable of `upstream.asset_var` below the first line of the PKGBUILD that holds more than assignments and comments, or inside a quote or an array, and `pkgver=` and `pkgrel=` lines with more than one word and a comment, such as a second assignment, a quote left open or `$(...)`. Repeated `pkgver=` or `pkgrel=` lines and indented ones among the leading assignments stop the update too, since bash reads their value and the update does not. The word may expand variables, as `pkgver="${_pkgver//-/.}"` does.
 
 **Detection:** the update writes these lines whole. Text after the value goes, and a quote that the line opens would close nowhere, so text of the AUR copy could turn into code. Updates of such a PKGBUILD stop in prepare and verify with a message that names the lines. Comments after the value go at each update, since they describe the old value.
 

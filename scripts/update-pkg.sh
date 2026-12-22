@@ -89,8 +89,11 @@ load_config
 
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
+AUR_SSH_LINK_DIR=""
+# Relative TMPDIR paths name other directories in the clone, where git runs its children
+[[ -z "${TMPDIR:-}" || "$TMPDIR" == /* ]] || export TMPDIR="$PWD/$TMPDIR"
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
+trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user
@@ -100,22 +103,7 @@ if [[ -n "$PREPARE_DIR" || -n "$DRY_RUN" ]]; then
   aur_url="https://aur.archlinux.org/${PKG_NAME}.git"
 else
   aur_url="ssh://aur@aur.archlinux.org/${PKG_NAME}.git"
-  # git runs the command through sh, so the path goes in single quotes
-  if [[ -n "${AUR_SSH_KEY:-}" && -z "${GIT_SSH_COMMAND:-}" ]]; then
-    ssh_key="$AUR_SSH_KEY"
-    # git runs ssh in the AUR clone, and ssh expands a leading ~ of -i itself
-    [[ "$ssh_key" == /* || "$ssh_key" == \~* ]] || ssh_key="$PWD/$ssh_key"
-    # ssh expands % tokens and ${VAR} in the path of -i, so a link carries such a path
-    if [[ "$ssh_key" == *[%$]* ]]; then
-      if [[ "$ssh_key" == \~* ]]; then
-        log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
-        exit 1
-      fi
-      ln -s -- "$ssh_key" "$tmp_dir/aur-ssh-key" || exit 1
-      ssh_key="$tmp_dir/aur-ssh-key"
-    fi
-    export GIT_SSH_COMMAND="ssh -i '${ssh_key//"'"/"'\\''"}' -o IdentitiesOnly=yes"
-  fi
+  aur_git_ssh || exit 1
 fi
 log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "$aur_url" "$aur_dir" --no-checkout || exit 1
@@ -151,18 +139,19 @@ hand_over() {
 
 # Hand over the files of the AUR, which has the update, or write current, then exit 2
 already_on_aur() {
-  local today
+  local day
   log_ok "$PKG_NAME already at $NEW_VERSION on AUR, nothing to do"
   if [[ -n "$PREPARE_DIR" ]]; then
     hand_over
   elif [[ -z "$DRY_RUN" ]]; then
     yml_begin || exit 1
-    # The AUR holds this version without a commit of this YAML, so the cooldown of the
-    # next version starts today
+    # The AUR holds this version without a commit of this YAML: the cooldown of the next version
+    # starts at the day of the own head, and current_source and accept_moved belong to another version
     yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
     if [[ "$yml_current" != "$NEW_VERSION" ]]; then
-      today=$(date -u +%Y-%m-%d) || exit 1
-      pkg_set "$YML" .last_updated "$today" || exit 1
+      day=$(aur_head_day "$aur_dir" HEAD "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || exit 1
+      pkg_set "$YML" .last_updated "$day" || exit 1
+      yq -i 'del(.current_source) | del(.accept_moved)' "$YML" || exit 1
     fi
     pkg_set_current "$YML" "$NEW_VERSION" "$ASSET" || exit 1
     yml_end

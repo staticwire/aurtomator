@@ -735,6 +735,30 @@ if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; 
   printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-fetches"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
   echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-fetch-limits"
+  if [[ -e "$TEST_TMPDIR/shallow-error" && " \$* " == *" --depth "* ]]; then
+    cat "$TEST_TMPDIR/shallow-error" >&2
+    exit 128
+  fi
+  if [[ -e "$TEST_TMPDIR/dumb-http" && " \$* " == *" --depth "* ]]; then
+    if [[ "\${LC_ALL:-}" == C ]]; then
+      echo 'fatal: dumb http transport does not support shallow capabilities' >&2
+    else
+      echo 'fatal: the refusal of dumb http in the language of the user' >&2
+    fi
+    exit 128
+  fi
+  # A whole fetch can write 500 objects of one byte, or wait 10 s, as a server that sends without end
+  if [[ -e "$TEST_TMPDIR/whole-fetch" && " \$* " != *" --depth "* ]]; then
+    if [[ "\$(cat "$TEST_TMPDIR/whole-fetch")" == flood ]]; then
+      for i in {1..500}; do
+        printf x >"$TEST_TMPDIR/tag/clone/objects/flood-\$i"
+        sleep 0.01
+      done
+    else
+      sleep 10
+    fi
+    exit 1
+  fi
   args=()
   for arg; do
     [[ "\$arg" != https://example.com/up.git ]] || arg="file://$KEYS/up"
@@ -785,6 +809,66 @@ https://example.com/h.tar.gz.sign" ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
   [ -z "$(awk '$2 == "blob"' "$TEST_TMPDIR/objects")" ]
+}
+
+@test "pgp: fetches the whole tag when the server has no shallow fetch" {
+  upstream_git
+  : >"$TEST_TMPDIR/dumb-http"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetch-limits")" -eq 2 ]
+  [ "$(sort -u "$TEST_TMPDIR/tag-fetch-limits" | wc -l)" -eq 1 ]
+  [[ "$(tail -n 1 "$TEST_TMPDIR/tag-fetches")" != *"--depth"* ]]
+}
+
+# git translates its errors, and the user locale names another language
+@test "pgp: finds the refusal of dumb http under a locale of the user" {
+  upstream_git
+  : >"$TEST_TMPDIR/dumb-http"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  LC_ALL=C.UTF-8 run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetches")" -eq 2 ]
+}
+
+@test "pgp: fetches no whole history after another failure of the shallow fetch" {
+  upstream_git
+  echo 'fatal: unable to access the server' >"$TEST_TMPDIR/shallow-error"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not fetch the tag v1.1.0 of https://example.com/up.git"* ]]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetches")" -eq 1 ]
+}
+
+# Dumb http writes a file per object, which takes a block of the disk, and ulimit -f caps each file alone
+@test "pgp: stops the whole fetch when the repository passes the limit of one source" {
+  local count
+  upstream_git
+  : >"$TEST_TMPDIR/dumb-http"
+  echo flood >"$TEST_TMPDIR/whole-fetch"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  SOURCE_FILE_MAX=65536 run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The fetch of the tag v1.1.0 of https://example.com/up.git passes the limit of 2 GiB of one source"* ]]
+  count=$(find "$TEST_TMPDIR/tag/clone/objects" -name 'flood-*' | wc -l)
+  [ "$count" -lt 500 ]
+  sleep 0.5
+  [ "$(find "$TEST_TMPDIR/tag/clone/objects" -name 'flood-*' | wc -l)" -eq "$count" ]
+}
+
+@test "pgp: stops the whole fetch at its time limit" {
+  upstream_git
+  : >"$TEST_TMPDIR/dumb-http"
+  echo stall >"$TEST_TMPDIR/whole-fetch"
+  make_ring "$RING" "$KEYS/a-new.asc"
+  SECONDS=0
+  GIT_FETCH_SECONDS=1 run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The fetch timed out after 1 s"* ]]
+  [ "$SECONDS" -lt 10 ]
 }
 
 @test "pgp: verifies a signed tag when upstream has a branch of the same name" {

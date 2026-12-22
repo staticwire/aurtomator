@@ -336,6 +336,97 @@ stage_aur_update() {
   git -C "$TEST_TMPDIR/aur-remote.git" verify-commit HEAD
 }
 
+# Helper: a key with a cert-only primary and two signing subkeys made a second apart; sets
+# TWO_FPR, TWO_SUB_A, the keyid of the older subkey, and TWO_SUB_A_FPR, its fingerprint
+two_signing_subkeys() {
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Two <two@test>' ed25519 cert never 2>/dev/null
+  TWO_FPR=$(key_fpr two@test)
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TWO_FPR" ed25519 sign never 2>/dev/null
+  sleep 1.1
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-add-key "$TWO_FPR" ed25519 sign never 2>/dev/null
+  TWO_SUB_A=$(gpg --with-colons --list-keys "$TWO_FPR" | awk -F: '$1 == "sub" { n++ } $1 == "sub" && n == 1 { print $5 }')
+  TWO_SUB_A_FPR=$(gpg --with-colons --list-keys "$TWO_FPR" | awk -F: '$1 == "sub" { n++ } n == 1 && $1 == "fpr" { print $10; exit }')
+}
+
+@test "aur_commit_push: signs with the subkey that GPG_KEY_ID names" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  GPG_KEY_ID="$TWO_SUB_A" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+@test "aur_commit_push: signs with the subkey that a short GPG_KEY_ID names" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  GPG_KEY_ID="${TWO_SUB_A: -8}" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+@test "aur_commit_push: signs with the subkey whose fingerprint GPG_KEY_ID holds" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  [[ "$TWO_SUB_A_FPR" =~ ^[0-9A-F]{40}$ ]]
+  stage_aur_update
+  GPG_KEY_ID="$TWO_SUB_A_FPR" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+# Key IDs of a v5 key are the first 64 bits of its fingerprint; the older of two signing subkeys
+@test "aur_commit_push: signs with the subkey of a v5 key that GPG_KEY_ID names" {
+  local fpr sub
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  v5_gpg --quick-gen-key "Test V5 <v5@test>" ed448 cert never
+  fpr=$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "fpr" { print $10; exit }')
+  v5_gpg --quick-add-key "$fpr" ed448 sign never
+  sleep 1.1
+  v5_gpg --quick-add-key "$fpr" ed448 sign never
+  sub=$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "ssb" { print $5; exit }')
+  [ "$(gpg --batch --with-colons --list-secret-keys v5@test | awk -F: '$1 == "fpr" { n++ } n == 2 { print substr($10, 1, 16); exit }')" = "$sub" ]
+  stage_aur_update
+  GPG_KEY_ID="$sub" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$sub" ]
+}
+
+# The form of CI: GPG_KEY_ID names the primary key, and the keyring holds the secret of the
+# exported subkey alone
+@test "aur_commit_push: signs with the exported subkey when GPG_KEY_ID names the primary key" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  gpg --batch --armor --export-secret-subkeys "$TWO_SUB_A!" >"$TEST_TMPDIR/sub_a.asc"
+  mkdir -m 700 "$TEST_TMPDIR/ci-gnupg"
+  GNUPGHOME="$TEST_TMPDIR/ci-gnupg" gpg --batch --import "$TEST_TMPDIR/sub_a.asc" 2>/dev/null
+  stage_aur_update
+  GNUPGHOME="$TEST_TMPDIR/ci-gnupg" GPG_KEY_ID="${TWO_FPR: -16}" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  end_ring "$TEST_TMPDIR/ci-gnupg"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+# Helper: push a signed commit with gpg.format $1 in the git config of the user
+signed_push_with_format() {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  export GIT_CONFIG_GLOBAL="$TEST_TMPDIR/gitconfig"
+  git config --global gpg.format "$1"
+  stage_aur_update
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [[ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%G?)" == [GU] ]]
+}
+
+@test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format ssh" {
+  signed_push_with_format ssh
+}
+
+@test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format x509" {
+  signed_push_with_format x509
+}
+
 # Setup GPG of publish gives builder a keyring with the public key alone, and a redirect to the
 # extra socket of the agent of root
 @test "aur_commit_push: signs through the extra socket of another keyring" {
@@ -475,6 +566,24 @@ lines_of() {
   GIT_AUTHOR_NAME='Jane Doe ' GIT_AUTHOR_EMAIL='<jane@example.invalid>' run aur_others "$TEST_TMPDIR/others" HEAD "" ""
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD unsigned)" ]
+}
+
+@test "aur_others: takes the commits of an AUR author outside ASCII as own under a log encoding of the user" {
+  local own other
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  sig_commit 'Jürgen Müller' juergen@example.invalid "1.0.0 release from github-release"
+  own=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  sig_commit Mallory mallory@example.invalid "Fix the desktop file"
+  other=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  git config --global i18n.logOutputEncoding ISO-8859-1
+  GIT_AUTHOR_NAME='Jürgen Müller' GIT_AUTHOR_EMAIL=juergen@example.invalid \
+    run aur_own_commit "$TEST_TMPDIR/others" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$own" ]
+  GIT_AUTHOR_NAME='Jürgen Müller' GIT_AUTHOR_EMAIL=juergen@example.invalid \
+    run aur_others "$TEST_TMPDIR/others" HEAD "" ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$other	Mallory	unsigned	Fix the desktop file" ]
 }
 
 # Helper: key $1 of keyring $TEST_TMPDIR/expired, made ten days ago with a signing subkey of one day, whose gpg
