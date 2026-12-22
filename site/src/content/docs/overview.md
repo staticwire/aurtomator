@@ -36,9 +36,9 @@ flowchart TD
     H5 --> H6[hand over PKGBUILD, .SRCINFO, AUR commit]
     H -->|failure| J[write error to .status/]
     D -->|failure| J
-    B2 -->|all done| V[verify job: no secrets, as builder]
+    B2 -->|all done| V[verify job: no keys, as builder]
     V --> V1[check-all.sh --verify]
-    V1 --> V2[verify-pkg.sh: download the sources, check the checksums]
+    V1 --> V2[verify-pkg.sh: read the signatures of the AUR commits, download the sources, check the checksums]
     V2 -->|failure| V3[take the update out, write update_failed]
     V2 --> Q[publish job: SSH key, GPG key, write token]
     V3 --> Q
@@ -58,7 +58,7 @@ flowchart TD
 - One YAML per package, so each added or removed package is one file.
 - One script per kind of upstream source. New sources take a new script plus checks of their fields in `scripts/validate-pkg.sh`.
 - The PKGBUILD stays yours. aurtomator changes `pkgver`, `pkgrel`, checksums, `.SRCINFO`, the `upstream.asset_var` line, see [Values from release asset names](/features/asset-values/), and the `arch=(...)` line of versions without some arches, see [Versions without some arches](/features/missing-arches/). Updates of PKGBUILDs with `validpgpkeys` also commit the keys as `keys/pgp/<fingerprint>.asc` to the AUR repository, see [Sources with a signature](/supported-packages/#sources-with-a-signature). Build steps, dependencies and install files stay as they are.
-- One job of seven holds the secrets that push or sign. PKGBUILDs are code, and updates run them. `check` runs the strategies with the read-only token, holds the optional `GITLAB_TOKEN_*` secrets, which read GitLab, in one root step alone, runs no PKGBUILD and parses no release archive, only the metadata file of a wheel for `upstream.pin_from`. `rules` runs the requires rules of each package that needs them in a job of its own, without secrets and without a token, since they download its release and parse its files. `prepare` runs the PKGBUILD of each package in a container of its own, without secrets and without a token, parses release metadata for `requires: changed` rules with `hold: true`, and hands over only the files of that package. `verify` downloads sources and checks checksums without secrets, as an unprivileged user. `publish` holds the SSH key, the GPG key and the write token, runs no PKGBUILD, no strategy and no download, and checks the prepared files before it pushes, see [Prepare and publish](/internals/update-process/#prepare-and-publish). `status` can write issues and nothing else, see [Issues](/features/issues/).
+- One job of seven pushes and signs. PKGBUILDs are code, and updates run them. `check` runs the strategies with the read-only token, holds the optional `GITLAB_TOKEN_*` secrets, which read GitLab, in one root step alone, runs no PKGBUILD and parses no release archive, only the metadata file of a wheel for `upstream.pin_from`. `rules` runs the requires rules of each package that needs them in a job of its own, without secrets and without a token, since they download its release and parse its files. `prepare` runs the PKGBUILD of each package in a container of its own, without secrets and without a token, parses release metadata for `requires: changed` rules with `hold: true`, and hands over only the files of that package. `verify` reads the signatures of the AUR commits, downloads sources and checks checksums without a key, as an unprivileged user. `publish` holds the SSH key, the GPG key and the write token, runs no PKGBUILD, no strategy and no download, and checks the prepared files before it pushes, see [Prepare and publish](/internals/update-process/#prepare-and-publish). `image` reads the GPG key too, takes its public part out for `verify` and reads nothing of the AUR or of upstreams. `status` can write issues and nothing else, see [Issues](/features/issues/).
 - Broken packages do not block the others. Their failure gets a log line and an issue, and per-package time limits stop packages that hang.
 
 ## The steps of an update
