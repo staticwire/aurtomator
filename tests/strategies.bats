@@ -490,11 +490,14 @@ local_github_repo() {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
   export GITHUB_TOKEN=standin-token GIT_CONFIG_COUNT=010
+  local basic
+  basic=$(printf 'x-access-token:standin-token' | base64 -w0)
 
   run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
   [ "$status" -eq 0 ]
   grep -qx 'GIT_CONFIG_COUNT=11' "$TEST_TMPDIR/ls-remote.env"
   grep -qx 'GIT_CONFIG_KEY_10=http.https://github.com/.extraHeader' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx "GIT_CONFIG_VALUE_10=Authorization: Basic $basic" "$TEST_TMPDIR/ls-remote.env"
 }
 
 # === git-tag ===
