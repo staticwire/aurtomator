@@ -9858,6 +9858,45 @@ temurin_source() {
   [ "$status" -eq 0 ]
 }
 
+# Nightly builds under a tag of the commit hash, as v0.1.0-dev.ce29402fe272, with pkgver $1
+hash_source() {
+  printf 'source = demo-%s.tar.gz::https://example.com/releases/download/v0.1.0-dev.%s/demo-0.1.0.tar.gz' "$1" "${2:-${1##*+}}"
+}
+
+@test "check_prepared_srcinfo: accepts the commit hash after the last plus sign" {
+  local old=0.1.0dev20261220045718+ce29402fe272 new=0.1.0dev20261222071326+7cc75ff7579a
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$old" "$(hash_source "$old")"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new")"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 0 ]
+  # The hash of a third commit
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new" 5f41b8b97acd)"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 1 ]
+  # git describe puts a g before the hash
+  old=0.13.0+dev+1853+g6edb38ca98 new=0.14.0+dev+92+ge429699ffe
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$old" "$(hash_source "$old")"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$new" "$(hash_source "$new")"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$new"
+  [ "$status" -eq 0 ]
+}
+
+@test "_bump_version: replaces a commit hash apart from letters and digits alone" {
+  local line=https://example.com
+  run _bump_version "$line/ce29402fe272/dev.ce29402fe272-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" \
+    1.0+ce29402fe272 1.1+7cc75ff7579a
+  [ "$output" = "$line/7cc75ff7579a/dev.7cc75ff7579a-x/ace29402fe272/1ce29402fe272/ce29402fe272a/ce29402fe2720" ]
+}
+
+@test "_bump_version: keeps the part after the last plus sign that is no commit hash in both versions" {
+  run _bump_version "https://example.com/21/demo-28+21.tar.gz" 28+21 28+22
+  [ "$output" = "https://example.com/21/demo-28+22.tar.gz" ]
+  run _bump_version "https://example.com/ce29402fe272/demo.tar.gz" 1.0+ce29402fe272 1.1+22
+  [ "$output" = "https://example.com/ce29402fe272/demo.tar.gz" ]
+  run _bump_version "https://example.com/21/demo.tar.gz" 28+21 29+ce29402fe272
+  [ "$output" = "https://example.com/21/demo.tar.gz" ]
+}
+
 @test "check_prepared_srcinfo: replaces each version form once" {
   write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 5.1.0 "source = https://example.com/5.1/demo-5.1.0.tar.gz"
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 5.10.0 "source = https://example.com/5.10/demo-5.10.0.tar.gz"
