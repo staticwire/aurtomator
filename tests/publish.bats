@@ -8036,6 +8036,18 @@ EOF
   [ "$((BASH_REMATCH[1] + ${#BASH_REMATCH[2]}))" -eq $((91234 + 3850)) ]
 }
 
+@test "_code_block: keeps the whole error when only its line of cut bytes passes the limit" {
+  run _code_block $'[first 10 bytes cut]\nabcdef' 8
+  [ "$status" -eq 0 ]
+  [ "$output" = $'```\n[first 10 bytes cut]\nabcdef\n```' ]
+}
+
+@test "_code_block: counts the bytes of the characters it cuts" {
+  run _code_block $'[first 12 bytes cut]\n中中中中' 1
+  [ "$status" -eq 0 ]
+  [ "$output" = $'```\n[first 21 bytes cut]\n中\n```' ]
+}
+
 @test "failure_issue_body: cuts a long error by characters in the C locale" {
   local tail
   tail=$(printf '中%.0s' {1..4000})
