@@ -6906,34 +6906,60 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/out/hosts/demo")" = example.com ]
 }
 
+# Helper: check-all --publish for package pkg, after the status of the check run that each run writes over
+publish_failed_update() {
+  checked_status pkg "new_version: 2.0.0"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/.status/pkg")" == update_failed:* ]]
+}
+
 # PKGBUILD code of prepare can write the host files, so each counts for its own failed update alone
 @test "check-all --publish: takes the host that prepare or verify handed over with a failed update" {
   local host
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
 current: '1.0.0'"
-  checked_status pkg "new_version: 2.0.0"
   mkdir -p "$TEST_TMPDIR/out/status" "$TEST_TMPDIR/out/hosts"
   echo "update_failed: Failed to clone AUR repo https://aur.archlinux.org/pkg.git after 3 attempts" >"$TEST_TMPDIR/out/status/pkg"
   echo aur.archlinux.org >"$TEST_TMPDIR/out/hosts/pkg"
   echo github.com >"$TEST_TMPDIR/out/hosts/other"
-  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
+  publish_failed_update
   [ "$(cat "$TEST_TMPDIR/.status/_hosts")" = $'pkg\taur.archlinux.org' ]
   for host in GitHub.com $'aur.archlinux.org\ngithub.com' 'aur archlinux org' ''; do
     printf '%s\n' "$host" >"$TEST_TMPDIR/out/hosts/pkg"
-    run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
-    [ "$status" -eq 0 ]
+    publish_failed_update
     [ ! -e "$TEST_TMPDIR/.status/_hosts" ] || {
       echo "taken: ${host@Q}"
       return 1
     }
   done
+  # Command substitution drops a NUL byte, and the rest is a plain host
+  printf 'aur.archlinux.org\0\n' >"$TEST_TMPDIR/out/hosts/pkg"
+  publish_failed_update
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
   echo aur.archlinux.org >"$TEST_TMPDIR/elsewhere"
   ln -sf "$TEST_TMPDIR/elsewhere" "$TEST_TMPDIR/out/hosts/pkg"
-  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
-  [ "$status" -eq 0 ]
+  publish_failed_update
   [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+  rm -rf "$TEST_TMPDIR/out/hosts"
+  mkdir -p "$TEST_TMPDIR/hosts-elsewhere"
+  echo aur.archlinux.org >"$TEST_TMPDIR/hosts-elsewhere/pkg"
+  ln -s "$TEST_TMPDIR/hosts-elsewhere" "$TEST_TMPDIR/out/hosts"
+  publish_failed_update
+  [ ! -e "$TEST_TMPDIR/.status/_hosts" ]
+}
+
+# PKGBUILD code of prepare can write the host file of its own package, and verify replaces it
+@test "check-all --verify: hands over no host for a verify that failed outside a request" {
+  setup_check_verify
+  stub_script verify-pkg.sh 1
+  mkdir -p "$TEST_TMPDIR/out/hosts"
+  echo aur.archlinux.org >"$TEST_TMPDIR/out/hosts/pkg"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --verify "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$TEST_TMPDIR/out/status/pkg")" == update_failed:* ]]
+  [ ! -e "$TEST_TMPDIR/out/hosts/pkg" ]
 }
 
 # === check-all.sh --verify ===
