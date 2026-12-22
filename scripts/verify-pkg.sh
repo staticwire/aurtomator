@@ -92,9 +92,12 @@ readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
 base=$(prepared_base "$PREPARED") || exit 1
+rm -f -- "${PREPARED}/aur-log"
 
+# Relative TMPDIR paths name other directories in the clone, where git runs gpg
+[[ -z "${TMPDIR:-}" || "$TMPDIR" == /* ]] || export TMPDIR="$PWD/$TMPDIR"
 tmp_dir=$(mktemp -d)
-trap 'pgp_end "$tmp_dir/keys/pgp"; rm -rf "$tmp_dir"' EXIT
+trap 'pgp_end "$tmp_dir/keys/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir"' EXIT
 key_dir="${tmp_dir}/keys"
 mkdir "$key_dir"
 
@@ -122,6 +125,10 @@ if [[ "$head" != "$base" ]]; then
   fi
   hand_keys || exit 1
 fi
+
+# publish-pkg.sh takes the signers of the AUR commits from this file, so no gpg reads their signatures beside the
+# agents of its keys
+aur_log "$aur_dir" "$head" "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers" >"${PREPARED}/aur-log" || exit 1
 
 aur_files="${tmp_dir}/aur-files"
 aur_export "$aur_dir" "$aur_files" || exit 1

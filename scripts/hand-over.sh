@@ -62,10 +62,12 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
   (cd "$WORK/handoff" && find prepared status hosts -type f -print0 2>/dev/null || true) |
     while IFS= read -r -d '' f; do
       # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
-      if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
+      if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|aur-log|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
         [[ "$f" =~ ^status/(${name_re}|_unverified|_moved)$ ]] || [[ "$f" =~ ^hosts/(${name_re})$ ]]; then
         # Packages of prepare hand over their own files alone
         [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
+        # PKGBUILD code runs in prepare, so verify alone says who signed the AUR commits
+        [[ -z "${PACKAGE:-}" || "$f" != */aur-log ]] || continue
         [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
         max=$(handoff_max "$f") || exit 1
         take "handoff/$f" "$DATA/upload/$f" "$max"

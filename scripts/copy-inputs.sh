@@ -80,7 +80,7 @@ else
       fi
     done
   fi
-  # The keys whose AUR commits publish trusts; names of other entries stay out of the log
+  # The keys whose AUR commits verify trusts; names of other entries stay out of the log
   if [[ -L maintainers ]]; then
     echo "::warning::maintainers is a link, so 'builder' gets none of its keys"
   elif [[ -d maintainers ]]; then
@@ -137,7 +137,7 @@ else
     (cd "$HANDOFF" && find prepared status rules hosts -type f -print0 2>/dev/null || true) |
       while IFS= read -r -d '' f; do
         # status/_unverified lists the packages that verify did not reach, status/_moved their moved sources
-        if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
+        if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|aur-log|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
           [[ "$f" =~ ^(status/(${name_re}|_unverified|_moved)|rules/${name_re}|hosts/${name_re})$ ]]; then
           [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
           max=$(handoff_max "$f") || exit 1
