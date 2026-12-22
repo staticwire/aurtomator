@@ -7327,6 +7327,99 @@ make_gpg_key() {
   done
 }
 
+# The stand-in kills the agent once gpg holds a connection to it; getinfo connections counts
+# its own connection too, and each wait ends with 97 after 10 s
+@test "check-updates: Setup GPG reports a sign error when the agent dies during the sign of a usable key" {
+  local key
+  key=$(make_gpg_key secret)
+  make_keys_dir
+  cat >"$KEYS_DIR/bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " == *" --status-fd 3 "*" --sign "* ]] || exec /usr/bin/gpg "$@"
+agent() {
+  gpg-connect-agent --no-autostart "getinfo $1" /bye 2>/dev/null | sed -n 's/^D //p'
+}
+cat >/dev/null
+mkfifo "$GNUPGHOME/../sign-input"
+/usr/bin/gpg "$@" <"$GNUPGHOME/../sign-input" &
+exec 5>"$GNUPGHOME/../sign-input"
+printf 'aurtomator\n' >&5
+end=$((SECONDS + 10))
+until pid=$(agent pid) && [[ -n "$pid" ]]; do
+  ((SECONDS < end)) || exit 97
+  sleep 0.1
+done
+until count=$(agent connections) && ((count >= 2)); do
+  ((SECONDS < end)) || exit 97
+  sleep 0.1
+done
+kill -KILL "$pid"
+end=$((SECONDS + 10))
+while left=$(agent pid) && [[ -n "$left" ]]; do
+  ((SECONDS < end)) || exit 97
+  sleep 0.1
+done
+echo "$pid" >"$KILLED_PID"
+exec 5>&-
+wait "$!"
+EOF
+  chmod 0755 "$KEYS_DIR/bin/gpg"
+  export KILLED_PID="$BATS_TEST_TMPDIR/killed-pid"
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"signing failed: Broken pipe"* ]]
+  [[ "$output" != *"holds no secret key that can sign"* ]]
+  [[ "$output" == *"::error::"* ]]
+  [ -s "$KILLED_PID" ]
+  [ ! -s "$BATS_TEST_TMPDIR/env" ]
+}
+
+# gpg can add the symbol of an error to its code, and code 85 alone names the passphrase
+@test "check-updates: Setup GPG reads the sign error code with its symbol suffix" {
+  local key
+  key=$(make_gpg_key secret)
+  make_keys_dir
+  cat >"$KEYS_DIR/bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " == *" --status-fd 3 "*" --sign "* ]] || exec /usr/bin/gpg "$@"
+cat >/dev/null
+echo "[GNUPG:] FAILURE sign $SIGN_CODE" >&3
+exit 2
+EOF
+  chmod 0755 "$KEYS_DIR/bin/gpg"
+  export SIGN_CODE=33587309_EPIPE
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"holds no secret key that can sign"* ]]
+  [[ "$output" == *"::error::"* ]]
+  export SIGN_CODE=67108949_NO_PIN_ENTRY
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
+}
+
+# A key on a card lists the serial number of the card in field 15
+@test "check-updates: Setup GPG takes a key on a card that fails to sign as one that cannot sign" {
+  local key
+  key=$(make_gpg_key secret)
+  make_keys_dir
+  cat >"$KEYS_DIR/bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == "--batch --with-colons --list-secret-keys" ]]; then
+  /usr/bin/gpg "$@" | awk -F: -v OFS=: '$1 == "sec" || $1 == "ssb" { $15 = "D2760001240102010006000000000000" } { print }'
+  exit
+fi
+[[ " $* " == *" --status-fd 3 "*" --sign "* ]] || exec /usr/bin/gpg "$@"
+cat >/dev/null
+echo "[GNUPG:] FAILURE sign 33587309" >&3
+exit 2
+EOF
+  chmod 0755 "$KEYS_DIR/bin/gpg"
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
+}
+
 # GPG_KEY_ID goes to GITHUB_ENV, where a value of another form could set other variables
 @test "check-updates: Setup GPG takes a key ID of 16 hex digits alone" {
   local id bin
