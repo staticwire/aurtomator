@@ -10852,6 +10852,7 @@ write_srcinfo_archs() {
   refuse_cmd awk key=pkgver
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
   [ "$status" -eq 1 ]
+  [ -z "$output" ]
   sed -i 's/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/prepared/.SRCINFO"
   refuse_cmd awk 'words[key]'
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
