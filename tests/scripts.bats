@@ -883,6 +883,61 @@ EOF
   [ -s "$TEST_TMPDIR/makepkg.log" ]
 }
 
+@test "audit_version_parts: refuses an AUR version that sed would take for syntax" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  write_parts_copy 1/9 'demo=${pkgver}' 'https://example.com/demo.tar.gz'
+  run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+  [ "$status" -eq 0 ]
+  [[ "$output" == "ℹ️ "* ]]
+  [ ! -e "$TEST_TMPDIR/makepkg.log" ]
+}
+
+@test "audit_version_parts: compares lines with bytes that are no UTF-8 in any locale" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  locale -a 2>/dev/null | command grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  local locale
+  for locale in C.UTF-8 en_US.UTF-8; do
+    echo "$locale"
+    write_parts_copy 1.9 $'demo\xff\xe9=${pkgver}' 'https://example.com/demo-${pkgver}.tar.gz'
+    LC_ALL=$locale run audit_version_parts "$TEST_TMPDIR/aur" "$TEST_TMPDIR/probe" "" "" ""
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ -s "$TEST_TMPDIR/makepkg.log" ]
+  done
+}
+
+# Helper: a dry run of demo with package YAML lines $1 at AUR version $2, source $3 and PKGBUILD line $4,
+# whose probe runs makepkg and warns about nothing; the other arguments go to update-pkg.sh
+dry_run_without_warning() {
+  create_test_package "demo" "github-release" "$1"
+  write_parts_copy "$2" 'demo=${pkgver}' "$3" "$4"
+  make_aur_remote demo "$TEST_TMPDIR/aur/PKGBUILD" "$TEST_TMPDIR/aur/.SRCINFO" "$TEST_TMPDIR/aur/demo.install"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo "$2" --dry-run "${@:5}"
+  [ "$status" -eq 2 ]
+  [ -s "$TEST_TMPDIR/makepkg.log" ]
+  [[ "$output" != *"⚠️"* ]]
+}
+
+@test "update-pkg: the audit of the version parts takes pkgver_dash of the package" {
+  dry_run_without_warning "upstream:
+  project: owner/repo
+pkgver_dash: _" 1.1.0_rc1 'https://example.com/demo-${pkgver//_/-}.tar.gz' ""
+}
+
+@test "update-pkg: the audit of the version parts takes pkgver_format of the package" {
+  dry_run_without_warning "upstream:
+  project: owner/repo
+pkgver_format: '4.%s'" 4.4216 'https://example.com/demo-${pkgver#4.}.tar.gz' ""
+}
+
+@test "update-pkg: the audit of the version parts takes asset_var of the package" {
+  dry_run_without_warning "upstream:
+  project: owner/repo
+  asset_regex: '^demo_(.+)_amd64\\.deb\$'
+  asset_var: _deb" 2.4.6 'https://example.com/v${pkgver}/demo_${_deb}_amd64.deb' \
+    '_deb=2.4.6-debian-forky-3' --asset 2.4.6-debian-forky-3
+}
+
 @test "update-pkg: a dry run at the AUR version warns about a part that verify does not derive" {
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
