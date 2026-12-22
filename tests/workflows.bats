@@ -4994,7 +4994,7 @@ EOF
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
     GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
-    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" PUBLISHED="${PUBLISHED:-true}" \
+    RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" UPDATED="${UPDATED:-true}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
@@ -6608,12 +6608,23 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
     CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=u1
   [ "$status" -eq 0 ]
   [ "$(grep '^issue close' "$GH_LOG")" = 'issue close 22 --comment Fewer than 5 packages of `aur.archlinux.org` failed to check in https://example.invalid/run.' ]
-  # Statuses of a failed publish job can lack its failed updates, so the issues of failed updates stay open
+  # Statuses of a failed prepare, verify or publish job can lack failed updates, so the issues of failed updates stay open
   mapfile -t pairs < <(host_failures 4 aur.archlinux.org c)
-  PUBLISHED=false GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
+  UPDATED=false GH_OPEN=$'21 ❌ aur.archlinux.org: 6 packages failed to update\n22 ❌ aur.archlinux.org: 5 packages failed to check' \
     CLOSE_STEP="Close resolved host issues" run_close_step "${pairs[@]}" _packages=c1
   [ "$status" -eq 0 ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 1-3)" = 'issue close 22' ]
+}
+
+# Publish keeps the statuses of the check run after a failed verify job, so no update of the run ran
+@test "check-updates: closes host issues of failed updates after prepare, verify and publish succeeded or were skipped" {
+  local want job
+  for job in prepare verify publish; do
+    want+="${want:+ && }(needs.$job.result == 'success' || needs.$job.result == 'skipped')"
+  done
+  run yq '.jobs.issues.steps[] | select(.name == "Close resolved host issues") | .env.UPDATED' "$CHECK_UPDATES"
+  [ "$status" -eq 0 ]
+  [ "$output" = "\${{ $want }}" ]
 }
 
 # Packages the check did not reach in this run tell nothing about their host

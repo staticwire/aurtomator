@@ -1684,14 +1684,14 @@ jobs:
             done <<<"$releases"
           fi
 
-      # Host issues of failed checks rest on check alone and close after a failed publish too, those of failed updates after
-      # a publish that succeeded or was skipped; they close before Create issues, which opens no package issue under them
+      # Host issues of failed checks rest on check alone, those of failed updates close after prepare, verify and publish
+      # succeeded or were skipped; they close before Create issues, which opens no package issue under them
       - name: Close resolved host issues
         if: always() && steps.clean.outcome == 'success' && steps.newer.outcome == 'success' && steps.newer.outputs.newer != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          PUBLISHED: ${{ needs.publish.result == 'success' || needs.publish.result == 'skipped' }}
+          UPDATED: ${{ (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') && (needs.verify.result == 'success' || needs.verify.result == 'skipped') && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
         run: |
           STATUS_DIR=".status"
           [[ -d "$STATUS_DIR" ]] || exit 0
@@ -1723,7 +1723,7 @@ jobs:
           while read -r number title; do
             [[ "$title" == "❌ "* && "${title#"❌ "}" =~ $host_re ]] || continue
             host=${BASH_REMATCH[1]} verb=${BASH_REMATCH[2]}
-            [[ "$verb" == check || "$PUBLISHED" == true ]] || continue
+            [[ "$verb" == check || "$UPDATED" == true ]] || continue
             grep -qxF -e "$verb $host" <<<"$failing" && continue
             comment=$(lib host_close_comment "$verb" "$host" "$RUN_URL")
             lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
