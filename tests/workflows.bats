@@ -465,27 +465,41 @@ EOF
     bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-@test "ci: the lint job names each \$() in [[ ]], case, (( )), \$(( )) and <<<, and each <() and >(), of scripts and run blocks" {
+@test "ci: the lint job names each \$() and process substitution that drops an exit code, of scripts and run blocks" {
   local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
+  local -a passed=('x=$(date)' 'x=("$(date)")' 'log_err "$(date)"' 'usage_line "$(date)"' 'echo "$(date)"'
+    'echo "$(date)" 2>/dev/null' 'printf "%s" "$(date)" >&2' 'cd "$(dirname "$0")"')
+  local -a refused=('cat "$(date)"' 'echo "$(date)" >file' 'printf x >>"$(date)"' 'for x in $(date); do :; done'
+    'X=$(date) true' 'cd "$(date)"' 'cd "$(dirname "$0" | cat)"' 'printf "%s" "$(date)" 2>&1 >>file' 'cat "$(' '  echo "$(date)"'
+    ')" "$(date)" <"$(date)"' 'log_err "$(cat "$(date)")"')
+  local -a named=('1: $(...) in an argument' '2: $(...) in an argument' '3: $(...) in a redirect'
+    '4: $(...) in the list of a for loop' '5: $(...) in an assignment before a command' '6: $(...) in an argument'
+    '7: $(...) in an argument' '8: $(...) in an argument' '9: $(...) in an argument' '11: $(...) in a redirect'
+    '11: $(...) in an argument' '12: $(...) in an argument')
   shfmt_bin=$(command -v shfmt)
   mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
-  # Outputs read into variables, and $() as a word of a command, keep the exit code
-  printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
+  printf '%s\n' "${passed[@]}" '[[ -n "$x" ]]' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
   printf '%s\n' 'read -r a <<<"$(date)"' '(( $(date) > 1 ))' 'echo $(( $(date) ))' >"$ws/scripts/a.sh"
+  printf '%s\n' "${refused[@]}" >"$ws/scripts/w.sh"
   printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
   printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
-  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
-    '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' >"$ws/.github/workflows/w.yml"
+  {
+    printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: |'
+    printf '          %s\n' "${passed[@]}"
+    printf '%s\n' '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' '      - name: Words' '        run: |'
+    printf '          %s\n' "${refused[@]}"
+  } >"$ws/.github/workflows/w.yml"
   printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - name: Write' '      shell: sh' \
     '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
   run_dropped_codes "$ws" "$shfmt_bin"
   [ "$status" -eq 1 ]
   [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $(...) in <<<' \
     '::error::scripts/a.sh:2: $(...) in (( ))' '::error::scripts/a.sh:3: $(...) in $(( ))' \
-    '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
+    "${named[@]/#/::error::scripts/w.sh:}" '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
     '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
+    "${named[@]/#/::error::.github/workflows/w.yml [Words]:}" \
     '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
-  for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
+  for file in scripts/a.sh scripts/w.sh scripts/lib/b.sh strategies/c.sh; do
     echo 'x=$(date)' >"$ws/$file"
   done
   printf '%s\n' 'jobs:' '  one:' '    steps:' '      - run: echo "$(date)"' >"$ws/.github/workflows/w.yml"

@@ -111,8 +111,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHELLCHECK" aurtomator.sh
           docker run --rm -v "$PWD:/src:ro" -w /src "$SHFMT" -d -i 2 -ci aurtomator.sh
-      # Bash keeps the exit code of $() only as the last one of an assignment and drops that of <() and >(), so
-      # scripts and run blocks read each output into a variable first; shfmt prints the syntax tree that jq reads
+      # Refuses process substitution and $(...) in tests, case, arithmetic, <<<, arguments, redirects, lists of for
+      # and assignments before a command, where bash drops the exit code; messages and cd to a dirname pass
       - name: Refuse outputs whose exit code bash drops
         env:
           IMAGE: ${{ steps.images.outputs.shfmt }}
@@ -121,15 +121,36 @@ jobs:
           docker cp "$id:/bin/shfmt" "$RUNNER_TEMP/shfmt"
           docker rm "$id" >/dev/null
           # shellcheck disable=SC2016 # $(...) is text of the messages
-          filter='[.. | objects |
-            if .Type? == "TestClause" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in [[ ]]"}
-            elif .Type? == "CaseClause" then select(any(.Word | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in case"}
-            elif .Type? == "ProcSubst" then {l: .Pos.Line, k: "process substitution"}
-            elif .Type? == "ArithmCmd" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in (( ))"}
-            elif .Type? == "ArithmExp" then select(any(.X | .. | objects; .Type? == "CmdSubst")) | {l: .Pos.Line, k: "$(...) in $(( ))"}
-            elif has("Redirs") then .Redirs[]? | select(.Op == "<<<" and any(.Word | .. | objects; .Type? == "CmdSubst")) |
-              {l: .Word.Pos.Line, k: "$(...) in <<<"}
-            else empty end] | unique_by(.l, .k) | .[] | "\(.l) \(.k)"'
+          filter='
+            # Each $(...) of a node, without those inside it
+            def substs: if type == "object" and .Type == "CmdSubst" then . else .[]? | substs end;
+            def holds: any(substs; true);
+            def text: if .Type == "Lit" then .Value elif .Type == "DblQuoted" then .Parts[]? | text else "?" end;
+            # The literal name of a command, with ? for each expansion
+            def name: [.Args[0].Parts[] | text] | join("");
+            def to_file: any(.Redirs[]?; (.Op == ">" or .Op == ">>") and (.N.Value // "1") == "1");
+            def is_dirname: (.Stmts | length) == 1 and (.Stmts[0].Cmd | .Type == "CallExpr" and name == "dirname");
+            # Statements whose command may take $(...) as an argument
+            def exempt: to_file as $to_file | .Cmd | name as $name |
+              $name == "usage_line" or ($name | startswith("log_")) or
+              (($name == "echo" or $name == "printf") and ($to_file | not)) or
+              ($name == "cd" and all(.Args[1:][] | substs; is_dirname));
+            def hit($kind): {l: .Pos.Line, k: $kind};
+            def statement:
+              (.Redirs[]? | select(.Op == "<<<") | .Word | select(holds) | hit("$(...) in <<<")),
+              (.Redirs[]? | select(.Op | startswith("<<") | not) | .Word | substs | hit("$(...) in a redirect")),
+              (select(.Cmd.Type? == "CallExpr" and (.Cmd.Args | length) > 0) |
+                (.Cmd.Assigns[]? | substs | hit("$(...) in an assignment before a command")),
+                (select(exempt | not) | .Cmd.Args[1:][] | substs | hit("$(...) in an argument")));
+            [.. | objects |
+              if .Type? == "TestClause" then select(.X | holds) | hit("$(...) in [[ ]]")
+              elif .Type? == "CaseClause" then select(.Word | holds) | hit("$(...) in case")
+              elif .Type? == "ProcSubst" then hit("process substitution")
+              elif .Type? == "ArithmCmd" then select(.X | holds) | hit("$(...) in (( ))")
+              elif .Type? == "ArithmExp" then select(.X | holds) | hit("$(...) in $(( ))")
+              elif .Type? == "WordIter" then .Items[]? | substs | hit("$(...) in the list of a for loop")
+              elif has("Cmd") or has("Redirs") then statement
+              else empty end] | unique_by(.l, .k) | .[] | "\(.l) \(.k)"'
           bad=0
           # Names each such output of the script on stdin, which $1 labels
           check() {
