@@ -11980,7 +11980,6 @@ arch_out:
 @test "check-all --prepare and --publish: fail a package whose arch record awk cannot read" {
   local real mode file
   real=$(command -v awk)
-  checked_arch_package 1.0.0 "new_version: 2.0.0" $'pkg\t2.0.0\taarch64\t'
   mkdir -p "$TEST_TMPDIR/out/prepared/pkg"
   stub_script update-pkg.sh 0
   stub_script publish-pkg.sh 0
@@ -11988,6 +11987,7 @@ arch_out:
   printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" != *"p=pkg "*"{ l = \$0 } END { print l }" ]] || exit 2' "exec $real \"\$@\"" >"$MOCK_DIR/awk"
   chmod +x "$MOCK_DIR/awk"
   for mode in prepare publish; do
+    checked_arch_package 1.0.0 "new_version: 2.0.0" $'pkg\t2.0.0\taarch64\t'
     file="$TEST_TMPDIR/.status/pkg"
     [[ "$mode" == publish ]] || file="$TEST_TMPDIR/out/status/pkg"
     run "$TEST_TMPDIR/scripts/check-all.sh" "--$mode" "$TEST_TMPDIR/out"
