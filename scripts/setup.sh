@@ -346,6 +346,13 @@ check_gpg_key() {
   fi
 }
 
+# Names a failed strip and what the setup goes on with
+strip_failed() {
+  fail "$1"
+  warn "Continuing without GPG: '.aurtomator.conf' keeps no GPG key, and 'GPG_SIGNING_KEY' stays as it is"
+  warn "Run $SETUP_CMD gpg secrets to try again"
+}
+
 setup_gpg() {
   header "gpg" "Sign AUR commits with GPG (optional)"
 
@@ -411,14 +418,14 @@ setup_gpg() {
     local exported_key
     exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || true
     if [[ -z "$exported_key" ]]; then
-      fail "Failed to export key (wrong passphrase or cancelled)"
+      strip_failed "Failed to export key (wrong passphrase or cancelled)"
       remove_tmp_gnupg
       GPG_KEY_ID=""
       return 0
     fi
 
     if ! echo "$exported_key" | gpg --homedir "$TMP_GNUPG" --batch --import 2>/dev/null; then
-      fail "Failed to import key into temporary keyring"
+      strip_failed "Failed to import key into temporary keyring"
       remove_tmp_gnupg
       GPG_KEY_ID=""
       return 0
@@ -430,7 +437,7 @@ setup_gpg() {
       awk '/^[^ ]/ { sign = ($1 == "ssb" && /\[[A-Z]*S[A-Z]*\]/) } sign && $1 == "Keygrip" { print $3; exit }' || true)
 
     if [[ -z "$keygrip" ]]; then
-      fail "Could not determine keygrip for signing subkey"
+      strip_failed "Could not determine keygrip for signing subkey"
       remove_tmp_gnupg
       GPG_KEY_ID=""
       return 0
@@ -439,7 +446,7 @@ setup_gpg() {
     local passwd_out passwd_rc=0
     passwd_out=$(gpg-connect-agent --homedir "$TMP_GNUPG" "PASSWD $keygrip" /bye 2>&1) || passwd_rc=$?
     if [[ "$passwd_rc" -ne 0 ]] || [[ "$passwd_out" == *"ERR"* ]]; then
-      fail "Failed to remove passphrase (cancelled or timed out)"
+      strip_failed "Failed to remove passphrase (cancelled or timed out)"
       remove_tmp_gnupg
       GPG_KEY_ID=""
       return 0
@@ -451,18 +458,18 @@ setup_gpg() {
     remove_tmp_gnupg
 
     if [[ -z "$GPG_CLEAN_KEY" ]]; then
-      fail "Failed to export passphrase-free key"
+      strip_failed "Failed to export passphrase-free key"
       GPG_KEY_ID=""
       return 0
     fi
     if ! gpg_export_is_subkey <<<"$GPG_CLEAN_KEY"; then
-      fail "The passphrase-free copy is not the secret of subkey $GPG_KEY_ID alone"
+      strip_failed "The passphrase-free copy is not the secret of subkey $GPG_KEY_ID alone"
       GPG_CLEAN_KEY=""
       GPG_KEY_ID=""
       return 0
     fi
     if ! GPG_CLEAN_KEY=$(gpg_signing_secret "$GPG_CLEAN_KEY"); then
-      fail "Failed to export the public key of $GPG_KEY_ID"
+      strip_failed "Failed to export the public key of $GPG_KEY_ID"
       GPG_CLEAN_KEY=""
       GPG_KEY_ID=""
       return 0
