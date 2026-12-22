@@ -329,7 +329,7 @@ check_arches_back() {
       log_err "Prepared 'PKGBUILD' puts $arch back with other checksum arrays than the commit of 'arch_out.$arch'"
       return 1
     fi
-    old_ver=$(srcinfo_pkgver "$ref/.SRCINFO")
+    old_ver=$(srcinfo_pkgver "$ref/.SRCINFO") || return 1
     aur_pkgver_ok "$old_ver" || return 1
     if [[ -n "${6:-}" ]]; then
       old_up=$(_unformat_version "$old_ver" "$6")
@@ -337,7 +337,7 @@ check_arches_back() {
     fi
     [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7") || return 1
     text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}") || return 1
-    arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch"
+    arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch" || return 1
     output_lines ref_lines srcinfo_arch_lines "$ref/.SRCINFO" "$arch" || return 1
     output_lines new_lines srcinfo_arch_lines "$2/.SRCINFO" "$arch" || return 1
     if ((${#ref_lines[@]} != ${#new_lines[@]})); then

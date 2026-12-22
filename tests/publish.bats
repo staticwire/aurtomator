@@ -10774,6 +10774,32 @@ write_srcinfo_archs() {
   [ "$status" -eq 1 ]
 }
 
+@test "check_arches_back: fails when a read of the version, the asset or the arches of the commit fails" {
+  local srcinfo="$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf 'pkgname=demo\n_build=7\ndepends_aarch64=("foo>=$pkgver")\nsha256sums_aarch64=(SKIP)\n' >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tdepends_aarch64 = foo>=1.0' $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" >"$srcinfo"
+  # Without the version of the commit, a line that keeps it counts as right
+  sed 's/pkgver = 1.0/pkgver = 1.1/' "$srcinfo" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk key=pkgver
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  sed -i 's/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk 'words[key]'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  rm "$MOCK_DIR/awk"
+  refuse_cmd sed 's/^_build=//p'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  rm "$MOCK_DIR/sed"
+  hash -r
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 0 ]
+}
+
 @test "check_arches_back: keeps a source line whose value the PKGBUILD of the commit holds as text" {
   local url=https://example.com/demo-1.0-aarch64.tar.gz
   mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
