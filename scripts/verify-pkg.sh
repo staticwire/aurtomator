@@ -91,6 +91,8 @@ ASSET_VAR=$(pkg_asset_var "$PKG_FILE") || exit 1
 readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
+load_config
+
 base=$(prepared_base "$PREPARED") || exit 1
 rm -f -- "${PREPARED}/aur-log"
 

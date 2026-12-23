@@ -3808,6 +3808,22 @@ EOF
   [ "$(cat "$PREPARED/aur-log")" = "$AUR_BASE"$'\town' ]
 }
 
+@test "verify-pkg: takes the author and the key of the own commits from .aurtomator.conf" {
+  local conf="$TEST_TMPDIR/.aurtomator.conf" own
+  setup_verify
+  printf '%s\n' "GIT_AUTHOR_NAME='aur'" "GIT_AUTHOR_EMAIL='aur@example.invalid'" >"$conf"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/aur-log")" = "$AUR_BASE"$'\town' ]
+  make_own_key
+  push_empty Owner "1.0.0-2 release from github-release" "$OWN_FPR"
+  own=$(cat "$PREPARED/base")
+  printf '%s\n' "GPG_KEY_ID='$OWN_FPR'" >"$conf"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$PREPARED/aur-log")" = "$own"$'\town' ]
+}
+
 @test "verify-pkg: hands over the head that holds the prepared files" {
   local head
   setup_verify

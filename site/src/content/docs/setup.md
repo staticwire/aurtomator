@@ -328,7 +328,7 @@ AUR_SSH_KEY='/home/<user>/.ssh/aur_ed25519'
 
 New runs of the setup do not ask again for the values the file holds. Options override saved values and save the new one.
 
-`setup.sh`, `update-pkg.sh` and `publish-pkg.sh` stop when git tracks `.aurtomator.conf` or when it is a symbolic link. Tracked files replace the ignored one at checkouts and merges, so pull requests that add one would choose the key that `secrets` uploads and the author of your AUR commits, and links would send the answers of the setup to the file they point to. Check its values, then `git rm --cached .aurtomator.conf` takes it out of the repository and keeps it on disk.
+`setup.sh`, `update-pkg.sh`, `verify-pkg.sh` and `publish-pkg.sh` stop when git tracks `.aurtomator.conf` or when it is a symbolic link. Tracked files replace the ignored one at checkouts and merges, so pull requests that add one would choose the key that `secrets` uploads and the author of your AUR commits, and links would send the answers of the setup to the file they point to. Check its values, then `git rm --cached .aurtomator.conf` takes it out of the repository and keeps it on disk.
 
 ## Pull requests to your repository
 
