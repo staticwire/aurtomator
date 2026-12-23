@@ -7869,10 +7869,10 @@ moved_statuses() {
   moved_statuses 1 "https://github.com/NOMM-Team/nomm-app/archive/0.16.0.tar.gz" "" 0.16.0 NOMM-Team/nomm-app "$old"
   GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main "1 file, +1 -1"
   [ "$status" -eq 0 ]
-  [ "${lines[3]}" = 'Tag `0.16.0` of NOMM-Team/nomm-app points at `03009a88`, and the AUR has the sources of `b782858d`: https://github.com/NOMM-Team/nomm-app/compare/b782858d...03009a88 (1 file, +1 -1).' ]
+  [ "${lines[3]}" = 'Tag `0.16.0` of NOMM-Team/nomm-app points at `03009a88`, and the AUR has the sources of `b782858d`: https://github.com/NOMM-Team/nomm-app/compare/b782858d..03009a88 (1 file, +1 -1).' ]
   # Without the counts of the compare
   GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
-  [ "${lines[3]}" = 'Tag `0.16.0` of NOMM-Team/nomm-app points at `03009a88`, and the AUR has the sources of `b782858d`: https://github.com/NOMM-Team/nomm-app/compare/b782858d...03009a88.' ]
+  [ "${lines[3]}" = 'Tag `0.16.0` of NOMM-Team/nomm-app points at `03009a88`, and the AUR has the sources of `b782858d`: https://github.com/NOMM-Team/nomm-app/compare/b782858d..03009a88.' ]
   # GitHub can serve another archive of the same commit
   moved_statuses 1 "https://github.com/NOMM-Team/nomm-app/archive/0.16.0.tar.gz" "" 0.16.0 NOMM-Team/nomm-app \
     03009a88dd1a8dc55604bc82506e16f8032d01a8
@@ -7897,7 +7897,13 @@ moved_statuses() {
 @test "moved_compare_counts: counts the files and lines of the compare of the recorded commit and the commit of the tag" {
   local old=b782858d11111111111111111111111111111111
   moved_statuses 1 x "" v1 owner/repo "$old"
-  printf '#!/usr/bin/env bash\necho "$*" >>%q\nprintf "%%s\\t3\\t1\\n" "${GH_FILES:-1}"\n' "$TEST_TMPDIR/gh.args" >"$MOCK_DIR/gh"
+  {
+    printf '#!/usr/bin/env bash\necho "$*" >>%q\n' "$TEST_TMPDIR/gh.args"
+    cat <<'EOF'
+jq -n --arg status "${GH_STATUS:-ahead}" --argjson files "${GH_FILES:-1}" '{status: $status,
+  files: [{additions: 3, deletions: 1}, (range(1; $files) | {additions: 0, deletions: 0})]}' | jq -r "${@: -1}"
+EOF
+  } >"$MOCK_DIR/gh"
   chmod +x "$MOCK_DIR/gh"
   run moved_compare_counts "$TEST_TMPDIR/pkg"
   [ "$status" -eq 0 ]
@@ -7908,6 +7914,13 @@ moved_statuses() {
   # GitHub lists 300 files of a compare at most, so the lines count only those
   GH_FILES=300 run moved_compare_counts "$TEST_TMPDIR/pkg"
   [ "$output" = "300 files or more" ]
+  # The compare counts from the common ancestor, so it holds the whole difference only for a commit ahead
+  local compared
+  for compared in behind diverged; do
+    GH_STATUS=$compared run moved_compare_counts "$TEST_TMPDIR/pkg"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
   # Without a recorded commit nothing asks GitHub
   rm "$TEST_TMPDIR/gh.args"
   moved_statuses 1 x "" v1 owner/repo

@@ -176,7 +176,7 @@ moved_issue_body() {
       from="this commit"
       ;;
     commit:*)
-      cause="Tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, and the AUR has the sources of \`${old:0:8}\`: https://github.com/$project/compare/${old:0:8}...${commit:0:8}${4:+ ($4)}."
+      cause="Tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, and the AUR has the sources of \`${old:0:8}\`: https://github.com/$project/compare/${old:0:8}..${commit:0:8}${4:+ ($4)}."
       from="this commit"
       ;;
     assets:*)
@@ -225,8 +225,9 @@ moved_compare_counts() {
   project=$(_line_field "$dir/_sources" "$pkg" 6)
   old=$(_line_field "$dir/_sources" "$pkg" 7)
   [[ -n "$commit" && -n "$old" && "$commit" != "$old" ]] || return 0
+  # The API compares with the common ancestor, so only a commit ahead of the recorded one shows its whole difference
   counts=$(gh api "repos/$project/compare/$old...$commit" \
-    --jq '[(.files | length), ([.files[].additions] | add // 0), ([.files[].deletions] | add // 0)] | @tsv' 2>/dev/null) ||
+    --jq 'select(.status == "ahead") | [(.files | length), ([.files[].additions] | add // 0), ([.files[].deletions] | add // 0)] | @tsv' 2>/dev/null) ||
     return 0
   IFS=$'\t' read -r files plus minus <<<"$counts"
   [[ "$files" =~ ^[0-9]+$ && "$plus" =~ ^[0-9]+$ && "$minus" =~ ^[0-9]+$ ]] || return 0
