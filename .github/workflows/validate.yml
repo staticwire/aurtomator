@@ -216,7 +216,7 @@ jobs:
           set -o pipefail
           script="$GITHUB_WORKSPACE/aurtomator/scripts/validate-pkg.sh"
           [[ -e maintainers || -L maintainers ]] || exit 0
-          # publish takes at most 256 keys, and builder gets no copy past them
+          # verify takes at most 256 keys, and builder gets no copy past them
           if [[ -d maintainers && ! -L maintainers ]]; then
             count=$(find maintainers -mindepth 1 -maxdepth 1 -printf . | wc -c)
             if ((count > 256)); then
@@ -380,7 +380,7 @@ jobs:
 
   # Times the requires rules of the packages whose requirements the job packages read, 8 to a job and one
   # at a time in it, so each time compares with the limit of the rules job of check-updates.yml. Each job
-  # gets 2 minutes for each package, whose rules get 120 s in the check, and 9 for its setup.
+  # gets 2 minutes for each package of a full batch, whose rules get 120 s in the check, and 9 for its setup.
   rules:
     name: rules
     needs: [image, packages]
