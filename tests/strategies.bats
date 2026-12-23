@@ -392,11 +392,14 @@ EOF
 }
 
 @test "github-tag: reads the tags over https past an insteadOf of the user to ssh" {
-  local base
+  local base prefix
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
-  for base in git@github.com: ssh://git@github.com/; do
-    git config --global "url.$base.insteadOf" https://github.com/
+  for base in git@github.com: ssh://git@github.com/ git@github.com:owner/repo.git; do
+    # insteadOf can hold the whole address too
+    prefix=https://github.com/
+    [[ "$base" != *repo.git ]] || prefix+=owner/repo.git
+    git config --global "url.$base.insteadOf" "$prefix"
     run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
     [ "$status" -eq 0 ]
     [ "$output" = "2.0.0" ]
@@ -404,6 +407,17 @@ EOF
     rm "$TEST_TMPDIR/ls-remote.urls"
     git config --global --remove-section "url.$base"
   done
+}
+
+# git -c ends the name of a setting at the first =
+@test "git-tag: reads an address with = over https past an insteadOf of the user to ssh" {
+  create_test_package "test-tag" "git-tag" "upstream:
+  url: https://git.example.org/?p=repo.git"
+  git config --global url.ssh://git@git.example.org/.insteadOf https://git.example.org/
+  run "$TEST_TMPDIR/strategies/git-tag.sh" "test-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.20" ]
+  [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = "https://git.example.org/?p=repo.git" ]
 }
 
 @test "github-tag: reads the tags from the https mirror of an insteadOf of the user" {
@@ -515,6 +529,9 @@ local_github_repo() {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
   export GITHUB_TOKEN=standin-token GIT_CONFIG_COUNT=010
+  for i in {0..9}; do
+    export "GIT_CONFIG_KEY_$i=test.key" "GIT_CONFIG_VALUE_$i=value"
+  done
   local basic
   basic=$(printf 'x-access-token:standin-token' | base64 -w0)
 
@@ -1505,9 +1522,14 @@ fake_git_upstream() {
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
-while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
-  configs+=(-c "\$2")
-  shift 2
+while [[ "\${1:-}" == -c && \$# -ge 2 || "\${1:-}" == --config-env=* ]]; do
+  if [[ "\$1" == -c ]]; then
+    configs+=(-c "\$2")
+    shift
+  else
+    configs+=("\$1")
+  fi
+  shift
 done
 if [[ " \$* " == *" clone "* ]]; then
   echo "\${GIT_ALLOW_PROTOCOL:-unset} \$(/usr/bin/git "\${configs[@]}" ls-remote --get-url "\${@: -2:1}")" >>"$TEST_TMPDIR/git-clone"
