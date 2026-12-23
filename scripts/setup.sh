@@ -198,6 +198,14 @@ check_ssh_key() {
     printf "  on a line of its own beside your key, then run:\n"
     printf "    %s ssh --ssh-key %s-ci\n\n" "$SETUP_CMD" "$AUR_SSH_KEY"
     return 1
+  elif grep -qF "\": bad permissions" <<<"$key_check"; then
+    fail "Other users can read the SSH key, and ssh refuses it: $AUR_SSH_KEY"
+    printf "\n  Let only its owner read it, then run this step again:\n"
+    printf "    chmod 600 %s\n\n" "$AUR_SSH_KEY"
+    return 1
+  elif grep -qF "\": Permission denied" <<<"$key_check"; then
+    fail "You have no right to read the SSH key: $AUR_SSH_KEY"
+    return 1
   else
     fail "Not a valid private key: $AUR_SSH_KEY"
     return 1

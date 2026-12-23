@@ -454,6 +454,20 @@ EOF
   chmod +x "$MOCK_DIR/ssh-keygen"
   run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
   [ "$status" -eq 1 ]
+@test "setup ssh: tells a key file with an open mode or without the right to read from an invalid key" {
+  chmod 644 "$TEST_TMPDIR/ssh/aur.pem"
+  run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'\n'"    chmod 600 $TEST_TMPDIR/ssh/aur.pem"* ]]
+  [[ "$output" != *"Not a valid private key"* ]]
+  # root reads a file of any mode, so ssh-keygen is a mock here
+  printf '#!/usr/bin/env bash\necho "Load key \\"$3\\": Permission denied" >&2\nexit 255\n' >"$MOCK_DIR/ssh-keygen"
+  chmod +x "$MOCK_DIR/ssh-keygen"
+  run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Not a valid private key"* ]]
+}
+
   [[ "$output" == *"SSH key needs a security key, which CI does not have: $TEST_TMPDIR/ssh/aur.pem"* ]]
 }
 

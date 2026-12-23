@@ -3833,7 +3833,7 @@ run_split() {
 
 # bsdtar fails on a name outside ASCII in the C locale, which a missing LANG gives as well
 @test "requires.sh: pypi_metadata reads an sdist with a name outside ASCII in any locale" {
-  local name=$'\303\244.py' dir="$TEST_TMPDIR/uni/demo-1.0" lang
+  local name=$'\303\244.py' dir="$TEST_TMPDIR/uni/demo-1.0"
   mkdir -p "$dir"
   : >"$dir/$name"
   printf 'Metadata-Version: 2.4\nName: demo\n' >"$dir/PKG-INFO"
