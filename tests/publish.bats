@@ -901,6 +901,39 @@ current: '1.0.0'"
   [[ "$output" == *"  ${commit:0:12} , unsigned: Fix the desktop file"* ]]
 }
 
+# aur_others keeps the newest 1000 commits
+@test "update-pkg: says that the list of commits of others is full at 1000 commits" {
+  local i work="$TEST_TMPDIR/aur-work-demo"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0 release from github-nightly"
+  for ((i = 1; i <= 999; i++)); do
+    printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata 3\nFix\n' "$i"
+    ((i > 1)) || printf 'from refs/heads/master^0\n'
+    echo
+  done | git -C "$work" fast-import --quiet
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'Jane Doe, unsigned: Fix$' <<<"$output")" -eq 999 ]
+  [[ "$output" != *"newest 1000 commits"* ]]
+
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m Fix
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"newest 1000 commits"* ]]
+}
+
 # git add would pass the checked files through the attributes, and ident collapses $Id: ...$
 @test "update-pkg: commits the checked bytes whatever the attributes of the git config say" {
   create_test_package "demo" "github-nightly" "upstream:
