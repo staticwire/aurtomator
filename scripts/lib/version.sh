@@ -9,9 +9,10 @@ AURTOMATOR_UPSTREAM=staticwire/aurtomator
 
 # Print the version in VERSION, or nothing when the file is missing
 aurtomator_version() {
-  local file="${AURTOMATOR_DIR}/VERSION"
+  local file="${AURTOMATOR_DIR}/VERSION" version
   [[ -f "$file" ]] || return 0
-  printf '%s\n' "$(<"$file")"
+  version=$(<"$file") || return 1
+  printf '%s\n' "$version"
 }
 
 # Print the latest release of aurtomator, its tag without the v; fails on a failed request and

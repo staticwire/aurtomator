@@ -277,7 +277,7 @@ arch_refs() {
 # Print the words $1 without the arches of list $2 that $3 does not keep, and
 # with each arch of $4 back at the place its commit in $5/<arch>/ gives it
 arch_update_words() {
-  local arch words=""
+  local arch words="" listed
   local -a old_words back_words
   read -ra old_words <<<"$1"
   read -ra back_words <<<"$4"
@@ -285,7 +285,8 @@ arch_update_words() {
     [[ " $2 " == *" $arch "* && " $3 " != *" $arch "* ]] || words+="${words:+ }$arch"
   done
   for arch in "${back_words[@]}"; do
-    words=$(arch_order "$words" "$arch" "$(srcinfo_arches "$5/$arch/.SRCINFO" | tr '\n' ' ')")
+    listed=$(srcinfo_arches "$5/$arch/.SRCINFO" | tr '\n' ' ') || return 1
+    words=$(arch_order "$words" "$arch" "$listed") || return 1
   done
   printf '%s\n' "$words"
 }
@@ -328,15 +329,15 @@ check_arches_back() {
       log_err "Prepared 'PKGBUILD' puts $arch back with other checksum arrays than the commit of 'arch_out.$arch'"
       return 1
     fi
-    old_ver=$(srcinfo_pkgver "$ref/.SRCINFO")
+    old_ver=$(srcinfo_pkgver "$ref/.SRCINFO") || return 1
     aur_pkgver_ok "$old_ver" || return 1
     if [[ -n "${6:-}" ]]; then
       old_up=$(_unformat_version "$old_ver" "$6")
       new_up=$(_unformat_version "$4" "$6")
     fi
-    [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7")
-    text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}")
-    arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch"
+    [[ -z "${7:-}" ]] || old_asset=$(_plain_value "$ref/PKGBUILD" "$7") || return 1
+    text=$(_pkgbuild_text "$ref/PKGBUILD" "${7:-}") || return 1
+    arch_words="$(_srcinfo_arch_words "$ref/.SRCINFO") $arch" || return 1
     output_lines ref_lines srcinfo_arch_lines "$ref/.SRCINFO" "$arch" || return 1
     output_lines new_lines srcinfo_arch_lines "$2/.SRCINFO" "$arch" || return 1
     if ((${#ref_lines[@]} != ${#new_lines[@]})); then

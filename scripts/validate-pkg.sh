@@ -1540,9 +1540,11 @@ passed_files() {
 
 # Run the requires rules of the files of PASSED, as many at a time as the machine has cores
 check_rules() {
+  local cores
   ((${#PASSED[@]} > 0)) || return 0
   CHECKED=("${PASSED[@]}")
-  check_files "$(nproc)" rules ""
+  cores=$(nproc) || return 1
+  check_files "$cores" rules ""
 }
 
 # Check each entry of maintainers/ directory $1 as publish takes it, and count the bad ones in BAD_KEYS
@@ -1748,7 +1750,8 @@ if [[ "${1:-}" == --all || "${1:-}" == --changed ]]; then
     aur_bases "${bases[@]}"
   fi
   FAILED_FILES=() LATE_FILES=()
-  check_files "$(nproc)" "$online" ""
+  cores=$(nproc) || exit 1
+  check_files "$cores" "$online" ""
   # Lines of failed, a tab, the package name, a tab and an error line of its check. Results split at
   # tabs and newlines, so a file whose stem is no package name gets no line
   if [[ "$1" == --all && -n "${2:-}" && "$2" != --online ]]; then

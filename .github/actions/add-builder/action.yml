@@ -19,7 +19,11 @@ runs:
           echo "::error::Could not read the owner of $RUNNER_TEMP"
           exit 1
         fi
-        if [ "$(id -u builder)" = "$temp_owner" ]; then
+        if ! builder_uid=$(id -u builder); then
+          echo "::error::Could not read the uid of 'builder'"
+          exit 1
+        fi
+        if [ "$builder_uid" = "$temp_owner" ]; then
           echo "::error::'builder' has the uid of the account that owns $RUNNER_TEMP"
           exit 1
         fi

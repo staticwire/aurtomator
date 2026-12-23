@@ -465,27 +465,41 @@ EOF
     bash -e "$BATS_TEST_TMPDIR/step.sh"
 }
 
-@test "ci: the lint job names each \$() in [[ ]], case, (( )), \$(( )) and <<<, and each <() and >(), of scripts and run blocks" {
+@test "ci: the lint job names each \$() and process substitution that drops an exit code, of scripts and run blocks" {
   local ws="$BATS_TEST_TMPDIR/ws" shfmt_bin
+  local -a passed=('x=$(date)' 'x=("$(date)")' 'log_err "$(date)"' 'usage_line "$(date)"' 'echo "$(date)"'
+    'echo "$(date)" 2>/dev/null' 'printf "%s" "$(date)" >&2' 'cd "$(dirname "$0")"')
+  local -a refused=('cat "$(date)"' 'echo "$(date)" >file' 'printf x >>"$(date)"' 'for x in $(date); do :; done'
+    'X=$(date) true' 'cd "$(date)"' 'cd "$(dirname "$0" | cat)"' 'printf "%s" "$(date)" 2>&1 >>file' 'cat "$(' '  echo "$(date)"'
+    ')" "$(date)" <"$(date)"' 'log_err "$(cat "$(date)")"' 'cd "$(dirname "$0"; date)"' '>"$(date)"')
+  local -a named=('1: $(...) in an argument' '2: $(...) in an argument' '3: $(...) in a redirect'
+    '4: $(...) in the list of a for loop' '5: $(...) in an assignment before a command' '6: $(...) in an argument'
+    '7: $(...) in an argument' '8: $(...) in an argument' '9: $(...) in an argument' '11: $(...) in a redirect'
+    '11: $(...) in an argument' '12: $(...) in an argument' '13: $(...) in an argument' '14: $(...) in a redirect')
   shfmt_bin=$(command -v shfmt)
   mkdir -p "$ws/scripts/lib" "$ws/strategies" "$ws/.github/workflows" "$ws/.github/actions/one"
-  # Outputs read into variables, and $() as a word of a command, keep the exit code
-  printf '%s\n' 'x=$(date)' '[[ -n "$x" ]]' 'echo "$(date)"' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
+  printf '%s\n' "${passed[@]}" '[[ -n "$x" ]]' 'read -r a <<<"$x"' >"$ws/aurtomator.sh"
   printf '%s\n' 'read -r a <<<"$(date)"' '(( $(date) > 1 ))' 'echo $(( $(date) ))' >"$ws/scripts/a.sh"
+  printf '%s\n' "${refused[@]}" >"$ws/scripts/w.sh"
   printf '%s\n' 'f() {' '  [[ "$(date)" == x ]]' '}' >"$ws/scripts/lib/b.sh"
   printf '%s\n' 'case "$(date)" in' '  x) ;;' 'esac' >"$ws/strategies/c.sh"
-  printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: echo "$(date)"' \
-    '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' >"$ws/.github/workflows/w.yml"
+  {
+    printf '%s\n' 'jobs:' '  one:' '    steps:' '      - name: Clean' '        run: |'
+    printf '          %s\n' "${passed[@]}"
+    printf '%s\n' '      - run: |' '          echo ok' '          diff <(echo a) <(echo b)' '      - name: Words' '        run: |'
+    printf '          %s\n' "${refused[@]}"
+  } >"$ws/.github/workflows/w.yml"
   printf '%s\n' 'runs:' '  using: composite' '  steps:' '    - name: Write' '      shell: sh' \
     '      run: tee >(cat) </dev/null' >"$ws/.github/actions/one/action.yml"
   run_dropped_codes "$ws" "$shfmt_bin"
   [ "$status" -eq 1 ]
   [ "$(grep '^::error::' <<<"$output")" = "$(printf '%s\n' '::error::scripts/a.sh:1: $(...) in <<<' \
     '::error::scripts/a.sh:2: $(...) in (( ))' '::error::scripts/a.sh:3: $(...) in $(( ))' \
-    '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
+    "${named[@]/#/::error::scripts/w.sh:}" '::error::scripts/lib/b.sh:2: $(...) in [[ ]]' '::error::strategies/c.sh:1: $(...) in case' \
     '::error::.github/workflows/w.yml [run block 2]:2: process substitution' \
+    "${named[@]/#/::error::.github/workflows/w.yml [Words]:}" \
     '::error::.github/actions/one/action.yml [Write]:1: process substitution')" ]
-  for file in scripts/a.sh scripts/lib/b.sh strategies/c.sh; do
+  for file in scripts/a.sh scripts/w.sh scripts/lib/b.sh strategies/c.sh; do
     echo 'x=$(date)' >"$ws/$file"
   done
   printf '%s\n' 'jobs:' '  one:' '    steps:' '      - run: echo "$(date)"' >"$ws/.github/workflows/w.yml"
@@ -2222,6 +2236,17 @@ run_take_rules() {
   [ "$output" = "$(printf '%s\n' "::warning::rules-in/1/big is larger than 65536 bytes, so 'publish' skips it" './bar first' './foo new')" ]
 }
 
+@test "check-updates: publish takes no rules of an unknown size" {
+  local bin="$BATS_TEST_TMPDIR/bin" ws="$BATS_TEST_TMPDIR/ws"
+  mkdir -p "$bin"
+  printf '#!/bin/sh\nexit 1\n' >"$bin/stat"
+  chmod +x "$bin/stat"
+  add_rules_attempt 1 foo new
+  PATH="$bin:$PATH" run run_take_rules
+  [ "$status" -ne 0 ]
+  [ ! -e "$ws/handoff/rules/foo" ]
+}
+
 @test "check-updates: publish takes no rules without them or through a link" {
   run run_take_rules
   [ "$status" -eq 0 ]
@@ -2789,6 +2814,21 @@ make_builder_inputs() {
   run bash -c 'cd "$1" && find . -type f | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status/_upstream ./README.md ./handoff/prepared/foo/.SRCINFO \
     ./handoff/status/_moved ./handoff/status/_unverified ./packages/foo.yml)" ]
+}
+
+# The echo here fails on the limit of base, 64 bytes
+@test "run-as-builder: gives builder no cut file when the limit of a file cannot be read" {
+  local work="$BATS_TEST_TMPDIR/work"
+  SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
+  make_builder_inputs
+  echo() {
+    [[ "$*" != 64 ]] && builtin echo "$@"
+  }
+  export -f echo
+  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  unset -f echo
+  [ "$status" -ne 0 ]
+  [ ! -e "$work/handoff/prepared/foo/base" ]
 }
 
 @test "run-as-builder: gives builder the key files of keys/pgp within 64 KiB" {
@@ -3731,6 +3771,16 @@ EOF
   [ -z "$(ls -A "$BATS_TEST_TMPDIR/data/statuses")" ]
   [ -z "$(ls -A "$ws")" ]
   [ ! -s "$SUDO_LOG" ]
+}
+
+@test "check-updates: Hand over fails when stat fails on a copy" {
+  make_handoff
+  truncate -s $((64 * 1024 + 1)) "$BATS_TEST_TMPDIR/work/handoff/status/foo"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/stat"
+  chmod +x "$BATS_TEST_TMPDIR/bin/stat"
+  run_hand_over_step
+  [ "$status" -ne 0 ]
 }
 
 # PKGBUILD code of prepare writes the handoff, and verify copies the files of every package
@@ -7706,12 +7756,12 @@ EOF
 # Runs Stop the key agents with AGENT_PID=$1, /run/aurtomator in KEYS_DIR and a wait of $2
 # seconds, 10 by default
 run_stop_agents_step() {
-  local block
+  local block tries="{1..${2:-10}}"
   [[ -n "${KEYS_DIR:-}" ]] || make_keys_dir
   block=$(step_run publish "Stop the key agents")
-  [[ "$block" == *'KEYS="/run/aurtomator"'* && "$block" == *'$(seq 10)'* ]]
+  [[ "$block" == *'KEYS="/run/aurtomator"'* && "$block" == *'{1..10}'* ]]
   block=${block//'KEYS="/run/aurtomator"'/"KEYS=\"$KEYS_DIR/run\""}
-  printf '%s\n' "${block//'$(seq 10)'/"\$(seq ${2:-10})"}" >"$BATS_TEST_TMPDIR/step.sh"
+  printf '%s\n' "${block//'{1..10}'/"$tries"}" >"$BATS_TEST_TMPDIR/step.sh"
   run env PATH="$KEYS_DIR/bin:$PATH" AGENT_PID="$1" sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
 

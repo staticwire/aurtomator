@@ -71,14 +71,15 @@ pgp_take() {
 # Ask the keyservers in turn for the key of fingerprint $2 and take the first answer that holds it
 # into keyring $1; $3 is a directory for the answers
 pgp_fetch() {
-  local server answer code rc
+  local server answer code rc url
   for server in "${PGP_SERVERS[@]}"; do
     [[ " ${PGP_DROPPED[*]} " != *" $server "* ]] || continue
     answer="$3/$server-$2.asc"
+    url=$(pgp_server_url "$server" "$2") || return 1
     rc=0
     code=$(curl -qgsL --proto '=https' --proto-redir '=https' --max-time 15 \
       --max-filesize 1048576 -A "$USER_AGENT" -o "$answer" -w '%{http_code}' \
-      "$(pgp_server_url "$server" "$2")" 2>/dev/null) || rc=$?
+      "$url" 2>/dev/null) || rc=$?
     # curl exits 63 for an answer above the size limit, which says nothing about the server
     ((rc != 63)) || continue
     if ((rc != 0)) || [[ "$code" != 200 && "$code" != 404 ]]; then

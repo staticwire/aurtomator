@@ -46,7 +46,7 @@ aur_request_url() {
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
 # AURTOMATOR_RETRY_DELAY seconds apart
 aur_clone() {
-  local attempt delay event
+  local attempt delay event request_url
   # No hook of the git config of the user runs in the clone, whatever form sets it
   local -a no_hooks=(--config core.hooksPath=/dev/null)
   for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
@@ -54,7 +54,8 @@ aur_clone() {
     no_hooks+=(--config "hook.$event.enabled=false")
   done
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
-  git_request_begin "$(aur_request_url "$1")" || return 1
+  request_url=$(aur_request_url "$1") || return 1
+  git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
@@ -304,7 +305,7 @@ aur_others() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay key sign_key key_list url
+  local dir="$1" version="$2" message attempt delay key sign_key key_list url request_url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
@@ -348,7 +349,8 @@ aur_commit_push() {
   fi
 
   url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=""
-  git_request_begin "$(aur_request_url "$url")" || return 1
+  request_url=$(aur_request_url "$url") || return 1
+  git_request_begin "$request_url" || return 1
   # The AUR takes master alone, and the push config of the user does not apply
   for attempt in 1 2 3; do
     if git -C "$dir" -c push.gpgSign=false -c push.pushOption= push origin HEAD:refs/heads/master; then

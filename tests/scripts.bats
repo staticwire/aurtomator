@@ -5000,6 +5000,18 @@ EOF
   [ "$output" = $'notice\timports: not read within the time of the rules' ]
 }
 
+@test "pyrules.sh: python_imports fails without the seconds of its limit" {
+  imports_env
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  create_test_package "pkg" "pypi" "upstream:
+  registry: demo"
+  run bash -c 'source "$0/scripts/lib.sh"; rules_seconds() { return 1; }; python_imports "$@"' \
+    "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" != *notice* ]]
+}
+
 # Readers block on a FIFO until a writer opens it; the python3 here lists what py_imports.py would meet
 @test "pyrules.sh: python_imports drops members of the archive that are no regular file or directory" {
   imports_env

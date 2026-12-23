@@ -218,7 +218,8 @@ if [[ -z "$origin" ]]; then
   exit 1
 fi
 if [[ -n "$EPOCH" && "$EPOCH" != 0 ]]; then
-  warn_epoch "$(shown "$EPOCH")"
+  epoch=$(shown "$EPOCH") || exit 1
+  warn_epoch "$epoch"
 fi
 
 # yq takes every value from the environment, so it stays a string

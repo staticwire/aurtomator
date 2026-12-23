@@ -214,8 +214,10 @@ if [[ "$audit_rc" -eq 1 ]]; then
   log_err "PKGBUILD audit failed, aborting update"
   exit 1
 fi
-audit_version_parts "$aur_dir" "${tmp_dir}/probe" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR"
+version_dash=$(pkgver_dash "$PKG_FILE") || exit 1
+version_format=$(pkg_get "$PKG_FILE" '.pkgver_format // ""') || exit 1
+audit_version_parts "$aur_dir" "${tmp_dir}/probe" "$version_dash" \
+  "$version_format" "$ASSET_VAR"
 
 log_info "Updating pkgver to $NEW_VERSION"
 pkgrel=$(_update_pkgrel "${aur_dir}/PKGBUILD" "$NEW_VERSION")
@@ -252,7 +254,8 @@ if [[ "$aur_pkgver" == "$NEW_VERSION" && "$aur_pkgrel" == "$pkgrel" && "${new_wo
   already_on_aur
 fi
 
-_edit_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD" "$ASSET_VAR")" "AUR 'PKGBUILD'" || exit 1
+parts=$(_pkgbuild_parts "${aur_dir}/PKGBUILD" "$ASSET_VAR") || exit 1
+_edit_parts_ok "$parts" "AUR 'PKGBUILD'" || exit 1
 # pkgrel goes into a sed replacement
 if ! (LC_ALL=C && [[ "$pkgrel" =~ ^[0-9]+([.][0-9]+)?$ ]]); then
   log_err "The AUR 'PKGBUILD' has 'pkgrel' ${pkgrel@Q}, which 'makepkg' does not take"
@@ -287,7 +290,11 @@ if [[ -n "$ARCH_EDIT" ]]; then
     exit 1
   fi
   if [[ "${new_words[*]}" != "${arch_words[*]}" ]]; then
-    NEW_LINE=$(arch_line "$(grep -m1 '^arch=(' "${aur_dir}/PKGBUILD")" "${new_words[@]}")
+    if ! old_line=$(grep -m1 '^arch=(' "${aur_dir}/PKGBUILD"); then
+      log_err "The AUR 'PKGBUILD' has no 'arch=(...)' line that could be read"
+      exit 1
+    fi
+    NEW_LINE=$(arch_line "$old_line" "${new_words[@]}") || exit 1
     NEW_LINE="$NEW_LINE" awk 'index($0, "arch=(") == 1 && !done { print ENVIRON["NEW_LINE"]; done = 1; next } { print }' \
       "${aur_dir}/PKGBUILD" >"${tmp_dir}/PKGBUILD.arch"
     cat "${tmp_dir}/PKGBUILD.arch" >"${aur_dir}/PKGBUILD"
@@ -311,10 +318,12 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   gone=$(arch_minus "${arch_words[*]}" "${new_words[*]}")
   if [[ -n "$gone$back" ]]; then
     # The arrays move by their lines, which only the leading assignments keep apart from code
-    _sum_parts_ok "$(_pkgbuild_parts "${aur_dir}/PKGBUILD")" "AUR 'PKGBUILD'" || exit 1
+    parts=$(_pkgbuild_parts "${aur_dir}/PKGBUILD") || exit 1
+    _sum_parts_ok "$parts" "AUR 'PKGBUILD'" || exit 1
     back_sums=""
     for arch in $back; do
-      _sum_parts_ok "$(_pkgbuild_parts "${tmp_dir}/ref/$arch/PKGBUILD")" "PKGBUILD of arch_out.$arch" || exit 1
+      parts=$(_pkgbuild_parts "${tmp_dir}/ref/$arch/PKGBUILD") || exit 1
+      _sum_parts_ok "$parts" "PKGBUILD of arch_out.$arch" || exit 1
       back_sums+=$(arch_sum_lines "${tmp_dir}/ref/$arch/PKGBUILD" "$arch" keep)$'\n'
     done
     arch_sum_lines "${aur_dir}/PKGBUILD" "$gone" drop "$back_sums" >"${tmp_dir}/PKGBUILD.sums"
@@ -345,7 +354,8 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
   fi
 else
   require_cmd updpkgsums
-  _sum_parts_ok "$(_updpkgsums_cuts "${aur_dir}/PKGBUILD")" "AUR 'PKGBUILD'" || exit 1
+  parts=$(_updpkgsums_cuts "${aur_dir}/PKGBUILD") || exit 1
+  _sum_parts_ok "$parts" "AUR 'PKGBUILD'" || exit 1
   log_info "Updating checksums"
   (cd "$aur_dir" && updpkgsums) || {
     log_err "'updpkgsums' failed, refusing to push stale checksums"
@@ -420,8 +430,8 @@ fi
 # Run the checks of publish-pkg.sh on the update, against the files at the clone's HEAD
 aur_files="${tmp_dir}/aur-files"
 aur_export "$aur_dir" "$aur_files" || exit 1
-check_prepared_files "$aur_files" "$aur_dir" "$NEW_VERSION" "$(pkgver_dash "$PKG_FILE")" \
-  "$(pkg_get "$PKG_FILE" '.pkgver_format // ""')" "$ASSET_VAR" "$ASSET" "" "" "$REBUILD" || exit 1
+check_prepared_files "$aur_files" "$aur_dir" "$NEW_VERSION" "$version_dash" \
+  "$version_format" "$ASSET_VAR" "$ASSET" "" "" "$REBUILD" || exit 1
 
 # Warn of the commits of others under the push, which publish lists in the notice of a run
 warn_others() {

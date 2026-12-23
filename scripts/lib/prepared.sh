@@ -807,8 +807,10 @@ _with_rel() {
 # Succeeds as _bumped_line does, with arch names $13; when the AUR PKGBUILD expands pkgrel ($12=yes),
 # each version with AUR pkgrel $10 in line $1 first takes pkgrel $11 of the update, as _with_rel writes it
 _bumped_any_rel() {
+  local line
   if [[ "${12:-}" == yes && -n "${10}" && "${10}" != "${11}" ]]; then
-    _bumped_line "$(_with_rel "$1" "$3" "${10}" "${11}")" "${@:2:8}" "${13:-}"
+    line=$(_with_rel "$1" "$3" "${10}" "${11}") || return 1
+    _bumped_line "$line" "${@:2:8}" "${13:-}"
   else
     _bumped_line "${@:1:9}" "${13:-}"
   fi
@@ -1074,7 +1076,7 @@ check_prepared_srcinfo() {
           changed_in["$group"]=1
         elif [[ "$new_name" != "$old_name" && -n "${hashed_sources["${key#source}:$n"]:-}" ]] &&
           _is_download "$old_val"; then
-          renamed["${key#source}:$n"]="line $((i + 1)) saves the download of the old version under a new name: $new_val"
+          renamed["${key#source}:$n"]="line $((i + 1)) saves the download of the old version under a new name: $(_shown_line "$new_val")"
         fi
         if { [[ -n "${hashed_sources["${key#source}:$n"]:-}" ]] && _is_download "$old_val"; } ||
           _is_vcs_pin "$old_val"; then
@@ -1276,7 +1278,7 @@ prepared_keys() {
 check_prepared_files() {
   # Under a UTF-8 locale grep leaves out a line with a byte that is no UTF-8
   local -x LC_ALL=C
-  local f rel old_asset="" want_arch="" drop="" back=""
+  local f rel old_asset="" old_arch want_arch="" drop="" back="" text
   local -a aur_words=() new_words=()
   # git keeps symlinks, and cp writes through one
   for f in PKGBUILD .SRCINFO; do
@@ -1297,11 +1299,16 @@ check_prepared_files() {
   if [[ -n "${8:-}" ]]; then
     output_lines aur_words pkgbuild_arch_words "$1/PKGBUILD" || return 1
     read -ra new_words <<<"$8"
-    want_arch=$(arch_line "$(grep -m1 '^arch=(' "$1/PKGBUILD")" "${new_words[@]}")
+    if ! old_arch=$(grep -m1 '^arch=(' "$1/PKGBUILD"); then
+      log_err "The AUR 'PKGBUILD' has no 'arch=(...)' line that could be read"
+      return 1
+    fi
+    want_arch=$(arch_line "$old_arch" "${new_words[@]}") || return 1
     drop=$(arch_minus "${aur_words[*]}" "$8")
     back=$(arch_minus "$8" "${aur_words[*]}")
   fi
   check_prepared_pkgbuild "$1/PKGBUILD" "$2/PKGBUILD" "$3" "$rel" "${6:-}" "${7:-}" "$want_arch" "$drop" "$back" &&
     check_arches_back "${9:-}" "$2" "$back" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" &&
-    check_prepared_srcinfo "$(_pkgbuild_text "$1/PKGBUILD" "${6:-}")" "$1/.SRCINFO" "$2/.SRCINFO" "$3" "${4:-}" "${5:-}" "$rel" "$old_asset" "${7:-}" "$drop" "$back"
+    text=$(_pkgbuild_text "$1/PKGBUILD" "${6:-}") || return 1
+  check_prepared_srcinfo "$text" "$1/.SRCINFO" "$2/.SRCINFO" "$3" "${4:-}" "${5:-}" "$rel" "$old_asset" "${7:-}" "$drop" "$back"
 }

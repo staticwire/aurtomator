@@ -140,7 +140,8 @@ else
         if [[ "$f" =~ ^prepared/(${name_re})/(PKGBUILD|\.SRCINFO|base|keys/pgp/([0-9A-F]{40}|[0-9A-F]{64})\.asc)$ ]] ||
           [[ "$f" =~ ^(status/(${name_re}|_unverified|_moved)|rules/${name_re}|hosts/${name_re})$ ]]; then
           [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
-          take "$HANDOFF/$f" "handoff/$f" "$(handoff_max "$f")"
+          max=$(handoff_max "$f") || exit 1
+          take "$HANDOFF/$f" "handoff/$f" "$max"
         fi
       done
   fi

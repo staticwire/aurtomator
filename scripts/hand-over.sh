@@ -13,12 +13,14 @@ install -d -m 0700 "$RESULTS" "$RESULTS/packages"
 # Copies $WORK/$1 to $2 when it is a regular file of at most $3 bytes. builder reads it,
 # so a link reaches only what builder can read, and head stops one byte past the limit.
 take() {
+  local size
   [[ -f "$WORK/$1" && ! -L "$WORK/$1" ]] || return 0
-  mkdir -p "$(dirname "$2")"
+  mkdir -p "${2%/*}"
   # The redirect is root's on purpose
   # shellcheck disable=SC2024
   sudo -u builder head -c "$(($3 + 1))" -- "$WORK/$1" >"$2"
-  if [ "$(stat -c %s -- "$2")" -gt "$3" ]; then
+  size=$(stat -c %s -- "$2") || return 1
+  if ((size > $3)); then
     rm -f -- "$2"
     echo "::warning::$1 is larger than $3 bytes, so 'Hand over' skips it"
   fi
@@ -65,7 +67,8 @@ if [[ -d "$WORK/handoff" && ! -L "$WORK/handoff" ]]; then
         # Packages of prepare hand over their own files alone
         [[ -z "${PACKAGE:-}" || "${BASH_REMATCH[1]}" == "$PACKAGE" ]] || continue
         [[ "$f" != prepared/*/keys/pgp/* || -z "${keys_over[${BASH_REMATCH[1]}]:-}" ]] || continue
-        take "handoff/$f" "$DATA/upload/$f" "$(handoff_max "$f")"
+        max=$(handoff_max "$f") || exit 1
+        take "handoff/$f" "$DATA/upload/$f" "$max"
       fi
     done
 fi

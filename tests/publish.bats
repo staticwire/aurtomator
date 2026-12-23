@@ -419,6 +419,22 @@ pkgver=1.1.0
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+@test "update-pkg --prepare: hands over nothing when awk fails on the lines the update rewrites" {
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  refuse_cmd awk NOEDIT
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo/PKGBUILD" ]
+}
+
 @test "update-pkg --prepare: rewrites a pkgver= line with quotes and a comment" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo
@@ -1998,6 +2014,22 @@ current: '1.0.0'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "publish-pkg: pushes nothing when yq fails on pkgver_dash" {
+  setup_publish
+  refuse_yq '.pkgver_dash'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "publish-pkg: pushes nothing when awk fails on the text of the AUR PKGBUILD" {
+  setup_publish
+  refuse_cmd awk '!/^SKEL\t/ { next }'
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
 @test "publish-pkg: fails when git fails on the tree of the AUR head past base" {
   local head
   setup_publish
@@ -2784,6 +2816,14 @@ commit_aur_state() {
   [ "$status" -eq 0 ]
   grep -qx 'https://aur.archlinux.org/demo.git' "$TEST_TMPDIR/clone-urls"
   grep -q -- '--proto =https --proto-redir =https .* https://example.com/demo-1.1.0.tar.gz$' "$TEST_TMPDIR/curl.args"
+}
+
+@test "verify-pkg: downloads nothing when yq fails on pkgver_format" {
+  setup_verify
+  refuse_yq '.pkgver_format'
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  ! grep -qs 'demo-1.1.0.tar.gz' "$TEST_TMPDIR/curl.args"
 }
 
 # check-source.sh prints an empty fingerprint for release assets without a digest
@@ -5584,6 +5624,19 @@ current: 0.0.74"
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 
+# The echo here prints no version once publish has recorded the lines of the hold
+@test "check-all --publish: writes no held status without its version" {
+  stub_script publish-pkg.sh 0
+  rules_package $'hold\tdrops deepmerge\n' unprepared
+  echo() {
+    [[ "$*" != 0.1.3 || ! -s "$TEST_TMPDIR/.status/_alerts" ]] && builtin echo "$@"
+  }
+  export -f echo
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  unset -f echo
+  [ "$(cat "$TEST_TMPDIR/.status/zensical-bin")" = "held: 0.1.3" ]
+}
+
 # Companions run after the other packages, so they see the hold that publish writes
 @test "check-all --publish: a companion waits for its project package that the rules job holds" {
   rules_package $'hold\tdrops deepmerge\n'
@@ -7574,6 +7627,26 @@ moved_statuses() {
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 
+@test "moved_issue_body: fails when awk fails on the asset names" {
+  moved_statuses 1 "demo.tar.gz::https://github.com/owner/repo/releases/download/v1/demo.tar.gz" "" v1 owner/repo "" "" demo.tar.gz
+  refuse_cmd awk 'n=9'
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -ne 0 ]
+  [[ "$output" == *_sources* && "$output" != *accept_moved* ]]
+}
+
+@test "moved_issue_body: fails when awk fails on the checksums of the source" {
+  local n
+  moved_statuses 1 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  for n in 5 6; do
+    refuse_cmd awk "n=$n "'$1 "" == p "" { v = $n } END { print v } '"$TEST_TMPDIR/_moved"
+    GITHUB_REPOSITORY=owner/aur-packages run bash -c 'source "$0/scripts/lib.sh" && "$@"' "$TEST_TMPDIR" \
+      moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+  done
+}
+
 # Names of sources and tags come from the AUR and from upstream
 @test "moved_issue_body: puts the names of other sources and tags in code spans they cannot close" {
   moved_statuses 1.1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
@@ -7627,6 +7700,18 @@ moved_statuses() {
   [ "$(others_key "$TEST_TMPDIR/pkg")" = "$key" ]
   printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '6%.0s' {1..40})" >>"$TEST_TMPDIR/_others"
   [ "$(others_key "$TEST_TMPDIR/pkg")" != "$key" ]
+}
+
+@test "others_key: the notice and its comments fail when awk fails on the commits" {
+  local body
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  printf 'pkg\t1.1.0-1\t%s\tJane Doe\tunsigned\tFix\n' "$(printf '3%.0s' {1..40})" >"$TEST_TMPDIR/_others"
+  refuse_cmd awk '{ print $3 }'
+  for body in others_issue_body others_comment; do
+    run bash -c 'source "$0/scripts/lib.sh" && "$@"' "$TEST_TMPDIR" "$body" "$TEST_TMPDIR/pkg" https://example.invalid/run
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+  done
 }
 
 # === upstream_issue_body ===
@@ -10314,6 +10399,18 @@ write_srcinfo_sources() {
   [[ "$output" == *"Prepared '.SRCINFO' line 4 saves the download of the old version under a new name: player-1.5.0.zip::https://example.com/archive/0123abc.zip"* ]]
 }
 
+@test "check_prepared_srcinfo: shows the control character of a renamed download" {
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.4.0 \
+    $'player\r-1.4.0.zip::https://example.com/archive/0123abc.zip' "$H1" \
+    "player.desktop::https://example.com/raw/v1.4.0/player.desktop" "$H2"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 1.5.0 \
+    $'player\r-1.5.0.zip::https://example.com/archive/0123abc.zip' "$H1" \
+    "player.desktop::https://example.com/raw/v1.5.0/player.desktop" "$H3"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.5.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"under a new name: "* && "$output" == *'player\r-1.5.0.zip'* && "$output" != *$'\r'* ]]
+}
+
 @test "check_prepared_srcinfo: accepts a renamed download with a new checksum" {
   write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 1.4.0 \
     "player-1.4.0.tar.gz::https://example.com/latest/player.tar.gz" "$H1"
@@ -10686,6 +10783,45 @@ write_srcinfo_archs() {
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
   [ "$status" -eq 1 ]
   [[ "$output" == *"puts aarch64 back with depends_aarch64 = foo>=1.1 in pkgbase = demo, expected depends_aarch64 = foo>=1.0 in pkgbase = demo"* ]]
+}
+
+@test "check_arches_back: fails when awk fails on the text of the PKGBUILD of the commit" {
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf "pkgname=demo\ndepends_aarch64=('foo>=1.0')\nsha256sums_aarch64=(SKIP)\n" >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tdepends_aarch64 = foo>=1.0' $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" \
+    >"$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  sed 's/pkgver = 1.0/pkgver = 1.1/; s/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/arches/aarch64/.SRCINFO" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk '!/^SKEL\t/ { next }'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1
+  [ "$status" -eq 1 ]
+}
+
+@test "check_arches_back: fails when a read of the version, the asset or the arches of the commit fails" {
+  local srcinfo="$TEST_TMPDIR/arches/aarch64/.SRCINFO"
+  mkdir -p "$TEST_TMPDIR/arches/aarch64" "$TEST_TMPDIR/prepared"
+  printf 'pkgname=demo\n_build=7\ndepends_aarch64=("foo>=$pkgver")\nsha256sums_aarch64=(SKIP)\n' >"$TEST_TMPDIR/arches/aarch64/PKGBUILD"
+  cp "$TEST_TMPDIR/arches/aarch64/PKGBUILD" "$TEST_TMPDIR/prepared/PKGBUILD"
+  printf '%s\n' "pkgbase = demo" $'\tpkgver = 1.0' $'\tpkgrel = 1' $'\tarch = aarch64' \
+    $'\tdepends_aarch64 = foo>=1.0' $'\tsha256sums_aarch64 = SKIP' "" "pkgname = demo" >"$srcinfo"
+  # Without the version of the commit, a line that keeps it counts as right
+  sed 's/pkgver = 1.0/pkgver = 1.1/' "$srcinfo" >"$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk key=pkgver
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  sed -i 's/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/prepared/.SRCINFO"
+  refuse_cmd awk 'words[key]'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  rm "$MOCK_DIR/awk"
+  refuse_cmd sed 's/^_build=//p'
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 1 ]
+  rm "$MOCK_DIR/sed"
+  hash -r
+  run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
+  [ "$status" -eq 0 ]
 }
 
 @test "check_arches_back: keeps a source line whose value the PKGBUILD of the commit holds as text" {
