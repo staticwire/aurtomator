@@ -1499,6 +1499,14 @@ MOCKCURL
   done
 }
 
+@test "arch.sh: pkgbuild_arch_words returns 2 when grep fails" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  echo "arch=('x86_64')" >"$TEST_TMPDIR/PKGBUILD"
+  refuse_cmd grep 'arch\+?=' 2
+  run pkgbuild_arch_words "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 2 ]
+}
+
 @test "arch.sh: arch_line writes the words in the quoting of the first word" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   [ "$(arch_line "arch=('x86_64' \"aarch64\")" x86_64 riscv64)" = "arch=('x86_64' 'riscv64')" ]
@@ -10956,7 +10964,7 @@ arch_wait:
   done
 }
 
-@test "check-arch: fails when sed or grep fails on the source line of an arch of arch_out" {
+@test "check-arch: fails when sed or grep fails on the arch line or the source line of an arch of arch_out" {
   local rc cmd text
   temurin_package "current: 28+23"
   yq -i ".arch_out.aarch64 = \"$AUR_BASE\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
@@ -10966,8 +10974,10 @@ arch_wait:
     check_arch 28+24
     [ "$ARCH_RC" -eq 1 ]
     [ -z "$ARCH_OUT" ]
+    # The script stops at the read
+    [ ! -s "$TEST_TMPDIR/arch.err" ]
     rm "$MOCK_DIR/$cmd"
-  done <<<$'1 sed #.*//\n2 grep source_aarch64['
+  done <<<$'1 sed #.*//\n2 grep source_aarch64[\n2 grep arch\\+?='
 }
 
 # Commented-out lines assign no source, so the arch is dropped as well

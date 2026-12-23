@@ -4364,6 +4364,12 @@ stale_srcinfo_head() {
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
+  cp "$yml" "$TEST_TMPDIR/yml.wait"
+  refuse_cmd grep 'arch\+?=' 2 2
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.wait"
+  rm "$MOCK_DIR/grep"
   run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.current, .arch_wait.version] | join(" ")')" = "28+23 28+24" ]
@@ -4435,7 +4441,7 @@ stale_srcinfo_head() {
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
-@test "wait_out: fails when awk, sed or grep fails on the arches of the commit of arch_wait" {
+@test "wait_out: fails when git, awk, sed or grep fails on the commit of arch_wait" {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin" rc cmd text
   setup_arch_prepare
   COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"}' "$yml"
@@ -4448,6 +4454,15 @@ stale_srcinfo_head() {
     [ "$status" -eq 1 ]
     rm "$MOCK_DIR/$cmd"
   done <<<$'1 awk arch = /{print\n1 sed #.*//\n2 grep source_aarch64['
+
+  # Clones without the commit give no arches
+  yq -i '.arch_wait.commit = "0123456789012345678901234567890123456789"' "$yml"
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  fail_git 'cat-file -e'
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 1 ]
 }
 
 @test "publish-pkg: writes arch_out from a lost push under a later push of the version" {
@@ -4468,6 +4483,11 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
+  refuse_cmd grep 'arch\+?=' 2
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  rm "$MOCK_DIR/grep"
   run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]

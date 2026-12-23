@@ -88,7 +88,10 @@ for arch in "${out_keys[@]}"; do
   fi
 done
 
-if ! arch_text=$(pkgbuild_arch_words "$work/HEAD/PKGBUILD"); then
+words_rc=0
+arch_text=$(pkgbuild_arch_words "$work/HEAD/PKGBUILD") || words_rc=$?
+((words_rc < 2)) || exit 1
+if ((words_rc == 1)); then
   log_info "$PKG_NAME: the AUR 'PKGBUILD' has no 'arch=(...)' line of plain names alone, so an update cannot leave an arch out"
   finish "${out_keys[*]}"
 fi

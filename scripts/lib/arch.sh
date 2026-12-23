@@ -156,10 +156,14 @@ wait_out() {
   local -a built
   commit=$(pkg_get "$1" '.arch_wait.commit // ""') || return 1
   arches=$(pkg_get "$1" '.arch_wait.arches // ""') || return 1
-  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] || ! arch_list_ok "$arches" ||
-    ! git -C "$2" cat-file -e "${commit}^{commit}" 2>/dev/null; then
+  if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]] || ! arch_list_ok "$arches"; then
     return 0
   fi
+  # git exits with 1 for a commit the clone lacks, and with 128 when it cannot tell
+  rc=0
+  git -C "$2" cat-file -e "$commit" 2>/dev/null || rc=$?
+  ((rc < 2)) || return 1
+  ((rc == 0)) || return 0
   out=$(arch_minus "$arches" "$3 x86_64")
   srcinfo=$(git -C "$2" show "${commit}:.SRCINFO") || return 1
   out=$(srcinfo_built /dev/stdin "$out" <<<"$srcinfo") || return 1
@@ -200,15 +204,15 @@ aur_pkgver_ok() {
   fi
 }
 
-# Print the words of the one top-level arch=(...) line of PKGBUILD $1, one a
-# line; fails for any other arch line or a word that is no plain arch name
+# Print the words of the one top-level arch=(...) line of PKGBUILD $1, one a line. Returns: 1 for any
+# other arch line or a word that is no plain arch name, 2 when the read fails
 pkgbuild_arch_words() {
   # Under a UTF-8 locale grep leaves out a line with a byte that is no UTF-8
   local -x LC_ALL=C
   local line_re='^arch=\(([^)]*)\)[[:space:]]*$' word_re="^'([a-z0-9_]+)'$|^\"([a-z0-9_]+)\"$|^([a-z0-9_]+)$"
   local word text
   local -a arch_lines arch_tokens arch_names=()
-  text=$(grep -E '^[[:space:]]*arch\+?=' "$1") || (($? == 1)) || return 1
+  text=$(grep -E '^[[:space:]]*arch\+?=' "$1") || (($? == 1)) || return 2
   text_lines arch_lines "$text"
   if ((${#arch_lines[@]} != 1)) || [[ ! "${arch_lines[0]}" =~ $line_re ]]; then
     return 1
