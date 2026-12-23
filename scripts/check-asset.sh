@@ -101,7 +101,7 @@ tag_date() {
       log_err "Failed to read the commit of tag $1 of ${project}"
       return 1
     fi
-    date=$(yq -p json -r '.committer.date // ""' <<<"$commit")
+    date=$(yq -p json -r '.committer.date // ""' <<<"$commit") || return 1
   fi
   printf '%s\n' "$date"
 }
