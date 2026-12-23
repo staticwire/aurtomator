@@ -195,8 +195,8 @@ write_gpg_config() {
     "AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'" >"$TEST_TMPDIR/.aurtomator.conf"
 }
 
-# The pinentry of the user answers the three dialogs of setup_gpg: the passphrase twice, then no
-# passphrase for the copy
+# The pinentry of the user answers the four dialogs of setup_gpg: the passphrase twice, no passphrase for
+# the copy, and the confirmation of that
 use_fake_pinentry() {
   local fake="$TEST_TMPDIR/fake-pinentry"
   cat >"$fake" <<'EOF'

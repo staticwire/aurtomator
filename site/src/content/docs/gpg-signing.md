@@ -44,17 +44,18 @@ Or run the GPG step and answer `y` to "Enable GPG commit signing? (y/N)":
 ./aurtomator.sh setup gpg
 ```
 
-## Passphrase stripping (3 pinentry dialogs)
+## Passphrase stripping
 
-CI needs keys without a passphrase. The setup script checks for one with a signature of the subkey without pinentry. Before it, `gpgconf --reload gpg-agent` flushes every passphrase that your `gpg-agent` caches, and the agent keeps running. When your subkey has one, the setup script makes a copy without it in a temporary keyring, and three pinentry dialogs open:
+CI needs keys without a passphrase. The setup script checks for one with a signature of the subkey without pinentry. Before it, `gpgconf --reload gpg-agent` flushes every passphrase that your `gpg-agent` caches, and the agent keeps running. When your subkey has one, the setup script makes a copy without it in a temporary keyring, and four pinentry dialogs open:
 
 | Dialog | Enter | Purpose |
 |---|---|---|
 | 1st | your passphrase | exports the subkey from your keyring |
 | 2nd | your passphrase again | unlocks the key in the temporary keyring, whose GPG agent has no cached passphrase |
 | 3rd | nothing, press OK | sets an empty passphrase on the copy |
+| 4th | "Yes, protection is not needed" | confirms the empty passphrase |
 
-The temporary keyring asks through the `pinentry-program` of your `gpg-agent.conf`, so the three dialogs come from the same pinentry. The passphrase goes through pinentry alone and never appears in shell variables, arguments, the environment or pipes. Your key stays as it is. With `gh`, the copy becomes the secret `GPG_SIGNING_KEY`. Without `gh`, the script writes it to a file of mode 600 in the temporary directory and prints the path of that file: paste its contents as the secret, then delete the file. The script deletes the temporary keyring right after, and also when it stops early, on errors, on `Ctrl-C` or when its terminal closes.
+The temporary keyring asks through the `pinentry-program` of your `gpg-agent.conf`, so the four dialogs come from the same pinentry. The passphrase goes through pinentry alone and never appears in shell variables, arguments, the environment or pipes. Your key stays as it is. With `gh`, the copy becomes the secret `GPG_SIGNING_KEY`. Without `gh`, the script writes it to a file of mode 600 in the temporary directory and prints the path of that file: paste its contents as the secret, then delete the file. The script deletes the temporary keyring right after, and also when it stops early, on errors, on `Ctrl-C` or when its terminal closes.
 
 The script holds the copy in memory between the two steps, so run them together: `./aurtomator.sh setup gpg secrets`. Run alone, `secrets` does not set `GPG_SIGNING_KEY` for keys with a passphrase and prints that command.
 

@@ -412,10 +412,11 @@ setup_gpg() {
       return 0
     fi
     printf "\n  Create a passphrase-free copy for CI? Your original key stays unchanged.\n\n"
-    printf "  Three pinentry dialogs will open:\n"
+    printf "  Four pinentry dialogs will open:\n"
     printf "    %s1st%s: current passphrase (to export the key)\n" "$BOLD" "$RESET"
     printf "    %s2nd%s: current passphrase again (isolated copy, separate keyring)\n" "$BOLD" "$RESET"
-    printf "    %s3rd%s: leave empty, press OK (set no passphrase for CI)\n\n" "$BOLD" "$RESET"
+    printf "    %s3rd%s: leave empty, press OK (set no passphrase for CI)\n" "$BOLD" "$RESET"
+    printf "    %s4th%s: confirm that the copy needs no protection\n\n" "$BOLD" "$RESET"
     local strip
     strip=$(ask "Proceed? (Y/n)")
     if [[ "$strip" == "n" || "$strip" == "N" ]]; then
