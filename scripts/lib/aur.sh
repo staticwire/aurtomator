@@ -59,7 +59,7 @@ aur_clone() {
   git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git -c credential.helper= clone -q --template= "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
+      git -c credential.helper= clone -q --template= --origin origin "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi
