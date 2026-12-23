@@ -420,6 +420,7 @@ EOF
 2 fix.diff
 2 fix.patch::https://example.com/commit/abc
 2 https://example.com/abc.patch?full_index=1
+2 https://example.com/abc.patch#fix
 2 fix.patch::https://example.com/abc.patch?ref=heads/main
 0 https://example.com/a.patch/demo.tar.gz
 0 https://example.com/patch/demo.tar.gz
