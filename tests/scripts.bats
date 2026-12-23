@@ -485,6 +485,10 @@ EOF
   run has_skip_checksums "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
 
+  # makepkg runs without set -e and set -u, which an exported SHELLOPTS turns on, as under bashcov
+  run env SHELLOPTS=errexit:nounset bash -c 'source "$0/scripts/lib.sh"; has_remote_hash "$1"' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+
   # Every check would read an empty PKGBUILD
   rm "$MAKEPKG_CONF"
   run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release

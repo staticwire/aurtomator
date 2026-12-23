@@ -7,6 +7,7 @@
 # the file: its directory, startdir and the settings of makepkg.conf, such as CARCH
 with_pkgbuild() {
   (cd -P -- "$(dirname -- "$1")" && startdir=$PWD bash -c '
+    set +eu
     source /usr/share/makepkg/util/config.sh && load_makepkg_config || exit
     '"$2" -- "./${1##*/}" "${@:3}")
 }
