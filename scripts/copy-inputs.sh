@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # copy-inputs.sh - Copy the inputs of builder from the checkout in the current directory and
-# the artifacts of the run into WORK, which must not exist, and give WORK to builder. With
+# the directories below into WORK, which must not exist, and give WORK to builder. With
 # PACKAGE set, only the files of that package, with the other YAMLs when COMPANIONS is true.
-# STATUSES, HANDOFF and GITLAB_ANSWERS name the directories of the artifacts.
+# STATUSES and HANDOFF name directories of artifacts, GITLAB_ANSWERS that of the root step of check.
 
 set -euo pipefail
 

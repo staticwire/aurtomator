@@ -236,7 +236,7 @@ new_words=()
 back=""
 if [[ -n "$ARCH_EDIT" ]]; then
   if ! arch_text=$(pkgbuild_arch_words "${aur_dir}/PKGBUILD"); then
-    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"
+    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD', see https://aurtomator.dev/features/missing-arches/#the-pkgbuild"
     exit 1
   fi
   mapfile -t arch_words <<<"$arch_text"

@@ -219,6 +219,16 @@ to_pkgver() {
   printf '%s\n' "$version"
 }
 
+# Print the upstream version in version $1 of pkgver_format $2, the part in place of %s, or
+# nothing when the version does not fit the format
+_unformat_version() {
+  local prefix="${2%%"%s"*}" suffix="${2#*"%s"}" version="$1"
+  if [[ "$2" == *%s* && "$version" == "$prefix"*"$suffix" ]]; then
+    version="${version#"$prefix"}"
+    printf '%s\n' "${version%"$suffix"}"
+  fi
+}
+
 # Print upstream.asset_var of package file $1, or fail for a name that does not
 # match ^_[A-Za-z0-9_]+$. The name reaches a sed command and an awk program.
 pkg_asset_var() {
@@ -252,11 +262,15 @@ source_map_ok() {
 
 # === PACKAGE HELPERS ===
 
-# Print the YAML path of a package, or fail when the file does not exist
+# Print the YAML path of a package, or fail when the file does not exist or is a link
 # Usage: pkg_file my-package
 pkg_file() {
   local name="$1"
   local file="${AURTOMATOR_DATA_DIR}/packages/${name}.yml"
+  if [[ -L "$file" ]]; then
+    log_err "packages/${name}.yml is a link, and the runs read regular files alone"
+    return 1
+  fi
   if [[ ! -f "$file" ]]; then
     log_err "Package not found: $file"
     return 1
@@ -1063,10 +1077,10 @@ aur_version_ok() {
   if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
     current=$(pkg_get "$2" '.current // ""') || return 1
     if [[ -z "$current" ]]; then
-      log_err "$1 has no 'current', and the AUR '.SRCINFO' holds no 'pkgver' to compare $4 with"
+      log_err "$1 has no 'current' to compare $4 with, and the AUR '.SRCINFO' holds no 'pkgver' that aurtomator takes ('A-Za-z0-9._+' with a digit)"
       return 1
     fi
-    log_warn "The AUR '.SRCINFO' of $1 holds no 'pkgver' to compare $4 with, so only 'current' counts"
+    log_warn "The AUR '.SRCINFO' of $1 holds no 'pkgver' that aurtomator takes ('A-Za-z0-9._+' with a digit), so only 'current' counts for $4"
     return 0
   fi
   [[ "$aur_pkgver" != "$4" ]] || return 0

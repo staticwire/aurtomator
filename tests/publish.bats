@@ -304,7 +304,7 @@ current: '1.0.0'"
     make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
     run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"The AUR '.SRCINFO' of demo holds no 'pkgver' to compare 1.1.0 with, so only 'current' counts"* ]]
+    [[ "$output" == *"The AUR '.SRCINFO' of demo holds no 'pkgver' that aurtomator takes ('A-Za-z0-9._+' with a digit), so only 'current' counts for 1.1.0"* ]]
   done
 }
 
@@ -3632,6 +3632,20 @@ EOF
   [[ "$output" == *"The files of tag=v1.2.0 of https://example.com/demo.git pass the budget of 4 GiB of the package"* ]]
   # git streams a file above the threshold in place of holding it in memory
   grep -q -- '-c core.bigFileThreshold=16m -c fetch.unpackLimit=1' "$TEST_TMPDIR/git-fetch-args"
+}
+
+@test "_git_source_sum: names the limit of one source for a tree past it" {
+  setup_verify
+  make_upstream
+  truncate -s 2M "$TEST_TMPDIR/upstream-work/zeros"
+  tag_upstream "$TEST_TMPDIR/upstream-work" v1.2.0 2026-01-03T00:00:00Z
+  git -C "$TEST_TMPDIR/upstream-work" push -q "$TEST_TMPDIR/upstream.git" refs/tags/v1.2.0
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  SOURCE_FILE_MAX=$((1024 * 1024)) run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The files of tag=v1.2.0 of https://example.com/demo.git pass the limit of 2 GiB of one source"* ]]
 }
 
 # git archive reads every entry of the tree into memory before it writes a file
@@ -8924,7 +8938,7 @@ EOF
 }
 
 @test "run_summary: names the arches that an update leaves out" {
-  make_statuses foo="updated: 1.1" fo="updated: 2.0" baz=up_to_date _without=$'baz\t3.0\taarch64\nfoo\t1.1\taarch64 riscv64\nfo'
+  make_statuses foo="updated: 1.1" fo="updated: 2.0" baz=up_to_date _without=$'baz\t3.0\taarch64\n\nfoo\t1.1\taarch64 riscv64\nfo'
   run run_summary "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "3 packages, 1 up to date." ]
@@ -11728,6 +11742,39 @@ write_asset_srcinfo() {
   sed -i $'/^\tsource = /a \tnoextract = demo_'"${V246_3}"'_amd64.deb' "$TEST_TMPDIR/old.SRCINFO"
   sed -i $'/^\tsource = /a \tnoextract = demo_'"${V250}"'_amd64.deb' "$TEST_TMPDIR/new.SRCINFO"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.5.0rc1 drop "" 1 "$V246_3" "$V250"
+  [ "$status" -eq 0 ]
+}
+
+# Lines with a part the check does not derive stop the update, and the expected line has the new pkgrel
+@test "check_prepared_srcinfo: accepts the line it names as the expected one" {
+  local text='${pkgver%%.*} ${pkgrel}' key expected
+  write_lines() {
+    printf 'pkgbase = demo\n\tpkgver = %s\n\tpkgrel = %s\n\t%s\n\tsource = https://e.com/d-%s.tgz\n\tsha256sums = %s\n' \
+      "$2" "$3" "$4" "$2" "$5" >"$TEST_TMPDIR/$1.SRCINFO"
+    [[ "$4" != source* ]] || printf '\tsha256sums = %s\n' "$5" >>"$TEST_TMPDIR/$1.SRCINFO"
+  }
+  for key in source provides; do
+    echo "$key"
+    write_lines old 1.9 3 "$key = https://e.com/1/demo-1.9-3" 11
+    write_lines new 2.0 1 "$key = https://e.com/2/demo-2.0-1" 22
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0
+    [ "$status" -eq 1 ]
+    expected=${output#*, expected }
+    [ "${expected%%. Lines with*}" = "$key = https://e.com/1/demo-2.0-1" ]
+    write_lines new 2.0 1 "$key = https://e.com/1/demo-2.0-1" 22
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0
+    [ "$status" -eq 0 ]
+  done
+}
+
+# The -1 of the signature is text, and the other line expands pkgrel
+@test "check_prepared_srcinfo: accepts a skipped source that holds the old pkgrel as text in a rebuild" {
+  local text='"demo-bin=${pkgver}-${pkgrel}" "demo.asc::https://e.com/demo_${pkgver}-1.asc"' name rel sum
+  while read -r name rel sum; do
+    printf 'pkgbase = demo\n\tpkgver = 1.9\n\tpkgrel = %s\n\tprovides = demo-bin=1.9-%s\n\tsource = https://e.com/d-1.9.tgz\n\tsource = demo.asc::https://e.com/demo_1.9-1.asc\n\tsha256sums = %s\n\tsha256sums = SKIP\n' \
+      "$rel" "$rel" "$sum" >"$TEST_TMPDIR/$name.SRCINFO"
+  done <<<$'old 1 11\nnew 2 22'
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.9 "" "" 2
   [ "$status" -eq 0 ]
 }
 

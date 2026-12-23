@@ -170,6 +170,10 @@ setup_identity() {
 # Returns: 0 when AUR_SSH_KEY is a private key without a passphrase, which
 #          CI can use, 1 otherwise, with the reason and the fix printed
 check_ssh_key() {
+  if [[ -z "$AUR_SSH_KEY" ]]; then
+    fail "No SSH key for the AUR is saved here, add '--ssh-key <path>'"
+    return 1
+  fi
   if [[ ! -f "$AUR_SSH_KEY" ]]; then
     fail "SSH key not found: $AUR_SSH_KEY"
     printf "\n  Generate one:\n"

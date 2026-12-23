@@ -130,7 +130,7 @@ Versions that a project publishes as a text asset are read with [webpage-scrape]
 PKGBUILDs with `SKIP` and a real hash for a remote source, in any order and in any checksum array:
 
 ```bash
-source=("git+https://example.com/app.git#commit=1a2b3c4" "https://example.com/data.tar.gz")
+source=("git+https://example.com/app.git#commit=1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d" "https://example.com/data.tar.gz")
 sha256sums=('SKIP'
             'abc123def456...')
 ```
@@ -145,7 +145,7 @@ sha256sums=('SKIP'
 
 PKGBUILDs whose sources take the version from another variable, as `_pkgver=2025-04-03` with `pkgver="${_pkgver//-/.}"`; download URLs without the version whose file has not changed; or VCS sources pinned to a commit the version does not set, as `git+https://example.org/player.git#commit=$_commit`. `sed` sets only `pkgver`, so the new version would hold the old files.
 
-**Detection:** lines outside `pkgver=`, `pkgrel=`, the asset line, the checksums and the comments that hold the old version in a form of step 5 of publish in [Prepare and publish](/internals/update-process/#prepare-and-publish) stop the update with `holds the old version in a line the update keeps`, as `_libver=1.2.3` does at version `1.2.3`. The `.SRCINFO` check refuses new `pkgver` values when no source URL and no checksum changed while some download has a real checksum or some VCS source is pinned. It checks each architecture, and the common sources count for all of them until the sources of one architecture change: from then on, architectures with downloads of their own need a change in those, since their build takes its files from them. Downloads saved under the new version from the URL and the checksum of the old one are refused even when another source changes. VCS pins that stay pass beside other sources that change. Updates at the `pkgver` of the AUR `.SRCINFO`, such as rebuilds, new asset values and arches put back, stop when `pkgver=` expands a variable or runs a command, since the update keeps the AUR `pkgrel` only beside a literal `pkgver`.
+**Detection:** lines outside `pkgver=`, `pkgrel=`, the asset line, the checksums and the comments that hold the old version in a form of step 5 of publish in [Prepare and publish](/internals/update-process/#prepare-and-publish) stop the update with `holds the old version in a line the update keeps`, as `_libver=1.2.3` does at version `1.2.3`. The `.SRCINFO` check refuses new `pkgver` values when no source URL and no checksum changed while some download has a real checksum or some VCS source is pinned. It checks each architecture, and the common sources count for all of them until the sources of one architecture change: from then on, architectures with downloads of their own need a change in those, since their build takes its files from them. Downloads saved under the new version from the URL and the checksum of the old one are refused even when another source changes. VCS pins that stay pass beside other sources that change. Updates at the `pkgver` of the AUR `.SRCINFO`, such as rebuilds, new asset values and arches put back, and the [check of the sources](/features/moved-sources/) of `current` stop when `pkgver=` expands a variable or runs a command, since the update keeps the AUR `pkgrel` only beside a literal `pkgver`.
 
 **Correct approach:** make `pkgver` the literal and derive the other variable from it:
 
@@ -170,9 +170,9 @@ Derived variables pass when their text is one of the version forms in step 5 of 
 
 ### Lines the check cannot read from the PKGBUILD (BLOCKED)
 
-Lines of `.SRCINFO` other than `pkgver`, `pkgrel`, `source` and the checksums that hold the version, where the PKGBUILD writes the value with an escaped character, `{a,b}` or `$'...'`, takes it from a variable that does not follow `pkgver`, or derives it from `pkgver` and also writes its text elsewhere outside a comment line. Comments after code count as text.
+Lines of `.SRCINFO` other than `pkgver`, `pkgrel`, `source` and the checksums that hold the version, where the PKGBUILD writes the value with an escaped character, `{a,b}` or `$'...'` with an escape in the version, takes it from a variable that does not follow `pkgver`, or derives it from `pkgver` and also writes its text elsewhere outside a comment line. Comments after code count as text.
 
-**Detection:** verify and publish never run the PKGBUILD, so the check reads its text. Lines whose value that text holds must stay as they are, and other lines must take the new version. In these forms the text leads the check to expect another line than makepkg writes, and correct updates stop with a message that names the expected line.
+**Detection:** verify and publish never run the PKGBUILD, so the check reads its text. Lines whose value that text holds must stay as they are, and other lines must take the new version. In these forms the text leads the check to expect another line than makepkg writes, and correct updates stop. Where a line of the PKGBUILD holds the whole old version, as `_x=2.0` or `GPL-{2.0,3.0}` at version `2.0`, the message is `holds the old version in a line the update keeps` and names that line, see [Sources that do not follow pkgver](#sources-that-do-not-follow-pkgver-blocked). Otherwise the message names the line of `.SRCINFO` and the expected one.
 
 **Correct approach:** write values that stay as plain text, and derive values that follow the version from `pkgver`:
 
@@ -193,7 +193,7 @@ PKGBUILDs that derive from `pkgver` a part that none of the version forms in ste
 
 Updates that keep the derived part pass, as `1.9 → 1.10` does for the soname, and the update that changes it stops, as `1.9 → 2.0` does.
 
-**Detection:** verify compares each line of the prepared `.SRCINFO` with the AUR line, where the old version in the covered forms takes the new one. The derived part keeps its old value there, so the update stops with `does not follow the version as the 'PKGBUILD' does` or `is not the AUR source with the new version`, names the AUR line as the expected one and links this section. Per-arch sources with such a part make the check of missing arches look for the archive at the URL with the old part, so the package waits as `pending` for 24 hours before the update stops the same way. The requires rules of `python.pyproject` build the URL of the new version the same way and fail the check. The audit warns about these PKGBUILDs at every version, in a dry run too, and the update goes on. It sets `pkgver` in a copy of the PKGBUILD to the AUR version with every digit changed, as `2.8` for `1.9`, and names the line of that copy where verify would stop.
+**Detection:** verify compares each line of the prepared `.SRCINFO` with the AUR line, where the old version in the covered forms takes the new one. The derived part keeps its old value there, so the update stops with `does not follow the version as the 'PKGBUILD' does` or `is not the AUR source with the new version`, names the AUR line as the expected one and links this section. Per-arch sources with such a part make the check of missing arches look for the archive at the URL with the old part. When only arches other than `x86_64` have the part, the package waits as `pending` for 24 hours before the update stops the same way. When `x86_64` or every arch has it, or the URL holds the version in no other form, the update stops in the first run. The requires rules of `python.pyproject` build the URL of the new version the same way and fail the check. The audit warns about these PKGBUILDs at every version, in a dry run too, and the update goes on. It sets `pkgver` in a copy of the PKGBUILD to the AUR version with every digit changed, as `2.8` for `1.9`, and names the line of that copy where verify would stop.
 
 **Correct approach:** derive only the covered forms, as `${pkgver//./_}` for underscores and `${pkgver##*+}` for the commit hash after the last `+`, and take dashes through `pkgver_dash`. Parts that change at some updates alone, as the first number of a soname, can stay: an alert holds those updates, and the maintainer publishes them by hand and sets `current`, see [Update alerts](/features/update-alerts/):
 
@@ -210,9 +210,9 @@ Dashes in place of some of the `pkgver_dash` characters, as `${pkgver/.rc/-rc}` 
 
 ### Checksum arrays in other forms (BLOCKED)
 
-The update takes checksum arrays in one form: `<type>sums=(...)` or `<type>sums_<arch>=(...)` at the start of a line, among the assignments above the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function or a condition. The values are hashes and `SKIP`, bare or in quotes, on one line or on several, with comments, empty lines and a backslash at the end of a line between them. After the `)`, the line ends or holds a blank and a comment that the AUR copy has too. Every other line with the name of a checksum array in it stops the update, comments too: bash runs a line that starts with `#` when the line before ends in a backslash or leaves a quote open, and the text alone does not show which lines bash runs. Comments outside the arrays can say `checksums`, which names no array. Assignments above the arrays may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does.
+The update takes checksum arrays in one form: `<type>sums=(...)` or `<type>sums_<arch>=(...)` at the start of a line, among the assignments above the first line of the PKGBUILD that holds more than assignments and comments, such as a command, a function or a condition. The values are hashes and `SKIP`, bare or in quotes, on one line or on several, with comments, empty lines and a backslash at the end of a line between them. Comments between them must not end in `)`, since `updpkgsums` ends the array at the first line that does. After the `)`, the line ends or holds a blank and a comment that the AUR copy has too. Every other line with the name of a checksum array in it stops the update, comments too: bash runs a line that starts with `#` when the line before ends in a backslash or leaves a quote open, and the text alone does not show which lines bash runs. Comments outside the arrays can say `checksums`, which names no array. Assignments above the arrays may hold `$(...)` of a plain command, one without quotes, `$`, pipes, redirections, `#` or shell keywords such as `case`, as `_date="$(date -u +%Y%m%d)"` does. Assignments with another `${...}`, a quote or a leading `!` inside `${...}`, or with `$((...))`, count as more than an assignment, so write `${pkgname%-bin}` in place of `${pkgname%"-bin"}`, and move the others below the arrays.
 
-**Detection:** verify and publish read the PKGBUILD as text, and only the assignments at its top show what bash assigns without running it. Updates of such a PKGBUILD stop in verify and publish with a message that links this section and names the lines, and the issue of the failed update quotes it.
+**Detection:** verify and publish read the PKGBUILD as text, and only the assignments at its top show what bash assigns without running it. Updates of such a PKGBUILD stop in prepare, verify or publish with a message that links this section and names the lines, and the issue of the failed update quotes it.
 
 **Correct approach:** keep the checksum arrays among the assignments above the first function, in this form:
 
@@ -229,7 +229,7 @@ package() {
 
 ### Lines the update cannot rewrite (BLOCKED)
 
-Lines of `pkgver=`, `pkgrel=`, `arch=` and of the variable of `upstream.asset_var` below the first line of the PKGBUILD that holds more than assignments and comments, or inside a quote or an array, and `pkgver=` and `pkgrel=` lines with more than one word and a comment, such as a second assignment, a quote left open or `$(...)`. Repeated `pkgver=` or `pkgrel=` lines and indented ones among the leading assignments stop the update too, since bash reads their value and the update does not. The word may expand variables, as `pkgver="${_pkgver//-/.}"` does.
+Lines of `pkgver=`, `pkgrel=`, `arch=` and of the variable of `upstream.asset_var` below the first line of the PKGBUILD that holds more than assignments and comments, or inside a quote or an array, and `pkgver=` and `pkgrel=` lines with more than one word and a comment, such as a second assignment, a quote left open or `$(...)`. Repeated `pkgver=` or `pkgrel=` lines and indented ones among the leading assignments stop the update too, since bash reads their value and the update does not. The word may expand variables, as `pkgver="${_pkgver//-/.}"` does. [Checksum arrays in other forms](#checksum-arrays-in-other-forms-blocked) names the assignments that count as more.
 
 **Detection:** the update writes these lines whole. Text after the value goes, and a quote that the line opens would close nowhere, so text of the AUR copy could turn into code. Updates of such a PKGBUILD stop in prepare and verify with a message that names the lines. Comments after the value go at each update, since they describe the old value.
 
@@ -249,11 +249,11 @@ Upstream moves or renames a release, and the old URL redirects to an HTML error 
 
 ### Checksums verify cannot compute (BLOCKED)
 
-Real checksums for downloads over `http` or `ftp`, for git sources over a protocol other than `https`, for `hg` or `bzr` sources at a pin makepkg hashes, or for `fossil` sources.
+Real checksums for downloads over a protocol other than `https`, such as `http` or `ftp`, for git sources over a protocol other than `https` or at a `#commit=` with a shortened id, for `hg` or `bzr` sources at a pin makepkg hashes, or for `fossil` sources.
 
 **Detection:** verify computes every checksum other than `SKIP` again from its source, and downloads and clones over `https` only, so any other checksum stops the update. See step 5 of verify in [Prepare and publish](/internals/update-process/#prepare-and-publish).
 
-**Correct approach:** use the `https` URL where the host serves one. Packages that need one of the other sources need a manual update.
+**Correct approach:** use the `https` URL where the host serves one, and write the full commit id in `#commit=`. Packages that need one of the other sources need a manual update.
 
 ### Sources past the download limits of verify (BLOCKED)
 
@@ -277,7 +277,7 @@ aurtomator cannot detect these cases, apart from the dependencies of Python and 
 
 ### Packages needing a pkgrel bump
 
-PKGBUILD changes at the same `pkgver`, such as dependency fixes, build flags or new patches, need a higher `pkgrel`. aurtomator sets `pkgrel=1` for new versions and raises `pkgrel` alone only for new values from release asset names, see [Values from release asset names](/features/asset-values/).
+PKGBUILD changes at the same `pkgver`, such as dependency fixes, build flags or new patches, need a higher `pkgrel`. aurtomator sets `pkgrel=1` for new versions and raises `pkgrel` alone in two cases: for new values from release asset names, see [Values from release asset names](/features/asset-values/), and for sources that upstream changed under the same version, see [Moved sources](/features/moved-sources/).
 
 ### Packages with changing source URLs
 

@@ -237,7 +237,11 @@ _git_source_sum() {
       return 1
     fi
     if ((size > left)); then
-      log_err "The files of ${fragment} of $url pass the budget of 4 GiB of the package"
+      if ((left < SOURCE_FILE_MAX)); then
+        log_err "The files of ${fragment} of $url pass the budget of 4 GiB of the package"
+      else
+        log_err "The files of ${fragment} of $url pass the limit of 2 GiB of one source"
+      fi
       rm -rf "$dir"
       return 1
     fi

@@ -16,6 +16,8 @@ host=$(pkg_get "$pkg_file" .upstream.host)
 project=$(pkg_get "$pkg_file" .upstream.project)
 upstream_type=$(pkg_get "$pkg_file" .upstream.type)
 current=$(pkg_get "$pkg_file" '.current // ""')
+format=$(pkg_get "$pkg_file" '.pkgver_format // ""')
+[[ -z "$format" ]] || current=$(_unformat_version "$current" "$format")
 branch=$(pkg_get "$pkg_file" '.upstream.branch // ""')
 describe=$(pkg_get "$pkg_file" '.upstream.describe // ""')
 tag_prefix=$(pkg_get "$pkg_file" '.upstream.tag_prefix // ""')
@@ -64,6 +66,11 @@ if ! (trap '' XFSZ && ulimit -f $((1024 * 1024)) && GIT_ALLOC_LIMIT=$((1024 * 10
   exit 1
 fi
 request_end
+# --branch takes a tag as well, and HEAD of the clone is then no branch
+if [[ -n "$branch" ]] && ! git -C "$tmp_dir/repo" symbolic-ref -q HEAD >/dev/null; then
+  echo "$repo_url has no branch '$branch', only a tag of that name" >&2
+  exit 1
+fi
 
 if [[ -n "$describe" ]]; then
   # The hash takes as many characters as the hash in current, as below

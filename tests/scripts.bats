@@ -59,6 +59,17 @@ teardown() {
   [ "$output" = "$BATS_TEST_TMPDIR/data/packages/foo.yml" ]
 }
 
+@test "lib.sh: pkg_file refuses a package YAML that is a link" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  create_test_package a github-release "upstream:
+  project: owner/repo"
+  ln -s a.yml "$TEST_TMPDIR/packages/foo.yml"
+  run pkg_file a
+  [ "$status" -eq 0 ]
+  run pkg_file foo
+  [ "$status" -eq 1 ]
+}
+
 @test "lib.sh: pkg_file and load_config read AURTOMATOR_DATA_DIR" {
   mkdir -p "$BATS_TEST_TMPDIR/data/packages"
   touch "$BATS_TEST_TMPDIR/data/packages/foo.yml"
@@ -395,6 +406,25 @@ EOF
   run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" "github-release"
   [ "$status" -eq 2 ]
   [[ "$output" == *"patches"* ]]
+}
+
+@test "audit_pkgbuild: finds patches by a saved name and before a query" {
+  local entry rc
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  while read -r rc entry; do
+    echo "$entry"
+    printf 'pkgname=demo\npkgver=1\npkgrel=1\nsource=("%s")\n' "$entry" >"$TEST_TMPDIR/test.PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+    [ "$status" -eq "$rc" ]
+  done <<'EOF'
+2 fix.diff
+2 fix.patch::https://example.com/commit/abc
+2 https://example.com/abc.patch?full_index=1
+2 https://example.com/abc.patch#fix
+2 fix.patch::https://example.com/abc.patch?ref=heads/main
+0 https://example.com/a.patch/demo.tar.gz
+0 https://example.com/patch/demo.tar.gz
+EOF
 }
 
 # pacman compares the epoch first, and an update leaves it as it is

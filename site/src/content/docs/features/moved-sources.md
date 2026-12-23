@@ -22,6 +22,8 @@ Each check of a package at the latest version reads the commit of the tag of `cu
 | other than those of the AUR | status `moved: <version>` and the issue `✋ <package>: source moved` |
 | download failed | `update_failed` with the error and its issue, and the next run compares again |
 
+Packages whose AUR `PKGBUILD` builds `pkgver` from variables get `update_failed` in place of the comparison, see [Sources that do not follow pkgver](/supported-packages/#sources-that-do-not-follow-pkgver-blocked).
+
 Upstreams add assets to a release, and tags of packages with files on other hosts move without a change to those files, so the digests or the commit change while the files of the AUR stay right. Such cases cost one download and open no issue.
 
 Packages without `current_source` get the same comparison once, at most 20 downloads of them a run, and the others in later runs. Those whose open issue already names the sources that upstream gives download nothing and count toward none of the 20. Pushes of a new version write the `current_source` of that version. When the run could not read the sources of the new version, the push removes `current_source`, and the version gets its first comparison in a later run. Pushes of `./aurtomator.sh update-pkg` read no sources, so they remove `current_source` and `accept_moved` alike.
