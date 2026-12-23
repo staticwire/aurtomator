@@ -1530,6 +1530,23 @@ EOF
   [ ! -e "$TEST_TMPDIR/git-clone" ]
 }
 
+@test "git-latest: reads its bare clone under safe.bareRepository=explicit of the user" {
+  fake_git_upstream
+  git -C "$fake_repo" tag v1.0
+  git config --global safe.bareRepository explicit
+  create_test_package "test-git" "git-latest" "upstream:
+  type: git
+  url: https://git.example.com/repo.git
+  branch: $(git -C "$fake_repo" symbolic-ref --short HEAD)"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
+  yq -i '.upstream.describe = "tags"' "$TEST_TMPDIR/packages/test-git.yml"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^v1\.0\.r0\.g[0-9a-f]{7}$ ]]
+}
+
 @test "git-latest: ends its request after the clone" {
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
