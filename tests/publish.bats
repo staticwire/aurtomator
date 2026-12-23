@@ -1798,22 +1798,6 @@ EOF
 
 # === publish-pkg.sh ===
 
-# Helper: aur-log of head $2 of the AUR repo, or of the base, in prepared directory $1, as verify hands it over
-hand_aur_log() {
-  local head ring="$TEST_TMPDIR/verify-signers"
-  head=${2:-$(cat "$1/base")}
-  rm -rf "$ring" "$1/aur-log"
-  PATH="/usr/bin:$PATH" aur_log "$AUR_REMOTE" "$head" "$ring" "$TEST_TMPDIR/maintainers" >"$1/aur-log" 2>/dev/null ||
-    rm "$1/aur-log"
-  pgp_end "$ring"
-}
-
-# Helper: publish-pkg.sh with the arguments of the call, after a verify that found base at the AUR head
-publish_pkg() {
-  [[ ! -f "$3/base" ]] || hand_aur_log "$3"
-  "$TEST_TMPDIR/scripts/publish-pkg.sh" "$@"
-}
-
 # Helper: the AUR at 1.0.0 with real checksums, and a prepared 1.1.0 in
 # $TEST_TMPDIR/out/demo that differs only where it may
 setup_publish() {

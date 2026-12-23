@@ -1093,7 +1093,7 @@ listed_key() {
 @test "publish-pkg: commits the handed over key beside PKGBUILD" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [[ "$output" == *"Committing the key $A_FPR as keys/pgp/$A_FPR.asc"* ]]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
@@ -1110,7 +1110,7 @@ keys/pgp/$A_FPR.asc" ]
   local head
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   cp "$KEYS/b.asc" "$PREPARED/keys/pgp/$B_FPR.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/pgp/$B_FPR.asc is no key of validpgpkeys"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
@@ -1121,7 +1121,7 @@ keys/pgp/$A_FPR.asc" ]
   prepare_signed "$KEYS/a-new.asc"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>%q\nexit 2\n' "$TEST_TMPDIR/gpg-args" >"$MOCK_DIR/gpg"
   chmod +x "$MOCK_DIR/gpg"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$A_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$A_FPR.asc")" ]
   [ ! -e "$TEST_TMPDIR/gpg-args" ]
@@ -1152,12 +1152,12 @@ keys/pgp/$A_FPR.asc" ]
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   cp "$keys/$A_FPR.asc" "$TEST_TMPDIR/a.asc"
   mv "$keys/$A_FPR.asc" "$keys/${A_FPR,,}.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/pgp/${A_FPR,,}.asc is no regular file named by a fingerprint of 40 or 64 uppercase hex digits"* ]]
   rm "$keys/${A_FPR,,}.asc"
   ln -s "$TEST_TMPDIR/a.asc" "$keys/$A_FPR.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/pgp/$A_FPR.asc is no regular file named by a fingerprint"* ]]
   rm "$keys/$A_FPR.asc"
@@ -1165,7 +1165,7 @@ keys/pgp/$A_FPR.asc" ]
   cp "$TEST_TMPDIR/a.asc" "$TEST_TMPDIR/elsewhere/$A_FPR.asc"
   rmdir "$keys"
   ln -s "$TEST_TMPDIR/elsewhere" "$keys"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared keys/ or keys/pgp/ is a link"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
@@ -1199,9 +1199,9 @@ keys/pgp/$A_FPR.asc" ]
 @test "publish-pkg: sees an earlier attempt that pushed the key" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
 
   # A head without the key holds another state than the prepared files
@@ -1212,7 +1212,7 @@ keys/pgp/$A_FPR.asc" ]
   git -C "$work" -c user.name=aur -c user.email=aur@example.invalid \
     -c commit.gpgsign=false commit -qm "drop the key"
   git -C "$work" push -q "$AUR_REMOTE" master
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [[ "$output" == *"The AUR repo of demo moved from"* ]]
 }
@@ -1220,7 +1220,7 @@ keys/pgp/$A_FPR.asc" ]
 @test "verify-pkg: sees an earlier attempt that pushed the key" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   # The head holds the prepared files, so verify goes on to the checksums of the version the AUR has
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -1258,7 +1258,7 @@ keys/pgp/$A_FPR.asc" ]
   PREPARED="$TEST_TMPDIR/out/demo"
   mkdir -p "$PREPARED/keys/pgp"
   cp "$KEYS/v.asc" "$PREPARED/keys/pgp/$V_FPR.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse "HEAD:keys/pgp/$V_FPR.asc")" = "$(git hash-object "$PREPARED/keys/pgp/$V_FPR.asc")" ]
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -1269,7 +1269,7 @@ keys/pgp/$A_FPR.asc" ]
 @test "verify-pkg: sees no earlier attempt in prepared keys/ or keys/pgp/ that is a link" {
   signed_demo x86_64 "$A_FPR"
   prepare_signed "$KEYS/a-new.asc"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   cp -R "$PREPARED" "$TEST_TMPDIR/second"
   mv "$PREPARED/keys/pgp" "$TEST_TMPDIR/pgp"
