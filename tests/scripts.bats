@@ -59,6 +59,17 @@ teardown() {
   [ "$output" = "$BATS_TEST_TMPDIR/data/packages/foo.yml" ]
 }
 
+@test "lib.sh: pkg_file refuses a package YAML that is a link" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  create_test_package a github-release "upstream:
+  project: owner/repo"
+  ln -s a.yml "$TEST_TMPDIR/packages/foo.yml"
+  run pkg_file a
+  [ "$status" -eq 0 ]
+  run pkg_file foo
+  [ "$status" -eq 1 ]
+}
+
 @test "lib.sh: pkg_file and load_config read AURTOMATOR_DATA_DIR" {
   mkdir -p "$BATS_TEST_TMPDIR/data/packages"
   touch "$BATS_TEST_TMPDIR/data/packages/foo.yml"

@@ -262,11 +262,15 @@ source_map_ok() {
 
 # === PACKAGE HELPERS ===
 
-# Print the YAML path of a package, or fail when the file does not exist
+# Print the YAML path of a package, or fail when the file does not exist or is a link
 # Usage: pkg_file my-package
 pkg_file() {
   local name="$1"
   local file="${AURTOMATOR_DATA_DIR}/packages/${name}.yml"
+  if [[ -L "$file" ]]; then
+    log_err "packages/${name}.yml is a link, and the runs read regular files alone"
+    return 1
+  fi
   if [[ ! -f "$file" ]]; then
     log_err "Package not found: $file"
     return 1
