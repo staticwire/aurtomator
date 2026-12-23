@@ -112,10 +112,10 @@ audit_pkgbuild() {
     fatals=$((fatals + 1))
   fi
 
-  # Patches in source=() warn
+  # Patches in source=() warn, by the name before :: or at the end of the URL, before its query
   local source_entries
   source_entries=$(bash -c 'source "$1" 2>/dev/null; printf "%s\n" "${source[@]}"' -- "$pkgbuild" 2>/dev/null || true)
-  if grep -qE '\.(patch|diff)$' <<<"$source_entries"; then
+  if grep -qE '\.(patch|diff)([?#].*|::.*)?$' <<<"$source_entries"; then
     log_warn "PKGBUILD has patches in source=(). May fail on new versions."
     warnings=$((warnings + 1))
   fi

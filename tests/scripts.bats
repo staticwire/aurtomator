@@ -397,6 +397,24 @@ EOF
   [[ "$output" == *"patches"* ]]
 }
 
+@test "audit_pkgbuild: finds patches by a saved name and before a query" {
+  local entry rc
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  while read -r rc entry; do
+    echo "$entry"
+    printf 'pkgname=demo\npkgver=1\npkgrel=1\nsource=("%s")\n' "$entry" >"$TEST_TMPDIR/test.PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+    [ "$status" -eq "$rc" ]
+  done <<'EOF'
+2 fix.diff
+2 fix.patch::https://example.com/commit/abc
+2 https://example.com/abc.patch?full_index=1
+2 fix.patch::https://example.com/abc.patch?ref=heads/main
+0 https://example.com/a.patch/demo.tar.gz
+0 https://example.com/patch/demo.tar.gz
+EOF
+}
+
 # pacman compares the epoch first, and an update leaves it as it is
 @test "audit_pkgbuild: warns on an epoch other than 0" {
   source "$TEST_TMPDIR/scripts/lib.sh"
