@@ -2999,6 +2999,8 @@ alerts:
   source "$TEST_TMPDIR/scripts/lib.sh"
   run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
   [ "$status" -eq 0 ]
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/missing" 28+26 held
+  [ "$status" -eq 0 ]
   for part in key=pkgver '== "hold"'; do
     refuse_cmd awk "$part"
     run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
