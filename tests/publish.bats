@@ -1390,6 +1390,22 @@ EOF
   done <"$TEST_TMPDIR/srcdest"
 }
 
+# makepkg leaves a directory of the package in the BUILDDIR of the user
+@test "update-pkg: makepkg --verifysource takes a BUILDDIR that ends with the run" {
+  local dir
+  setup_hashed_demo
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verifysource "* ]] || echo "\${BUILDDIR-unset}" >"$TEST_TMPDIR/builddir"
+echo "pkgbase = demo"
+EOF
+
+  BUILDDIR="$TEST_TMPDIR/user-builddir" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  dir=$(<"$TEST_TMPDIR/builddir")
+  [[ "$dir" == /* && "$dir" != "$TEST_TMPDIR/user-builddir" ]]
+  [ ! -e "${dir%/*}" ]
+}
+
 @test "update-pkg: stops when makepkg --printsrcinfo fails" {
   setup_hashed_demo
   cat >"$MOCK_DIR/makepkg" <<'EOF'
