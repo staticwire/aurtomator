@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       ref: ${{ steps.read.outputs.ref }}
+      signer-id: ${{ steps.upload.outputs.artifact-id }}
 
     steps:
       # With an empty ref, actions/checkout takes the default branch of another repository,
@@ -141,6 +142,36 @@ jobs:
             exit 1
           fi
           echo "ref=$ref" >>"$GITHUB_OUTPUT"
+
+      # verify tells own AUR commits by this key. Without an agent gpg imports the public part of the
+      # secret alone and fails, and Setup GPG of publish names the faults of the secret.
+      - name: Export the public key
+        id: signer
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/ring"
+          mkdir -m 0700 "$GNUPGHOME"
+          echo no-autostart >"$GNUPGHOME/gpg.conf"
+          keys=$(printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --with-colons --import-options show-only --import 2>/dev/null) || true
+          fpr=$(awk -F: '$1 == "sec" { sec = 1 } $1 == "fpr" && sec { print $10; exit }' <<<"$keys")
+          [[ "$fpr" =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]] || exit 0
+          printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import 2>/dev/null || true
+          mkdir "$RUNNER_TEMP/signer"
+          gpg --batch --armor --export "$fpr" >"$RUNNER_TEMP/signer/signer.asc" 2>/dev/null || true
+          if [[ -s "$RUNNER_TEMP/signer/signer.asc" ]]; then
+            echo "key=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the public key
+        id: upload
+        if: steps.signer.outputs.key == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signer
+          path: ${{ runner.temp }}/signer/
+          if-no-files-found: error
+          retention-days: 1
 
   # Runs the strategies with the read-only token and decides what the run does. No PKGBUILD runs, and
   # only the wheel metadata of pin_from is parsed, so the jobs after it trust the statuses it hands over.
@@ -589,8 +620,8 @@ jobs:
 
       - *drop-checkouts
 
-  # Checks the checksums from prepare against the sources. It runs no PKGBUILD and holds no
-  # secret, so the downloads from URLs that the AUR sets stay out of the job with the keys.
+  # Checks the checksums from prepare against the sources and the signatures of the AUR commits. It runs no
+  # PKGBUILD and holds no key, so both stay out of the job with the keys.
   verify:
     name: verify
     needs: [image, check, prepare]
@@ -712,18 +743,44 @@ jobs:
             done
           done
 
+      - name: Download the public key
+        if: needs.image.outputs.signer-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.image.outputs.signer-id }}
+          path: /data/signer
+
+      - name: Import the public key
+        if: needs.image.outputs.signer-id != ''
+        env:
+          DATA: /data
+        run: |
+          BUILDER_GNUPG="/home/builder/.gnupg"
+          install -d -m 0700 "$BUILDER_GNUPG"
+          printf '%s\n' no-autostart quiet >"$BUILDER_GNUPG/gpg.conf"
+          chown -R builder:builder "$BUILDER_GNUPG"
+          # The redirect is root's on purpose
+          # shellcheck disable=SC2024
+          sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --import <"$DATA/signer/signer.asc"
+          keys=$(sudo -u builder gpg --homedir "$BUILDER_GNUPG" --batch --with-colons --list-keys)
+          fpr=$(awk -F: '$1 == "fpr" { print $10; exit }' <<<"$keys")
+          echo "GPG_KEY_ID=$fpr" >>"$GITHUB_ENV"
+
       # git and curl read the AUR repo and the sources as builder, who cannot reach the
       # Docker socket that root has in a job container. The run number moves the start of the loop.
-      # verify runs no PKGBUILD, so builder gets the read-only token to read accepted sources again
+      # verify runs no PKGBUILD, so builder gets the read-only token to read accepted sources again.
+      # Without a signing key the author of the AUR commits tells the own ones.
       - name: Verify checksums
         uses: ./aurtomator/.github/actions/run-as-builder # zizmor: ignore[self-repository] run-as-builder runs the scripts of the aurtomator/ checkout
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: ${{ secrets.AUR_GIT_NAME || 'aurtomator' }}
+          GIT_AUTHOR_EMAIL: ${{ secrets.AUR_GIT_EMAIL || 'aurtomator@users.noreply.github.com' }}
         with:
           args: --verify handoff
           statuses: /data/status
           handoff: /data/handoff
-          keep-env: GITHUB_TOKEN,GITHUB_RUN_NUMBER
+          keep-env: GITHUB_TOKEN,GITHUB_RUN_NUMBER,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL
 
       - name: Stop builder
         id: stop
@@ -998,6 +1055,7 @@ jobs:
         if: steps.handoff.outputs.packages == 'true'
         env:
           GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          SIGNER_ID: ${{ needs.image.outputs.signer-id }}
         run: |
           if [[ -z "$GPG_SIGNING_KEY" ]]; then
             echo "No GPG key configured, skipping signing"
@@ -1038,6 +1096,11 @@ jobs:
             else
               echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
             fi
+            exit 1
+          fi
+          # Without the public key verify tells the own AUR commits by their author, whom anyone can name
+          if [[ -z "$SIGNER_ID" ]]; then
+            echo "::error::Job 'image' exported no public key of 'GPG_SIGNING_KEY' for 'verify': re-run all jobs, since 'Re-run failed jobs' leaves out 'image'"
             exit 1
           fi
           if [[ ! -S "$KEYS/S.gpg-agent.extra" ]]; then

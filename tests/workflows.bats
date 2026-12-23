@@ -49,16 +49,21 @@ run_blocks() {
 }
 
 # prepare and rules run the code of PKGBUILDs and of upstream releases, and verify checks what it wrote
-# with the read-only workflow token alone
-@test "workflows: prepare and rules hold no token and no secret, verify no secret" {
+# with the read-only workflow token and the name and email that every AUR commit shows
+@test "workflows: prepare and rules hold no token and no secret, verify only the author of the AUR pushes" {
   local workflow job exprs count=0
   for workflow in "$GITHUB_DIR"/workflows/*.yml; do
     for job in prepare rules verify; do
       [ "$(yq ".jobs | has(\"$job\")" "$workflow")" = true ] || continue
       exprs=$(job_expressions "$workflow" "$job")
       echo "$workflow: $job: $exprs"
-      [[ "${exprs,,}" != *secrets* ]]
-      [[ "$job" == verify || "${exprs,,}" != *token* ]]
+      exprs=${exprs,,}
+      if [[ "$job" == verify ]]; then
+        exprs=${exprs//secrets.aur_git_name/}
+        exprs=${exprs//secrets.aur_git_email/}
+      fi
+      [[ "$exprs" != *secrets* ]]
+      [[ "$job" == verify || "$exprs" != *token* ]]
       count=$((count + 1))
     done
   done
@@ -268,6 +273,12 @@ gate_step_runs() {
   [ "$count" -gt 0 ]
 }
 
+# Prints the image job of workflow $1 without the public key that it hands to verify in check-updates.yml
+image_job() {
+  yq '.jobs.image | del(.outputs["signer-id"]) |
+    del(.steps[] | select(.name == "Export the public key" or .name == "Upload the public key"))' "$1"
+}
+
 # ci.yml checks out its own commit and a called workflow the pinned one, so the comparison leaves
 # out the checks of the pin, its release and its attestation and the repository and ref of the checkout
 @test "workflows: the image job is the same in every workflow" {
@@ -281,8 +292,9 @@ gate_step_runs() {
     [ "$status" -eq 0 ]
     [ "$output" = "true" ] || continue
     echo "$workflow"
-    run yq '.jobs.image | del(.steps[] | select(.name == "Check the pin" or .name == "Check the release" or .name == "Check the attestation")) |
-      del(.steps[] | select(.uses | test("^actions/checkout@")) | .with | (.repository, .ref))' "$workflow"
+    image_job "$workflow" >"$BATS_TEST_TMPDIR/image.yml"
+    run yq 'del(.steps[] | select(.name == "Check the pin" or .name == "Check the release" or .name == "Check the attestation")) |
+      del(.steps[] | select(.uses | test("^actions/checkout@")) | .with | (.repository, .ref))' "$BATS_TEST_TMPDIR/image.yml"
     [ "$status" -eq 0 ]
     [ "$output" = "$expected" ]
     count=$((count + 1))
@@ -1508,7 +1520,7 @@ action_run() {
 
 @test "check-updates: each job gives the id of its upload as an output" {
   local pair job artifact
-  for pair in check=checked verify=verified publish=published; do
+  for pair in image=signer check=checked verify=verified publish=published; do
     job=${pair%%=*} artifact=${pair#*=}
     echo "$job"
     run yq -o=json -I=0 "[.jobs.$job.steps[] | select(.uses | test(\"^actions/upload-artifact@\")) | [.id, .with.name]]" "$CHECK_UPDATES"
@@ -1953,6 +1965,7 @@ run_take_step() {
   add_attempt 1 foo old
   add_attempt 1 bar first
   add_attempt 2 foo new
+  echo forged >"$BATS_TEST_TMPDIR/ws/handoffs/2/prepared/foo/aur-log"
   run run_take_step
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' './prepared/bar/.SRCINFO first' './prepared/bar/PKGBUILD first' './prepared/bar/base first' \
@@ -2327,6 +2340,9 @@ step_index() {
     publish "Download rules" "needs.check.outputs.rules == 'true'"
     publish "Setup AUR SSH" "steps.handoff.outputs.packages == 'true'"
     publish "Setup GPG" "steps.handoff.outputs.packages == 'true'"
+    image "Upload the public key" "steps.signer.outputs.key == 'true'"
+    verify "Download the public key" "needs.image.outputs.signer-id != ''"
+    verify "Import the public key" "needs.image.outputs.signer-id != ''"
     issues "Download statuses of check"
     "(needs.publish.result == 'skipped' || needs.publish.outputs.published-id == '') && needs.check.outputs.checked-id != ''"
     issues "Download statuses of publish" "needs.publish.result != 'skipped' && needs.publish.outputs.published-id != ''"
@@ -2349,8 +2365,9 @@ step_index() {
   [ "$output" = "needs.verify.result == 'success'" ]
 }
 
-# The keys of the push reach publish alone, and stay repository secrets without the rules of an environment
-@test "check-updates: only publish names the push secrets, and no job names an environment" {
+# image takes the public part out of the signing key and runs no code of others. The secrets stay repository
+# secrets without the rules of an environment
+@test "check-updates: only publish names the SSH key, only image and publish the signing key, and no job an environment" {
   local job exprs
   local -a job_names
   mapfile -t job_names < <(yq '.jobs | keys | .[]' "$CHECK_UPDATES")
@@ -2358,6 +2375,10 @@ step_index() {
   for job in "${job_names[@]}"; do
     exprs=$(job_expressions "$CHECK_UPDATES" "$job")
     exprs=${exprs,,}
+    case "$job" in
+      image) exprs=${exprs//secrets.gpg_signing_key/} ;;
+      verify) exprs=${exprs//secrets.aur_git_/} ;;
+    esac
     if [[ "$job" == publish ]]; then
       [[ "$exprs" == *secrets.aur_ssh_key* && "$exprs" == *secrets.gpg_signing_key* ]]
     elif [[ "${exprs//secrets.gitlab_token_/}" == *secrets* ]]; then
@@ -2475,7 +2496,7 @@ BUILDER_ACTION="$GITHUB_DIR/actions/run-as-builder/action.yml"
       "$line" == *'chown -R builder:builder "$WORK"' ]]
     count=$((count + 1))
   done
-  [ "$count" -eq 3 ]
+  [ "$count" -eq 4 ]
 }
 
 # Prints job and step name, tab-separated, of every step that runs
@@ -2618,7 +2639,7 @@ sudo_commands() {
   expected=(
     "check${tab}Check updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,AURTOMATOR_CHECK_SPENT,AURTOMATOR_GITLAB_ANSWERS,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --rules-later cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
     "rules${tab}Run the requires rules${tab}--preserve-env=GITHUB_REPOSITORY -u builder $code/check-all.sh --rules rules cwd=$work${tab}"
-    "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
+    "verify${tab}Verify checksums${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_TOKEN,GITHUB_RUN_NUMBER,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL -u builder $code/check-all.sh --verify handoff cwd=$work${tab}"
     "publish${tab}Publish updates${tab}--preserve-env=GITHUB_REPOSITORY,GITHUB_RUN_NUMBER,GPG_KEY_ID,GIT_AUTHOR_NAME,GIT_AUTHOR_EMAIL,AURTOMATOR_PUBLISH_DEADLINE,AURTOMATOR_README_BUDGET -u builder $code/check-all.sh --publish handoff cwd=$work${tab}--preserve-env=GITHUB_REPOSITORY -u builder timeout --kill-after=10 180 $code/update-readme.sh cwd=$work"
   )
   for entry in "${expected[@]}"; do
@@ -2756,11 +2777,12 @@ make_builder_inputs() {
   local work="$BATS_TEST_TMPDIR/work"
   SUDO_LOG="$BATS_TEST_TMPDIR/sudo.log"
   make_builder_inputs
-  SUDO_OUT=ok run_builder_step verify "Verify checksums"
+  echo log >"$BATS_TEST_TMPDIR/data/handoff/prepared/foo/aur-log"
+  SUDO_OUT=ok run_builder_step publish "Publish updates"
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1" && find . -mindepth 1 | LC_ALL=C sort' _ "$work"
   [ "$output" = "$(printf '%s\n' ./.status ./.status/_upstream ./.status/foo ./README.md ./handoff ./handoff/prepared \
-    ./handoff/prepared/foo ./handoff/prepared/foo/.SRCINFO ./handoff/prepared/foo/PKGBUILD ./handoff/prepared/foo/base \
+    ./handoff/prepared/foo ./handoff/prepared/foo/.SRCINFO ./handoff/prepared/foo/PKGBUILD ./handoff/prepared/foo/aur-log ./handoff/prepared/foo/base \
     ./handoff/status ./handoff/status/_moved ./handoff/status/_unverified ./handoff/status/foo ./packages ./packages/foo.yml \
     ./packages/link.yml)" ]
   [ "$(cat "$work/packages/foo.yml")" = "name: foo" ]
@@ -2843,7 +2865,7 @@ make_builder_inputs() {
   [ "$output" = "$KEYS_TAKEN" ]
 }
 
-# publish trusts the AUR commits of these keys
+# verify trusts the AUR commits of these keys
 @test "run-as-builder: gives builder the key files of maintainers/ named by their fingerprints within 64 KiB" {
   local ws="$BATS_TEST_TMPDIR/ws" work="$BATS_TEST_TMPDIR/work" good=0123456789ABCDEF0123456789ABCDEF01234567
   local long=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789
@@ -3496,7 +3518,9 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   mkdir -p "$work/handoff/prepared/bar"
   echo pkgbuild >"$work/handoff/prepared/bar/PKGBUILD"
   echo "update_failed: forged" >"$work/handoff/status/bar"
-  # The lists of the packages that verify did not reach and of the sources that moved go out of verify alone
+  # The lists of the packages that verify did not reach and of the sources that moved go out of verify alone,
+  # and so do the signers of the AUR commits
+  echo log >"$work/handoff/prepared/foo/aur-log"
   echo foo >"$work/handoff/status/_unverified"
   printf 'foo\t1\tsha256sums\tx\t1\t2\n' >"$work/handoff/status/_moved"
   HAND_OVER_PACKAGE=foo run_hand_over_step
@@ -3507,7 +3531,7 @@ KEYS_TAKEN=$'./keys/pgp/0123456789ABCDEF0123456789ABCDEF01234567.asc\n./keys/pgp
   run_hand_over_step
   [ "$status" -eq 0 ]
   run bash -c 'cd "$1/upload" && find . -type f | LC_ALL=C sort' _ "$BATS_TEST_TMPDIR/data"
-  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/base\n./status/_moved\n./status/_unverified\n./status/bar\n./status/foo' ]
+  [ "$output" = $'./prepared/bar/PKGBUILD\n./prepared/foo/.SRCINFO\n./prepared/foo/PKGBUILD\n./prepared/foo/aur-log\n./prepared/foo/base\n./status/_moved\n./status/_unverified\n./status/bar\n./status/foo' ]
 }
 
 # prepare-batch.sh uploads the handoff alone, and copies of other files would fill the runner
@@ -7260,7 +7284,7 @@ exit "${PACMAN_RC:-0}"
   run yq '[(.jobs.check, .jobs.rules, .jobs.verify, .jobs.publish) | .steps[] |
     select(.uses // "" | test("^actions/(up|down)load-artifact@")) | .with.path] |
     (length | tostring) + " " + (map(test("^/data/[a-z-]+/?$")) | all | tostring)' "$CHECK_UPDATES"
-  [ "$output" = "10 true" ]
+  [ "$output" = "11 true" ]
   run yq '([.jobs.prepare.steps[] | select(.uses // "" | test("^actions/(up|down)load-artifact@")) | .with.path] +
     [.jobs.prepare.steps[] | (.env.STATUSES, .env.DATA) | select(.)]) |
     (length | tostring) + " " + (map(test("^\\$\\{\\{ runner.temp \\}\\}/[a-z/-]+$")) | all | tostring)' "$CHECK_UPDATES"
@@ -7308,7 +7332,7 @@ run_setup_gpg_step() {
   : >"$BATS_TEST_TMPDIR/gpg-output"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE -u XDG_CONFIG_HOME -u GIT_CONFIG_GLOBAL -u GNUPGHOME \
     PATH="$KEYS_DIR/bin:$PATH" HOME="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env" \
-    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/gpg-output" GPG_SIGNING_KEY="$1" sh -e "$step"
+    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/gpg-output" GPG_SIGNING_KEY="$1" SIGNER_ID="${SIGNER_ID-4711}" sh -e "$step"
 }
 
 # Prints the armored secret subkeys of a new key $1 whose signing subkey expires after $2, made at
@@ -7344,6 +7368,83 @@ make_gpg_key() {
   return "$rc"
 }
 
+# Runs the step of image that exports the public part of GPG_SIGNING_KEY=$1, with RUNNER_TEMP in
+# $BATS_TEST_TMPDIR/runner; runner VMs run steps as bash -e
+run_export_key_step() {
+  local temp="$BATS_TEST_TMPDIR/runner"
+  rm -rf -- "$temp"
+  mkdir "$temp"
+  step_run image "Export the public key" >"$BATS_TEST_TMPDIR/step.sh"
+  : >"$BATS_TEST_TMPDIR/key-output"
+  run env -u GNUPGHOME HOME="$BATS_TEST_TMPDIR" RUNNER_TEMP="$temp" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/key-output" \
+    GPG_SIGNING_KEY="$1" bash -e "$BATS_TEST_TMPDIR/step.sh"
+  [[ ! -d "$temp/ring" ]] || end_gpg_agent "$temp/ring"
+}
+
+# Prints the records of the keys in file $1, one of pub, sec, sub and ssb a line
+key_records() {
+  local dir="$BATS_TEST_TMPDIR/records"
+  mkdir -p -m 0700 "$dir"
+  gpg --homedir "$dir" --batch --with-colons --import-options show-only --import "$1" 2>/dev/null |
+    awk -F: '$1 ~ /^(pub|sec|sub|ssb)$/ { print $1, $5 }'
+  end_gpg_agent "$dir"
+}
+
+@test "check-updates: the image job exports the public part of the signing key and keeps no secret key" {
+  local kind key temp="$BATS_TEST_TMPDIR/runner" want
+  for kind in secret subkey; do
+    echo "$kind"
+    if [[ "$kind" == secret ]]; then key=$(make_gpg_key secret); else key=$(make_gpg_subkey subkey 1y); fi
+    printf '%s\n' "$key" >"$BATS_TEST_TMPDIR/key.asc"
+    want=$(key_records "$BATS_TEST_TMPDIR/key.asc" | sed 's/^sec/pub/; s/^ssb/sub/')
+    [ -n "$want" ]
+    run_export_key_step "$key"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ "$(<"$BATS_TEST_TMPDIR/key-output")" = "key=true" ]
+    [ "$(ls "$temp/signer")" = signer.asc ]
+    [ "$(key_records "$temp/signer/signer.asc")" = "$want" ]
+    [ -z "$(find "$temp" -path '*private-keys*' -type f)" ]
+  done
+}
+
+# Setup GPG of publish names the fault of the secret
+@test "check-updates: the image job hands over no key for a secret without a secret key" {
+  local kind key
+  for kind in none junk public; do
+    echo "$kind"
+    case "$kind" in
+      none) key="" ;;
+      junk) key=junk ;;
+      public) key=$(make_gpg_key public) ;;
+    esac
+    run_export_key_step "$key"
+    [ "$status" -eq 0 ]
+    [ ! -s "$BATS_TEST_TMPDIR/key-output" ]
+  done
+}
+
+@test "check-updates: verify gives builder the public key of the AUR pushes alone" {
+  local block data="$BATS_TEST_TMPDIR/data" step="$BATS_TEST_TMPDIR/import.sh" fpr
+  run_export_key_step "$(make_gpg_key secret)"
+  [ "$status" -eq 0 ]
+  mkdir -p "$data"
+  cp -r "$BATS_TEST_TMPDIR/runner/signer" "$data/signer"
+  [ "$(yq '.jobs.verify.steps[] | select(.name == "Download the public key") | .with.path' "$CHECK_UPDATES")" = \
+    "$(yq '.jobs.verify.steps[] | select(.name == "Import the public key") | .env.DATA' "$CHECK_UPDATES")/signer" ]
+  make_keys_dir
+  block=$(step_run verify "Import the public key")
+  [[ "$block" == *'"/home/builder/.gnupg"'* ]]
+  printf '%s\n' "${block//"/home/builder/.gnupg"/"$KEYS_DIR/gnupg"}" >"$step"
+  : >"$BATS_TEST_TMPDIR/env"
+  run env -u GNUPGHOME PATH="$KEYS_DIR/bin:$PATH" DATA="$data" GITHUB_ENV="$BATS_TEST_TMPDIR/env" sh -e "$step"
+  [ "$status" -eq 0 ]
+  fpr=$(as_builder gpg --homedir "$KEYS_DIR/gnupg" --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  [[ "$fpr" =~ ^[0-9A-F]{40}$ ]]
+  [ "$(<"$BATS_TEST_TMPDIR/env")" = "GPG_KEY_ID=$fpr" ]
+  [ -z "$(find "$KEYS_DIR/gnupg" -path '*private-keys*' -type f)" ]
+}
+
 @test "check-updates: Setup GPG takes the ID of a secret key that signs" {
   local key
   key=$(make_gpg_key secret)
@@ -7351,6 +7452,28 @@ make_gpg_key() {
   [ "$status" -eq 0 ]
   [[ "$(<"$BATS_TEST_TMPDIR/env")" =~ ^GPG_KEY_ID=[0-9A-F]{16}$ ]]
   [ "$(as_builder git config --global user.signingkey)" = "$(cut -d= -f2 "$BATS_TEST_TMPDIR/env")" ]
+}
+
+# Without a signing key, verify tells the own AUR commits by the author that publish gives them
+@test "check-updates: verify and publish get the same AUR author" {
+  local key author
+  for key in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL; do
+    author=$(KEY="$key" yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env[strenv(KEY)]' "$CHECK_UPDATES")
+    [[ "$author" == *secrets.AUR_GIT_* ]]
+    [ "$(KEY="$key" yq '.jobs.verify.steps[] | select(.name == "Verify checksums") | .env[strenv(KEY)]' "$CHECK_UPDATES")" = "$author" ]
+  done
+}
+
+# verify tells the own AUR commits by their author alone without the public key
+@test "check-updates: Setup GPG fails for a key that signs when the image job exported no public key" {
+  [ "$(yq '.jobs.publish.steps[] | select(.name == "Setup GPG") | .env.SIGNER_ID' "$CHECK_UPDATES")" = \
+    '${{ needs.image.outputs.signer-id }}' ]
+  SIGNER_ID="" run_setup_gpg_step "$(make_gpg_key secret)"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::"*"'image'"* ]]
+  [ ! -s "$BATS_TEST_TMPDIR/env" ]
+  SIGNER_ID="" run_setup_gpg_step ""
+  [ "$status" -eq 0 ]
 }
 
 @test "check-updates: Setup GPG keeps the secret key in the keyring of root" {
@@ -8731,7 +8854,7 @@ exit "$rc"
 # ref of the checkout, so this test compares the whole job with the one of check-updates.yml
 @test "validate: the image job is the one of check-updates" {
   local expected
-  run yq '.jobs.image' "$CHECK_UPDATES"
+  run image_job "$CHECK_UPDATES"
   [ "$status" -eq 0 ]
   [ "$output" != "null" ]
   expected="$output"
@@ -8884,7 +9007,7 @@ EOF
 @test "workflows: the image job checks the attestation of the archive of the pinned release" {
   local dir="$BATS_TEST_TMPDIR/runner" archive=aurtomator-1.2.0.tar.gz
   run yq -o=json -I=0 '[.jobs.image.steps[].name]' "$CHECK_UPDATES"
-  [ "$output" = '["Check the pin","Check the release","Check the attestation","Checkout","Read image"]' ]
+  [ "$output" = '["Check the pin","Check the release","Check the attestation","Checkout","Read image","Export the public key","Upload the public key"]' ]
   run yq -o=json -I=0 '.jobs.image.steps[] | select(.name == "Check the attestation") | [.if, .env]' "$CHECK_UPDATES"
   [ "$output" = '["github.repository != job.workflow_repository",{"REPO":"${{ job.workflow_repository }}","SHA":"${{ job.workflow_sha }}","TAG":"${{ steps.release.outputs.tag }}","GH_TOKEN":"${{ github.token }}"}]' ]
   run yq '.jobs.image.steps[] | select(.name == "Check the release") | .id' "$CHECK_UPDATES"

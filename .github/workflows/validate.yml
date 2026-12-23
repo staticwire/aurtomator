@@ -220,7 +220,7 @@ jobs:
           if [[ -d maintainers && ! -L maintainers ]]; then
             count=$(find maintainers -mindepth 1 -maxdepth 1 -printf . | wc -c)
             if ((count > 256)); then
-              echo "::error::maintainers/ holds $count entries, past the 256 that publish takes"
+              echo "::error::maintainers/ holds $count entries, past the 256 that verify takes"
               exit 1
             fi
           fi

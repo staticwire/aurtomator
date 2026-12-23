@@ -97,35 +97,21 @@ strategy=$(pkg_get "$PKG_FILE" .strategy)
 base=$(prepared_base "$PREPARED") || exit 1
 rm -f -- "${PREPARED}/synced"
 
-# Print 1 when the AUR head is an own commit by the key of fingerprint $1, and nothing when it is not;
-# fails when git or gpg fails
-head_own() {
-  local commit rc=0
-  commit=$(GNUPGHOME="${tmp_dir}/signers" aur_own_commit "$aur_dir" "$head" "$1") || rc=$?
-  ((rc == 0 || rc == 2)) || return 1
-  [[ "$commit" != "$head" ]] || echo 1
-}
-
 # Write to <prepared-dir>/others the commits of others under the push on the AUR head, at pkgrel $1 of version $3
 # or of the update, for the issue of the run; with $2, under an own head alone, setting own_head
 own_head=""
 write_others() {
-  local others line own parent from=$head version=${3:-$VERSION} is_own=""
-  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  local line parent version=${3:-$VERSION}
   rm -f -- "${PREPARED}/others"
-  # Own heads right on base are the push of an earlier attempt, and with $2 the push of a run that
-  # lost its YAML commit; both list the commits under their parent
-  if [[ -n "${2:-}" || "$head" != "$base" ]] && parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") &&
-    [[ -n "${2:-}" || "$parent" == "$base" ]]; then
-    is_own=$(head_own "$own") || return 1
-  fi
-  if [[ -n "$is_own" ]]; then
-    from=$parent
+  if [[ -n "$head_own" ]]; then
+    # Own heads right on base are the push of an earlier attempt, and with $2 the push of a run that
+    # lost its YAML commit; both list the commits under their parent
+    parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || return 0
+    [[ -n "${2:-}" || "$parent" == "$base" ]] || return 0
     own_head=1
   elif [[ -n "${2:-}" ]]; then
     return 0
   fi
-  others=$(aur_others "$aur_dir" "$from" "${tmp_dir}/signers" "$own") || return 1
   [[ -n "$others" ]] || return 0
   log_warn "The AUR repo of $PKG_NAME has commits by others since the last push of aurtomator"
   while IFS= read -r line; do
@@ -140,13 +126,19 @@ AUR_SSH_LINK_DIR=""
 [[ -z "${TMPDIR:-}" || "$TMPDIR" == /* ]] || export TMPDIR="$PWD/$TMPDIR"
 tmp_dir=$(mktemp -d)
 # Failed writes of the YAML leave it unchanged, so the next run finds the push
-trap 'pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
+trap 'rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 aur_git_ssh || exit 1
 log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "ssh://aur@aur.archlinux.org/${PKG_NAME}.git" "$aur_dir" --no-checkout || exit 1
 aur_reanchor "$aur_dir" --no-checkout
+
+# End as an update whose AUR repo has another head than the jobs before publish found
+aur_moved() {
+  log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
+  exit 3
+}
 
 head=$(git -C "$aur_dir" rev-parse HEAD)
 # Heads past base with the tree that a push of an earlier attempt commits go on to the path of the
@@ -157,10 +149,30 @@ if [[ "$head" != "$base" ]]; then
     tree=$(prepared_tree "$aur_dir" "$PREPARED" "$base") || exit 1
   fi
   head_tree=$(git -C "$aur_dir" rev-parse "$head^{tree}") || exit 1
-  if [[ "$tree" != "$head_tree" ]]; then
-    log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
-    exit 3
-  fi
+  [[ "$tree" == "$head_tree" ]] || aur_moved
+fi
+
+# aur-log of verify-pkg.sh says whose commit the head is and lists the commits of others: gpg reads no signature of
+# the AUR where the agents of the push run
+seen=""
+if [[ -f "${PREPARED}/aur-log" && ! -L "${PREPARED}/aur-log" ]]; then
+  seen=$(head -n 1 -- "${PREPARED}/aur-log") || exit 1
+  others=$(tail -n +2 -- "${PREPARED}/aur-log") || exit 1
+fi
+if [[ ! "$seen" =~ ^[0-9a-f]{40}$'\t'(own|other)$ ]]; then
+  log_err "Prepared aur-log is missing or its first line names no AUR commit with own or other"
+  exit 1
+fi
+head_own=""
+[[ "$seen" != *$'\t'own ]] || head_own=1
+if [[ "$head" != "${seen%$'\t'*}" ]]; then
+  # Commits right on that head with the prepared files by the author of the runs are the push of an earlier attempt
+  parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || parent=""
+  [[ "$parent" == "${seen%$'\t'*}" ]] || aur_moved
+  by_author=$(aur_by_author "$aur_dir" "$head") || exit 1
+  [[ -n "$by_author" ]] || aur_moved
+  [[ -z "$head_own" ]] || others=""
+  head_own=1
 fi
 
 # === CHECK AND PUSH ===
@@ -185,7 +197,7 @@ final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final
 # version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
   local day
-  day=$(aur_head_day "$aur_dir" "$head" "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
+  day=$(aur_commit_day "$aur_dir" "$head" "$head_own") || return 1
   pkg_set "$YML" .last_updated "$day"
 }
 if ((handed_rc == 0)); then
@@ -295,7 +307,8 @@ fi
 # Succeeds when the head, other than accept_moved.aur of the move, is an own commit at the pkgver of its parent with
 # another pkgrel and the prepared PKGBUILD apart from pkgrel: the rebuild of a run whose YAML commit is missing
 rebuild_pushed() {
-  local seen parent parent_ver parent_rel aur_rel own is_own
+  local seen parent parent_ver parent_rel aur_rel
+  [[ -n "$head_own" ]] || return 1
   seen=$(pkg_get "$PKG_FILE" '.accept_moved.aur // ""') || exit 1
   [[ "$seen" =~ ^[0-9a-f]{40}$ && "$head" != "$seen" && "$aur_version" == "$VERSION" ]] || return 1
   parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || return 1
@@ -304,9 +317,6 @@ rebuild_pushed() {
   parent_rel=$(_plain_value "${tmp_dir}/PKGBUILD.parent" pkgrel) || exit 1
   aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
   [[ "$parent_ver" == "$VERSION" && "$parent_rel" != "$aur_rel" ]] || return 1
-  own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || exit 1
-  is_own=$(head_own "$own") || exit 1
-  [[ -n "$is_own" ]] || return 1
   sed 's/^pkgrel=.*/pkgrel=/' "$aur_files/PKGBUILD" >"${tmp_dir}/PKGBUILD.aur" || exit 1
   sed 's/^pkgrel=.*/pkgrel=/' "${PREPARED}/PKGBUILD" >"${tmp_dir}/PKGBUILD.new" || exit 1
   cmp -s "${tmp_dir}/PKGBUILD.aur" "${tmp_dir}/PKGBUILD.new"

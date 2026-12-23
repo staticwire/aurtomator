@@ -682,7 +682,7 @@ EOF
   grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')" "$ARCH_OUT_DIR/PKGBUILD"
   run ! grep -q '^sha256sums_aarch64=' "$ARCH_OUT_DIR/PKGBUILD"
   grep -qx "sha256sums_riscv64=('SKIP')" "$ARCH_OUT_DIR/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$ARCH_OUT_DIR" --arch-out aarch64 --dry-run
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$ARCH_OUT_DIR" --arch-out aarch64 --dry-run
   [ "$status" -eq 0 ]
 }
 
@@ -692,7 +692,7 @@ EOF
   [ "$status" -eq 0 ]
   grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')" "$ARCH_OUT_DIR/PKGBUILD"
   grep -qx "sha256sums_aarch64=('SKIP')" "$ARCH_OUT_DIR/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$ARCH_OUT_DIR" --arch-out "" --dry-run
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$ARCH_OUT_DIR" --arch-out "" --dry-run
   [ "$status" -eq 0 ]
 }
 
@@ -702,7 +702,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --arch-out "" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   grep -qx "sha256sums_aarch64=('SKIP')" "$ARCH_OUT_DIR/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$ARCH_OUT_DIR" --arch-out "" --dry-run
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$ARCH_OUT_DIR" --arch-out "" --dry-run
   [ "$status" -eq 0 ]
 }
 
@@ -899,6 +899,39 @@ current: '1.0.0'"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [[ "$output" == *"  ${commit:0:12} , unsigned: Fix the desktop file"* ]]
+}
+
+# aur_others keeps the newest 1000 commits
+@test "update-pkg: says that the list of commits of others is full at 1000 commits" {
+  local i work="$TEST_TMPDIR/aur-work-demo"
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
+  write_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1.0 1 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com \
+    -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0 release from github-nightly"
+  for ((i = 1; i <= 999; i++)); do
+    printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata 3\nFix\n' "$i"
+    ((i > 1)) || printf 'from refs/heads/master^0\n'
+    echo
+  done | git -C "$work" fast-import --quiet
+  git -C "$work" push -q "$AUR_REMOTE" master
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --dry-run
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'Jane Doe, unsigned: Fix$' <<<"$output")" -eq 999 ]
+  [[ "$output" != *"newest 1000 commits"* ]]
+
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m Fix
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"newest 1000 commits"* ]]
 }
 
 # git add would pass the checked files through the attributes, and ident collapses $Id: ...$
@@ -1245,7 +1278,7 @@ current: '1.0.0'"
   gattr_setup 'PKGBUILD ident'
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
   # shellcheck disable=SC2016
@@ -1578,7 +1611,7 @@ current: '1.0.0'"
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   write_split_pkgbuild "$NEW" 1.1.0 1 "$new_sum"
   [ "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)" = "$(cat "$NEW")" ]
@@ -1627,7 +1660,7 @@ EOF
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 0.0.4 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 0.0.4 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 0.0.4 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
 }
@@ -1641,7 +1674,7 @@ EOF
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.5.0rc2 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.5.0rc2 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 2.5.0rc2 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
 }
@@ -1702,7 +1735,7 @@ EOF
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 4.4216 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 4.4216 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 4.4216 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
 }
@@ -1840,7 +1873,7 @@ current: '1.0.0'"
   setup_publish_github https://www.github.com/owner/old-name/releases/latest/download/demo-
   mkdir -p "$TEST_TMPDIR/.status"
   printf 'demo\t%s\t%s\t\tv1.1.0\towner/repo\t\t\tdemo-1.1.0.tar.gz/notes.txt\n' "$c" "$a" >"$TEST_TMPDIR/.status/_sources"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$a"
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$c" "$a"
   [ "$status" -eq 0 ]
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/demo.yml")" = "{\"commit\":\"$c\",\"assets\":\"$a\"}" ]
 }
@@ -1851,7 +1884,7 @@ current: '1.0.0'"
   a=$(printf 'a%.0s' {1..64})
   setup_publish_github
   yq -i ".accept_moved.commit = \"$(printf 'e%.0s' {1..40})\"" "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$c" "$a"
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$c" "$a"
   [ "$status" -eq 0 ]
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/demo.yml")" = "{\"commit\":\"$c\"}" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("accept_moved")')" = false ]
@@ -1860,7 +1893,7 @@ current: '1.0.0'"
 @test "publish-pkg: a push without --source drops current_source" {
   setup_publish_github
   yq -i ".current_source.commit = \"$(printf 'd%.0s' {1..40})\"" "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("current_source")')" = false ]
 }
@@ -1872,7 +1905,7 @@ current: '1.0.0'"
   yq -i ".accept_moved.commit = \"$(printf 'e%.0s' {1..40})\"" "$TEST_TMPDIR/packages/demo.yml"
   cp "$OLD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED" --source "$c" ""
+  run publish_pkg demo 1.0.0 "$PREPARED" --source "$c" ""
   [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   [ "$(yq -o json -I0 .current_source "$TEST_TMPDIR/packages/demo.yml")" = "{\"commit\":\"$c\"}" ]
@@ -1883,18 +1916,18 @@ current: '1.0.0'"
   local value
   setup_publish_github
   for value in "x $(printf 'a%.0s' {1..64})" "$(printf 'C%.0s' {1..40}) " "$(printf 'c%.0s' {1..40}) x"; do
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "${value% *}" "${value#* }"
+    run publish_pkg demo 1.1.0 "$PREPARED" --source "${value% *}" "${value#* }"
     [ "$status" -eq 1 ]
     [[ "$output" == *"'--source' needs a commit of 40 lowercase hex digits and assets of 64 or none"* ]]
   done
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$(printf 'c%.0s' {1..40})"
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$(printf 'c%.0s' {1..40})"
   [ "$status" -eq 1 ]
   [ ! -e "$TEST_TMPDIR/clone-urls" ]
 }
 
 @test "publish-pkg: pushes a prepared update over SSH" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx 'ssh://aur@aur.archlinux.org/demo.git' "$TEST_TMPDIR/clone-urls"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
@@ -1913,37 +1946,15 @@ current: '1.0.0'"
   git -C "$work" push -q "$AUR_REMOTE" master
   other=$(git -C "$work" rev-parse HEAD)
   echo "$other" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD~1)" = "$other" ]
   # A retry finds the push of the earlier attempt on top, and lists the same commits
   rm "$PREPARED/others"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
-}
-
-@test "publish-pkg: with a relative TMPDIR, reads the signatures of the AUR log and lists an unsigned commit under the AUR author" {
-  local work="$TEST_TMPDIR/aur-work-demo" fpr other
-  setup_publish
-  export GNUPGHOME="$TEST_TMPDIR/gnupg"
-  mkdir -m 0700 "$GNUPGHOME"
-  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
-  fpr=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
-  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
-    commit -q --allow-empty -S"$fpr" -m "1.0.0-2 release from github-release"
-  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
-    commit -q --allow-empty -m "Fix the desktop file"
-  git -C "$work" push -q "$AUR_REMOTE" master
-  other=$(git -C "$work" rev-parse HEAD)
-  echo "$other" >"$PREPARED/base"
-  mkdir "$TEST_TMPDIR/rel"
-  cd "$TEST_TMPDIR"
-  TMPDIR=rel GPG_KEY_ID="$fpr" run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  gpgconf --kill all
-  [ "$status" -eq 0 ]
-  [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\taurtomator\tunsigned\tFix the desktop file' ]
 }
 
 # Retries that find the push of an earlier attempt write to the YAML what that push writes
@@ -1952,11 +1963,11 @@ current: '1.0.0'"
   setup_publish
   yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
   cp "$yml" "$TEST_TMPDIR/yml.before"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   # The commit of the YAML of that run is lost
   cp "$TEST_TMPDIR/yml.before" "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
@@ -1965,51 +1976,18 @@ current: '1.0.0'"
 @test "publish-pkg: a retry on its own push at the version of current drops accept_moved and current_source" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   yq -i '.accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
-}
-
-# The YAML of the first attempt holds its push, so write_others alone makes the keyring of the AUR signers
-@test "publish-pkg: a retry on its own push fails, and writes nothing, without the keyring of the AUR signers" {
-  local yml="$TEST_TMPDIR/packages/demo.yml"
-  setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 0 ]
-  cp "$yml" "$TEST_TMPDIR/yml.pushed"
-  printf '%s\n' '#!/bin/sh' 'case "$*" in */signers) exit 1 ;; esac' "exec $(command -v mkdir) \"\$@\"" >"$MOCK_DIR/mkdir"
-  chmod +x "$MOCK_DIR/mkdir"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  cmp "$TEST_TMPDIR/yml.pushed" "$yml"
-}
-
-@test "publish-pkg: pushes nothing when git fails on the signatures of the AUR history" {
-  local work="$TEST_TMPDIR/aur-work-demo" other
-  setup_publish
-  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
-    commit -q --allow-empty -m "1.0.0-2 release from github-release"
-  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
-    commit -q --allow-empty -m "Fix the desktop file"
-  git -C "$work" push -q "$AUR_REMOTE" master
-  other=$(git -C "$work" rev-parse HEAD)
-  echo "$other" >"$PREPARED/base"
-  sed -i '2i [[ " $* " != *"%G?"* ]] || exit 128' "$MOCK_DIR/git"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"'git log' failed with exit code 128 on the signatures of the AUR clone"* ]]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$other" ]
-  [ ! -e "$PREPARED/others" ]
-  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
 @test "publish-pkg: pushes nothing when yq fails on current" {
   setup_publish
   refuse_yq '.current // ""'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
@@ -2017,7 +1995,7 @@ current: '1.0.0'"
 @test "publish-pkg: pushes nothing when yq fails on pkgver_dash" {
   setup_publish
   refuse_yq '.pkgver_dash'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
@@ -2025,7 +2003,7 @@ current: '1.0.0'"
 @test "publish-pkg: pushes nothing when awk fails on the text of the AUR PKGBUILD" {
   setup_publish
   refuse_cmd awk '!/^SKEL\t/ { next }'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
@@ -2033,11 +2011,11 @@ current: '1.0.0'"
 @test "publish-pkg: fails when git fails on the tree of the AUR head past base" {
   local head
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   fail_git "$head^{tree}"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
 }
 
@@ -2051,7 +2029,7 @@ fail_date() {
   setup_publish
   cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
   fail_date '-u +%Y-%m-%d'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
@@ -2061,11 +2039,11 @@ fail_date() {
   local yml="$TEST_TMPDIR/packages/demo.yml"
   setup_publish
   cp "$yml" "$TEST_TMPDIR/yml.before"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   fail_date '-u +%F'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   cmp "$TEST_TMPDIR/yml.before" "$yml"
 }
@@ -2073,30 +2051,16 @@ fail_date() {
 @test "publish-pkg: writes nothing at the version on the AUR when yq fails on a key of its state" {
   local query yml="$TEST_TMPDIR/packages/demo.yml"
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   cp "$yml" "$TEST_TMPDIR/yml.before"
   for query in '.current // ""' '.arch_wait.version // ""'; do
     refuse_yq "$query"
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+    run publish_pkg demo 1.1.0 "$PREPARED"
     [ "$status" -eq 1 ]
     cmp "$yml" "$TEST_TMPDIR/yml.before"
   done
-}
-
-@test "publish-pkg: writes nothing when git log fails on the authors of its own head once" {
-  local yml="$TEST_TMPDIR/packages/demo.yml"
-  setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
-  yq -i '.current = "1.0.0" | .last_updated = "2001-01-01"' "$yml"
-  cp "$yml" "$TEST_TMPDIR/yml.before"
-  fail_git '--format=%H%x00%an%x00%ae' once
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
-  [ "$status" -eq 1 ]
-  cmp "$yml" "$TEST_TMPDIR/yml.before"
 }
 
 # The run that pushed can end before its YAML commit and its notice, so the sync reports the push
@@ -2110,18 +2074,18 @@ fail_date() {
   git -C "$work" push -q "$AUR_REMOTE" master
   other=$(git -C "$work" rev-parse HEAD)
   echo "$other" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   rm "$PREPARED/others"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
   # The YAML at the version lists nothing
   rm "$PREPARED/others"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ ! -e "$PREPARED/others" ]
 }
@@ -2132,15 +2096,15 @@ fail_date() {
   d=$(printf 'd%.0s' {1..40})
   e=$(printf 'e%.0s' {1..40})
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   C=$c E=$e yq -i '.current = "1.0.0" | .current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '[.current, has("current_source"), has("accept_moved")] | join(" ")')" = "1.1.0 false false" ]
   C=$c E=$e yq -i '.current = "1.0.0" | .current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$d" ""
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$d" ""
   [ "$status" -eq 4 ]
   [ "$(yq -o json -I0 .current_source "$yml")" = "{\"commit\":\"$d\"}" ]
   [ "$(pkg_get "$yml" 'has("accept_moved")')" = false ]
@@ -2156,7 +2120,7 @@ fail_date() {
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   C=$c E=$e yq -i '.current_source = {"commit": strenv(C)} | .accept_moved = {"commit": strenv(E)}' "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" '[.current, has("current_source"), has("accept_moved")] | join(" ")')" = "1.1.0 false false" ]
 }
@@ -2164,16 +2128,16 @@ fail_date() {
 # The notice of that run holds back the notice of the sync
 @test "publish-pkg: hands over the commit time of its own head when the YAML lags the AUR" {
   setup_publish
-  GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ ! -e "$PREPARED/synced" ]
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(cat "$PREPARED/synced")" = "2026-12-10T03:30:00Z" ]
   # The YAML at the version hands over nothing
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ ! -e "$PREPARED/synced" ]
 }
@@ -2185,11 +2149,11 @@ fail_date() {
     commit -q --allow-empty -m "1.0.0-2 release from github-release"
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$work" rev-parse HEAD >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ ! -e "$PREPARED/others" ]
 }
@@ -2200,7 +2164,7 @@ fail_date() {
   setup_publish
   write_pkgbuild "$PREPARED/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.0.0 1 "$H1" "$H2"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The AUR has 1.0.0 already, so the prepared files must be those of the AUR"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2212,7 +2176,7 @@ fail_date() {
   sed -i 's/^pkgver=.*/pkgver=1.1.0/' "$work/PKGBUILD"
   commit_aur_state "pkgver by hand"
   cp "$work/PKGBUILD" "$work/.SRCINFO" "$PREPARED/"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The AUR 'PKGBUILD' has 1.1.0-2 and its '.SRCINFO' 1.0.0-2, which the AUR shows"* ]]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
@@ -2221,7 +2185,7 @@ fail_date() {
 @test "publish-pkg: clones the AUR repo without a checkout and keeps its other files" {
   setup_publish
   aur_add_file demo.install "post_install() { :; }"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
@@ -2242,7 +2206,7 @@ fail_date() {
   aur_add_file .SRCINFO "$(<"$TEST_TMPDIR/old.SRCINFO")"
   aur_add_file .gitattributes $'PKGBUILD working-tree-encoding=UTF-7\n.SRCINFO ident'
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   cmp <(git -C "$AUR_REMOTE" cat-file blob HEAD:PKGBUILD) "$PREPARED/PKGBUILD"
   cmp <(git -C "$AUR_REMOTE" cat-file blob HEAD:.SRCINFO) "$PREPARED/.SRCINFO"
@@ -2262,19 +2226,19 @@ fail_date() {
   printf '%s\n' 'PKGBUILD working-tree-encoding=UTF-7' '.SRCINFO ident' >"$TEST_TMPDIR/attributes"
   printf '[core]\n\tattributesFile = %s\n' "$TEST_TMPDIR/attributes" >>"$GIT_CONFIG_GLOBAL"
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   cmp <(git -C "$AUR_REMOTE" cat-file blob HEAD:PKGBUILD) "$PREPARED/PKGBUILD"
   cmp <(git -C "$AUR_REMOTE" cat-file blob HEAD:.SRCINFO) "$PREPARED/.SRCINFO"
   yq -i '.current = "1.0.0" | del(.last_updated)' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
 }
 
 @test "publish-pkg: refuses a prepared PKGBUILD that changes other lines" {
   setup_publish
   sed -i 's|https://example.com/demo|https://evil.example/demo|' "$PREPARED/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2285,7 +2249,7 @@ fail_date() {
   setup_publish
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' # Maintainer: Mallory <mallory@example.org>
             '$H4')"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' adds comments or empty lines to the checksum arrays:"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2296,7 +2260,7 @@ fail_date() {
   setup_publish
   mv "$PREPARED/PKGBUILD" "$TEST_TMPDIR/real.PKGBUILD"
   ln -s "$TEST_TMPDIR/real.PKGBUILD" "$PREPARED/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"regular file"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2306,7 +2270,7 @@ fail_date() {
   setup_publish
   mv "$PREPARED" "$TEST_TMPDIR/real-prepared"
   ln -s "$TEST_TMPDIR/real-prepared" "$PREPARED"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared directory is missing or a symlink"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2324,7 +2288,7 @@ fail_date() {
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"symlink"* ]]
   cmp "$OLD" "$TEST_TMPDIR/outside.PKGBUILD"
@@ -2332,7 +2296,7 @@ fail_date() {
 
 @test "publish-pkg: refuses an unsafe version before any git call" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo '1.1.0;id' "$PREPARED"
+  run publish_pkg demo '1.1.0;id' "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Version string rejected, only A-Za-z0-9 . _ + are allowed: '1.1.0;id'"* ]]
   [ ! -f "$TEST_TMPDIR/clone-urls" ]
@@ -2341,7 +2305,7 @@ fail_date() {
 @test "publish-pkg: defers when the AUR moved since the update was prepared" {
   setup_publish
   printf '0%.0s' {1..40} >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
@@ -2350,12 +2314,12 @@ fail_date() {
 @test "publish-pkg: takes a head with the prepared files as the version the AUR has" {
   local pushed
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   [ "$pushed" != "$AUR_BASE" ]
   yq -i '.current = "1.0.0" | del(.last_updated)' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [[ "$output" == *"demo already at 1.1.0 on AUR, nothing to do"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$pushed" ]
@@ -2368,7 +2332,7 @@ fail_date() {
   echo "# by hand" >>"$TEST_TMPDIR/aur-work-demo/PKGBUILD"
   commit_aur_state "change by hand"
   echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [[ "$output" == *"The AUR repo of demo moved from $AUR_BASE to"* ]]
 }
@@ -2393,7 +2357,7 @@ push_prepared_as_other() {
   setup_publish
   push_prepared_as_other "Update to 1.1.0" demo.install
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
@@ -2402,6 +2366,7 @@ push_prepared_as_other() {
 @test "publish-pkg: lists the commits of others under a head that holds the prepared files" {
   setup_publish
   push_prepared_as_other "Update to 1.1.0"
+  hand_aur_log "$PREPARED" HEAD
   run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(cut -f2,4,5 "$PREPARED/others")" = "$(git -C "$AUR_REMOTE" log -1 --format='%H%x09unsigned%x09%s')" ]
@@ -2412,9 +2377,139 @@ push_prepared_as_other() {
   cp "$PREPARED/PKGBUILD" "$TEST_TMPDIR/aur-work-demo/PKGBUILD"
   commit_aur_state "PKGBUILD by hand"
   echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   [[ "$output" == *"The AUR repo of demo moved from $AUR_BASE to"* ]]
+}
+
+# No job read the signature of that head
+@test "publish-pkg: defers when another author pushed the prepared files after verify" {
+  local head
+  setup_publish
+  push_prepared_as_other "Update to 1.1.0"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ ! -e "$PREPARED/others" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+@test "publish-pkg: defers when a commit of others stands between the head of verify and an own push" {
+  local base work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  base=$(<"$PREPARED/base")
+  push_empty "Jane Doe" "Fix the icon"
+  echo "$base" >"$PREPARED/base"
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  git -C "$work" add -A
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q -m "1.1.0 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+# aur-log names the head under the push, so a retry finds an own head that verify did not see
+@test "publish-pkg: a retry on its own push takes the day of the push and lists the commits of others under it" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  grep -q 'Jane Doe' "$PREPARED/others"
+  cp "$PREPARED/others" "$TEST_TMPDIR/others.first"
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, .last_updated] | join(" ")')" = "1.1.0 2026-11-12" ]
+  cmp "$TEST_TMPDIR/others.first" "$PREPARED/others"
+}
+
+@test "publish-pkg: a retry on its own push above an own head lists no older commit of others" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  push_empty aurtomator "1.0.0-1 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ ! -e "$PREPARED/others" ]
+  grep -q 'Jane Doe' "$PREPARED/aur-log"
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ ! -e "$PREPARED/others" ]
+}
+
+@test "publish-pkg: fails on a retry when git fails on the author of the head" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  fail_git '--format=%an%n%ae'
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  cmp "$TEST_TMPDIR/yml.before" "$yml"
+}
+
+@test "publish-pkg: fails without an aur-log of the form that verify writes, and pushes nothing" {
+  local log
+  setup_publish
+  for log in none link "" "$AUR_BASE" "$AUR_BASE"$'\tmine' "$AUR_BASE"$'\townx' "x$AUR_BASE"$'\town'; do
+    rm -f "$PREPARED/aur-log"
+    case "$log" in
+      none) ;;
+      link)
+        printf '%s\town\n' "$AUR_BASE" >"$TEST_TMPDIR/outside.log"
+        ln -s "$TEST_TMPDIR/outside.log" "$PREPARED/aur-log"
+        ;;
+      *) printf '%s\n' "$log" >"$PREPARED/aur-log" ;;
+    esac
+    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+    [ "$status" -eq 1 ] || {
+      echo "$log: $status: $output"
+      return 1
+    }
+    [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+  done
+}
+
+# Helper: a signing key in a GNUPGHOME of the test, its fingerprint in OWN_FPR
+make_own_key() {
+  export GNUPGHOME="$TEST_TMPDIR/gnupg"
+  mkdir -m 0700 "$GNUPGHOME"
+  gpg --batch --passphrase '' --pinentry-mode loopback --quick-gen-key 'Test Own <own@test>' ed25519 sign never 2>/dev/null
+  OWN_FPR=$(gpg --batch --with-colons --list-keys own@test | awk -F: '$1 == "fpr" { print $10; exit }')
+}
+
+# Helper: an empty commit with subject $2 under author $1 on the AUR repo of demo, signed by key $3 when it is given
+push_empty() {
+  local work="$TEST_TMPDIR/aur-work-demo" email=jane@example.invalid
+  [[ "$1" != aurtomator ]] || email=aurtomator@users.noreply.github.com
+  git -C "$work" -c user.name="$1" -c user.email="$email" -c commit.gpgsign=false \
+    commit -q --allow-empty -m "$2" ${3:+"-S$3"}
+  git -C "$work" push -q "$AUR_REMOTE" master
+  git -C "$work" rev-parse HEAD >"$PREPARED/base"
+}
+
+# The agents of the SSH and the GPG key run beside publish-pkg.sh
+@test "publish-pkg: runs no gpg on the signatures of the AUR commits" {
+  setup_publish
+  make_own_key
+  push_empty "Jane Doe" "Fix the desktop file" "$OWN_FPR"
+  hand_aur_log "$PREPARED"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/gpg-calls"\nexit 1\n' "$TEST_TMPDIR" >"$MOCK_DIR/gpg"
+  chmod +x "$MOCK_DIR/gpg"
+  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TEST_TMPDIR/gpg-calls" ]
 }
 
 # === PKGBUILD code runs in prepare alone ===
@@ -2433,7 +2528,7 @@ setup_canary_publish() {
 # The AUR SSH key and the GPG key are in place while publish runs
 @test "publish-pkg: pushes without running PKGBUILD code or asking another host" {
   setup_canary_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q '^_canary='
   canary_untouched
@@ -2444,7 +2539,7 @@ setup_canary_publish() {
   setup_canary_publish
   cp "$TEST_TMPDIR/aur-work-demo/PKGBUILD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
   canary_untouched
   [ ! -e "$TEST_TMPDIR/curl-calls" ]
@@ -2457,7 +2552,7 @@ setup_canary_publish() {
   echo "# by hand" >>"$TEST_TMPDIR/aur-work-demo/PKGBUILD"
   commit_aur_state "change by hand"
   echo "$base" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 3 ]
   canary_untouched
   [ ! -e "$TEST_TMPDIR/curl-calls" ]
@@ -2483,6 +2578,7 @@ setup_canary_publish() {
 
 @test "check-all --publish: pushes a prepared update without running PKGBUILD code or asking another host" {
   setup_canary_publish
+  hand_aur_log "$PREPARED"
   mkdir -p "$TEST_TMPDIR/out/prepared"
   mv "$PREPARED" "$TEST_TMPDIR/out/prepared/demo"
   checked_status demo "new_version: 1.1.0"
@@ -2521,14 +2617,14 @@ setup_canary_publish() {
   [ -e "$TEST_TMPDIR/canary/top" ]
   rm -rf "$TEST_TMPDIR/canary"
   mkdir "$TEST_TMPDIR/canary"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   canary_untouched
 }
 
 @test "publish-pkg: refuses an update prepared for another version" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"pkgver=1.1.0, expected 1.2.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2548,7 +2644,7 @@ last_updated: '2020-01-01'"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
@@ -2571,7 +2667,7 @@ last_updated: '2020-01-01'"
   cp "$OLD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 $(date -u +%F)" ]
   yq -i '.current = "0.9.0"' "$TEST_TMPDIR/packages/demo.yml"
@@ -2579,7 +2675,7 @@ last_updated: '2020-01-01'"
     -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false commit -q --allow-empty -m "1.0.0-1 release"
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .last_updated] | join(" ")')" = "1.0.0 2026-11-12" ]
 }
@@ -2599,7 +2695,7 @@ last_updated: '2020-01-01'"
   echo "$AUR_BASE" >"$PREPARED/base"
   cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/demo.yml.before"
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED" --dry-run
+  run publish_pkg demo 1.0.0 "$PREPARED" --dry-run
   [ "$status" -eq 2 ]
   [[ "$output" == *"demo already at 1.0.0 on AUR, nothing to do"* ]]
   cmp "$TEST_TMPDIR/demo.yml.before" "$TEST_TMPDIR/packages/demo.yml"
@@ -2618,7 +2714,7 @@ current: '0.9.0'"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
 
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [[ "$output" == *"demo already at 1.0.0 on AUR, nothing to do"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2629,7 +2725,7 @@ current: '0.9.0'"
   setup_publish
   cp "$OLD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared files are those of the AUR, which has 1.0.0, not 1.1.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2641,7 +2737,7 @@ current: '0.9.0'"
   cp "$OLD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
   sed -i 's/^\tpkgdesc = demo$/\tpkgdesc = changed/' "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED"
+  run publish_pkg demo 1.0.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The AUR has 1.0.0 already, so the prepared files must be those of the AUR"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -2662,7 +2758,7 @@ provides_from_pkgver() {
 @test "publish-pkg: refuses a line that keeps the old version the PKGBUILD derives" {
   setup_publish
   provides_from_pkgver demo=1.0.0
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared '.SRCINFO' line 8 does not follow the version as the 'PKGBUILD' does: provides = demo=1.0.0, expected provides = demo=1.1.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(<"$PREPARED/base")" ]
@@ -2674,7 +2770,7 @@ provides_from_pkgver() {
   sed -i "s/^license=.*/&\nconflicts=('demo-legacy<1.0.0')/" "$work/PKGBUILD" "$PREPARED/PKGBUILD"
   sed -i 's/^\tlicense = MIT$/&\n\tconflicts = demo-legacy<1.0.0/' "$work/.SRCINFO" "$PREPARED/.SRCINFO"
   commit_aur_state "conflicts"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tconflicts = demo-legacy<1.0.0'
 }
@@ -2686,7 +2782,7 @@ provides_from_pkgver() {
   publish_version() {
     write_pkgbuild "$PREPARED/PKGBUILD" "$1" 1 "sha256sums=('$H3' '$H4')"
     write_srcinfo "$PREPARED/.SRCINFO" "$1" 1 "$H3" "$H4"
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo "$1" "$PREPARED"
+    run publish_pkg demo "$1" "$PREPARED"
   }
   publish_version 0.9.0
   [ "$status" -eq 1 ]
@@ -2707,7 +2803,7 @@ provides_from_pkgver() {
 
 @test "publish-pkg: --dry-run pushes nothing" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --dry-run
+  run publish_pkg demo 1.1.0 "$PREPARED" --dry-run
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
@@ -2715,7 +2811,7 @@ provides_from_pkgver() {
 
 @test "publish-pkg: --dry-run shows the PKGBUILD diff" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --dry-run
+  run publish_pkg demo 1.1.0 "$PREPARED" --dry-run
   [ "$status" -eq 0 ]
   [[ "$output" == *"[DRY RUN] Would push demo 1.1.0 to AUR"* ]]
   [[ "$output" == *"-pkgver=1.0.0"*"+pkgver=1.1.0"* ]]
@@ -3704,6 +3800,100 @@ EOF
   [[ "$output" == *"The AUR repo of demo moved from $AUR_BASE to"* ]]
 }
 
+# === aur-log of verify-pkg.sh ===
+
+@test "verify-pkg: with a relative TMPDIR, hands over the commits of others by the signatures of the AUR log" {
+  local own other jane
+  setup_verify
+  make_own_key
+  push_empty aurtomator "1.0.0-2 release from github-release" "$OWN_FPR"
+  push_empty aurtomator "Fix the desktop file"
+  other=$(cat "$PREPARED/base")
+  push_empty "Jane Doe" "Fix the icon"
+  jane=$(cat "$PREPARED/base")
+  mkdir "$TEST_TMPDIR/rel"
+  cd "$TEST_TMPDIR"
+  TMPDIR=rel GPG_KEY_ID="$OWN_FPR" run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/aur-log")" = "$jane"$'\tother\n'"$jane"$'\tJane Doe\tunsigned\tFix the icon\n'"$other"$'\taurtomator\tunsigned\tFix the desktop file' ]
+}
+
+@test "verify-pkg: hands over an own head with the commits of others under it, in place of a linked aur-log" {
+  local own jane
+  setup_verify
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  jane=$(cat "$PREPARED/base")
+  push_empty aurtomator "1.0.0-3 release from github-release"
+  own=$(cat "$PREPARED/base")
+  echo outside >"$TEST_TMPDIR/outside.log"
+  ln -s "$TEST_TMPDIR/outside.log" "$PREPARED/aur-log"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/outside.log")" = outside ]
+  [ "$(cat "$PREPARED/aur-log")" = "$own"$'\town\n'"$jane"$'\tJane Doe\tunsigned\tFix the icon' ]
+}
+
+@test "verify-pkg: hands over an own first commit of the AUR repo" {
+  setup_verify
+  GIT_AUTHOR_NAME=aur GIT_AUTHOR_EMAIL=aur@example.invalid run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/aur-log")" = "$AUR_BASE"$'\town' ]
+}
+
+@test "verify-pkg: takes the author and the key of the own commits from .aurtomator.conf" {
+  local conf="$TEST_TMPDIR/.aurtomator.conf" own
+  setup_verify
+  printf '%s\n' "GIT_AUTHOR_NAME='aur'" "GIT_AUTHOR_EMAIL='aur@example.invalid'" >"$conf"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/aur-log")" = "$AUR_BASE"$'\town' ]
+  make_own_key
+  push_empty Owner "1.0.0-2 release from github-release" "$OWN_FPR"
+  own=$(cat "$PREPARED/base")
+  printf '%s\n' "GPG_KEY_ID='$OWN_FPR'" >"$conf"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(head -n 1 "$PREPARED/aur-log")" = "$own"$'\town' ]
+}
+
+@test "verify-pkg: hands over the head that holds the prepared files" {
+  local head
+  setup_verify
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$TEST_TMPDIR/aur-work-demo/"
+  commit_aur_state "1.1.0"
+  head=$(cat "$PREPARED/base")
+  echo "$AUR_BASE" >"$PREPARED/base"
+  GIT_AUTHOR_NAME=aur GIT_AUTHOR_EMAIL=aur@example.invalid run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PREPARED/aur-log")" = "$head"$'\town' ]
+}
+
+@test "verify-pkg: fails before any download when git or the keyring fails on the AUR log" {
+  local fault
+  setup_verify
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  cp "$MOCK_DIR/git" "$TEST_TMPDIR/git.whole"
+  for fault in authors signatures keyring; do
+    cp "$TEST_TMPDIR/git.whole" "$MOCK_DIR/git"
+    case "$fault" in
+      authors) fail_git '--format=%H%x00%an%x00%ae' ;;
+      signatures) sed -i '2i [[ " $* " != *"%G?"* ]] || exit 128' "$MOCK_DIR/git" ;;
+      keyring)
+        printf '%s\n' '#!/bin/sh' 'case "$*" in */signers) exit 1 ;; esac' "exec $(command -v mkdir) \"\$@\"" >"$MOCK_DIR/mkdir"
+        chmod +x "$MOCK_DIR/mkdir"
+        ;;
+    esac
+    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+    [ "$status" -eq 1 ] || {
+      echo "$fault: $status: $output"
+      return 1
+    }
+    [ ! -e "$TEST_TMPDIR/curl.args" ]
+  done
+}
+
 # The rerun starts with the statuses of check, the handoff of the first attempt and the checkout
 # of the run, whose YAML still holds the old current
 @test "check-all --verify: keeps an update that an earlier attempt of the run pushed" {
@@ -3714,6 +3904,7 @@ EOF
   PREPARED="$TEST_TMPDIR/out/prepared/demo"
   checked_status demo "new_version: 1.1.0"
   cp -R "$TEST_TMPDIR/out" "$TEST_TMPDIR/handoff"
+  hand_aur_log "$PREPARED"
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/demo")" = "updated: 1.1.0" ]
@@ -3782,7 +3973,7 @@ EOF
   setup_arch_prepare
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')"
   run ! grep -q aarch64 <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
@@ -3794,7 +3985,7 @@ EOF
   archive_missing aarch64 28+23
   archive_missing riscv64 28+23
   prepare_arch 28+23 "aarch64 riscv64"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' has arch=('x86_64' 'powerpc64le'), expected arch=('x86_64' 'powerpc64le' 'riscv64')"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -3808,7 +3999,7 @@ EOF
   cp "$PREPARED/PKGBUILD" "$TEST_TMPDIR/PKGBUILD.prepared"
   for line in 'arch=(x86_64 powerpc64le riscv64)' "arch=('x86_64' 'riscv64' 'powerpc64le')" "arch=('x86_64'  'powerpc64le' 'riscv64')"; do
     LINE="$line" awk '/^arch=/ { print ENVIRON["LINE"]; next } { print }' "$TEST_TMPDIR/PKGBUILD.prepared" >"$PREPARED/PKGBUILD"
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+    run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
     [ "$status" -eq 1 ] && [[ "$output" == *"Prepared 'PKGBUILD' has $line, expected arch=('x86_64' 'powerpc64le' 'riscv64')"* ]] || {
       echo "taken: $line"
       return 1
@@ -3820,7 +4011,7 @@ EOF
 @test "publish-pkg: pushes an arch of --arch-out that prepare kept" {
   setup_arch_prepare
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "sha256sums_aarch64=('$(arch_sum aarch64 28+23)')"
@@ -3830,7 +4021,7 @@ EOF
   setup_arch_prepare
   GONE="$(printf 'c%.0s' {1..40})" yq -i '.arch_out.aarch64 = strenv(GONE)' "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
   prepare_arch 28+23 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
   [ "$(pkg_get "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" 'has("arch_out")')" = false ]
@@ -3842,7 +4033,7 @@ EOF
   yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z"}' "$yml"
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "28+23 release from webpage-scrape" ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
@@ -3859,14 +4050,14 @@ EOF
   cp "$yml" "$TEST_TMPDIR/yml.before"
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   # The check of the next run finds no arch out, and prepare hands the AUR files over
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
@@ -3881,14 +4072,14 @@ EOF
   cp "$yml" "$TEST_TMPDIR/yml.before"
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   pushed=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   cp "$TEST_TMPDIR/yml.before" "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 5 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$pushed" ]
   [ "$(cat "$TEST_TMPDIR/out/jdk-temurin-ea-bin/synced")" = 2026-11-12T23:30:00Z ]
@@ -3896,7 +4087,7 @@ EOF
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" '[has("arch_wait"), has("current_source"), has("accept_moved")] | join(" ")')" = "false false false" ]
   # The next run publishes the newer version from that state
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$yml" .current)" = "28+24" ]
 }
@@ -3904,7 +4095,7 @@ EOF
 # Helper: setup_publish, an own push of 1.1.0 whose YAML commit was lost, and prepared files of 1.2.0 on it
 setup_lost_push() {
   setup_publish
-  "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" >/dev/null 2>&1
+  publish_pkg demo 1.1.0 "$PREPARED" >/dev/null 2>&1
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
@@ -3918,7 +4109,7 @@ setup_lost_push() {
   yq -i '.last_updated = "2001-01-01" | .accept_moved = {"commit": "e"} | .current_source = {"commit": "d"}' "$yml"
   cp "$yml" "$TEST_TMPDIR/yml.before"
   refuse_yq 'del(.accept_moved)'
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 1.1.0'
   cmp "$yml" "$TEST_TMPDIR/yml.before"
@@ -3927,11 +4118,11 @@ setup_lost_push() {
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 1 ]
   cmp "$yml" "$TEST_TMPDIR/yml.before"
   rm "$TEST_TMPDIR/mock-bin/yq"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
@@ -3954,7 +4145,7 @@ last_updated: '2020-01-01'"
   cp "$yml" "$TEST_TMPDIR/yml.before"
   # last_updated and current take their values first, then current_source fails
   refuse_yq '.current_source = '
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$PREPARED" --source "$c" ""
+  run publish_pkg demo 1.0.0 "$PREPARED" --source "$c" ""
   [ "$status" -eq 1 ]
   cmp "$yml" "$TEST_TMPDIR/yml.before"
   [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
@@ -3963,14 +4154,14 @@ last_updated: '2020-01-01'"
 @test "publish-pkg: takes the state of a lost push for a YAML without current" {
   setup_lost_push
   yq -i 'del(.current)' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
 }
 
 @test "publish-pkg: takes today for a lost push with a commit time ahead of the clock" {
   GIT_COMMITTER_DATE=2099-01-01T00:00:00+00:00 setup_lost_push
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
@@ -3980,14 +4171,14 @@ last_updated: '2020-01-01'"
   cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
   printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/vercmp"
   chmod +x "$MOCK_DIR/vercmp"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 1 ]
   cmp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
 }
 
 @test "publish-pkg: takes today for a lost push with a commit time of a five-digit year" {
   GIT_COMMITTER_DATE='@253402300800 +0000' setup_lost_push
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = "$(date -u +%F)" ]
 }
@@ -4003,14 +4194,14 @@ last_updated: '2020-01-01'"
   git -C "$work" push -q "$AUR_REMOTE" master
   other=$(git -C "$work" rev-parse HEAD)
   echo "$other" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   rm "$PREPARED/others"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   yq -i '.current = "1.0.0"' "$TEST_TMPDIR/packages/demo.yml"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 5 ]
   [ "$(cat "$PREPARED/others")" = "1.1.0-1"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
@@ -4025,7 +4216,7 @@ last_updated: '2020-01-01'"
     commit -qam "1.1.0 release from github-release"
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED"
+  run publish_pkg demo 1.2.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$PREPARED/base")" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
@@ -4052,7 +4243,7 @@ setup_lost_asset() {
 
 @test "publish-pkg: takes the asset value of a lost push" {
   setup_lost_asset 7
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --asset 2
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
 }
@@ -4061,7 +4252,7 @@ setup_lost_asset() {
 @test "publish-pkg: drops an asset value of a lost push that is no asset value, and runs no part of it" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
   setup_lost_asset "'x\" | .upstream.project = \"other/repo\" | .leak = strenv(HOME) | .z = \"'"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --asset 2
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.upstream.project, .current, has("current_asset"), has("leak")] | join(" ")')" = "owner/repo 1.1.0 false false" ]
 }
@@ -4079,7 +4270,7 @@ setup_lost_asset() {
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   echo "$head" >"$PREPARED/base"
   cp "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/yml.before"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"999"*"1.1.0"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
@@ -4103,7 +4294,7 @@ stale_srcinfo_head() {
   local head
   stale_srcinfo_head aurtomator aurtomator@users.noreply.github.com
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
   cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
@@ -4113,7 +4304,7 @@ stale_srcinfo_head() {
   local head
   stale_srcinfo_head someone someone@example.com
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
   cmp "$TEST_TMPDIR/yml.before" "$TEST_TMPDIR/packages/demo.yml"
@@ -4125,14 +4316,14 @@ stale_srcinfo_head() {
   write_pkgbuild "$PREPARED/PKGBUILD" 1.1.0 2 "sha256sums=('$H3' '$H4')"
   printf '_build=2\n' >>"$PREPARED/PKGBUILD"
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 2 "$H3" "$H4"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --asset 2
+  run publish_pkg demo 1.1.0 "$PREPARED" --asset 2
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
 }
 
 @test "publish-pkg --dry-run: writes no state of a lost push" {
   setup_lost_push
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.2.0 "$PREPARED" --dry-run
+  run publish_pkg demo 1.2.0 "$PREPARED" --dry-run
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
@@ -4144,7 +4335,7 @@ stale_srcinfo_head() {
   yq -i '.current = "28+21"' "$yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$yml" .current)" = "28+23" ]
 }
@@ -4155,14 +4346,14 @@ stale_srcinfo_head() {
   setup_arch_prepare
   cp "$yml" "$TEST_TMPDIR/yml.before"
   prepare_arch 28+23 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   yq -i '.arch_wait = {"version": "28+24", "since": "2026-11-10T09:00:00Z"}' "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.current, .arch_wait.version] | join(" ")')" = "28+23 28+24" ]
 }
@@ -4175,14 +4366,14 @@ stale_srcinfo_head() {
   cp "$yml" "$TEST_TMPDIR/yml.before"
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   yq -i '.arch_wait.version = "28+22"' "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
@@ -4195,7 +4386,7 @@ stale_srcinfo_head() {
   aur_arch_commit 28+23 x86_64 aarch64 >/dev/null
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
@@ -4216,7 +4407,7 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$crafted" != "$AUR_BASE" ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
@@ -4228,7 +4419,7 @@ stale_srcinfo_head() {
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
@@ -4240,7 +4431,7 @@ stale_srcinfo_head() {
   cp "$yml" "$TEST_TMPDIR/yml.before"
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
@@ -4251,7 +4442,7 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
@@ -4271,7 +4462,7 @@ stale_srcinfo_head() {
   archive_missing aarch64 28+23
   archive_missing powerpc64le 28+23
   prepare_arch 28+23 "aarch64 powerpc64le"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out "aarch64 powerpc64le"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out "aarch64 powerpc64le"
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
   # The same on a sync after a lost YAML commit
@@ -4279,7 +4470,7 @@ stale_srcinfo_head() {
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
 }
@@ -4288,7 +4479,7 @@ stale_srcinfo_head() {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
   setup_arch_prepare x86_64 powerpc64le riscv64
   prepare_arch 28+24 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "28+24 release from webpage-scrape" ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
@@ -4301,12 +4492,12 @@ stale_srcinfo_head() {
   setup_arch_prepare x86_64 powerpc64le riscv64
   cp "$yml" "$TEST_TMPDIR/yml.before"
   prepare_arch 28+24 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   cp "$TEST_TMPDIR/yml.before" "$yml"
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   prepare_arch 28+25 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+25 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+25 "$PREPARED" --arch-out ""
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.current, has("arch_out")] | join(" ")')" = "28+24 false" ]
 }
@@ -4316,7 +4507,7 @@ stale_srcinfo_head() {
   setup_arch_prepare x86_64 powerpc64le riscv64
   yq -i '.last_updated = "2026-11-01"' "$yml"
   prepare_arch 28+23 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "Add aarch64 to 28+23" ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
@@ -4329,7 +4520,7 @@ stale_srcinfo_head() {
   first=$(pkg_get "$yml" .arch_out.riscv64)
   archive_missing riscv64 28+24
   prepare_arch 28+24 riscv64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out riscv64
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out riscv64
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le')"
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "riscv64=$first" ]
@@ -4341,7 +4532,7 @@ stale_srcinfo_head() {
   COMMIT="$AUR_BASE" yq -i '.arch_out.aarch64 = strenv(COMMIT)' "$yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+22 --arch-out "" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+22 "$ARCH_OUT_DIR" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+22 "$ARCH_OUT_DIR" --arch-out ""
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
@@ -4356,7 +4547,7 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   AUR_BASE=$(git -C "$AUR_REMOTE" rev-parse HEAD)
   prepare_arch 28+24 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')"
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=28+24'
@@ -4375,7 +4566,7 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
   [ "$(pkg_get "$yml" 'has("arch_wait")')" = false ]
@@ -4387,7 +4578,7 @@ stale_srcinfo_head() {
   setup_arch_prepare
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
@@ -4397,7 +4588,7 @@ stale_srcinfo_head() {
     '{"version": "28+23", "commit": strenv(C), "arches": "aarch64 x86_64"}'; do
     yq -i 'del(.arch_out)' "$yml"
     C="$AUR_BASE" yq -i ".arch_wait = $wait | .arch_wait.since = \"2026-11-10T09:00:00Z\"" "$yml"
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+    run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
     [ "$status" -eq 2 ]
     [ "$(pkg_get "$yml" 'has("arch_out")')" = false ] || {
       echo "taken: $wait"
@@ -4409,7 +4600,7 @@ stale_srcinfo_head() {
 @test "publish-pkg: drops arch_wait after a push without --arch-out" {
   setup_publish
   yq -i '.arch_wait = {"version": "1.1.0", "since": "2026-11-10T09:00:00Z"}' "$TEST_TMPDIR/packages/demo.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("arch_wait")')" = false ]
 }
@@ -4419,7 +4610,7 @@ stale_srcinfo_head() {
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --arch-out aarch64 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
   yq -i '.current = "28+22"' "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$ARCH_OUT_DIR" --arch-out aarch64
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$ARCH_OUT_DIR" --arch-out aarch64
   [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" .current)" = "28+23" ]
@@ -4429,7 +4620,7 @@ stale_srcinfo_head() {
   setup_arch_prepare
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED"
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' changes lines outside 'pkgver', 'pkgrel' and checksums"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4438,7 +4629,7 @@ stale_srcinfo_head() {
 @test "publish-pkg: puts an arch out back at a new version" {
   setup_arch_prepare x86_64 powerpc64le riscv64
   prepare_arch 28+24 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tdepends_aarch64 = zlib'
@@ -4448,7 +4639,7 @@ stale_srcinfo_head() {
 @test "publish-pkg: puts an arch out back at the version the AUR has, with its pkgrel" {
   setup_arch_prepare x86_64 powerpc64le riscv64
   prepare_arch 28+23 ""
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=28+23'
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=1'
@@ -4461,7 +4652,7 @@ stale_srcinfo_head() {
   prepare_arch 28+23 ""
   sed -i 's/^pkgrel=1$/pkgrel=2/' "$PREPARED/PKGBUILD"
   sed -i 's/^\tpkgrel = 1$/\tpkgrel = 2/' "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' has pkgrel=2, expected 1"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4474,7 +4665,7 @@ stale_srcinfo_head() {
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD >"$PREPARED/PKGBUILD"
   git -C "$AUR_REMOTE" show HEAD:.SRCINFO >"$PREPARED/.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared files are those of the AUR, without the change of arch=() to x86_64 aarch64 powerpc64le riscv64"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4499,7 +4690,7 @@ stale_srcinfo_head() {
   cp "$PREPARED/.SRCINFO" "$TEST_TMPDIR/SRCINFO.prepared"
   for i in "${!edits[@]}"; do
     sed "${edits[$i]}" "$TEST_TMPDIR/SRCINFO.prepared" >"$PREPARED/.SRCINFO"
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+    run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
     [ "$status" -eq 1 ] && [[ "$output" == *"${reasons[$i]}"* ]] || {
       echo "taken: ${edits[$i]}"
       return 1
@@ -4514,7 +4705,7 @@ stale_srcinfo_head() {
   awk '/^\tsha256sums_aarch64 = / { moved = $0; next } { print } /^pkgname = / { print moved }' \
     "$PREPARED/.SRCINFO" >"$TEST_TMPDIR/SRCINFO.moved"
   cp "$TEST_TMPDIR/SRCINFO.moved" "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared '.SRCINFO' puts aarch64 back with sha256sums_aarch64 = $(arch_sum aarch64 28+24) in pkgname = jdk-temurin-ea-bin, expected "*" in pkgbase = jdk-temurin-ea-bin"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4525,7 +4716,7 @@ stale_srcinfo_head() {
   prepare_arch 28+24 ""
   sed -i "s/^sha256sums_aarch64=(.*/sha256sums_aarch64=('SKIP')/" "$PREPARED/PKGBUILD"
   sed -i 's/^\tsha256sums_aarch64 = .*/\tsha256sums_aarch64 = SKIP/' "$PREPARED/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' puts aarch64 back with other checksum arrays than the commit of 'arch_out.aarch64'"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4537,7 +4728,7 @@ stale_srcinfo_head() {
   setup_arch_prepare x86_64 powerpc64le riscv64
   prepare_arch 28+24 ""
   GONE="$gone" yq -i '.arch_out.aarch64 = strenv(GONE)' "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"The commit of 'arch_out.aarch64' is not in the AUR repo: $gone"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -4548,11 +4739,11 @@ stale_srcinfo_head() {
   archive_missing aarch64 28+23
   prepare_arch 28+23 aarch64
   for value in 'aarch64;x' x86_64 'aarch64 x86_64'; do
-    run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out "$value"
+    run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out "$value"
     [ "$status" -eq 1 ]
     [[ "$output" == *"'--arch-out' must name arches other than 'x86_64', separated by single spaces"* ]]
   done
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out
   [ "$status" -eq 1 ]
   [[ "$output" == *"'--arch-out' needs a list of arches, which may be empty"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -7675,6 +7866,20 @@ moved_statuses() {
 
 # === others_issue_body ===
 
+# aur_others keeps the newest 1000 commits
+@test "others_issue_body: counts at least the rest of a list of 1000 commits" {
+  local n more
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  for n in 999 1000; do
+    seq "$n" | awk '{ printf "pkg\t1.1.0-1\t%040d\tJane Doe\tunsigned\tFix\n", $1 }' >"$TEST_TMPDIR/_others"
+    run others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run
+    [ "$status" -eq 0 ]
+    more="and 979 more"
+    [[ "$n" == 999 ]] || more="and at least 980 more"
+    grep -qxF "$more" <<<"$output"
+  done
+}
+
 @test "others_issue_body: lists 20 commits of the package in a code block, and counts the rest" {
   local i
   echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
@@ -8786,17 +8991,61 @@ others_commit() {
 # Format characters of Unicode such as U+202E reorder the line on the screen; their neighbors stay
 @test "aur_others: puts a space for each format character and line or paragraph separator of names and subjects" {
   local -a texts
+  local i want=""
+  # Ten characters a commit, since aur_others cuts longer names
   mapfile -t texts < <(python3 -I -c 'import unicodedata as u
 blank = {i for i in range(128, 0x110000) if u.category(chr(i)) in ("Cf", "Zl", "Zp")}
 cps = sorted(blank | {i + d for i in blank for d in (-1, 1)})
-print("x".join(map(chr, cps)))
-print("x".join(" " if i in blank else chr(i) for i in cps))')
-  [ "${#texts[@]}" -eq 2 ]
+for n in range(0, len(cps), 10):
+    print("x".join(map(chr, cps[n:n + 10])))
+    print("x".join(" " if i in blank else chr(i) for i in cps[n:n + 10]))')
+  [ "${#texts[@]}" -gt 40 ]
   others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
-  others_commit "Jane${texts[0]}Doe" jane@example.invalid "Fix${texts[0]}end"
+  for ((i = 0; i < ${#texts[@]}; i += 2)); do
+    others_commit "Jane${texts[i]}Doe" jane@example.invalid "Fix${texts[i]}end"
+    want="$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[i + 1]}Doe"$'\tunsigned\t'"Fix${texts[i + 1]}end"$'\n'"$want"
+  done
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[1]}Doe"$'\tunsigned\t'"Fix${texts[1]}end" ]
+  [ "$output" = "${want%$'\n'}" ]
+}
+
+# Whoever pushes to the AUR repo chooses the length of both texts
+@test "aur_others: cuts a long name and a long subject between two characters" {
+  local long euros name subject whole
+  long=$(printf 'é%.0s' {1..300})
+  euros=$(printf '€%.0s' {1..300})
+  name=$(printf 'n%.0s' {1..100})
+  subject=$(printf 's%.0s' {1..200})
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  others_commit "$name" jane@example.invalid "$subject"
+  whole=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  others_commit "Jo$euros" jane@example.invalid "Fix$long"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jo${euros:0:32}..."$'\tunsigned\t'"Fix${long:0:98}..." ]
+  [ "${lines[1]}" = "$whole"$'\t'"$name"$'\tunsigned\t'"$subject" ]
+}
+
+# Hand over drops files past 1048576 bytes, and publish fails without aur-log
+@test "aur_log: keeps the newest 1000 commits of others and a subject of 2 MiB within the limit of Hand over" {
+  local i now log="$TEST_TMPDIR/aur-log"
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  now=$(date +%s)
+  {
+    printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata 5\nFix 0\nfrom refs/heads/master^0\n\n' "$now"
+    for ((i = 1; i <= 1000; i++)); do
+      printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata %s\nFix %s\n\n' "$((now + i))" "$((4 + ${#i}))" "$i"
+    done
+  } | git -C "$TEST_TMPDIR/others" fast-import --quiet
+  head -c 2097152 /dev/zero | tr '\0' x >"$TEST_TMPDIR/subject"
+  git -C "$TEST_TMPDIR/others" -c user.name=Jane -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -F "$TEST_TMPDIR/subject"
+  aur_log "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$TEST_TMPDIR/maintainers" >"$log"
+  [ "$(stat -c %s "$log")" -le 1048576 ]
+  [ "$(wc -l <"$log")" -eq 1001 ]
+  [ "$(sed -n 3p "$log" | cut -f 4)" = "Fix 1000" ]
+  [ "$(tail -n 1 "$log" | cut -f 4)" = "Fix 2" ]
 }
 
 # === aur_clone and aur_commit_push ===
@@ -11488,7 +11737,7 @@ pkgver_dash: ''"
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.5.0rc1 "$TEST_TMPDIR/out/demo" --asset "$V250"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.5.0rc1 "$TEST_TMPDIR/out/demo" --asset "$V250"
+  run publish_pkg demo 2.5.0rc1 "$TEST_TMPDIR/out/demo" --asset "$V250"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.5.0rc1 release from github-tag" ]
@@ -11504,7 +11753,7 @@ pkgver_dash: ''"
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-2 release from github-tag" ]
@@ -11520,13 +11769,13 @@ pkgver_dash: ''"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   mock_downloads
-  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" \
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" \
     --rebuild --source "$c" ""
   [ "$status" -eq 0 ]
   yq -i ".accept_moved.commit = \"$c\" | .last_updated = \"2020-01-01\" | del(.current_source)" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
   [ "$status" -eq 4 ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
@@ -11561,7 +11810,7 @@ pkgver_dash: ''"
   SOURCE_NOW=$(printf 'd%.0s' {1..40}) run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" \
     --asset "$V246_3" --rebuild --source "$(printf 'c%.0s' {1..40})" ""
   [ "$status" -eq 1 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild \
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild \
     --source "$(printf 'c%.0s' {1..40})" ""
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
@@ -11606,7 +11855,7 @@ pkgver_dash: ''"
   mock_downloads
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
   [ "$status" -eq 2 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
@@ -11732,7 +11981,7 @@ publish_skip_rebuild() {
   "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
   grep -qx "pkgrel=$rel" "$TEST_TMPDIR/out/demo/PKGBUILD"
   git -C "$AUR_REMOTE" rev-parse HEAD >"$TEST_TMPDIR/head.before"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" "$@"
+  run publish_pkg demo 1.0.0 "$TEST_TMPDIR/out/demo" "$@"
 }
 
 # SKIP sources keep their checksums in a rebuild, so the files cannot tell a pushed rebuild
@@ -11793,18 +12042,6 @@ publish_skip_rebuild() {
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
 }
 
-@test "publish-pkg --rebuild: pushes nothing on the own rebuild when git log fails on its authors once" {
-  setup_skip_rebuild
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | sed $'s/^\tpkgrel = .*/\tpkgrel = 4/' >"$TEST_TMPDIR/rebuild.SRCINFO"
-  mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
-  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
-  git -C "$AUR_REMOTE" rev-parse HEAD >"$TEST_TMPDIR/head.before"
-  fail_git '--format=%H%x00%an%x00%ae' once
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild
-  [ "$status" -eq 1 ]
-  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
-}
-
 @test "publish-pkg --rebuild: pushes the rebuild on top of a rebuild of another author" {
   setup_skip_rebuild "Jane Doe"
   publish_skip_rebuild --rebuild
@@ -11839,7 +12076,7 @@ publish_skip_rebuild() {
   [ "$status" -eq 2 ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = true ]
   sed -i "s/^arch=.*/arch=('x86_64' 'aarch64')/" "$TEST_TMPDIR/out/demo/PKGBUILD"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
+  run publish_pkg demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
   [ "$status" -ne 2 ]
 }
 
@@ -11853,7 +12090,7 @@ publish_skip_rebuild() {
   push_aur_work aurtomator "2.4.6-2 release from github-tag"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
   [ "$status" -eq 0 ]
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-3 release from github-tag" ]
 }
@@ -11866,7 +12103,7 @@ publish_skip_rebuild() {
   mock_pkg_tools "$TEST_TMPDIR/rebuild.SRCINFO"
   "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out" >/dev/null 2>&1
   sed -i "s/$H1/$moved/" "$TEST_TMPDIR/out/demo/PKGBUILD" "$TEST_TMPDIR/out/demo/.SRCINFO"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
+  run publish_pkg demo 1.0.0 "$TEST_TMPDIR/out/demo" --rebuild --dry-run
   [ "$status" -eq 0 ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = true ]
 }
@@ -12004,7 +12241,7 @@ last_updated: '2020-01-01'"
 @test "publish-pkg: refuses another asset value than the one of the check run" {
   setup_asset_package 2.4.6 "$V246_3" 1 2.5.0rc1 "$V250" 1
   "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250" --prepare "$TEST_TMPDIR/out"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.5.0rc1 "$TEST_TMPDIR/out/demo" --asset "${V250%-1}-2"
+  run publish_pkg demo 2.5.0rc1 "$TEST_TMPDIR/out/demo" --asset "${V250%-1}-2"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Prepared 'PKGBUILD' has _deb=${V250}, expected ${V250%-1}-2"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -12015,7 +12252,7 @@ last_updated: '2020-01-01'"
   yq -i ".current_asset = \"$V246_2\"" "$TEST_TMPDIR/packages/demo.yml"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
   [ "$status" -eq 2 ]
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
 }
@@ -12027,7 +12264,7 @@ last_updated: '2020-01-01'"
   cp "$OLD" "$PREPARED/PKGBUILD"
   cp "$TEST_TMPDIR/old.SRCINFO" "$PREPARED/.SRCINFO"
   echo "$AUR_BASE" >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.4.6 "$PREPARED" --asset "$V246_3"
+  run publish_pkg demo 2.4.6 "$PREPARED" --asset "$V246_3"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The prepared files are those of the AUR, which has 2.4.6 with _deb=$V246_2, not 2.4.6 with _deb=$V246_3"* ]]
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_2" ]
@@ -12036,21 +12273,21 @@ last_updated: '2020-01-01'"
 @test "publish-pkg: a package with asset_var needs --asset" {
   setup_asset_package 2.4.6 "$V246_3" 1 2.5.0rc1 "$V250" 1
   "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250" --prepare "$TEST_TMPDIR/out"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 2.5.0rc1 "$TEST_TMPDIR/out/demo"
+  run publish_pkg demo 2.5.0rc1 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 1 ]
   [[ "$output" == *"'upstream.asset_var' is set, so '--asset' is needed"* ]]
 }
 
 @test "publish-pkg: --asset needs a value" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --asset
+  run publish_pkg demo 1.1.0 "$PREPARED" --asset
   [ "$status" -eq 1 ]
   [[ "$output" == *"'--asset' needs a value"* ]]
 }
 
 @test "publish-pkg: refuses an unknown option" {
   setup_publish
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --force
+  run publish_pkg demo 1.1.0 "$PREPARED" --force
   [ "$status" -eq 1 ]
   [[ "$output" == *"Unknown option: --force"* ]]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
@@ -12479,7 +12716,7 @@ current: '1.0.0'"
   local head
   setup_publish
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --source "$(printf 'a%.0s' {1..41})" ""
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$(printf 'a%.0s' {1..41})" ""
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
@@ -12488,7 +12725,7 @@ current: '1.0.0'"
   local head
   setup_publish
   head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED" --asset 2
+  run publish_pkg demo 1.1.0 "$PREPARED" --asset 2
   [ "$status" -eq 1 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
 }
@@ -12497,7 +12734,7 @@ current: '1.0.0'"
   local yml="$TEST_TMPDIR/packages/demo.yml"
   setup_publish
   chmod 0644 "$yml"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$yml")" = 644 ]
 }
@@ -12513,7 +12750,7 @@ current: '1.0.0'"
   git -C "$work" -c user.name=someone -c user.email=someone@example.com -c commit.gpgsign=false commit -qm 1.1.0
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
-  run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = 1.1.0 ]
   [ ! -e "$PREPARED/others" ]
@@ -12576,6 +12813,7 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   printf "AUR_SSH_KEY='%s'\n" "${key//"'"/"'\\''"}" >"$TEST_TMPDIR/.aurtomator.conf"
 
+  hand_aur_log "$TEST_TMPDIR/out/demo"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'

@@ -34,7 +34,7 @@ graph LR
     U[your repository<br/>package YAMLs<br/>calling workflow on schedule] --> R[aurtomator at the pinned SHA<br/>reusable check-updates.yml]
     R -->|for each package| K[check job, read-only token<br/>run strategy<br/>decide the run]
     K -->|new version| B[prepare job, no secrets<br/>clone AUR repo<br/>sed pkgver<br/>updpkgsums<br/>makepkg --printsrcinfo]
-    B --> V[verify job, no secrets<br/>download the sources<br/>check the checksums]
+    B --> V[verify job, no keys<br/>download the sources<br/>check the checksums]
     V --> C[publish job<br/>check the prepared files<br/>git push to AUR]
     K -->|README or statistics change only| C
     C --> E[update-readme.sh, record-events.sh<br/>commit badges, statistics + package table]
@@ -42,7 +42,7 @@ graph LR
     C --> D
 ```
 
-Your repository holds one YAML per package, which names its upstream source, and calls the aurtomator pipeline. The first job runs the strategies and decides the run. For new versions, a job without secrets clones the AUR repository, bumps `pkgver` and regenerates checksums and `.SRCINFO`, since PKGBUILDs are code. Another job without secrets downloads the sources and checks the checksums, and the job that pushes checks the result once more. [Limitations](#limitations) lists the PKGBUILD lines that aurtomator changes. Packages that start failing get an issue, and so do failed runs.
+Your repository holds one YAML per package, which names its upstream source, and calls the aurtomator pipeline. The first job runs the strategies and decides the run. For new versions, a job without secrets clones the AUR repository, bumps `pkgver` and regenerates checksums and `.SRCINFO`, since PKGBUILDs are code. Another job without keys downloads the sources and checks the checksums, and the job that pushes checks the result once more. [Limitations](#limitations) lists the PKGBUILD lines that aurtomator changes. Packages that start failing get an issue, and so do failed runs.
 
 ## Quick start
 

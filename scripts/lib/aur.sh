@@ -154,7 +154,7 @@ aur_signers() {
     if [[ -L "$2" || ! -d "$2" ]]; then
       log_warn "maintainers/ is a link or no directory, so the AUR commits of its keys open the notice"
     else
-      # publish gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
+      # verify gets the first 256 key files by name from run-as-builder, and the names of other entries stay out of the log
       nul_fields paths find_sorted "$2" -mindepth 1 -maxdepth 1 || return 1
       for path in "${paths[@]}"; do
         if [[ "${path##*/}" =~ ^${PGP_FPR_RE}\.asc$ && -f "$path" && ! -L "$path" ]]; then
@@ -187,13 +187,9 @@ aur_signers() {
   printf '%s\n' "$own"
 }
 
-# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3, expired keys
-# too, else in a log without signatures of $3 the first of the AUR author; exit code 2 when revoked keys made them all
-aur_own_commit() {
-  local name email ident
-  local -a list chunk
-  local i j found own="" named="" signed=""
-  git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+# Print the name and the email of the author of the AUR pushes, a line each, as git writes them in a commit of clone $1
+aur_author() {
+  local ident email
   # git drops blanks, <, > and some punctuation at the ends of the author it writes in a commit
   ident=$(GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}" \
     git -C "$1" var GIT_AUTHOR_IDENT) || {
@@ -201,15 +197,36 @@ aur_own_commit() {
     return 1
   }
   ident=${ident% * *}
-  name=${ident%% <*}
   email=${ident#*<}
-  email=${email%>}
+  printf '%s\n%s\n' "${ident%% <*}" "${email%>}"
+}
+
+# Print 1 when commit $2 of AUR clone $1 names the author of the AUR pushes, whatever its signature, and nothing when
+# it does not; fails when git fails
+aur_by_author() {
+  local author made
+  author=$(aur_author "$1") || return 1
+  made=$(pgp_git -C "$1" log -1 --format=%an%n%ae "$2") || {
+    log_err "'git log' failed with exit code $? on the author of the AUR head"
+    return 1
+  }
+  [[ "$made" != "$author" ]] || echo 1
+}
+
+# Print the newest own commit from $2 of AUR clone $1: the first with a good signature of fingerprint $3, expired keys
+# too, else in a log without signatures of $3 the first of the AUR author; exit code 2 when revoked keys made them all
+aur_own_commit() {
+  local author
+  local -a list chunk
+  local i j found own="" named="" signed=""
+  git -C "$1" rev-parse --verify --quiet "$2^{commit}" >/dev/null || return 1
+  author=$(aur_author "$1") || return 1
   nul_fields list pgp_git -C "$1" log -z --format='%H%x00%an%x00%ae' "$2" || {
     log_err "'git log' failed with exit code $? on the authors of the AUR clone"
     return 1
   }
   for ((i = 0; i + 2 < ${#list[@]}; i += 3)); do
-    [[ "${list[i + 1]}" != "$name" || "${list[i + 2]}" != "$email" ]] || {
+    [[ "${list[i + 1]}"$'\n'"${list[i + 2]}" != "$author" ]] || {
       named=${list[i]}
       break
     }
@@ -243,17 +260,23 @@ aur_commit_time() {
   TZ=UTC0 pgp_git -C "$1" log -1 --format=%cd --date="format-local:$3" "$2"
 }
 
-# Print the UTC day that dates commit $2 of AUR clone $1 for the cooldown, with keyring $3 and maintainers/ directory $4
-# for the signers: the day of the commit when it is an own commit, today at the latest, else today
-aur_head_day() {
-  local day today own commit head rc=0
-  today=$(date -u +%F) || return 1
-  own=$(aur_signers "$3" "$4") || return 1
-  commit=$(GNUPGHOME="$3" aur_own_commit "$1" "$2" "$own") || rc=$?
+# Print 1 when commit $2 of AUR clone $1 is an own commit by keyring $3 and fingerprint $4, and nothing when it is
+# not; fails when git or gpg fails
+aur_commit_own() {
+  local own commit rc=0
+  commit=$(git -C "$1" rev-parse "$2^{commit}") || return 1
+  own=$(GNUPGHOME="$3" aur_own_commit "$1" "$commit" "$4") || rc=$?
   ((rc == 0 || rc == 2)) || return 1
-  head=$(git -C "$1" rev-parse "$2^{commit}") || return 1
+  [[ "$own" != "$commit" ]] || echo 1
+}
+
+# Print the UTC day that dates commit $2 of AUR clone $1 for the cooldown: the day of an own commit, which $3
+# marks with any text, today at the latest, else today
+aur_commit_day() {
+  local day today
+  today=$(date -u +%F) || return 1
   day=$today
-  if [[ "$commit" == "$head" ]]; then
+  if [[ -n "$3" ]]; then
     day=$(aur_commit_time "$1" "$2" %Y-%m-%d) || return 1
     # git prints an empty day or a year of five digits for some commit times
     valid_date "$day" || day=$today
@@ -261,6 +284,18 @@ aur_head_day() {
   fi
   printf '%s\n' "$day"
 }
+
+# Print the day of aur_commit_day for commit $2 of AUR clone $1, with keyring $3 and maintainers/ directory $4 for
+# the signers
+aur_head_day() {
+  local own is_own
+  own=$(aur_signers "$3" "$4") || return 1
+  is_own=$(aur_commit_own "$1" "$2" "$3" "$own") || return 1
+  aur_commit_day "$1" "$2" "$is_own"
+}
+
+# Lines of aur_others at most: with the cuts of its texts, they stay under the 1 MiB that Hand over takes
+AUR_OTHERS_MAX=1000
 
 # Print the commits of others from $2 of AUR clone $1 above the newest own commit, or all when revoked keys made every
 # signature of fingerprint $4: commit, author, signature mark, subject; good signatures on keyring $3 are trusted
@@ -273,7 +308,14 @@ aur_others() {
   [[ -n "$own" || rc -eq 2 ]] || return 0
   [[ -z "$own" ]] || not=(--not "$own")
   pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" "${not[@]}" |
-    LC_ALL=C awk -v RS='\0' '
+    LC_ALL=C awk -v RS='\0' -v max="$AUR_OTHERS_MAX" '
+      # The first bytes of a longer text, without a character cut in its middle
+      function cut(text, bytes) {
+        if (length(text) <= bytes) return text
+        text = substr(text, 1, bytes)
+        sub(/[\300-\377][\200-\277]*$/, "", text)
+        return text "..."
+      }
       BEGIN {
         # Controls, and the format characters and separators of Unicode, such as U+202E and U+2028
         blank = "[\001-\037\177]|\302[\200-\237\255]|\330[\200-\205\234]|\333\235|\334\217|\340\242[\220\221]|" \
@@ -284,6 +326,7 @@ aur_others() {
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
         if (field[2] ~ /^[GU]$/ && (length(field[3]) == 40 || length(field[3]) == 64) && field[3] !~ /[^0-9A-F]/) next
+        if (++n > max) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
         # The key of a signature outside the keyring is the one the signature claims
@@ -291,13 +334,34 @@ aur_others() {
         else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
         else if (key == "") mark = "unverified signature"
         else mark = field[2] == "B" ? "bad signature" : "unverified key " key
-        gsub(blank, " ", field[5])
-        gsub(blank, " ", field[0])
-        printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
+        author = cut(field[5], 100)
+        subject = cut(field[0], 200)
+        gsub(blank, " ", author)
+        gsub(blank, " ", subject)
+        printf "%s\t%s\t%s\t%s\n", field[1], author, mark, subject
       }' || {
     log_err "'git log' failed with exit code $? on the signatures of the AUR clone"
     return 1
   }
+}
+
+# Print aur-log for head $2 of AUR clone $1, with keyring $3 and maintainers/ directory $4 for the signers: the head
+# and own or other, split by a tab, then the lines of aur_others from the head, or from its parent for an own head
+aur_log() {
+  local head from own is_own whose=other others=""
+  head=$(git -C "$1" rev-parse "$2^{commit}") || return 1
+  own=$(aur_signers "$3" "$4") || return 1
+  is_own=$(aur_commit_own "$1" "$head" "$3" "$own") || return 1
+  from=$head
+  if [[ -n "$is_own" ]]; then
+    whose=own
+    from=$(git -C "$1" rev-parse -q --verify "$head^") || from=""
+  fi
+  if [[ -n "$from" ]]; then
+    others=$(aur_others "$1" "$from" "$3" "$own") || return 1
+  fi
+  printf '%s\t%s\n' "$head" "$whose"
+  [[ -z "$others" ]] || printf '%s\n' "$others"
 }
 
 # Commit the index, signed when GPG_KEY_ID is set, and push with 3 attempts AURTOMATOR_RETRY_DELAY

@@ -435,7 +435,7 @@ check_prepared_files "$aur_files" "$aur_dir" "$NEW_VERSION" "$version_dash" \
 
 # Warn of the commits of others under the push, which publish lists in the notice of a run
 warn_others() {
-  local own others hash author mark subject
+  local own others hash author mark subject n=0
   own=$(aur_signers "${tmp_dir}/signers" "${AURTOMATOR_DATA_DIR}/maintainers") || return 1
   others=$(aur_others "$aur_dir" HEAD "${tmp_dir}/signers" "$own") || return 1
   [[ -n "$others" ]] || return 0
@@ -443,7 +443,9 @@ warn_others() {
   # Tabs are IFS whitespace and drop an empty author name, and aur_others leaves no \037 in a field
   while IFS=$'\037' read -r hash author mark subject; do
     log_warn "  ${hash:0:12} $author, $mark: $subject"
+    n=$((n + 1))
   done <<<"${others//$'\t'/$'\037'}"
+  ((n < AUR_OTHERS_MAX)) || log_warn "  The list holds the newest $AUR_OTHERS_MAX commits at most"
 }
 warn_others || exit 1
 

@@ -684,6 +684,10 @@ expired_signature() {
   GPG_KEY_ID="$fpr" run publish_others
   [ "$status" -eq 0 ]
   [ "$output" = "$(lines_of HEAD unsigned HEAD~1 "key $sub revoked")" ]
+  rm -rf "$TEST_TMPDIR/signers"
+  GPG_KEY_ID="$fpr" run aur_log "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$TEST_TMPDIR/maintainers"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\tother\n'"$(lines_of HEAD unsigned HEAD~1 "key $sub revoked")" ]
 }
 
 @test "aur_others: trusts the keys of maintainers/ without GPG_KEY_ID" {
@@ -846,7 +850,7 @@ EOF
   [ ! -e "$TEST_TMPDIR/gpgsm-ran" ]
 }
 
-@test "aur_others: lists the commits of a key whose file of maintainers/ publish refuses" {
+@test "aur_others: lists the commits of a key whose file of maintainers/ verify refuses" {
   local dir="$TEST_TMPDIR/maintainers" elsewhere="$BATS_TEST_TMPDIR/elsewhere" kind
   source "$TEST_TMPDIR/scripts/lib.sh"
   own_commit 1.0.0

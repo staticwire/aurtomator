@@ -431,3 +431,20 @@ locale_needed() {
   fi
   skip "$1"
 }
+
+# Write aur-log of head $2 of AUR_REMOTE, or of the base, into prepared directory $1, as verify hands it over;
+# the test sources lib.sh
+hand_aur_log() {
+  local head ring="$TEST_TMPDIR/verify-signers"
+  head=${2:-$(cat "$1/base")}
+  rm -rf "$ring" "$1/aur-log"
+  PATH="/usr/bin:$PATH" aur_log "$AUR_REMOTE" "$head" "$ring" "$TEST_TMPDIR/maintainers" >"$1/aur-log" 2>/dev/null ||
+    rm "$1/aur-log"
+  pgp_end "$ring"
+}
+
+# Run publish-pkg.sh with the arguments of the call, after a verify that found base at the AUR head
+publish_pkg() {
+  [[ ! -f "$3/base" ]] || hand_aur_log "$3"
+  "$TEST_TMPDIR/scripts/publish-pkg.sh" "$@"
+}
