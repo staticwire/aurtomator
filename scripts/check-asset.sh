@@ -89,7 +89,7 @@ tag_date() {
     object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
     if [[ "$object" =~ ^tag\ ([0-9a-f]{40})$ ]] && ref=$(github_api "${api}/git/tags/${BASH_REMATCH[1]}"); then
       object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
-      date=$(yq -p json -r '.tagger.date // ""' <<<"$ref")
+      date=$(yq -p json -r '.tagger.date // ""' <<<"$ref") || return 1
     fi
   fi
   if [[ ! "$object" =~ ^commit\ ([0-9a-f]{40})$ ]]; then
@@ -101,7 +101,7 @@ tag_date() {
       log_err "Failed to read the commit of tag $1 of ${project}"
       return 1
     fi
-    date=$(yq -p json -r '.committer.date // ""' <<<"$commit")
+    date=$(yq -p json -r '.committer.date // ""' <<<"$commit") || return 1
   fi
   printf '%s\n' "$date"
 }
@@ -118,7 +118,7 @@ wait_start() {
   taken=$tags
   [[ "$strategy" != github-tag ]] || regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""') || return 1
   if [[ "$strategy" == github-tag && -z "$regex" ]]; then
-    taken=$(release_tags "$tags")
+    taken=$(release_tags "$tags") || return 1
   fi
   pairs=$(tag_pkgvers "$PKG_FILE" <<<"$taken") || return 1
   while IFS=$'\t' read -r tag pkgver; do

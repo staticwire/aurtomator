@@ -100,7 +100,7 @@ srcinfo_depends() {
       END {
         if (own_set) { for (i = 1; i <= n_own; i++) print own[i] }
         else { for (i = 1; i <= n_base; i++) print base[i] }
-      }' "$1"
+      }' "$1" || exit 1
   done | sed -E 's/:.*$//; s/[<>=].*$//; s/[[:blank:]]+$//; /^$/d'
 }
 

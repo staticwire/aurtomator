@@ -90,11 +90,14 @@ ${extra}
 EOF
 }
 
-# Command $1 that fails on the calls whose arguments hold $2 and runs the real one for the rest
+# Command $1 that fails with $3, 1 by default, on the calls whose arguments hold $2, or on call $4 of them
+# alone, and runs the real one for the rest
 refuse_cmd() {
-  local real
+  local real calls="$TEST_TMPDIR/$1.calls" each='${#calls[@]}'
   real=$(PATH=${PATH#"$MOCK_DIR:"} command -v "$1")
-  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$2" "$real" >"$MOCK_DIR/$1"
+  : >"$calls"
+  printf '#!/usr/bin/env bash\nif [[ "$*" == *%q* ]]; then\n  echo >>%q\n  mapfile -t calls <%q\n' "$2" "$calls" "$calls" >"$MOCK_DIR/$1"
+  printf '  ((${#calls[@]} != %s)) || exit %d\nfi\nexec %q "$@"\n' "${4:-$each}" "${3:-1}" "$real" >>"$MOCK_DIR/$1"
   chmod +x "$MOCK_DIR/$1"
   hash -r
 }

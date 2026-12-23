@@ -485,7 +485,7 @@ _sdist_headers() {
 _metadata_headers() {
   local LC_ALL=C line header="" folded parts=() name_re='^[!-9;-~]*:' lines
   # Lines end at CR LF, CR or LF as in the email parser of Python, and NUL bytes go before bash warns of them
-  lines=$(LC_ALL=C sed $'s/\\x00//g; s/\r$//; s/\r/\\n/g' "$1")
+  lines=$(LC_ALL=C sed $'s/\\x00//g; s/\r$//; s/\r/\\n/g' "$1") || return 1
   # Pattern trims and substitutions of bash take time that grows with the square of the line, and
   # forks and appends to one string add up over many lines: long lines alone go to sed
   while IFS= read -r line; do
@@ -511,7 +511,7 @@ _metadata_headers() {
           ;;
       esac
       if ((${#line} > 2048)); then
-        line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line")
+        line=$(LC_ALL=C sed $'s/[[:cntrl:]]/ /g; s/\xc2[\x80-\x9f]/ /g' <<<"$line") || return 1
       else
         line=${line//[[:cntrl:]]/ }
         line=${line//$'\xc2'[$'\x80'-$'\x9f']/ }

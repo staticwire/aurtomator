@@ -150,6 +150,15 @@ teardown() {
   done
 }
 
+@test "lib.sh: pkg_asset_var fails when yq fails" {
+  create_test_package "pkg" "github-tag" "upstream:
+  asset_var: _deb"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  refuse_yq .upstream.asset_var
+  run pkg_asset_var "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 1 ]
+}
+
 # A YAML that says no to missing arches would publish without them after 24 hours
 @test "check-update: fails the check of a package whose flag is no boolean" {
   local flag
@@ -1418,6 +1427,16 @@ MOCKCURL
   [ "$output" = $'x86_64\naarch64\npowerpc64le\nriscv64' ]
 }
 
+@test "arch.sh: srcinfo_built fails when awk fails on the arches" {
+  arch_srcinfo "$TEST_TMPDIR/.SRCINFO"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run srcinfo_built "$TEST_TMPDIR/.SRCINFO" "aarch64 armv7h"
+  [ "$output" = aarch64 ]
+  refuse_cmd awk 'arch = /{print'
+  run srcinfo_built "$TEST_TMPDIR/.SRCINFO" "aarch64 armv7h"
+  [ "$status" -eq 1 ]
+}
+
 @test "arch.sh: srcinfo_arch_lines prints the lines of one arch in every section, after the section" {
   local url=https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28+22-ea-beta
   local base='pkgbase = jdk-temurin-ea-bin' name='pkgname = jdk-temurin-ea-bin'
@@ -1478,6 +1497,14 @@ MOCKCURL
       return 1
     }
   done
+}
+
+@test "arch.sh: pkgbuild_arch_words returns 2 when grep fails" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  echo "arch=('x86_64')" >"$TEST_TMPDIR/PKGBUILD"
+  refuse_cmd grep 'arch\+?=' 2
+  run pkgbuild_arch_words "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 2 ]
 }
 
 @test "arch.sh: arch_line writes the words in the quoting of the first word" {
@@ -2921,6 +2948,18 @@ alerts:
   [[ "$output" == *"zensical: PyPI has no release 0.1.4"* ]]
 }
 
+@test "alerts.sh: requires_version fails when awk fails on the AUR pkgver" {
+  python_aur pkg
+  create_test_package "pkg" "pypi" "upstream:
+  registry: zensical"
+  run_requires 'requires_version "$1" || exit 1' "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 0 ]
+  [ -n "$output" ]
+  refuse_cmd awk key=pkgver
+  run_requires 'requires_version "$1" || exit 1' "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 1 ]
+}
+
 @test "lib.sh: fired_alerts fails on a requires rule other than its values or without a source" {
   create_test_package "pkg" "pypi" "upstream:
   registry: zensical
@@ -2955,6 +2994,26 @@ alerts:
   refuse_yq '.alerts | length'
   run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" 28+25 29+1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 1 ]
+}
+
+@test "lib.sh: aur_version_ok fails when awk fails on the AUR pkgver or on the alerts" {
+  local part
+  create_test_package "pkg" "github-release" "current: 28+25
+alerts:
+  - match: '^29\\+'
+    hold: true
+    note: Raise makedepends java-environment to 28"
+  printf 'pkgbase = pkg\n\tpkgver = 28+25\n' >"$TEST_TMPDIR/.SRCINFO"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
+  [ "$status" -eq 0 ]
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/missing" 28+26 held
+  [ "$status" -eq 0 ]
+  for part in key=pkgver '== "hold"'; do
+    refuse_cmd awk "$part"
+    run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
+    [ "$status" -eq 1 ]
+  done
 }
 
 # === pep440.sh ===
@@ -3444,6 +3503,19 @@ run_split() {
   [ "$output" = "$(printf '%s\n' botocore wrapt)" ]
 }
 
+# Lines past 2048 characters with a control character go through a sed of their own
+@test "requires.sh: _metadata_headers fails when sed fails on the lines or on a long line" {
+  local part
+  printf 'Metadata-Version: 2.4\nSummary: %s\001\nRequires-Dist: click\n' "$(repeat_char x 2100)" >"$TEST_TMPDIR/METADATA"
+  run_requires '_metadata_headers "$1" demo || exit 1' "$TEST_TMPDIR/METADATA"
+  [ "$status" -eq 0 ]
+  for part in x00 cntrl; do
+    refuse_cmd sed "$part"
+    run_requires '_metadata_headers "$1" demo || exit 1' "$TEST_TMPDIR/METADATA"
+    [ "$status" -eq 1 ]
+  done
+}
+
 @test "requires.sh: requires_names fails on a requirement it cannot read" {
   local -a cases=(
     $'Requires-Dist: click\nRequires-Dist: jinja2\x01x|demo 1.0: \'Requires-Dist\' holds a control character: $'"'"'jinja2\001x'"'"
@@ -3889,6 +3961,13 @@ python_files_db() {
     "$TEST_TMPDIR/nameless.SRCINFO"
   [ "$status" -eq 0 ]
   [ "$output" = $'python\n|' ]
+}
+
+@test "archdb.sh: srcinfo_depends fails when awk fails on the first of its two keys" {
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo python ruby
+  refuse_cmd awk 'key=depends '
+  run_archdb 'srcinfo_depends "$1" demo depends || exit 1' "$TEST_TMPDIR/d.SRCINFO"
+  [ "$status" -eq 1 ]
 }
 
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
@@ -4616,6 +4695,15 @@ ${4:-}"
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timport pandas (optional): python-pandas in neither depends nor optdepends\nnotice\timport tqdm: python-tqdm not in depends' ]
+}
+
+@test "pyrules.sh: python_imports fails when awk fails on depends after it read the wheel" {
+  imports_env
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python python-yaml
+  refuse_cmd awk 'key=depends ' 1 2
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 1 ]
 }
 
 @test "pyrules.sh: python_imports finds the imports of a script of the wheel" {
@@ -6437,6 +6525,16 @@ ${4:-}"
   [[ "$stderr" == *"demo/versions/1.0.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"* ]]
 }
 
+@test "rbrules.sh: gem_release fails without a message of its own when yq fails on a field" {
+  local key
+  for key in .ruby_version .sha .gem_uri; do
+    refuse_yq "$key"
+    run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; gem_release bashcov 4.0.3 || exit 1' "$TEST_TMPDIR"
+    [ "$status" -eq 1 ]
+    [ -z "$stderr" ]
+  done
+}
+
 @test "rbrules.sh: ruby_unmet holds a requirement that the version of the gem fails, and gives nothing once it holds" {
   gems_env
   unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
@@ -6516,6 +6614,15 @@ ${4:-}"
   [ "${lines[0]}" = $'hold\twin32ole: not in depends' ]
 }
 
+@test "rbrules.sh: ruby_unmet fails when yq fails on ruby.skip" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.2' 'win32ole|>= 0'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  refuse_yq .ruby.skip
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0 $'ruby:\n  skip: [win32ole]'
+  [ "$status" -eq 1 ]
+}
+
 @test "rbrules.sh: ruby_change names the gems that the new release adds and drops" {
   gem_v2 demo 1.0 '>= 3.2' 'old|>= 1' 'keep|~> 1'
   gem_v2 demo 2.0 '>= 3.2' 'keep|~> 2' 'new|>= 0'
@@ -6536,6 +6643,25 @@ ruby:
   skip: [win32ole, wdm]"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 0 ]
+  [ "$output" = 'adds new; drops old' ]
+}
+
+@test "rbrules.sh: ruby_change fails when cut fails on the gems of either release" {
+  local name real
+  real=$(command -v cut)
+  gem_v2 demo 1.0 '>= 3.2' 'old|>= 1'
+  gem_v2 demo 2.0 '>= 3.2' 'new|>= 0'
+  create_test_package "pkg" "rubygems" "upstream:
+  registry: demo"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" == -f1 ]] || exec '"$real"' "$@"' 'in=$(cat)' \
+    '[[ "$in" != "$CUT_FAIL"* ]] || exit 1' 'exec '"$real"' -f1 <<<"$in"' >"$MOCK_DIR/cut"
+  chmod +x "$MOCK_DIR/cut"
+  for name in new old; do
+    CUT_FAIL=$name run bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0 || exit 1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
+    [ "$status" -eq 1 ]
+  done
+  CUT_FAIL=none run bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0 || exit 1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$output" = 'adds new; drops old' ]
 }
 
@@ -6607,6 +6733,24 @@ run_ruby_imports() {
   rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
+}
+
+@test "rbrules.sh: ruby_imports fails when awk fails on bindir" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  refuse_cmd awk '^bindir'
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 1 ]
+}
+
+@test "rbrules.sh: ruby_imports fails when awk fails on depends after it read the gem" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  refuse_cmd awk 'key=depends ' 1 2
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 1 ]
 }
 
 @test "rbrules.sh: ruby_imports fails on a gem that does not match its sha256, and notes without ruby" {
@@ -6848,6 +6992,47 @@ alerts:
     offline="" PY_STATE=ready RB_STATE=none; _fired_requires unmet "" ""' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\ta b c d e\xc3\x82' ]
+}
+
+@test "alerts.sh: _fired_requires fails when sed fails on the text of the rule" {
+  refuse_cmd sed x01-
+  run bash -c 'source "$0/scripts/lib.sh"; _python_rule() { printf "hold\tdrops click\n"; }
+    offline="" PY_STATE=ready RB_STATE=none; _fired_requires changed true "" || exit 1' "$TEST_TMPDIR"
+  [ "$status" -eq 1 ]
+}
+
+@test "rules: fail when awk fails on the depends that name python or ruby" {
+  local call
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo bash
+  create_test_package demo pypi "upstream:
+  registry: demo"
+  for call in python_unmet python_imports ruby_unmet ruby_imports; do
+    run bash -c 'source "$0/scripts/lib.sh"; "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+    [ "$status" -eq 0 ]
+    refuse_cmd awk 'key=depends '
+    run bash -c 'source "$0/scripts/lib.sh"; "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+    [ "$status" -eq 1 ]
+    rm "$MOCK_DIR/awk"
+  done
+}
+
+@test "alerts.sh: the requires rules fail when awk fails on the depends that name python or ruby" {
+  local call nth
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo bash
+  aur_srcinfo_remote demo "$TEST_TMPDIR/d.SRCINFO"
+  aur_meta '{"Name":"demo","PackageBase":"demo","Depends":["python","ruby"]}'
+  create_test_package demo step "alerts:
+  - requires: unmet"
+  # Python is the first call, Ruby the second
+  for call in requires_needed requirements_missing requires_state; do
+    for nth in 3 1 2; do
+      refuse_cmd awk 'key=depends ' 1 "$nth"
+      run bash -c 'source "$0/scripts/lib.sh"
+        requires_state() { file=$1 latest=1.0 PY_STATE=""; _requires_state; }
+        "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml"
+      [ "$status" -eq "$((nth < 3))" ]
+    done
+  done
 }
 
 # === ruby sources ===
@@ -10107,6 +10292,34 @@ pkgver_dash: ''"
   [[ "$output" == *"tag v2.5.0-rc2 has no release"* ]]
 }
 
+@test "check-asset: fails when yq fails on the date of the tagger" {
+  liquidsoap_package
+  refuse_yq .tagger.date
+  MOCK_TAG_TYPE=tag MOCK_TAG_AGE=1 MOCK_TAGGER_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+}
+
+@test "check-asset: fails when yq fails on the date of the tag before" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
+  refuse_cmd yq .committer.date 1 3
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  refuse_cmd yq .committer.date 1 2
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+}
+
+@test "check-asset: fails when grep fails on the tags of a package without tag_version_regex" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6" | del(.upstream.tag_version_regex)' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  refuse_cmd grep '^v?[0-9]+(' 2
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+}
+
 # bash expands a tilde at the start of an assignment
 @test "check-asset: refuses a value that starts with a tilde" {
   liquidsoap_package '^liquidsoap_(.+)_amd64\.deb$'
@@ -10165,6 +10378,18 @@ source_assets() {
   [ "$output" = "$(printf 'a%.0s' {1..40})"$'\tv1.0.0\n'"$(printf 'c%.0s' {1..40})"$'\tv1.1.0' ]
   run bash -c 'source "$0/scripts/lib.sh" && github_tags source-owner/source-repo' "$TEST_TMPDIR"
   [ "$output" = $'v1.0.0\nv1.1.0' ]
+}
+
+@test "source.sh: tag_pkgvers fails when yq fails on a key that forms the version" {
+  local key
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for key in .upstream.tag_version_regex .upstream.tag_version_replace .pkgver_dash .pkgver_format; do
+    refuse_yq "$key"
+    run tag_pkgvers "$TEST_TMPDIR/packages/pkg.yml" <<<v1.0.0
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "check-source: prints the commit of the tag and the sha256 of the asset digests" {
@@ -10799,6 +11024,22 @@ arch_wait:
       return 1
     }
   done
+}
+
+@test "check-arch: fails when sed or grep fails on the arch line or the source line of an arch of arch_out" {
+  local rc cmd text
+  temurin_package "current: 28+23"
+  yq -i ".arch_out.aarch64 = \"$AUR_BASE\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  aur_arch_commit 28+23 x86_64 powerpc64le riscv64 >/dev/null
+  while read -r rc cmd text; do
+    refuse_cmd "$cmd" "$text" "$rc"
+    check_arch 28+24
+    [ "$ARCH_RC" -eq 1 ]
+    [ -z "$ARCH_OUT" ]
+    # The script stops at the read
+    [ ! -s "$TEST_TMPDIR/arch.err" ]
+    rm "$MOCK_DIR/$cmd"
+  done <<<$'1 sed #.*//\n2 grep source_aarch64[\n2 grep arch\\+?='
 }
 
 # Commented-out lines assign no source, so the arch is dropped as well
@@ -12153,6 +12394,17 @@ cooldown_days: $days"
   run cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
   [ "$status" -eq 0 ]
   [ "$output" = "$(utc_day 7)" ]
+}
+
+@test "lib.sh: cooldown_until fails when yq fails on cooldown_days or last_updated" {
+  local key
+  create_test_package "pkg-git" "git-latest" "last_updated: '2026-11-05'"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for key in .cooldown_days .last_updated; do
+    refuse_yq "$key"
+    run cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "check-all: an update of git-latest waits 7 days after the last push" {

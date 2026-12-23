@@ -1851,7 +1851,8 @@ decide_stats() {
 @test "check-updates: Decide warns and leaves the run alone for a journal that is a link or no file" {
   local ws="$BATS_TEST_TMPDIR/ws"
   decide_stats 2026-11-09
-  ln -sf /dev/zero "$ws/stats/events.csv"
+  mv "$ws/stats/events.csv" "$ws/key"
+  ln -s "$ws/key" "$ws/stats/events.csv"
   run run_decide_step a=up_to_date
   [ "$status" -eq 0 ]
   [ "$output" = $'prepare=false\nwork=false\npackages=true\nprepare-matrix={"include":[]}\nslots=4\nrules=false\nto-rules=[]' ]
@@ -3888,7 +3889,8 @@ run_stats_step() {
 @test "check-updates: Record statistics warns and leaves stats/ empty for a journal that is a link" {
   local stats="$BATS_TEST_TMPDIR/results/stats"
   make_stats_ws 1.1 "updated: 1.1"
-  ln -sf /dev/zero "$BATS_TEST_TMPDIR/ws/stats/events.csv"
+  mv "$BATS_TEST_TMPDIR/ws/stats/events.csv" "$BATS_TEST_TMPDIR/key"
+  ln -s "$BATS_TEST_TMPDIR/key" "$BATS_TEST_TMPDIR/ws/stats/events.csv"
   run run_stats_step
   [ "$status" -eq 0 ]
   [[ "$output" == *"::warning::The statistics of this run were not recorded"* ]]

@@ -356,11 +356,11 @@ aur_srcinfo_current() {
   local ver rel srcinfo_ver srcinfo_rel
   # Links, missing files and a .SRCINFO without pkgver are left to the other checks
   [[ -f "$1/PKGBUILD" && ! -L "$1/PKGBUILD" && -f "$1/.SRCINFO" && ! -L "$1/.SRCINFO" ]] || return 0
-  srcinfo_ver=$(srcinfo_pkgver "$1/.SRCINFO")
+  srcinfo_ver=$(srcinfo_pkgver "$1/.SRCINFO") || return 1
   [[ -n "$srcinfo_ver" ]] || return 0
-  ver=$(_plain_value "$1/PKGBUILD" pkgver)
-  rel=$(_plain_value "$1/PKGBUILD" pkgrel)
-  srcinfo_rel=$(srcinfo_value "$1/.SRCINFO" pkgrel)
+  ver=$(_plain_value "$1/PKGBUILD" pkgver) || return 1
+  rel=$(_plain_value "$1/PKGBUILD" pkgrel) || return 1
+  srcinfo_rel=$(srcinfo_value "$1/.SRCINFO" pkgrel) || return 1
   # Values that are no literal are no version to compare, but beside a pkgver built from
   # variables a literal pkgrel still has to match the pkgrel of .SRCINFO
   if _plain_literal "$ver$rel"; then

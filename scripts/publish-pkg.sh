@@ -192,7 +192,10 @@ rebuild_at_base=$REBUILD
 [[ "$head" == "$base" ]] || rebuild_at_base=""
 check_handed_aur_files "$aur_files" "$PREPARED" "$VERSION" "$ASSET_VAR" "$ASSET" "$arch_words" "$rebuild_at_base" || handed_rc=$?
 # The arches of the update, when arch=() is a line of plain names
-final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD" | tr '\n' ' ') || final_words=""
+words_rc=0
+final_words=$(pkgbuild_arch_words "${PREPARED}/PKGBUILD") || words_rc=$?
+((words_rc < 2)) || exit 1
+final_words=${final_words//$'\n'/ }
 # Write to last_updated the UTC day of an own commit at the head, today at the latest, as the cooldown of the next
 # version counts from the day its version reached the AUR; pushers of the AUR repo set the dates of their commits
 date_by_head() {
@@ -254,7 +257,7 @@ fi
 
 # Write the state of the own push of version $1 at the head, whose YAML commit is missing
 sync_lost_push() {
-  local asset="" words wait_version keep="" lost order
+  local asset="" words wait_version keep="" lost order rc=0
   local -a lost_out=()
   # Pushers of the AUR repo write the asset line, so a value that no run writes leaves current_asset unset
   if [[ -n "$ASSET_VAR" ]]; then
@@ -266,7 +269,9 @@ sync_lost_push() {
   # The run read no sources of the version of that push
   date_by_head || return 1
   yq -i 'del(.current_source) | del(.accept_moved)' "$YML"
-  words=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ') || words=""
+  words=$(pkgbuild_arch_words "$aur_files/PKGBUILD") || rc=$?
+  ((rc < 2)) || return 1
+  words=${words//$'\n'/ }
   wait_version=$(pkg_get "$YML" '.arch_wait.version // ""') || return 1
   if [[ -n "$words" && "$wait_version" == "$1" ]]; then
     lost=$(wait_out "$YML" "$aur_dir" "$words" "$aur_files/PKGBUILD") || return 1
@@ -333,7 +338,7 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   exit 2
 fi
 
-prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1)
+prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1
 if [[ "$prepared_ver" != "$VERSION" ]]; then
   log_err "Prepared 'PKGBUILD' has pkgver=${prepared_ver}, expected ${VERSION}"
   exit 1
@@ -364,7 +369,8 @@ fi
 taken_out=""
 put_back=""
 if [[ -n "$arch_words" ]]; then
-  aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')
+  aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD") || exit 1
+  aur_arches=${aur_arches//$'\n'/ }
   gone=$(arch_minus "$aur_arches" "$arch_words") || exit 1
   taken_out=$(srcinfo_built "$aur_files/.SRCINFO" "$gone") || exit 1
   # Arches put back at the pkgver and pkgrel of the AUR make no new release
@@ -378,7 +384,7 @@ fi
 
 # The checks above hold pkgrel to 1, to the AUR pkgrel plus one for a rebuild,
 # or to the AUR pkgrel for arches put back
-pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
+pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1
 write_others "$pkgrel" || exit 1
 push_day=$(date -u +%Y-%m-%d) || exit 1
 yml_begin || exit 1

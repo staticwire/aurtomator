@@ -3249,6 +3249,17 @@ commit_aur_state() {
   [[ "$output" == *"demo-1.1.0.tar.gz"* ]]
 }
 
+@test "_source_sum: fails when the checksum command fails" {
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  echo patch >"$TEST_TMPDIR/aur/local.patch"
+  run _source_sum local.patch sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+  refuse_cmd sha256sum local.patch
+  run _source_sum local.patch sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+}
+
 @test "verify-pkg: refuses a checksum of a source it does not download" {
   setup_verify "file:///etc"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
@@ -4041,6 +4052,31 @@ EOF
   [ "$(pkg_get "$yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
 }
 
+# Exit code 2 says that the AUR already has the version
+@test "publish-pkg: exits with 1 when grep or sed fails on a PKGBUILD in a push with --arch-out" {
+  local cmd text call head yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  archive_missing aarch64 28+23
+  prepare_arch 28+23 aarch64
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$yml" "$TEST_TMPDIR/before.yml"
+  while read -r cmd text; do
+    # The loop ends at the first push with fewer calls
+    for call in {1..30}; do
+      refuse_cmd "$cmd" "$text" 2 "$call"
+      run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+      [ "$status" -le 1 ]
+      git -C "$AUR_REMOTE" update-ref HEAD "$head"
+      cp "$TEST_TMPDIR/before.yml" "$yml"
+      [ "$(wc -l <"$TEST_TMPDIR/$cmd.calls")" -ge "$call" ] || break
+    done
+    [ "$status" -eq 0 ]
+    [ "$call" -gt 1 ]
+    # Call 0 is none
+    refuse_cmd "$cmd" "$text" 2 0
+  done <<<$'grep arch\\+?=\nsed s/^pkgver=//p\nsed s/^pkgrel=//p'
+}
+
 # The commit step commits nothing when the branch moved during the run, so the next
 # run finds the AUR at the version without the arch and the YAML from before the push
 @test "publish-pkg: writes arch_out when the YAML of the push that took the arch out was lost" {
@@ -4353,6 +4389,12 @@ stale_srcinfo_head() {
   mv "$TEST_TMPDIR/out" "$TEST_TMPDIR/out-first"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+24 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
+  cp "$yml" "$TEST_TMPDIR/yml.wait"
+  refuse_cmd grep 'arch\+?=' 2 2
+  run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.wait"
+  rm "$MOCK_DIR/grep"
   run publish_pkg jdk-temurin-ea-bin 28+24 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 5 ]
   [ "$(pkg_get "$yml" '[.current, .arch_wait.version] | join(" ")')" = "28+23 28+24" ]
@@ -4424,6 +4466,30 @@ stale_srcinfo_head() {
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
+@test "wait_out: fails when git, awk, sed or grep fails on the commit of arch_wait" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin" rc cmd text
+  setup_arch_prepare
+  COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"}' "$yml"
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 0 ]
+  [ "$output" = "aarch64"$'\n'"$AUR_BASE" ]
+  while read -r rc cmd text; do
+    refuse_cmd "$cmd" "$text" "$rc"
+    run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+    [ "$status" -eq 1 ]
+    rm "$MOCK_DIR/$cmd"
+  done <<<$'1 awk arch = /{print\n1 sed #.*//\n2 grep source_aarch64['
+
+  # Clones without the commit give no arches
+  yq -i '.arch_wait.commit = "0123456789012345678901234567890123456789"' "$yml"
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  fail_git 'cat-file -e'
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 1 ]
+}
+
 @test "publish-pkg: writes arch_out from a lost push under a later push of the version" {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
   setup_arch_prepare
@@ -4442,6 +4508,11 @@ stale_srcinfo_head() {
   git -C "$work" push -q "$AUR_REMOTE" master
   run "$TEST_TMPDIR/scripts/update-pkg.sh" jdk-temurin-ea-bin 28+23 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 2 ]
+  refuse_cmd grep 'arch\+?=' 2
+  run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
+  rm "$MOCK_DIR/grep"
   run publish_pkg jdk-temurin-ea-bin 28+23 "$TEST_TMPDIR/out/jdk-temurin-ea-bin"
   [ "$status" -eq 2 ]
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "aarch64=$AUR_BASE" ]
@@ -10050,6 +10121,23 @@ EOF
   done
 }
 
+@test "aur_srcinfo_current: fails without a message when awk or sed fails on pkgver or pkgrel" {
+  local dir="$TEST_TMPDIR/aur" call
+  mkdir -p "$dir"
+  write_srcinfo "$dir/.SRCINFO" 1.0 2 SKIP SKIP
+  printf '%s\n' 'pkgname=demo' 'pkgver=1.0' 'pkgrel=2' "arch=('any')" >"$dir/PKGBUILD"
+  run aur_srcinfo_current "$dir"
+  [ "$status" -eq 0 ]
+  for call in 'awk key=pkgver' 'awk key=pkgrel' 'sed s/^pkgver=' 'sed s/^pkgrel='; do
+    rm -f "$MOCK_DIR/awk" "$MOCK_DIR/sed"
+    refuse_cmd "${call%% *}" "${call#* }"
+    run aur_srcinfo_current "$dir"
+    echo "$call: $output"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+  done
+}
+
 # A .SRCINFO written by hand can lack pkgrel, and the pkgrel of a line then stays as it is
 @test "check_prepared_srcinfo: takes an AUR .SRCINFO without pkgrel" {
   printf '%s\n' 'pkgbase = foo' $'\tpkgver = 1.2' $'\tarch = x86_64' \
@@ -11142,7 +11230,7 @@ write_srcinfo_archs() {
   [[ "$output" == *"puts aarch64 back with source_aarch64 = https://example.com/demo-1.1-aarch64.tar.gz in pkgbase = demo, expected source_aarch64 = $url in pkgbase = demo"* ]]
 }
 
-@test "arch state: fails and writes nothing when yq fails on arch_out or arch_wait" {
+@test "arch state: fails and writes nothing when sed fails on the PKGBUILD or yq on arch_out or arch_wait" {
   local a b yml="$TEST_TMPDIR/packages/demo.yml"
   a=$(printf 'a%.0s' {1..40})
   b=$(printf 'b%.0s' {1..40})
@@ -11156,6 +11244,10 @@ arch_wait:
   arches: aarch64"
   write_pkgbuild "$TEST_TMPDIR/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
   cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_cmd sed '#.*//'
+  run arch_state_after "$yml" "x86_64" "" "" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
   refuse_yq '.arch_out // {} | keys'
   run arches_back "$yml" ""
   [ "$status" -eq 1 ]
