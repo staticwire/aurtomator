@@ -587,11 +587,11 @@ added_rows() {
     --after "$TEST_TMPDIR/after" --out "$TEST_TMPDIR/out.csv")
   pkg a 1.0
   st a up_to_date
-  ln -s /dev/zero "$J"
+  mkdir "$J"
   run --separate-stderr timeout 10 "$TEST_TMPDIR/scripts/record-events.sh" "${args[@]}"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"$J is a link or no regular file, so it is no journal"* ]]
-  rm "$J"
+  rmdir "$J"
   journal '2026-11-08T05:17:41Z,a,tracked,1.0,,42'
   mv "$J" "$TEST_TMPDIR/key"
   ln -s "$TEST_TMPDIR/key" "$J"
@@ -958,7 +958,9 @@ pushes() {
 @test "stats-card: a journal that is a link or in a linked directory exits 1 and draws nothing" {
   local args=(--journal "$J" --packages "$TEST_TMPDIR/packages" --name aur-packages --out "$TEST_TMPDIR/card")
   mkdir -p "$TEST_TMPDIR/card"
-  ln -s /dev/zero "$J"
+  journal '2026-11-01T10:00:00Z,a,tracked,1.0,,1'
+  mv "$J" "$TEST_TMPDIR/key"
+  ln -s "$TEST_TMPDIR/key" "$J"
   run --separate-stderr timeout 10 "$TEST_TMPDIR/scripts/stats-card.sh" "${args[@]}"
   [ "$status" -eq 1 ]
   [[ "$stderr" == *"$J is a link or no regular file, so it is no journal"* ]]
