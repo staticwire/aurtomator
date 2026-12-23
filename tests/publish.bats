@@ -2378,6 +2378,57 @@ push_prepared_as_other() {
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
 }
 
+@test "publish-pkg: defers when a commit of others stands between the head of verify and an own push" {
+  local base work="$TEST_TMPDIR/aur-work-demo"
+  setup_publish
+  base=$(<"$PREPARED/base")
+  push_empty "Jane Doe" "Fix the icon"
+  echo "$base" >"$PREPARED/base"
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  git -C "$work" add -A
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q -m "1.1.0 release from github-release"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 3 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+}
+
+# aur-log names the head under the push, so a retry finds an own head that verify did not see
+@test "publish-pkg: a retry on its own push takes the day of the push and lists the commits of others under it" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  grep -q 'Jane Doe' "$PREPARED/others"
+  cp "$PREPARED/others" "$TEST_TMPDIR/others.first"
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[.current, .last_updated] | join(" ")')" = "1.1.0 2026-11-12" ]
+  cmp "$TEST_TMPDIR/others.first" "$PREPARED/others"
+}
+
+@test "publish-pkg: a retry on its own push above an own head lists no older commit of others" {
+  local yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_publish
+  push_empty aurtomator "1.0.0-1 release from github-release"
+  push_empty "Jane Doe" "Fix the icon"
+  push_empty aurtomator "1.0.0-2 release from github-release"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ ! -e "$PREPARED/others" ]
+  grep -q 'Jane Doe' "$PREPARED/aur-log"
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run publish_pkg demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 4 ]
+  [ ! -e "$PREPARED/others" ]
+}
+
 @test "publish-pkg: fails on a retry when git fails on the author of the head" {
   local yml="$TEST_TMPDIR/packages/demo.yml"
   setup_publish
