@@ -219,6 +219,16 @@ to_pkgver() {
   printf '%s\n' "$version"
 }
 
+# Print the upstream version in version $1 of pkgver_format $2, the part in place of %s, or
+# nothing when the version does not fit the format
+_unformat_version() {
+  local prefix="${2%%"%s"*}" suffix="${2#*"%s"}" version="$1"
+  if [[ "$2" == *%s* && "$version" == "$prefix"*"$suffix" ]]; then
+    version="${version#"$prefix"}"
+    printf '%s\n' "${version%"$suffix"}"
+  fi
+}
+
 # Print upstream.asset_var of package file $1, or fail for a name that does not
 # match ^_[A-Za-z0-9_]+$. The name reaches a sed command and an awk program.
 pkg_asset_var() {

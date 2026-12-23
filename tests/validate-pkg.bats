@@ -111,6 +111,28 @@ current: '$current'"
   done
 }
 
+@test "validate: git-latest reads current without the text of pkgver_format" {
+  local entry rc describe format current
+  while read -r rc describe format current; do
+    echo "$describe $format $current"
+    create_test_package "mypkg" "git-latest" "upstream:
+  type: github
+  project: owner/repo
+  describe: $describe
+pkgver_format: '$format'
+current: '$current'"
+    [[ "$describe" != no ]] || yq -i 'del(.upstream.describe)' "$TEST_TMPDIR/packages/mypkg.yml"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+    [ "$status" -eq "$rc" ]
+  done <<'EOF'
+0 no 1.0.%s 1.0.r504.42cd4ac
+0 no %s.git r504.42cd4ac.git
+1 no 1.0.%s 1.0.504.42cd4ac
+0 tags %s.git 1.2.0.r47.g0bbf5ad.git
+1 tags %s.git 1.2.0.47.g0bbf5ad.git
+EOF
+}
+
 # vercmp reads 1.4.0.r47.g0bbf5ad, 1.2.3 and 0 as newer than every r<count>.<hash>, and
 # r1234.g42cd4ac as older than r1234.42cd4ac of the same commit
 @test "validate: git-latest fails on a current of another form" {
@@ -170,16 +192,19 @@ current: ''"
 }
 
 @test "validate: git-latest describe passes" {
-  local describe
+  local describe current
   for describe in tags annotated; do
-    create_test_package "mypkg" "git-latest" "upstream:
+    # The sed of the guidelines puts its r before the first -g, which the tags 2.0-gamma and 2.0-rc1-gtk hold
+    for current in 1.2.0.rc1.r47.g0bbf5ad r2.0.gamma.1.g93f13bd 2.0.rrc1.gtk.1.g93f13bd; do
+      create_test_package "mypkg" "git-latest" "upstream:
   type: github
   project: owner/repo
   describe: $describe
   tag_prefix: release/
-current: '1.2.0.rc1.r47.g0bbf5ad'"
-    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 0 ]
+current: '$current'"
+      run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+      [ "$status" -eq 0 ]
+    done
   done
 }
 
@@ -229,7 +254,7 @@ current: '1.2.0.rc1.r47.g0bbf5ad'"
 # vercmp reads r504.42cd4ac as older than every 1.2.0.r47.g0bbf5ad
 @test "validate: git-latest describe fails on a current of another form" {
   local current
-  for current in r504.42cd4ac 1.2.0 1.2.0.r47.0bbf5ad; do
+  for current in r504.42cd4ac 1.2.0 1.2.0.r47.0bbf5ad 1.2.0.47.g0bbf5ad 2.0.gamma.1.g93f13bd; do
     create_test_package "mypkg" "git-latest" "upstream:
   type: github
   project: owner/repo

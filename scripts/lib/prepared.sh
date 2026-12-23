@@ -678,16 +678,6 @@ _bump_version() {
   printf '%s\n' "$out"
 }
 
-# Print the upstream version in version $1 of pkgver_format $2, the part in place of %s, or
-# nothing when the version does not fit the format
-_unformat_version() {
-  local prefix="${2%%"%s"*}" suffix="${2#*"%s"}" version="$1"
-  if [[ "$2" == *%s* && "$version" == "$prefix"*"$suffix" ]]; then
-    version="${version#"$prefix"}"
-    printf '%s\n' "${version%"$suffix"}"
-  fi
-}
-
 # Print line $1 with each dash form of version $2 turned back into $2: the pkgver_dash character
 # $3 written as a dash, as ${pkgver//_/-} does, or with drop a dash between two characters
 _undash_version() {

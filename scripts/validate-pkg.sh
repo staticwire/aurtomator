@@ -1235,14 +1235,18 @@ validate_pkg() {
       fi
       # The strategy prints r<count>.<hash>, or <tag>.r<count>.g<hash> with upstream.describe,
       # which vercmp reads as newer, so a current of the other form breaks every check
-      local current
+      local current printed describe_re
       current=$(pkg_get "$file" '.current // ""')
+      printed=$current
+      [[ -z "$pkgver_format" ]] || printed=$unformatted
       if [[ -n "$describe" ]]; then
-        if [[ -n "$current" && ! "$current" =~ ^[A-Za-z0-9._+]+\.r[0-9]+\.g[0-9a-f]+$ ]]; then
+        # Tags with -g inside take the r of the count before that part, as in the recipe of the guidelines
+        describe_re='^([A-Za-z0-9._+]+\.r[0-9]+|([A-Za-z0-9._+]+\.)?r[A-Za-z0-9._+]*\.g[A-Za-z0-9._+]*\.[0-9]+)\.g[0-9a-f]+$'
+        if [[ -n "$printed" && ! "$printed" =~ $describe_re ]]; then
           log_err "$shown: 'current' must be <tag>.r<count>.g<hash> for 'git-latest' with 'upstream.describe', the form the strategy prints: $current"
           ((errors++))
         fi
-      elif [[ -n "$current" && ! "$current" =~ ^r[0-9]+\.[0-9a-f]+$ ]]; then
+      elif [[ -n "$printed" && ! "$printed" =~ ^r[0-9]+\.[0-9a-f]+$ ]]; then
         log_err "$shown: 'current' must be r<count>.<hash> for 'git-latest', the form the strategy prints: $current"
         ((errors++))
       fi

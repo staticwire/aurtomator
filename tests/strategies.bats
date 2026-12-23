@@ -1595,6 +1595,19 @@ current: 'r2.$(printf '%0*d' "$len" 0)'"
   done
 }
 
+@test "git-latest: takes the length of the hash from a current with pkgver_format" {
+  fake_git_upstream
+  create_test_package "test-git" "git-latest" "upstream:
+  type: git
+  url: https://git.example.com/repo.git
+pkgver_format: '1.0.%s.git'
+current: '1.0.r2.000000000.git'"
+
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [ "$output" = "r3.$(git -C "$fake_repo" rev-parse HEAD | cut -c1-9)" ]
+}
+
 # makepkg checks out the branch of a source pinned to #branch=
 @test "git-latest: counts the commits of upstream.branch" {
   fake_git_upstream
@@ -1627,6 +1640,25 @@ current: 'r2.$(printf '%0*d' "$len" 0)'"
   [ "$status" -eq 1 ]
   [[ "$output" == *"Remote branch nope not found"* ]]
   [[ "$output" == *"Failed to clone https://git.example.com/repo.git"* ]]
+}
+
+# git clone --branch takes a tag too, whose commit never moves
+@test "git-latest: fails on a branch that the repository holds as a tag alone" {
+  fake_git_upstream
+  git -C "$fake_repo" tag v1.0 HEAD~2
+  create_test_package "test-git" "git-latest" "upstream:
+  type: git
+  url: https://git.example.com/repo.git
+  branch: v1.0"
+
+  run --separate-stderr "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  # The branch wins over a tag of the same name
+  git -C "$fake_repo" branch v1.0 HEAD~1
+  run --separate-stderr "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [ "$output" = "r2.$(git -C "$fake_repo" rev-parse HEAD~1 | cut -c1-7)" ]
 }
 
 @test "git-latest: refuses a local repository" {
