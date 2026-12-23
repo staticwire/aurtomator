@@ -1406,6 +1406,18 @@ EOF
   [ ! -e "${dir%/*}" ]
 }
 
+# Writes to .git/info/attributes of the clone go through a link that the template brings
+@test "update-pkg: leaves a file linked in the git template of the user as it is" {
+  setup_hashed_demo
+  mkdir -p "$TEST_TMPDIR/template/info"
+  echo mine >"$TEST_TMPDIR/mine"
+  ln -s "$TEST_TMPDIR/mine" "$TEST_TMPDIR/template/info/attributes"
+  git config --global init.templateDir "$TEST_TMPDIR/template"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
+}
+
 @test "update-pkg: stops when makepkg --printsrcinfo fails" {
   setup_hashed_demo
   cat >"$MOCK_DIR/makepkg" <<'EOF'
@@ -2222,7 +2234,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2911,7 +2923,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -3679,6 +3691,20 @@ EOF
   GIT_TREE_MAX=4 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 0 ]
   [[ "$output" == *"$GIT_SUM"* ]]
+}
+
+@test "_git_source_sum: leaves a file linked in the git template of the user as it is" {
+  setup_verify
+  make_upstream
+  mkdir -p "$TEST_TMPDIR/downloads" "$TEST_TMPDIR/template/info"
+  echo mine >"$TEST_TMPDIR/mine"
+  ln -s "$TEST_TMPDIR/mine" "$TEST_TMPDIR/template/info/attributes"
+  hash -r
+  GIT_TEMPLATE_DIR="$TEST_TMPDIR/template" run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+  [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
 }
 
 # One delta of a few bytes can make git allocate gigabytes, once in each thread of index-pack
