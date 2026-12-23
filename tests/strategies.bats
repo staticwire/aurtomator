@@ -1337,6 +1337,14 @@ run_gem() {
   [ "$output" = "1.0.0" ]
 }
 
+@test "kde-tarball: leaves out tarballs whose name ends in the project name" {
+  create_test_package "suffix" "kde-tarball" ""
+
+  run "$TEST_TMPDIR/strategies/kde-tarball.sh" "suffix"
+  [ "$status" -eq 0 ]
+  [ "$output" = "1.0.0" ]
+}
+
 @test "kde-tarball: reads the newest version directory" {
   record_curl
   create_test_package "xcursor-oxygen" "kde-tarball" "upstream:

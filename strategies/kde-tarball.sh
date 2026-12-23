@@ -24,10 +24,10 @@ listing() {
   }
 }
 
-# Print the version of every {project}-{version}.tar.xz in listing $1; \Q...\E makes a dot or
-# a plus in the name match itself
+# Print the version of every link to {project}-{version}.tar.xz in listing $1; \Q...\E makes a dot
+# or a plus in the name match itself
 tarball_versions() {
-  grep -oP "\Q${project}\E-\K[0-9]+\.[0-9]+(\.[0-9]+)*(?=\.tar\.xz\")" <<<"$1" || true
+  grep -oP "href=\"\Q${project}\E-\K[0-9]+\.[0-9]+(\.[0-9]+)*(?=\.tar\.xz\")" <<<"$1" || true
 }
 
 page=$(listing "$url")
