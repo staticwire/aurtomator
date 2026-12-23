@@ -1100,7 +1100,7 @@ jobs:
           fi
           # Without the public key verify tells the own AUR commits by their author, whom anyone can name
           if [[ -z "$SIGNER_ID" ]]; then
-            echo "::error::Job 'image' could not export the public key of 'GPG_SIGNING_KEY', which 'verify' needs"
+            echo "::error::Job 'image' exported no public key of 'GPG_SIGNING_KEY' for 'verify': re-run all jobs, since 'Re-run failed jobs' leaves out 'image'"
             exit 1
           fi
           if [[ ! -S "$KEYS/S.gpg-agent.extra" ]]; then
