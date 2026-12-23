@@ -218,7 +218,7 @@ _ruby_rule() {
 # Print yes when the requires rules run for package file $1, as a pkgname of its AUR .SRCINFO has Python
 # or Ruby in depends that python: none or ruby: none does not turn off, and no otherwise; fail on the AUR
 requires_needed() {
-  local name srcinfo pkgname text rc=0
+  local name srcinfo pkgname text python ruby rc=0
   local -a pkgnames
   name=$(package_name "$1") || return 1
   srcinfo=$(aur_srcinfo "$name") || rc=$?
@@ -230,8 +230,10 @@ requires_needed() {
   text=$(srcinfo_pkgnames "$srcinfo") || return 1
   text_lines pkgnames "$text"
   for pkgname in "${pkgnames[@]}"; do
-    if { pkgname_has_python "$srcinfo" "$pkgname" && ! _requires_off "$1" python; } ||
-      { pkgname_has_ruby "$srcinfo" "$pkgname" && ! _requires_off "$1" ruby; }; then
+    python=$(pkgname_has_python "$srcinfo" "$pkgname") || return 1
+    ruby=$(pkgname_has_ruby "$srcinfo" "$pkgname") || return 1
+    if { [[ -n "$python" ]] && ! _requires_off "$1" python; } ||
+      { [[ -n "$ruby" ]] && ! _requires_off "$1" ruby; }; then
       echo yes
       return 0
     fi
@@ -290,8 +292,8 @@ requirements_missing() {
     text=$(srcinfo_pkgnames "$srcinfo") || return 1
     text_lines pkgnames "$text"
     for pkgname in "${pkgnames[@]}"; do
-      [[ -z "$python" ]] || ! pkgname_has_python "$srcinfo" "$pkgname" || has_python=1
-      [[ -z "$ruby" ]] || ! pkgname_has_ruby "$srcinfo" "$pkgname" || has_ruby=1
+      [[ -z "$python" ]] || has_python+=$(pkgname_has_python "$srcinfo" "$pkgname") || return 1
+      [[ -z "$ruby" ]] || has_ruby+=$(pkgname_has_ruby "$srcinfo" "$pkgname") || return 1
     done
     [[ -z "$has_python" ]] || printf '%s\tpython\n' "$name"
     [[ -z "$has_ruby" ]] || printf '%s\truby\n' "$name"
@@ -376,8 +378,8 @@ _requires_state() {
   text=$(srcinfo_pkgnames "$REQ_SRCINFO") || return 1
   text_lines pkgnames "$text"
   for pkgname in "${pkgnames[@]}"; do
-    ! pkgname_has_python "$REQ_SRCINFO" "$pkgname" || python=1
-    ! pkgname_has_ruby "$REQ_SRCINFO" "$pkgname" || ruby=1
+    python+=$(pkgname_has_python "$REQ_SRCINFO" "$pkgname") || return 1
+    ruby+=$(pkgname_has_ruby "$REQ_SRCINFO" "$pkgname") || return 1
   done
   [[ -n "$python$ruby" ]] || return 0
   # The check gives the version after pkgver_format, and the sources take the upstream version

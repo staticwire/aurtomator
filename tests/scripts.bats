@@ -3963,6 +3963,13 @@ python_files_db() {
   [ "$output" = $'python\n|' ]
 }
 
+@test "archdb.sh: srcinfo_depends fails when awk fails on the first of its two keys" {
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo python ruby
+  refuse_cmd awk 'key=depends '
+  run_archdb 'srcinfo_depends "$1" demo depends || exit 1' "$TEST_TMPDIR/d.SRCINFO"
+  [ "$status" -eq 1 ]
+}
+
 @test "archdb.sh: aur_srcinfo clones the AUR once per run and prints the path of its .SRCINFO" {
   aur_srcinfo_remote ydiskarc "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   printf '#!/usr/bin/env bash\n[[ " $* " != *" clone "* ]] || echo "$*" >>"%s/clones"\nexec "%s/aur-bin/git" "$@"\n' \
@@ -4688,6 +4695,15 @@ ${4:-}"
   run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\timport pandas (optional): python-pandas in neither depends nor optdepends\nnotice\timport tqdm: python-tqdm not in depends' ]
+}
+
+@test "pyrules.sh: python_imports fails when awk fails on depends after it read the wheel" {
+  imports_env
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python python-yaml
+  refuse_cmd awk 'key=depends ' 1 2
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 1 ]
 }
 
 @test "pyrules.sh: python_imports finds the imports of a script of the wheel" {
@@ -6728,6 +6744,15 @@ run_ruby_imports() {
   [ "$status" -eq 1 ]
 }
 
+@test "rbrules.sh: ruby_imports fails when awk fails on depends after it read the gem" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  refuse_cmd awk 'key=depends ' 1 2
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 1 ]
+}
+
 @test "rbrules.sh: ruby_imports fails on a gem that does not match its sha256, and notes without ruby" {
   gems_env 1.3.2
   bashcov_gem
@@ -6974,6 +6999,40 @@ alerts:
   run bash -c 'source "$0/scripts/lib.sh"; _python_rule() { printf "hold\tdrops click\n"; }
     offline="" PY_STATE=ready RB_STATE=none; _fired_requires changed true "" || exit 1' "$TEST_TMPDIR"
   [ "$status" -eq 1 ]
+}
+
+@test "rules: fail when awk fails on the depends that name python or ruby" {
+  local call
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo bash
+  create_test_package demo pypi "upstream:
+  registry: demo"
+  for call in python_unmet python_imports ruby_unmet ruby_imports; do
+    run bash -c 'source "$0/scripts/lib.sh"; "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+    [ "$status" -eq 0 ]
+    refuse_cmd awk 'key=depends '
+    run bash -c 'source "$0/scripts/lib.sh"; "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml" "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+    [ "$status" -eq 1 ]
+    rm "$MOCK_DIR/awk"
+  done
+}
+
+@test "alerts.sh: the requires rules fail when awk fails on the depends that name python or ruby" {
+  local call nth
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" demo bash
+  aur_srcinfo_remote demo "$TEST_TMPDIR/d.SRCINFO"
+  aur_meta '{"Name":"demo","PackageBase":"demo","Depends":["python","ruby"]}'
+  create_test_package demo step "alerts:
+  - requires: unmet"
+  # Python is the first call, Ruby the second
+  for call in requires_needed requirements_missing requires_state; do
+    for nth in 3 1 2; do
+      refuse_cmd awk 'key=depends ' 1 "$nth"
+      run bash -c 'source "$0/scripts/lib.sh"
+        requires_state() { file=$1 latest=1.0 PY_STATE=""; _requires_state; }
+        "$@" || exit 1' "$TEST_TMPDIR" "$call" "$TEST_TMPDIR/packages/demo.yml"
+      [ "$status" -eq "$((nth < 3))" ]
+    done
+  done
 }
 
 # === ruby sources ===

@@ -20,9 +20,11 @@ python_keyed() {
   [[ -n "$pypi$pyproject" ]]
 }
 
-# Succeed when depends of pkgname $2 of .SRCINFO $1 hold python or python-*
+# Print 1 when depends of pkgname $2 of .SRCINFO $1 hold python or python-*
 pkgname_has_python() {
-  srcinfo_depends "$1" "$2" depends | awk '$0 == "python" || index($0, "python-") == 1 { found = 1 } END { exit !found }'
+  local deps
+  deps=$(srcinfo_depends "$1" "$2" depends) || return 1
+  [[ $'\n'$deps$'\n' != *$'\n'python[$'\n'-]* ]] || echo 1
 }
 
 # Print the package name that python.map of package file $1 gives PyPI name $2, in PEP 503 form
@@ -114,13 +116,14 @@ python_companion_pin() {
 # Print the notes of rule unmet for release $4 of PyPI project $3, packaged by package file $1
 # with .SRCINFO $2: lines of hold or notice, a tab and the note, for each pkgname with Python
 python_unmet() {
-  local file=$1 srcinfo=$2 project=$3 version=$4 headers="" read="" pkgname prefix="" python="" dep out line
+  local file=$1 srcinfo=$2 project=$3 version=$4 headers="" read="" pkgname prefix="" python="" dep out line has
   local -a pkgnames reqs=() deps unknown
   out=$(srcinfo_pkgnames "$srcinfo") || return 1
   text_lines pkgnames "$out"
   ((${#pkgnames[@]} < 2)) || prefix=1
   for pkgname in "${pkgnames[@]}"; do
-    pkgname_has_python "$srcinfo" "$pkgname" || continue
+    has=$(pkgname_has_python "$srcinfo" "$pkgname") || return 1
+    [[ -n "$has" ]] || continue
     if [[ -z "$read" ]]; then
       read=1
       if [[ -n "${PY_HEADERS:-}" ]]; then
@@ -231,7 +234,7 @@ python_imports() {
   out=$(srcinfo_pkgnames "$2") || return 1
   text_lines pkgnames "$out"
   for pkgname in "${pkgnames[@]}"; do
-    ! pkgname_has_python "$2" "$pkgname" || any=1
+    any+=$(pkgname_has_python "$2" "$pkgname") || return 1
   done
   [[ -n "$any" ]] || return 0
   if rules_late; then
@@ -259,7 +262,7 @@ python_imports() {
 # python_imports for package file $1, .SRCINFO $2, project $3, release $4, work directory $5 and
 # the pkgnames after it: reads the files of the release and prints the notes of each pkgname
 _python_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml="" sum text seconds
+  local LC_ALL=C file=$1 srcinfo=$2 work=$5 name url sha kind top root size count rc=0 helper entry pkgname toml="" sum text seconds has
   local -a pkgnames=("${@:6}") files skip
   local -a include=(--include '*.py' --include '*/scripts/*' --include 'scripts/*' --include '*/bin/*' --include 'bin/*'
     --include '*entry_points.txt')
@@ -365,7 +368,8 @@ _python_imports_read() {
   esac
   _python_imports_classify "$top" "$root" "$work/imports" "$work/stdlib" "${toml:+$work/tree/$toml}" || return 1
   for pkgname in "${pkgnames[@]}"; do
-    pkgname_has_python "$srcinfo" "$pkgname" || continue
+    has=$(pkgname_has_python "$srcinfo" "$pkgname") || return 1
+    [[ -n "$has" ]] || continue
     _python_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" || return
   done
 }

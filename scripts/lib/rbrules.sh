@@ -159,9 +159,11 @@ ruby_keyed() {
   [[ "$tag" == "!!map" && -n "$gem" ]]
 }
 
-# Succeed when depends of pkgname $2 of .SRCINFO $1 hold ruby or ruby-*
+# Print 1 when depends of pkgname $2 of .SRCINFO $1 hold ruby or ruby-*
 pkgname_has_ruby() {
-  srcinfo_depends "$1" "$2" depends | awk '$0 == "ruby" || index($0, "ruby-") == 1 { found = 1 } END { exit !found }'
+  local deps
+  deps=$(srcinfo_depends "$1" "$2" depends) || return 1
+  [[ $'\n'$deps$'\n' != *$'\n'ruby[$'\n'-]* ]] || echo 1
 }
 
 # Print the package name that ruby.map of package file $1 gives gem $2; the name stays out of the yq
@@ -267,13 +269,14 @@ ruby_change() {
 # Print the notes of rule unmet for release $4 of gem $3, packaged by package file $1 with .SRCINFO $2:
 # lines of hold or notice, a tab and the note, for each pkgname with Ruby in depends
 ruby_unmet() {
-  local file=$1 srcinfo=$2 gem=$3 version=$4 read="" pkgname prefix="" dep line out
+  local file=$1 srcinfo=$2 gem=$3 version=$4 read="" pkgname prefix="" dep line out has
   local -a pkgnames deps unknown
   out=$(srcinfo_pkgnames "$srcinfo") || return 1
   text_lines pkgnames "$out"
   ((${#pkgnames[@]} < 2)) || prefix=1
   for pkgname in "${pkgnames[@]}"; do
-    pkgname_has_ruby "$srcinfo" "$pkgname" || continue
+    has=$(pkgname_has_ruby "$srcinfo" "$pkgname") || return 1
+    [[ -n "$has" ]] || continue
     if [[ -z "$read" ]]; then
       read=1
       # shellcheck disable=SC2034 # _curl_get of common.sh reads it
@@ -348,7 +351,7 @@ ruby_imports() {
   out=$(srcinfo_pkgnames "$2") || return 1
   text_lines pkgnames "$out"
   for pkgname in "${pkgnames[@]}"; do
-    ! pkgname_has_ruby "$2" "$pkgname" || any=1
+    any+=$(pkgname_has_ruby "$2" "$pkgname") || return 1
   done
   [[ -n "$any" ]] || return 0
   if rules_late; then
@@ -387,7 +390,7 @@ _rb_bsdtar_failed() {
 # ruby_imports for package file $1, .SRCINFO $2, gem $3, release $4, work directory $5 and the
 # pkgnames after it: reads the files of the .gem and prints the notes of each pkgname
 _ruby_imports_read() {
-  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname sum text seconds
+  local LC_ALL=C file=$1 srcinfo=$2 gem=$3 work=$5 name count size rc=0 helper bindir path pkgname sum text seconds has
   local -a pkgnames=("${@:6}") paths=() tree_paths=() exes=() exts=() files=() include found
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
   MAX_ANSWER_MB=$(max_answer_mb "$file") || return 1
@@ -501,7 +504,8 @@ _ruby_imports_read() {
   _ruby_owners "${RB_REQUIRED[@]}" "${RB_OPTIONAL[@]}" >"$work/owners" || return 1
   ! rules_late || return 3
   for pkgname in "${pkgnames[@]}"; do
-    pkgname_has_ruby "$srcinfo" "$pkgname" || continue
+    has=$(pkgname_has_ruby "$srcinfo" "$pkgname") || return 1
+    [[ -n "$has" ]] || continue
     _ruby_imports_notes "$file" "$srcinfo" "$pkgname" "${#pkgnames[@]}" "$work/owners" || return
   done
 }
