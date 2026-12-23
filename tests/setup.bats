@@ -21,6 +21,17 @@ if [[ "$*" == *"--list-packets"* ]]; then
   fi
   exit 0
 fi
+if [[ "$*" == "--batch --list-secret-keys --with-colons" ]]; then
+  for key in ABCDEF1234567890:5B00000000000002:600D000000000123 A000000000000001 FEDCBA0987654321:9A55000000000003; do
+    echo "sec:u:255:22:${key%%:*}:1767225600:::u:::scESC:::+::ed25519:::0:"
+    echo "fpr:::::::::FFFFFFFFFFFFFFFFFFFFFFFF${key%%:*}:"
+    [[ "$key" != *:* ]] || for sub in $(tr : ' ' <<<"${key#*:}"); do
+      echo "ssb:u:255:22:$sub:1767225600::::::s:::+::ed25519::"
+      echo "fpr:::::::::FFFFFFFFFFFFFFFFFFFFFFFF$sub:"
+    done
+  done
+  exit 0
+fi
 if [[ "$*" == *"--export --export-options export-clean"* ]]; then
   printf '%s\n' "-----BEGIN PGP PUBLIC KEY BLOCK-----" "mocked-public ${*: -1}" "-----END PGP PUBLIC KEY BLOCK-----"
   exit 0
@@ -1376,6 +1387,28 @@ log_gh_calls() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"Recommended: use a dedicated signing subkey"* ]]
   [[ "$output" == *"✅  GPG signing skipped"* ]]
+}
+
+# gpg would export both, and CI takes the secret of one subkey
+@test "setup gpg: refuses an ID that two subkeys answer to" {
+  local id
+  cat >"$TEST_TMPDIR/mock-bin/gpg" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *--with-colons* ]]; then
+  for primary in ABCDEF1234567890 FEDCBA0987654321; do
+    echo "sec:u:255:22:$primary:1767225600:::u:::cC:::+::ed25519:::0:"
+    echo "fpr:::::::::FFFFFFFFFFFFFFFFFFFFFFFF$primary:"
+    echo "ssb:u:255:22:5B00000000000002:1767225600::::::s:::+::ed25519::"
+    echo "fpr:::::::::FFFFFFFFFFFFFFFFFFFFFFFF5B00000000000002:"
+  done
+fi
+exit 0
+EOF
+  for id in 00000002 5B00000000000002 FFFFFFFFFFFFFFFFFFFFFFFF5B00000000000002; do
+    run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key "$id" --non-interactive
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"❌  $id names more than one subkey"* ]]
+  done
 }
 
 # gpg lists the whole key for the ID of a subkey, and the primary key of this one can sign

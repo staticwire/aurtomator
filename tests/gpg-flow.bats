@@ -182,11 +182,26 @@ add_subkey() {
   gpg --batch --with-colons --list-secret-keys "$1" | awk -F: '$1 == "ssb" { id = $5 } END { print id }'
 }
 
+# Prints field $3 of the last record $2 in the secret key of e-mail address $1
+last_field() {
+  gpg --batch --with-colons --with-keygrip --list-secret-keys "$1" |
+    awk -F: -v record="$2" -v field="$3" '$1 == record { value = $field } END { print value }'
+}
+
 # Runs setup.sh with the SSH key of the test and without a display, so no dialog reaches the desktop
 run_setup() {
   mkdir -p "$TEST_TMPDIR/tmp"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE TMPDIR="$TEST_TMPDIR/tmp" \
     "$TEST_TMPDIR/scripts/setup.sh" "$@" --ssh-key "$TEST_TMPDIR/ssh/aur.pem"
+}
+
+# Turns the subkey of nopass@test into the stub of a subkey on a smartcard
+make_card_subkey() {
+  local file
+  echo disable-scdaemon >"$GNUPGHOME/gpg-agent.conf"
+  file="$GNUPGHOME/private-keys-v1.d/$(last_field nopass@test grp 10).key"
+  gpgconf --kill gpg-agent
+  python3 -I "$BATS_TEST_DIRNAME/helpers/card-stub.py" "$file"
 }
 
 # Writes .aurtomator.conf with key ID $1
@@ -352,6 +367,49 @@ EOF
   run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
+}
+
+# Without a refusal, --non-interactive goes on without GPG and exit code 0
+@test "setup gpg: refuses a subkey that expired or whose primary key is revoked" {
+  local past=$(($(date +%s) - 864000)) fpr
+  env gpg --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-gen-key 'Old <old@test>' ed25519 cert never
+  env gpg --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$((past + 60))" \
+    --quick-add-key "$(key_fpr old@test)" ed25519 sign 1d
+  run_setup gpg --gpg-key "$(last_field old@test ssb 5)" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has expired"* ]]
+  fpr=$(key_fpr nopass@test)
+  sed 's/^:-----/-----/' "$GNUPGHOME/openpgp-revocs.d/$fpr.rev" | gpg --batch --quiet --import
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is revoked"* ]]
+}
+
+@test "setup gpg: refuses a subkey whose secret is on a smartcard or on another machine" {
+  make_card_subkey
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"on a smartcard"* ]]
+  rm "$GNUPGHOME/private-keys-v1.d/$(last_field nopass@test grp 10).key"
+  gpgconf --kill gpg-agent
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not on this machine"* ]]
+}
+
+# gpg exports a subkey on a smartcard as a stub that names the card
+@test "setup.sh gpg_export_is_subkey: takes the subkey itself and refuses the stub of one on a smartcard" {
+  sed -n '/^gpg_export_is_subkey()/,/^}/p' "$TEST_TMPDIR/scripts/setup.sh" >"$TEST_TMPDIR/function.sh"
+  source "$TEST_TMPDIR/function.sh"
+  gpg --batch --export-secret-subkeys "$NOPASS_SUBKEY_ID!" >"$TEST_TMPDIR/own"
+  run gpg_export_is_subkey <"$TEST_TMPDIR/own"
+  [ "$status" -eq 0 ]
+  make_card_subkey
+  gpg --batch --export-secret-subkeys "$NOPASS_SUBKEY_ID!" >"$TEST_TMPDIR/stub"
+  [ -s "$TEST_TMPDIR/stub" ]
+  run gpg_export_is_subkey <"$TEST_TMPDIR/stub"
+  [ "$status" -eq 1 ]
 }
 
 # === aur_commit_push with GPG_KEY_ID ===

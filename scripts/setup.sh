@@ -239,23 +239,22 @@ gpg_key_has_passphrase() {
   ! gpg "${sign[@]}" <<<test >/dev/null 2>&1 && ! gpg --no-options "${sign[@]}" <<<test >/dev/null 2>&1
 }
 
-# Succeeds when the subkey of ID $1 can sign: gpg lists the whole key for the ID of any subkey, so
-# the record of that subkey, found as in gpg_is_primary_key, has to hold the capability s
-gpg_key_can_sign() {
-  gpg --list-secret-keys --with-colons "$1" 2>/dev/null | awk -F: -v id="$1" '
-    $1 == "sec" || $1 == "ssb" { caps = $12; key = 1; next }
-    $1 == "fpr" && key {
-      key = 0
+# Prints fingerprint:validity:capabilities:token of each secret subkey that answers to ID $1 as in gpg_is_primary_key.
+# The list is that of the keyring: gpg finds no subkey by its ID when one of it and its primary key is v4, the other v5.
+gpg_subkeys() {
+  gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: -v id="$1" '
+    $1 == "sec" || $1 == "ssb" { sub_key = $1 == "ssb"; state = $2 ":" $12 ":" $15; next }
+    $1 == "fpr" && sub_key {
+      sub_key = 0
       fpr = toupper($10)
       if (length(fpr) == 64) named = index(fpr, id) == 1
       else named = substr(fpr, length(fpr) - length(id) + 1) == id
-      if (named && caps ~ /s/) found = 1
-    }
-    END { exit !found }'
+      if (named) print fpr ":" state
+    }'
 }
 
 # Succeeds when the export on stdin holds the secret of one subkey and no other secret: an export of
-# subkeys holds the primary key as gnu-dummy, which is the key without its secret
+# subkeys holds the primary key as gnu-dummy, which is the key without its secret, as gnu-divert-to-card is
 gpg_export_is_subkey() {
   gpg --batch --list-packets 2>/dev/null | awk '
     function close_packet() {
@@ -266,7 +265,7 @@ gpg_export_is_subkey() {
     /^:/ { close_packet() }
     /^:secret key packet:/ { packet = "key" }
     /^:secret sub key packet:/ { packet = "sub" }
-    packet != "" && /gnu-dummy/ { dummy = 1 }
+    packet != "" && /gnu-dummy|gnu-divert-to-card/ { dummy = 1 }
     END { close_packet(); exit !(secrets["sub"] == 1 && secrets["key"] == 0) }'
 }
 
@@ -326,10 +325,16 @@ remove_tmp_gnupg() {
   TMP_GNUPG=""
 }
 
-# Fails with a message unless GPG_KEY_ID names a signing subkey of the keyring, and writes the ID back
-# in the form of gpg_key_id
+# Names the command that makes a subkey for CI
+new_subkey_hint() {
+  printf "\n  Create a signing subkey and pass its ID:\n"
+  printf "    gpg --quick-add-key <fingerprint> ed25519 sign 1y\n\n"
+}
+
+# Fails with a message unless GPG_KEY_ID names one subkey of the keyring that CI can sign with, and writes
+# the ID back in the form of gpg_key_id, or as the fingerprint where gpg needs it
 check_gpg_key() {
-  local key_id
+  local key_id subkeys fpr validity caps token
   if ! key_id=$(gpg_key_id "$GPG_KEY_ID"); then
     fail "$GPG_KEY_ID is no key ID or fingerprint in hex"
     printf "\n  Pass the ID of the signing subkey, the ssb line with [S] in:\n"
@@ -338,21 +343,44 @@ check_gpg_key() {
   fi
   GPG_KEY_ID=$key_id
 
-  if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
-    fail "Key not found in keyring: $GPG_KEY_ID"
-    return 1
-  fi
-
   # CI gets the signing subkey alone. The primary key certifies the others
   # and never leaves this machine.
   if gpg_is_primary_key "$GPG_KEY_ID"; then
     fail "$GPG_KEY_ID is a primary key. CI signs with a signing subkey."
-    printf "\n  Create a signing subkey and pass its ID:\n"
-    printf "    gpg --quick-add-key <fingerprint> ed25519 sign 1y\n\n"
+    new_subkey_hint
     return 1
   fi
 
-  if ! gpg_key_can_sign "$GPG_KEY_ID"; then
+  subkeys=$(gpg_subkeys "$GPG_KEY_ID") || true
+  if [[ -z "$subkeys" ]]; then
+    fail "Key not found in keyring: $GPG_KEY_ID"
+    return 1
+  elif [[ "$subkeys" == *$'\n'* ]]; then
+    fail "$GPG_KEY_ID names more than one subkey, or a subkey of two primary keys"
+    printf "\n  Pass the fingerprint of a subkey that one primary key holds, from:\n"
+    printf "    gpg --list-secret-keys --with-subkey-fingerprint\n\n"
+    return 1
+  fi
+  IFS=: read -r fpr validity caps token <<<"$subkeys"
+
+  # gpg gives a subkey the validity of a primary key that expired or is revoked
+  if [[ "$validity" == e ]]; then
+    fail "$GPG_KEY_ID or its primary key has expired"
+    printf "\n  Extend the subkey, or the primary key without the last argument, and run this step again:\n"
+    printf "    gpg --quick-set-expire <fingerprint> 1y %s\n\n" "$fpr"
+    return 1
+  elif [[ "$validity" == r ]]; then
+    fail "$GPG_KEY_ID or its primary key is revoked"
+    new_subkey_hint
+    return 1
+  elif [[ "$token" == "#" ]]; then
+    fail "The secret of $GPG_KEY_ID is not on this machine"
+    return 1
+  elif [[ "$token" != + ]]; then
+    fail "The secret of $GPG_KEY_ID is on a smartcard, which CI does not have"
+    new_subkey_hint
+    return 1
+  elif [[ "$caps" != *s* ]]; then
     fail "$GPG_KEY_ID cannot sign: gpg lists no signing flag [S] for this subkey"
     printf "\n  Pass the ID of the signing subkey, the ssb line with [S] in:\n"
     printf "    gpg --list-secret-keys --keyid-format long\n\n"
