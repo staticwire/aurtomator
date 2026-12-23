@@ -100,6 +100,21 @@ audit_pkgbuild() {
     fi
   fi
 
+  # updpkgsums fails on a PKGBUILD without sources
+  local sources
+  sources=$(bash -c '
+    source "$1" 2>/dev/null
+    for arr in $(compgen -A variable | grep -E "^source(_.+)?$"); do
+      declare -n src_ref="$arr"
+      printf "%s\n" "${src_ref[@]}"
+    done
+  ' -- "$pkgbuild" 2>/dev/null || true)
+  if [[ -z "$sources" ]]; then
+    log_err "BLOCKED: the 'PKGBUILD' has no sources."
+    log_err "  aurtomator updates no packages without sources, such as metapackages: update this one by hand and delete its YAML, see https://aurtomator.dev/supported-packages/#packages-without-sources-blocked"
+    fatals=$((fatals + 1))
+  fi
+
   # Real hashes of remote sources make update-pkg.sh run updpkgsums, which would hash a SKIP
   # that makepkg does not write itself; local files of the AUR repo keep their hash
   local -a fixed

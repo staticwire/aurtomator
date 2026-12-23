@@ -453,6 +453,21 @@ EOF
   [ -z "$output" ]
 }
 
+@test "audit_pkgbuild: blocks a PKGBUILD without sources, such as that of a metapackage" {
+  local line
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for line in "" "source=()"; do
+    printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('any')" "depends=('bash')" "$line" >"$TEST_TMPDIR/test.PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+    [ "$status" -eq 1 ]
+  done
+  # Sources of one arch are sources
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('aarch64')" 'source_aarch64=("https://example.com/app-${pkgver}.tar.gz")' \
+    "sha256sums_aarch64=('SKIP')" >"$TEST_TMPDIR/test.PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+}
+
 @test "audit_pkgbuild: blocks mixed SKIP and real checksums with remote sources" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   cat >"$TEST_TMPDIR/test.PKGBUILD" <<'EOF'
