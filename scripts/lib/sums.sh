@@ -265,7 +265,7 @@ _source_sum() {
     return
   fi
   file=$(_source_file "$1" "$3" "$4") || return 1
-  sum=$("${2}sum" "$file")
+  sum=$("${2}sum" "$file") || return 1
   printf '%s\n' "${sum%% *}"
 }
 

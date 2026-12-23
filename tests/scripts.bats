@@ -10223,6 +10223,13 @@ pkgver_dash: ''"
   [[ "$output" == *"tag v2.5.0-rc2 has no release"* ]]
 }
 
+@test "check-asset: fails when yq fails on the date of the tagger" {
+  liquidsoap_package
+  refuse_yq .tagger.date
+  MOCK_TAG_TYPE=tag MOCK_TAG_AGE=1 MOCK_TAGGER_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
+}
+
 # bash expands a tilde at the start of an assignment
 @test "check-asset: refuses a value that starts with a tilde" {
   liquidsoap_package '^liquidsoap_(.+)_amd64\.deb$'
@@ -10281,6 +10288,18 @@ source_assets() {
   [ "$output" = "$(printf 'a%.0s' {1..40})"$'\tv1.0.0\n'"$(printf 'c%.0s' {1..40})"$'\tv1.1.0' ]
   run bash -c 'source "$0/scripts/lib.sh" && github_tags source-owner/source-repo' "$TEST_TMPDIR"
   [ "$output" = $'v1.0.0\nv1.1.0' ]
+}
+
+@test "source.sh: tag_pkgvers fails when yq fails on a key that forms the version" {
+  local key
+  create_test_package "pkg" "github-tag" "upstream:
+  project: owner/repo"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for key in .upstream.tag_version_regex .upstream.tag_version_replace .pkgver_dash .pkgver_format; do
+    refuse_yq "$key"
+    run tag_pkgvers "$TEST_TMPDIR/packages/pkg.yml" <<<v1.0.0
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "check-source: prints the commit of the tag and the sha256 of the asset digests" {

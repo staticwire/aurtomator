@@ -3249,6 +3249,17 @@ commit_aur_state() {
   [[ "$output" == *"demo-1.1.0.tar.gz"* ]]
 }
 
+@test "_source_sum: fails when the checksum command fails" {
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  echo patch >"$TEST_TMPDIR/aur/local.patch"
+  run _source_sum local.patch sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+  refuse_cmd sha256sum local.patch
+  run _source_sum local.patch sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+}
+
 @test "verify-pkg: refuses a checksum of a source it does not download" {
   setup_verify "file:///etc"
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"

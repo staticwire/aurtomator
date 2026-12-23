@@ -89,7 +89,7 @@ tag_date() {
     object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
     if [[ "$object" =~ ^tag\ ([0-9a-f]{40})$ ]] && ref=$(github_api "${api}/git/tags/${BASH_REMATCH[1]}"); then
       object=$(yq -p json -r '.object.type + " " + .object.sha' <<<"$ref")
-      date=$(yq -p json -r '.tagger.date // ""' <<<"$ref")
+      date=$(yq -p json -r '.tagger.date // ""' <<<"$ref") || return 1
     fi
   fi
   if [[ ! "$object" =~ ^commit\ ([0-9a-f]{40})$ ]]; then

@@ -9,10 +9,10 @@
 tag_pkgvers() {
   local file="$1" regex replace dash format tag pkgvers i
   local -a all_tags taken=() all_pkgvers
-  regex=$(pkg_get "$file" '.upstream.tag_version_regex // ""')
-  replace=$(pkg_get "$file" '.upstream.tag_version_replace // ""')
-  dash=$(pkgver_dash "$file")
-  format=$(pkg_get "$file" '.pkgver_format // ""')
+  regex=$(pkg_get "$file" '.upstream.tag_version_regex // ""') || return 1
+  replace=$(pkg_get "$file" '.upstream.tag_version_replace // ""') || return 1
+  dash=$(pkgver_dash "$file") || return 1
+  format=$(pkg_get "$file" '.pkgver_format // ""') || return 1
   mapfile -t all_tags
   for tag in "${all_tags[@]}"; do
     [[ -n "$regex" && ! "$tag" =~ $regex ]] || taken+=("$tag")
