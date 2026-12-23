@@ -8923,6 +8923,15 @@ EOF
   [ "$output" = "$expected" ]
 }
 
+@test "run_summary: names the arches that an update leaves out" {
+  make_statuses foo="updated: 1.1" fo="updated: 2.0" baz=up_to_date _without=$'baz\t3.0\taarch64\nfoo\t1.1\taarch64 riscv64\nfo'
+  run run_summary "$TEST_TMPDIR/st"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "3 packages, 1 up to date." ]
+  [[ "$output" == *"| \`foo\` | $(status_label "updated: 1.1" "aarch64 riscv64") |"* ]]
+  [[ "$output" == *"| \`fo\` | $(status_label "updated: 2.0") |"* ]]
+}
+
 # GitHub shows no summary of a step past 1 MiB
 @test "run_summary: keeps within RUN_SUMMARY_MAX bytes and counts the errors past it" {
   local LC_ALL=C
