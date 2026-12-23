@@ -517,6 +517,18 @@ $(vks "$B_FPR")" ]
   done
 }
 
+# makepkg looks for the GPGKEY of a BUILDENV with sign in GNUPGHOME, which is the keyring of the check
+@test "pgp: makepkg checks the signatures for a user whose makepkg.conf signs packages" {
+  use_real_makepkg
+  printf 'BUILDENV=(!distcc color !ccache check sign)\nGPGKEY=%s\n' "$B_FPR" >"$SIG_DIR/home/.makepkg.conf"
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
+  own_sig_dir
+  TMPDIR=/nonexistent run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 any
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
+}
+
 @test "pgp: makepkg fails a bad signature of the second arch" {
   use_real_makepkg
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
@@ -652,9 +664,9 @@ aur_commit_key() {
   [ "$status" -eq 0 ]
   mapfile -t calls <"$TEST_TMPDIR/makepkg.log"
   [ "${#calls[@]}" -eq 2 ]
-  [[ "${calls[0]}" =~ ^CARCH=x86_64\ GNUPGHOME=(/[^ ]+/pgp)\ --verifysource\ --ignorearch$ ]]
+  [[ "${calls[0]}" =~ ^CARCH=x86_64\ GNUPGHOME=(/[^ ]+/pgp)\ --verifysource\ --nosign\ --ignorearch$ ]]
   local home="${BASH_REMATCH[1]}"
-  [ "${calls[1]}" = "CARCH=aarch64 GNUPGHOME=$home --verifysource --ignorearch" ]
+  [ "${calls[1]}" = "CARCH=aarch64 GNUPGHOME=$home --verifysource --nosign --ignorearch" ]
   [ ! -e "$home" ]
   [ ! -e "$TEST_TMPDIR/out/demo/keys" ]
 }
@@ -673,7 +685,7 @@ aur_commit_key() {
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" =~ ^CARCH=\ GNUPGHOME=/[^\ ]+/pgp\ --verifysource$ ]]
+  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" =~ ^CARCH=\ GNUPGHOME=/[^\ ]+/pgp\ --verifysource\ --nosign$ ]]
 }
 
 @test "update-pkg: names the keys that no source holds when the check fails" {

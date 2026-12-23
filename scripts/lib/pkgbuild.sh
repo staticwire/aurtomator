@@ -293,9 +293,9 @@ verify_sources() {
   fi
   for arch; do
     if [[ "$arch" == any ]]; then
-      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource) || return 1
+      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource --nosign) || return 1
     else
-      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --ignorearch) || return 1
+      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --nosign --ignorearch) || return 1
     fi
   done
 }
