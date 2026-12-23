@@ -83,7 +83,10 @@ readonly PKG_FILE
 # check-all.sh takes --source from the line of the package in _sources, which holds the asset names of the release too
 SOURCE_NAMES=""
 if [[ -n "$SOURCE" && -f "${AURTOMATOR_DATA_DIR}/.status/_sources" ]]; then
-  SOURCE_NAMES=$(_line_field "${AURTOMATOR_DATA_DIR}/.status/_sources" "$PKG_NAME" 9) || exit 1
+  SOURCE_NAMES=$(_line_field "${AURTOMATOR_DATA_DIR}/.status/_sources" "$PKG_NAME" 9) || {
+    log_err "Failed to read the asset names of '$PKG_NAME' from _sources"
+    exit 1
+  }
 fi
 readonly SOURCE_NAMES
 ASSET_VAR=$(pkg_asset_var "$PKG_FILE") || exit 1

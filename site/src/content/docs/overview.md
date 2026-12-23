@@ -38,7 +38,7 @@ flowchart TD
     D -->|failure| J
     B2 -->|all done| V[verify job: no keys, as builder]
     V --> V1[check-all.sh --verify]
-    V1 --> V2[verify-pkg.sh: read the signatures of the AUR commits, download the sources, check the checksums]
+    V1 --> V2[verify-pkg.sh: read the signatures of the AUR commits, check the sources against their checksums]
     V2 -->|failure| V3[take the update out, write update_failed]
     V2 --> Q[publish job: SSH key, GPG key, write token]
     V3 --> Q
@@ -75,6 +75,6 @@ flowchart TD
 10. Check the prepared files against the AUR copy.
 11. Commit and push to the AUR.
 
-In the workflow, `prepare` runs steps 1 to 9. `verify` runs step 10, downloads the sources again and compares every checksum. `publish` runs step 10 once more, then step 11. Steps 6 and 7 are skipped when checksum arrays hold `SKIP` entries other than those of signatures and no remote source has a real checksum, and signed git tags are then checked alone, see [Packages with VCS checksums](/supported-packages/#packages-with-vcs-checksums-skip) and [Sources with a signature](/supported-packages/#sources-with-a-signature).
+In the workflow, `prepare` runs steps 1 to 9. `verify` runs step 10, downloads every remote source with a checksum other than `SKIP` again and compares it with that checksum. `publish` runs step 10 once more, then step 11. Steps 6 and 7 are skipped when checksum arrays hold `SKIP` entries other than those of signatures and no remote source has a real checksum, and signed git tags are then checked alone, see [Packages with VCS checksums](/supported-packages/#packages-with-vcs-checksums-skip) and [Sources with a signature](/supported-packages/#sources-with-a-signature).
 
 aurtomator does not build packages. For Python and Ruby packages the requires rules compare the requirements and the imports of a release with `depends`, see [Update alerts](/features/update-alerts/); dependencies of binaries, which take `ldd` or `readelf` on a built package, stay the maintainer's work.

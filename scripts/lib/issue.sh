@@ -25,14 +25,16 @@ upstream_issue_body() {
 }
 
 # Body of the issue of a signing key that expires on day $1, for run URL $2, where $3 names the key
-# that ends then: primary, or the signing subkey otherwise
+# that ends then: primary, both, or the signing subkey otherwise
 signing_issue_body() {
-  local key="signing key" extend="gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>"
-  if [[ "${3:-}" == primary ]]; then
-    key="primary key" extend="gpg --quick-set-expire <master-key-fingerprint> 1y"
-  fi
+  local key="signing key" verb=expires primary="gpg --quick-set-expire <master-key-fingerprint> 1y"
+  local extend="$primary <subkey-fingerprint>"
+  case "${3:-}" in
+    primary) key="primary key" extend=$primary ;;
+    both) key="primary key and signing subkey" verb=expire extend=$primary$'\n'$extend ;;
+  esac
   # shellcheck disable=SC2016
-  printf 'The GPG %s of the secret `GPG_SIGNING_KEY` expires on %s. From that day the runs that push an update fail at the step `Setup GPG`.\n\nTo extend the key, run on the machine that holds your primary key:\n\n```bash\n%s\n./aurtomator.sh setup gpg secrets\n```\n\nThe second command sets the secret again, since CI holds the earlier copy of the key.\n\nDetails: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once a run that pushes an update signs with a key of another end.\n' "$key" "$1" "$extend" "$(_docs_url gpg-signing extend-the-subkey)" "$2"
+  printf 'The GPG %s of the secret `GPG_SIGNING_KEY` %s on %s. From that day the runs that push an update fail at the step `Setup GPG`.\n\nTo extend the key, run on the machine that holds your primary key:\n\n```bash\n%s\n./aurtomator.sh setup gpg secrets\n```\n\nThe last command sets the secret again, since CI holds the earlier copy of the key.\n\nDetails: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once a run that pushes an update signs with a key of another end.\n' "$key" "$verb" "$1" "$extend" "$(_docs_url gpg-signing extend-the-subkey)" "$2"
 }
 
 # Comment that closes the issue of a signing key, for end $1 of the key of run URL $2: a day,
@@ -174,7 +176,7 @@ moved_issue_body() {
       from="this commit"
       ;;
     commit:*)
-      cause="Tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, and the AUR has the sources of \`${old:0:8}\`: https://github.com/$project/compare/${old:0:8}...${commit:0:8}${4:+ ($4)}."
+      cause="Tag $(_code_span "$tag") of $project points at \`${commit:0:8}\`, and the AUR has the sources of \`${old:0:8}\`: https://github.com/$project/compare/${old:0:8}..${commit:0:8}${4:+ ($4)}."
       from="this commit"
       ;;
     assets:*)
@@ -223,8 +225,9 @@ moved_compare_counts() {
   project=$(_line_field "$dir/_sources" "$pkg" 6)
   old=$(_line_field "$dir/_sources" "$pkg" 7)
   [[ -n "$commit" && -n "$old" && "$commit" != "$old" ]] || return 0
+  # The API compares with the common ancestor, so only a commit ahead of the recorded one shows its whole difference
   counts=$(gh api "repos/$project/compare/$old...$commit" \
-    --jq '[(.files | length), ([.files[].additions] | add // 0), ([.files[].deletions] | add // 0)] | @tsv' 2>/dev/null) ||
+    --jq 'select(.status == "ahead") | [(.files | length), ([.files[].additions] | add // 0), ([.files[].deletions] | add // 0)] | @tsv' 2>/dev/null) ||
     return 0
   IFS=$'\t' read -r files plus minus <<<"$counts"
   [[ "$files" =~ ^[0-9]+$ && "$plus" =~ ^[0-9]+$ && "$minus" =~ ^[0-9]+$ ]] || return 0
@@ -706,7 +709,7 @@ requirements_issue_body() {
 arch_issue_body() {
   # The backticks are Markdown code around the package, version and arches
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nVersion: `%s`\nMissing arches: `%s`\nRun: %s\n\nThe release of this version has no archive for these arches, so the AUR package builds without them. Each run asks for the archives again and puts an arch back once its archive is out.\n\nAuto-created by update workflow, which closes it when every arch is back.\n' "$1" "$2" "$3" "$4"
+  printf 'Package: `%s`\nVersion: `%s`\nMissing arches: `%s`\nRun: %s\n\nThe release of this version has no archive for these arches, so the AUR package builds without them. Each run asks for the archives again and puts an arch back once its archive is out.\n\nAuto-created by update workflow, which closes it once no arch is left out.\n' "$1" "$2" "$3" "$4"
 }
 
 # Print the comment for package $1 and run URL $2 on an issue that a run closes since the YAML
@@ -721,5 +724,5 @@ retired_close_comment() {
 arch_close_comment() {
   # The backticks are Markdown code around the package
   # shellcheck disable=SC2016
-  printf 'Every arch of `%s` is back as of %s.\n' "$1" "$2"
+  printf 'No arch of `%s` is left out as of %s.\n' "$1" "$2"
 }

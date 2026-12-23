@@ -354,6 +354,11 @@ case "$url" in
     echo '<a href="kioXs3-9.9.9.tar.xz">kioXs3-9.9.9.tar.xz</a>'
     echo '<a href="kio.s3-1.0.0.tar.xz">kio.s3-1.0.0.tar.xz</a>'
     ;;
+  # KDE tarball: the tarball of another project whose name ends in the project name
+  *download.kde.org/stable/suffix/)
+    echo '<a href="suffix-1.0.0.tar.xz">suffix-1.0.0.tar.xz</a>'
+    echo '<a href="other-suffix-9.0.0.tar.xz">other-suffix-9.0.0.tar.xz</a>'
+    ;;
   # KDE tarball: a directory per version, as Plasma. sort -V puts 6.10.0
   # above 6.9.5, a string sort does not.
   *download.kde.org/stable/plasma/)

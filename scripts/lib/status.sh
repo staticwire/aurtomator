@@ -180,7 +180,13 @@ _summary_fits() {
 # Print the Markdown summary of a run from status directory $1, with the errors that fit. Errors
 # hold text from upstream, so they go into a code block, as in their issue.
 run_summary() {
-  local file name status kind total=0 current=0 rows="" blocks=() unchecked="" noun=packages head tail="" kept="" block left=0
+  local file name status kind total=0 current=0 rows="" blocks=() unchecked="" noun=packages head tail="" kept="" block left=0 arches
+  local -A without=()
+  if [[ -f "$1/_without" ]]; then
+    while IFS=$'\t' read -r name _ arches; do
+      [[ -z "$name" ]] || without[$name]=$arches
+    done <"$1/_without"
+  fi
   for file in "$1"/*; do
     [[ -f "$file" ]] || continue
     name="${file##*/}"
@@ -195,7 +201,7 @@ run_summary() {
       unchecked+="${unchecked:+, }\`$name\`"
       continue
     fi
-    rows+=$(printf "| \`%s\` | %s |" "$name" "$(status_label "$status")")$'\n'
+    rows+=$(printf "| \`%s\` | %s |" "$name" "$(status_label "$status" "${without[$name]:-}")")$'\n'
     case "$status" in
       check_failed:* | update_failed:*)
         kind="${status%%:*}"

@@ -1430,8 +1430,8 @@ ere_valid() {
 pcre_valid() {
   local bound bounds rc=0
   _regex_short "$1" || return 1
-  # grep exits 1 for a regex without bounds
-  bounds=$(LC_ALL=C grep -oE '[{]([0-9]+(,[0-9]*)?|,[0-9]+)[}]' <<<"$1" | LC_ALL=C grep -oE '[0-9]+') || (($? == 1)) || return 1
+  # PCRE2 takes blanks around the numbers of a bound, and grep exits 1 for a regex without bounds
+  bounds=$(LC_ALL=C grep -oE '[{][[:blank:]]*([0-9]+[[:blank:]]*(,[[:blank:]]*[0-9]*)?|,[[:blank:]]*[0-9]+)[[:blank:]]*[}]' <<<"$1" | LC_ALL=C grep -oE '[0-9]+') || (($? == 1)) || return 1
   while IFS= read -r bound; do
     _repeat_count_ok "$bound" || return 1
   done <<<"$bounds"

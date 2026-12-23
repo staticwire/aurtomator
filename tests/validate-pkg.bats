@@ -677,9 +677,11 @@ alerts:
   done
 }
 
+# PCRE2 takes blanks around the numbers of a repeat
 @test "validate: refuses a PCRE version_pattern past 64 repeats" {
   local regex
-  for regex in 'v\K[0-9]{,65}' '((a{1,80}){1,80}){1,80}'; do
+  for regex in 'v\K[0-9]{,65}' '((a{1,80}){1,80}){1,80}' 'v(a{ 1,65 })' 'v(a{1, 65})' 'v(a{1 ,65})' 'v(a{ 65 })' 'v(a{ , 65 })' \
+    'v(a{65, })' $'v(a{\t65})'; do
     create_test_package "mypkg" "github-nightly" "upstream:
   project: owner/repo
   version_source: release_body
@@ -687,6 +689,22 @@ alerts:
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
     [ "$status" -eq 1 ] && [[ "$output" == *"repeats a part more than 64 times"* ]] || {
       echo "taken: $regex"
+      echo "$output"
+      return 1
+    }
+  done
+}
+
+@test "validate: a PCRE version_pattern may hold blanks in a repeat up to 64" {
+  local regex
+  for regex in 'v(a{ 1,64 })' 'v(a{1, 64})' 'v([0-9]{4} 200)'; do
+    create_test_package "mypkg" "github-nightly" "upstream:
+  project: owner/repo
+  version_source: release_body
+  version_pattern: '$regex'"
+    run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
+    [ "$status" -eq 0 ] || {
+      echo "refused: $regex"
       echo "$output"
       return 1
     }

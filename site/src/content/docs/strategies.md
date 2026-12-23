@@ -602,7 +602,7 @@ upstream:
 | `upstream.project` | no | tarball name, the package `name` by default |
 | `upstream.path` | no | directory on download.kde.org, `stable/{project}` by default |
 
-**Version:** the highest version of the links `{project}-{version}.tar.xz`, with a version of digits and dots, in the listing and in its newest version directory, with the `src/` in it when there is one. Newest directories without a tarball of the project fail the check and are named, so projects dropped from Plasma are not followed into an older directory.
+**Version:** the highest version of the links `{project}-{version}.tar.xz`, with a version of two or more numbers joined by dots, such as `1.0.2`, in the listing and in its newest version directory, with the `src/` in it when there is one. Newest directories without a tarball of the project fail the check and are named, so projects dropped from Plasma are not followed into an older directory.
 
 ```yaml
 name: my-kde-app
