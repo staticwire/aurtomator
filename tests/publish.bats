@@ -4424,6 +4424,18 @@ stale_srcinfo_head() {
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
+@test "wait_out: fails when awk fails on the arches of the commit of arch_wait" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
+  setup_arch_prepare
+  COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"}' "$yml"
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 0 ]
+  [ "$output" = "aarch64"$'\n'"$AUR_BASE" ]
+  refuse_cmd awk 'arch = /{print'
+  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+  [ "$status" -eq 1 ]
+}
+
 @test "publish-pkg: writes arch_out from a lost push under a later push of the version" {
   local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
   setup_arch_prepare
@@ -10047,6 +10059,23 @@ EOF
     run aur_srcinfo_current "$dir"
     echo "$ver: $output"
     [ "$status" -eq 0 ]
+  done
+}
+
+@test "aur_srcinfo_current: fails without a message when awk or sed fails on pkgver or pkgrel" {
+  local dir="$TEST_TMPDIR/aur" call
+  mkdir -p "$dir"
+  write_srcinfo "$dir/.SRCINFO" 1.0 2 SKIP SKIP
+  printf '%s\n' 'pkgname=demo' 'pkgver=1.0' 'pkgrel=2' "arch=('any')" >"$dir/PKGBUILD"
+  run aur_srcinfo_current "$dir"
+  [ "$status" -eq 0 ]
+  for call in 'awk key=pkgver' 'awk key=pkgrel' 'sed s/^pkgver=' 'sed s/^pkgrel='; do
+    rm -f "$MOCK_DIR/awk" "$MOCK_DIR/sed"
+    refuse_cmd "${call%% *}" "${call#* }"
+    run aur_srcinfo_current "$dir"
+    echo "$call: $output"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
   done
 }
 

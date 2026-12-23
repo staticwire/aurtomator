@@ -137,7 +137,7 @@ srcinfo_arches() {
 srcinfo_built() {
   local arch built="" listed
   local -a arches
-  listed=" $(srcinfo_arches "$1" | tr '\n' ' ') "
+  listed=" $(srcinfo_arches "$1" | tr '\n' ' ') " || return 1
   read -ra arches <<<"$2"
   for arch in "${arches[@]}"; do
     [[ "$listed" != *" $arch "* ]] || built+="${built:+ }$arch"
@@ -159,7 +159,7 @@ wait_out() {
   fi
   out=$(arch_minus "$arches" "$3 x86_64")
   srcinfo=$(git -C "$2" show "${commit}:.SRCINFO") || return 1
-  out=$(srcinfo_built /dev/stdin "$out" <<<"$srcinfo")
+  out=$(srcinfo_built /dev/stdin "$out" <<<"$srcinfo") || return 1
   # Arches that HEAD dropped together with their source_<arch> stay dropped
   read -ra built <<<"$out"
   for arch in "${built[@]}"; do

@@ -1427,6 +1427,16 @@ MOCKCURL
   [ "$output" = $'x86_64\naarch64\npowerpc64le\nriscv64' ]
 }
 
+@test "arch.sh: srcinfo_built fails when awk fails on the arches" {
+  arch_srcinfo "$TEST_TMPDIR/.SRCINFO"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run srcinfo_built "$TEST_TMPDIR/.SRCINFO" "aarch64 armv7h"
+  [ "$output" = aarch64 ]
+  refuse_cmd awk 'arch = /{print'
+  run srcinfo_built "$TEST_TMPDIR/.SRCINFO" "aarch64 armv7h"
+  [ "$status" -eq 1 ]
+}
+
 @test "arch.sh: srcinfo_arch_lines prints the lines of one arch in every section, after the section" {
   local url=https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28+22-ea-beta
   local base='pkgbase = jdk-temurin-ea-bin' name='pkgname = jdk-temurin-ea-bin'
