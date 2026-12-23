@@ -309,7 +309,7 @@ prepared_arch_words() {
   local text back kept="" arch words
   local -a aur_words new_words=()
   if ! text=$(pkgbuild_arch_words "$2"); then
-    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'"
+    log_err "'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD', see https://aurtomator.dev/features/missing-arches/#the-pkgbuild"
     return 1
   fi
   mapfile -t aur_words <<<"$text"

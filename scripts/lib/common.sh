@@ -1077,10 +1077,10 @@ aur_version_ok() {
   if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
     current=$(pkg_get "$2" '.current // ""') || return 1
     if [[ -z "$current" ]]; then
-      log_err "$1 has no 'current', and the AUR '.SRCINFO' holds no 'pkgver' to compare $4 with"
+      log_err "$1 has no 'current' to compare $4 with, and the AUR '.SRCINFO' holds no 'pkgver' that aurtomator takes ('A-Za-z0-9._+' with a digit)"
       return 1
     fi
-    log_warn "The AUR '.SRCINFO' of $1 holds no 'pkgver' to compare $4 with, so only 'current' counts"
+    log_warn "The AUR '.SRCINFO' of $1 holds no 'pkgver' that aurtomator takes ('A-Za-z0-9._+' with a digit), so only 'current' counts for $4"
     return 0
   fi
   [[ "$aur_pkgver" != "$4" ]] || return 0

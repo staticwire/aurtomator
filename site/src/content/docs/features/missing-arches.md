@@ -12,7 +12,7 @@ Versions without the `x86_64` archive, or with no archive at all, fail as other 
 
 ## The PKGBUILD
 
-The check reads `arch=()` of AUR PKGBUILD. The PKGBUILD needs one `arch=(...)` that starts its line, with plain arch names, quoted or not, and no comment after it. No other line may set `arch=` or `arch+=`, inside functions either. With any other form, no arch leaves.
+The check reads `arch=()` of AUR PKGBUILD. The PKGBUILD needs one `arch=(...)` that starts its line, with plain arch names, quoted or not, and no comment after it. No other line may set `arch=` or `arch+=`, inside functions either. With any other form, no arch leaves. While `arch_out` holds an arch, such a form also stops each update with `'--arch-out' needs one 'arch=(...)' line of plain arch names in the 'PKGBUILD'`, until the AUR PKGBUILD has the plain line again.
 
 ## The wait
 

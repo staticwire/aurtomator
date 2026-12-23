@@ -989,7 +989,7 @@ check_prepared_srcinfo() {
   # Groups are the common sources and checksums, _, or those of one
   # architecture, _x86_64
   local -A arch_groups=() arches=() pinned_in=() vcs_in=() changed_in=() sum_counts=() sum_moved=() renamed=()
-  local i old new key old_key new_key kind old_val new_val old_name new_name old_url new_url n expected group arch has_arch=false changed=false in_pkgbase=true arch_changed=false
+  local i old new moved key old_key new_key kind old_val new_val old_name new_name old_url new_url n expected group arch has_arch=false changed=false in_pkgbase=true arch_changed=false
   for i in "${!new_lines[@]}"; do
     old="${old_lines[$i]}"
     new="${new_lines[$i]}"
@@ -1009,6 +1009,11 @@ check_prepared_srcinfo() {
     if [[ "$kind" != "other" && "$old_key" != "$new_key" ]]; then
       log_err "Prepared '.SRCINFO' line $((i + 1)) has another key than the AUR copy: $(_shown_line "$new")"
       return 1
+    fi
+    # Expected lines take the new pkgrel where _bumped_any_rel does
+    moved="$old"
+    if [[ "$expands" == yes && -n "$old_rel" && "$old_rel" != "$rel" ]]; then
+      moved=$(_with_rel "$old" "$old_ver" "$old_rel" "$rel") || return 1
     fi
     case "$kind" in
       pkgver)
@@ -1044,7 +1049,7 @@ check_prepared_srcinfo() {
       source)
         n="${source_counts[$key]:-0}"
         source_counts[$key]=$((n + 1))
-        expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
+        expected=$(_bump_version "$moved" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
         if [[ "$text" == *"$old_val"* ]]; then
           if [[ "$new" != "$old" ]]; then
             log_err "Prepared '.SRCINFO' line $((i + 1)) changes a value the 'PKGBUILD' holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"
@@ -1089,7 +1094,7 @@ check_prepared_srcinfo() {
             return 1
           fi
         elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words"; then
-          expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
+          expected=$(_bump_version "$moved" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
           log_err "Prepared '.SRCINFO' line $((i + 1)) does not follow the version as the 'PKGBUILD' does: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
