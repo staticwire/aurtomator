@@ -341,6 +341,19 @@ EOF
   grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
 }
 
+# local-user in gpg.conf adds its key to each signature, and keyring there can hold the public key
+@test "setup gpg: takes a subkey without a passphrase under any gpg.conf" {
+  echo "local-user withpass@test" >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no passphrase, ready for CI"* ]]
+  mv "$GNUPGHOME/pubring.kbx" "$GNUPGHOME/own.kbx"
+  printf '%s\n' no-default-keyring "keyring $GNUPGHOME/own.kbx" >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no passphrase, ready for CI"* ]]
+}
+
 # === aur_commit_push with GPG_KEY_ID ===
 
 # Helper: a bare remote for $AUR_DIR at $TEST_TMPDIR/aur-remote.git, and a
