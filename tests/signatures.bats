@@ -659,11 +659,12 @@ aur_commit_key() {
   [ ! -e "$TEST_TMPDIR/out/demo/keys" ]
 }
 
-@test "update-pkg: keeps --skippgpcheck without validpgpkeys" {
+# makepkg refuses a PKGBUILD whose arches leave out that of the machine, and the update builds nothing
+@test "update-pkg: takes --skippgpcheck and any arch without validpgpkeys" {
   signed_demo x86_64 ""
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck" ]
+  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck --ignorearch" ]
   [ ! -e "$KS_DIR/requests" ]
 }
 

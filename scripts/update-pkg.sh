@@ -372,7 +372,7 @@ else
   read_signers
   if ((${#pgp_keys[@]} == 0)); then
     log_info "Verifying checksums"
-    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
+    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck --ignorearch) || {
       log_err "Checksum verification failed, aborting"
       exit 1
     }
