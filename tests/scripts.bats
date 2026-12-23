@@ -3830,6 +3830,24 @@ run_split() {
   [ "$status" -eq 4 ]
 }
 
+# bsdtar fails on a name outside ASCII in the C locale, which a missing LANG gives as well
+@test "requires.sh: pypi_metadata reads an sdist with a name outside ASCII in any locale" {
+  local name=$'\303\244.py' dir="$TEST_TMPDIR/uni/demo-1.0" lang
+  mkdir -p "$dir"
+  : >"$dir/$name"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$dir/PKG-INFO"
+  LC_ALL=C.UTF-8 bsdtar -czf "$MOCK_FILES_DIR/demo-1.0.tar.gz" -C "$TEST_TMPDIR/uni" "demo-1.0/$name" demo-1.0/PKG-INFO
+  pypi_fake_file demo 1.0 "$MOCK_FILES_DIR/demo-1.0.tar.gz" false
+  export LC_ALL=C.UTF-8
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Name: demo"* ]]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+}
+
 # Helper: runs requires_change for a pypi package of registry $1 from release $2 to $3, with
 # the upstream lines $4
 run_change() {
@@ -4740,6 +4758,24 @@ ${4:-}"
   [ "$status" -eq 1 ]
 }
 
+@test "pyrules.sh: python_imports reads a wheel with a name outside ASCII in any locale" {
+  local name=$'\303\244.py' note=$'notice\timport tqdm: python-tqdm not in depends'
+  imports_env
+  mkdir -p "$TEST_TMPDIR/wheel/demo"
+  echo 'import os' >"$TEST_TMPDIR/wheel/demo/$name"
+  export LC_ALL=C.UTF-8
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python python-yaml
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ $'\n'"$output"$'\n' == *$'\n'"$note"$'\n'* ]]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ $'\n'"$output"$'\n' == *$'\n'"$note"$'\n'* ]]
+}
+
 @test "pyrules.sh: python_imports finds the imports of a script of the wheel" {
   imports_env
   local w="$TEST_TMPDIR/wheel"
@@ -5284,6 +5320,18 @@ toml_reads() {
   pyproject: pyproject.toml"
   [ "$status" -eq 0 ]
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_source reads a source archive with a name outside ASCII" {
+  local name=$'\303\244.py'
+  export LC_ALL=C.UTF-8
+  mkdir -p "$TEST_TMPDIR/src/demo-1.1.0"
+  : >"$TEST_TMPDIR/src/demo-1.1.0/$name"
+  pyproject_env "$TOML" pyproject.toml
+  run_source "python:
+  pyproject: pyproject.toml"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "pyproject demo 1.1.0" ]
 }
 
 @test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of python.pyproject as entry points" {
@@ -6767,6 +6815,24 @@ run_ruby_imports() {
   rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
+}
+
+@test "rbrules.sh: ruby_imports reads a gem with a name outside ASCII in any locale" {
+  local name=$'\303\244.rb' note=$'notice\trequire simplecov: ruby-simplecov not in depends'
+  gems_env 1.3.2
+  mkdir -p "$TEST_TMPDIR/gemsrc/lib"
+  : >"$TEST_TMPDIR/gemsrc/lib/$name"
+  export LC_ALL=C.UTF-8
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-erb
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$note" ]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$note" ]
 }
 
 @test "rbrules.sh: ruby_imports fails when awk fails on bindir" {

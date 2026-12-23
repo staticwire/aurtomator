@@ -1156,6 +1156,11 @@ cooldown_until() {
   date -u -d "$last + $days days" +%F
 }
 
+# bsdtar in UTF-8, since it fails on a name outside ASCII in the C locale, which the callers set
+utf8_bsdtar() {
+  LC_ALL=C.UTF-8 bsdtar "$@"
+}
+
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
 # Runs with --update have no time limit, so a stall ends the listing as it ends a fetch in verify.
 remote_tags() {
