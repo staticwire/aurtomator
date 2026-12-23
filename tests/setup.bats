@@ -239,6 +239,11 @@ EOF
   chmod +x "$TEST_TMPDIR/mock-bin/ssh"
 }
 
+# Helper: ssh that runs the bash line $1
+mock_ssh() {
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$MOCK_DIR/ssh"
+}
+
 # Helper: gpg for the passphrase strip of 9A55000000000003; the main keyring exports the key with its
 # passphrase, and the temporary keyring (--homedir) exports the copy and lists its keys as GPG_KEYGRIPS has them
 mock_gpg_strip_flow() {
@@ -449,11 +454,6 @@ EOF
 }
 
 # CI signs with no security key at hand
-@test "setup ssh: refuses a key that needs a security key" {
-  printf '#!/usr/bin/env bash\necho "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t aur"\n' >"$MOCK_DIR/ssh-keygen"
-  chmod +x "$MOCK_DIR/ssh-keygen"
-  run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
-  [ "$status" -eq 1 ]
 @test "setup ssh: tells a key file with an open mode or without the right to read from an invalid key" {
   chmod 644 "$TEST_TMPDIR/ssh/aur.pem"
   run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
@@ -468,6 +468,11 @@ EOF
   [[ "$output" != *"Not a valid private key"* ]]
 }
 
+@test "setup ssh: refuses a key that needs a security key" {
+  printf '#!/usr/bin/env bash\necho "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29t aur"\n' >"$MOCK_DIR/ssh-keygen"
+  chmod +x "$MOCK_DIR/ssh-keygen"
+  run "$TEST_TMPDIR/scripts/setup.sh" ssh --ssh-key "$TEST_TMPDIR/ssh/aur.pem" --non-interactive
+  [ "$status" -eq 1 ]
   [[ "$output" == *"SSH key needs a security key, which CI does not have: $TEST_TMPDIR/ssh/aur.pem"* ]]
 }
 
@@ -670,6 +675,50 @@ EOF
 }
 
 # Unknown host keys, refused keys and the network fail the same check
+@test "setup verify: takes the greeting of the AUR on stderr" {
+  write_full_config
+  mock_ssh 'echo "Welcome to AUR, test!" >&2; exit 1'
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 0 ]
+}
+
+# Banners and paths can hold the word of the greeting
+@test "setup verify: takes no welcome of a failed ssh for the greeting of the AUR" {
+  local line
+  write_full_config
+  for line in "Welcome to this server" "Add correct host key in /home/welcome/.ssh/known_hosts to get rid of this message."; do
+    mock_ssh "printf '%s\n' '$line' 'aur@aur.archlinux.org: Permission denied (publickey).' >&2; exit 255"
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"❌  SSH: cannot connect to aur.archlinux.org"* ]]
+  done
+}
+
+@test "setup verify: ends an ssh that gets no answer" {
+  write_full_config
+  mock_ssh 'echo "Welcome to this server" >&2; exec sleep 10'
+  # The time limit of 20 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#20/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/timeout"
+  SECONDS=0
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [ "$SECONDS" -lt 8 ]
+  [[ "$output" == *"❌  SSH: cannot connect to aur.archlinux.org"* ]]
+}
+
+# ssh goes on without a key file that it cannot use, and the AUR then refuses the login
+@test "setup verify: shows the lines of ssh on the key file" {
+  local line
+  write_full_config
+  for line in 'Load key "/keys/aur": bad permissions' "Warning: Identity file /keys/aur not accessible: No such file or directory."; do
+    mock_ssh "printf '%s\n' '$line' 'aur@aur.archlinux.org: Permission denied (publickey).' >&2; exit 255"
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+    [ "$status" -eq 1 ]
+    [[ "$output" == *$'\n'"    $line"$'\n'"    aur@aur.archlinux.org: Permission denied (publickey)."$'\n'* ]]
+  done
+}
+
 @test "setup verify: shows why ssh failed" {
   write_full_config "600D000000000123"
   cat >"$TEST_TMPDIR/mock-bin/ssh" <<'EOF'

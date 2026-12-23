@@ -709,21 +709,24 @@ verify_all() {
     errors=$((errors + 1))
   fi
 
-  # The key alone, without the ssh config of this machine or an agent. AUR
-  # returns exit 1 even on success, so check output for "Welcome".
-  local ssh_out
+  # The key alone, without the ssh config of this machine or an agent. The AUR greets a login with "Welcome"
+  # and exit code 1, and ssh ends with 255 on its own errors, whose lines can hold the word too.
+  local ssh_out ssh_rc=0
   if aur_ssh_key "$AUR_SSH_KEY"; then
-    ssh_out=$(ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY_PATH" aur@aur.archlinux.org 2>&1 || true)
+    ssh_out=$(timeout --foreground 20 ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY_PATH" aur@aur.archlinux.org 2>&1) || ssh_rc=$?
+    ((ssh_rc != 124)) || ssh_out+=$'\nNo answer within 20 seconds'
   else
     ssh_out="'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path"
   fi
   [[ -z "$AUR_SSH_LINK_DIR" ]] || rm -rf -- "$AUR_SSH_LINK_DIR"
-  if grep -qi "welcome" <<<"$ssh_out"; then
+  if ((ssh_rc != 255 && ssh_rc != 124)) && grep -qi "welcome" <<<"$ssh_out"; then
     ok "SSH: aur.archlinux.org accessible"
   else
     fail "SSH: cannot connect to aur.archlinux.org"
-    # The last line of ssh names the cause: a host key, the key or the network
-    [[ -z "$ssh_out" ]] || printf "    %s\n" "$(tail -n 1 <<<"$ssh_out")"
+    # The last line of ssh names the cause: a host key, the key or the network. Lines before it can
+    # name a key file that ssh did not use.
+    [[ -z "$ssh_out" ]] || awk '{ line[NR] = $0 }
+      END { for (i = 1; i <= NR; i++) if (i == NR || line[i] ~ /^(Load key|Warning: Identity file) /) print "    " line[i] }' <<<"$ssh_out"
     errors=$((errors + 1))
   fi
 
