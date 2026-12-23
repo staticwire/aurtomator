@@ -8924,7 +8924,7 @@ EOF
 }
 
 @test "run_summary: names the arches that an update leaves out" {
-  make_statuses foo="updated: 1.1" fo="updated: 2.0" baz=up_to_date _without=$'baz\t3.0\taarch64\nfoo\t1.1\taarch64 riscv64\nfo'
+  make_statuses foo="updated: 1.1" fo="updated: 2.0" baz=up_to_date _without=$'baz\t3.0\taarch64\n\nfoo\t1.1\taarch64 riscv64\nfo'
   run run_summary "$TEST_TMPDIR/st"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "3 packages, 1 up to date." ]

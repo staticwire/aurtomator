@@ -7847,6 +7847,15 @@ EOF
   done
 }
 
+@test "check-updates: Setup GPG names the first of two expired primary keys" {
+  local first second
+  first=$(make_gpg_subkey first never 20200101T000000 1d)
+  second=$(make_gpg_subkey second never 20200101T000000 3d)
+  run_setup_gpg_step "$first"$'\n'"$second"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::The GPG primary key "*" 2020-01-02"* ]]
+}
+
 @test "check-updates: Setup GPG without a key hands over none" {
   run_setup_gpg_step ""
   [ "$status" -eq 0 ]
