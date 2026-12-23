@@ -3,12 +3,24 @@
 # pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but warn_maintainer_line and
 # warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
 
+# Print the CARCH that makepkg takes from the environment or from makepkg.conf, which on x86_64 and
+# aarch64 holds what uname -m prints
+makepkg_carch() {
+  if [[ -n "${CARCH:-}" ]]; then
+    printf '%s\n' "$CARCH"
+  else
+    uname -m
+  fi
+}
+
 # === CHECKSUMS ===
 
 # Print every checksum of PKGBUILD $1 as "<hash><TAB><source>", from each array makepkg
 # knows, with and without an arch suffix, paired by index with source or source_<arch>
 pkgbuild_checksums() {
-  bash -c '
+  local carch
+  carch=$(makepkg_carch) || return 1
+  CARCH="$carch" bash -c '
     source "$1" 2>/dev/null
     for arr in $(compgen -A variable | grep -E "^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_.+)?$"); do
       declare -n sums_ref="$arr"
@@ -60,6 +72,27 @@ has_remote_hash() {
 
 # === PKGBUILD AUDIT ===
 
+# Succeeds when PKGBUILD $1, sourced in its directory as makepkg does, sets no source under the CARCH
+# of any of its arches; fails for a file that bash cannot source
+pkgbuild_without_sources() {
+  local carch
+  carch=$(makepkg_carch) || return 1
+  (
+    cd -- "$(dirname -- "$1")" && CARCH="$carch" bash -c '
+      arches=$(source "$1" >/dev/null && printf "%s\n" "${arch[@]}") || exit 1
+      for CARCH in "$CARCH" $arches; do
+        (
+          source "$1" >/dev/null || exit 1
+          for arr in $(compgen -A variable | grep -E "^source(_.+)?$"); do
+            declare -n src_ref="$arr"
+            [[ -z "${src_ref[*]}" ]] || exit 1
+          done
+        ) || exit 1
+      done
+    ' -- "./${1##*/}" 2>/dev/null
+  )
+}
+
 # Succeeds when pkgver() of PKGBUILD $1, as declare -f prints it, holds only cd lines to a word of text, $name and
 # ${name}, and one printf or echo of $pkgver, ${pkgver} or pkgver with its dash replaced, as streamrip has it
 pkgver_prints_pkgver() {
@@ -101,15 +134,7 @@ audit_pkgbuild() {
   fi
 
   # updpkgsums fails on a PKGBUILD without sources
-  local sources
-  sources=$(bash -c '
-    source "$1" 2>/dev/null
-    for arr in $(compgen -A variable | grep -E "^source(_.+)?$"); do
-      declare -n src_ref="$arr"
-      printf "%s\n" "${src_ref[@]}"
-    done
-  ' -- "$pkgbuild" 2>/dev/null || true)
-  if [[ -z "$sources" ]]; then
+  if pkgbuild_without_sources "$pkgbuild"; then
     log_err "BLOCKED: the 'PKGBUILD' has no sources."
     log_err "  aurtomator updates no packages without sources, such as metapackages: update this one by hand and delete its YAML, see https://aurtomator.dev/supported-packages/#packages-without-sources-blocked"
     fatals=$((fatals + 1))
@@ -221,10 +246,9 @@ validate_source_urls() {
   local pkgbuild="$1"
   local errors=0
 
-  # makepkg sets CARCH from makepkg.conf, which on x86_64 and aarch64 is what
-  # uname -m prints, and a PKGBUILD may build a URL from it
-  local urls carch=${CARCH:-}
-  [[ -n "$carch" ]] || carch=$(uname -m) || return 1
+  # PKGBUILDs can build a URL from CARCH
+  local urls carch
+  carch=$(makepkg_carch) || return 1
   urls=$(CARCH="$carch" bash -c '
     source "$1" 2>/dev/null
     for arr in source $(compgen -A variable | grep "^source_"); do

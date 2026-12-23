@@ -468,6 +468,45 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "pkgbuild.sh: the checksums belong to the sources that CARCH picks" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  unset CARCH
+  cat >"$TEST_TMPDIR/PKGBUILD" <<'EOF'
+pkgname=app
+pkgver=1.0
+if [[ $CARCH == "$(uname -m)" ]]; then
+  source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")
+fi
+sha256sums=('abc123' 'SKIP')
+EOF
+  has_remote_hash "$TEST_TMPDIR/PKGBUILD"
+  run has_skip_checksums "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+}
+
+# makepkg sets CARCH and sources the file in its directory
+@test "audit_pkgbuild: takes the sources of a PKGBUILD that reads CARCH or a file beside it" {
+  local line url='source=("https://example.com/app-1.0.tar.gz")'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  unset CARCH
+  mkdir "$TEST_TMPDIR/aur"
+  echo "$url" >"$TEST_TMPDIR/aur/urls.sh"
+  for line in "if [[ \$CARCH == x86_64 ]]; then $url; fi" "case \"\$CARCH\" in aarch64) $url ;; esac" 'source ./urls.sh' \
+    "[[ \$CARCH == aarch64 ]] || exit 1; $url"; do
+    printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" "$line" 'package() { :; }' >"$TEST_TMPDIR/aur/PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+    [ "$status" -eq 0 ] || {
+      echo "$line: $output"
+      return 1
+    }
+  done
+  # Metapackages can read CARCH as well
+  printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" '[[ $CARCH == x86_64 ]] || depends=(bash)' \
+    >"$TEST_TMPDIR/aur/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+}
+
 @test "audit_pkgbuild: blocks mixed SKIP and real checksums with remote sources" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   cat >"$TEST_TMPDIR/test.PKGBUILD" <<'EOF'
