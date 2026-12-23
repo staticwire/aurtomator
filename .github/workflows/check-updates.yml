@@ -1662,7 +1662,8 @@ jobs:
               [[ ! -f "$STATUS_DIR/_packages" || -n "${known[$pkg_name]+set}" ]] || continue
               case "${statuses[$pkg_name]:-unchecked:}" in
                 check_failed:* | update_failed:* | unchecked:*) owned "$pkg_name" || left=1 ;;
-                *) ! grep -qxF -e "$pkg_name" <<<"$waiting" || owned "$pkg_name" || left=1 ;;
+                # Checks of waiting packages passed, so their issues of failed checks close in this run
+                *) ! grep -qxF -e "$pkg_name" <<<"$waiting" || grep -qxF -e "❌ $pkg_name: update failed" <<<"$own" || left=1 ;;
               esac
             done <<<"$names"
             comment="Each package of this issue recovered, has an issue of its own or has no YAML in $RUN_URL."

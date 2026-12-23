@@ -6596,6 +6596,10 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   # Packages with an issue of their own need no other
   GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7\n6 ❌ foo: update failed' run_close_step foo="new_version: 1.2" _packages=foo
   grep -q '^issue close 5 ' "$GH_LOG"
+  # The check passed, so this run closes the issue of the failed check
+  GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7\n6 ❌ foo: check failed' run_close_step foo="new_version: 1.2" _packages=foo
+  grep -q '^issue close 6 ' "$GH_LOG"
+  no_call '^issue close 5'
 }
 
 # Repositories of 3000 packages can hold more than 1000 open issues of one label
