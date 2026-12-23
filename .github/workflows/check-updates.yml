@@ -1134,7 +1134,7 @@ jobs:
           expiry=$(awk -F: -v fpr="$signer" '$1 == "sec" { p = $7 }
             $1 == "sec" || $1 == "ssb" { e = $7; kind = $1 }
             $1 == "fpr" && $10 == fpr && fpr != "" {
-              if (kind == "ssb" && p != "" && e != "" && int(p / 86400) == int(e / 86400)) kind = "both"
+              if (kind == "ssb" && int(p / 86400) == int(e / 86400)) kind = "both"
               else if (kind == "sec" || (p != "" && (e == "" || p + 0 <= e + 0))) { e = p; kind = "primary" }
               else kind = "subkey"
               print (e == "" ? "never" : e), kind
