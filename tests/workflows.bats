@@ -7739,6 +7739,19 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$ends"$'\nkey-ending=primary' ]
 }
 
+@test "check-updates: Setup GPG hands over both keys when they end on one day" {
+  local key day hours primary subkey
+  day=$(date -u -d "+10 days" +%Y%m%d)
+  for hours in "06 12" "12 06" "06 06"; do
+    echo "$hours"
+    read -r primary subkey <<<"$hours"
+    key=$(make_gpg_subkey "both-$primary-$subkey" "${day}T${subkey}0000" "" "${day}T${primary}0000")
+    run_setup_gpg_step "$key"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$(date -u -d "$day" +%F)"$'\nkey-ending=both' ]
+  done
+}
+
 @test "check-updates: Setup GPG hands over the end of a key further away without a warning" {
   local key ends
   key=$(make_gpg_subkey far 60d)
@@ -7807,6 +7820,19 @@ EOF
     [ "$status" -eq 1 ]
     [[ "$output" == *"::error::"*"2020-01-02"* ]]
     [ ! -s "$BATS_TEST_TMPDIR/env" ]
+    [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
+  done
+}
+
+@test "check-updates: Setup GPG names an expired primary key and its day before its subkeys" {
+  local key ends subkey primary day
+  for ends in "never 1d 2020-01-02" "60d 1d 2020-01-02" "1d 3d 2020-01-04"; do
+    echo "$ends"
+    read -r subkey primary day <<<"$ends"
+    key=$(make_gpg_subkey "ended-$subkey" "$subkey" 20200101T000000 "$primary")
+    run_setup_gpg_step "$key"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::The GPG primary key "*"$day"* ]]
     [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
   done
 }

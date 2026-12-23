@@ -25,14 +25,16 @@ upstream_issue_body() {
 }
 
 # Body of the issue of a signing key that expires on day $1, for run URL $2, where $3 names the key
-# that ends then: primary, or the signing subkey otherwise
+# that ends then: primary, both, or the signing subkey otherwise
 signing_issue_body() {
-  local key="signing key" extend="gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>"
-  if [[ "${3:-}" == primary ]]; then
-    key="primary key" extend="gpg --quick-set-expire <master-key-fingerprint> 1y"
-  fi
+  local key="signing key" verb=expires primary="gpg --quick-set-expire <master-key-fingerprint> 1y"
+  local extend="$primary <subkey-fingerprint>"
+  case "${3:-}" in
+    primary) key="primary key" extend=$primary ;;
+    both) key="primary key and signing subkey" verb=expire extend=$primary$'\n'$extend ;;
+  esac
   # shellcheck disable=SC2016
-  printf 'The GPG %s of the secret `GPG_SIGNING_KEY` expires on %s. From that day the runs that push an update fail at the step `Setup GPG`.\n\nTo extend the key, run on the machine that holds your primary key:\n\n```bash\n%s\n./aurtomator.sh setup gpg secrets\n```\n\nThe second command sets the secret again, since CI holds the earlier copy of the key.\n\nDetails: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once a run that pushes an update signs with a key of another end.\n' "$key" "$1" "$extend" "$(_docs_url gpg-signing extend-the-subkey)" "$2"
+  printf 'The GPG %s of the secret `GPG_SIGNING_KEY` %s on %s. From that day the runs that push an update fail at the step `Setup GPG`.\n\nTo extend the key, run on the machine that holds your primary key:\n\n```bash\n%s\n./aurtomator.sh setup gpg secrets\n```\n\nThe last command sets the secret again, since CI holds the earlier copy of the key.\n\nDetails: %s\nRun: %s\n\nAuto-created by update workflow, which closes it once a run that pushes an update signs with a key of another end.\n' "$key" "$verb" "$1" "$extend" "$(_docs_url gpg-signing extend-the-subkey)" "$2"
 }
 
 # Comment that closes the issue of a signing key, for end $1 of the key of run URL $2: a day,

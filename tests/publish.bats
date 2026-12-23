@@ -8055,6 +8055,9 @@ moved_statuses() {
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y\n'* ]]
   [[ "$output" != *"<subkey-fingerprint>"* ]]
+  run signing_issue_body 2027-01-01 https://example.invalid/run both
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ngpg --quick-set-expire <master-key-fingerprint> 1y\ngpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>\n'* ]]
 }
 
 # === issue_write ===

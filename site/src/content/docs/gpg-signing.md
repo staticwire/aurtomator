@@ -69,7 +69,7 @@ gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>
 
 The second command sets the secret again, since CI holds the earlier copy of the key. The next run that pushes an update closes the issue.
 
-Subkeys sign only while their primary key is valid. When the primary key ends first, the warning and the issue give the end of the primary key, and the issue names the command that extends it:
+Subkeys sign only while their primary key is valid. When the primary key ends first, the warning, the issue and the error of `Setup GPG` give the end of the primary key, and the issue names the command that extends it. When both end on one day, the issue names both commands. This gives the primary key another year:
 
 ```bash
 gpg --quick-set-expire <master-key-fingerprint> 1y
