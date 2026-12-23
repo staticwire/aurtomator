@@ -68,7 +68,7 @@ alert_issue_body() {
 }
 
 # Succeeds when _alerts beside status file $1 holds lines of its package and each of them is a
-# wait for another package, whose own issue names it
+# wait for the package of its project
 only_waits() {
   [[ -f "${1%/*}/_alerts" ]] || return 1
   awk -F'\t' -v p="${1##*/}" '$1 "" == p "" { n++; if ($2 != "wait") other = 1 } END { exit !(n > 0 && !other) }' "${1%/*}/_alerts"

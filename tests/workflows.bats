@@ -4287,7 +4287,7 @@ failure_text() {
 @test "check-updates: the issue step opens no issue for a held update that only waits for another" {
   run_issue_step bar="held: 0.0.43" _alerts=$'bar\twait\tWaits for the held update of foo'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"bar waits for a held package and gets no issue"* ]]
+  [[ "$output" == *"bar waits for the package of its project and gets no issue"* ]]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
 }
@@ -6561,7 +6561,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -q '^issue close 5' "$GH_LOG"
   # Runs of many packages leave some unchecked in each run, and only the named ones keep a cut issue open
   GH_BODY=$cut GH_OPEN=$'5 ❌ 3 failed packages of run 7' run_close_step c=up_to_date e="unchecked: out of time"
-  grep -q '^issue close 5' "$GH_LOG"
+  grep -q '^issue close 5 --comment Each package that this issue names ' "$GH_LOG"
   GH_BODY=$cut GH_OPEN=$'5 ❌ 3 failed packages of run 7' run_close_step c="unchecked: out of time" e=up_to_date
   no_call '^issue close 5'
   # Named packages without a status count as unchecked, unless _packages lacks them
@@ -6580,6 +6580,19 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_OPEN=$'12 ❌ foo: check failed\n13 ❌ bar: check failed' ISSUE_WRITE_MAX=3 run_close_step foo=up_to_date bar=up_to_date
   [ "$status" -eq 0 ]
   [ "$(grep -c '^issue close' "$GH_LOG")" = 1 ]
+}
+
+# The issue names a failed package as long as its version is not on the AUR
+@test "check-updates: keeps the issue of the failed packages of a run while an update of one waits" {
+  local status_line
+  for status_line in "new_version: 1.2" "available_downgrade: 1.0" "new_build: 1.1" "arch_back: 1.1 aarch64" "source_check: 1.1"; do
+    echo "$status_line"
+    GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7' run_close_step foo="$status_line" _packages=foo
+    [ "$status" -eq 0 ]
+    no_call '^issue close'
+  done
+  GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7' run_close_step foo="updated: 1.2" _packages=foo
+  grep -q '^issue close 5 ' "$GH_LOG"
 }
 
 # Repositories of 3000 packages can hold more than 1000 open issues of one label

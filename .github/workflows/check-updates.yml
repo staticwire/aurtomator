@@ -1636,8 +1636,8 @@ jobs:
           done <<<"$open
           $held"
 
-          # The issue of the failed packages that a run had no writes for closes once each of them
-          # recovered, has an issue of its own or has no YAML; unchecked packages keep it open
+          # The issue of the failed packages that a run had no writes for closes once each of them recovered,
+          # has an issue of its own or has no YAML; unchecked packages and waiting updates keep it open
           group_re='^❌ [0-9]+ failed packages of run [0-9]+$'
           own=$(cut -d ' ' -f 2- <<<"$open")
           # Runs without the list of packages keep every named package
@@ -1650,6 +1650,7 @@ jobs:
           owned() {
             grep -qxF -e "❌ $1: check failed" -e "❌ $1: update failed" <<<"$own"
           }
+          waiting=$(lib waiting_updates "$STATUS_DIR")
           while read -r number title; do
             [[ -n "$number" && "$title" =~ $group_re ]] || continue
             body=$(gh issue view "$number" --json body --jq .body)
@@ -1661,18 +1662,21 @@ jobs:
               [[ ! -f "$STATUS_DIR/_packages" || -n "${known[$pkg_name]+set}" ]] || continue
               case "${statuses[$pkg_name]:-unchecked:}" in
                 check_failed:* | update_failed:* | unchecked:*) owned "$pkg_name" || left=1 ;;
+                *) ! grep -qxF -e "$pkg_name" <<<"$waiting" || owned "$pkg_name" || left=1 ;;
               esac
             done <<<"$names"
+            comment="Each package of this issue recovered, has an issue of its own or has no YAML in $RUN_URL."
             # Cut bodies name some of their packages, so each failed package of this run counts too.
             # Runs of many packages leave some unchecked in each run, and those count only when named.
             if [[ "$body" == *" more packages, which the log of the step Write the run summary lists"* ]]; then
+              comment="Each package that this issue names recovered, has an issue of its own or has no YAML in $RUN_URL, and no other package failed there without an issue of its own."
               for pkg_name in "${!statuses[@]}"; do
                 case "${statuses[$pkg_name]}" in
                   check_failed:* | update_failed:*) owned "$pkg_name" || left=1 ;;
                 esac
               done
             fi
-            [[ -n "$left" ]] || close_issue "$number" "Each package of this issue recovered, has an issue of its own or has no YAML in $RUN_URL."
+            [[ -n "$left" ]] || close_issue "$number" "$comment"
           done <<<"$open"
 
           # New notices of a package close its notices of other versions, and closes past the writes of
@@ -2214,7 +2218,7 @@ jobs:
                 ;;
               "held: "*)
                 if lib only_waits "$status_file"; then
-                  echo "$pkg_name waits for a held package and gets no issue"
+                  echo "$pkg_name waits for the package of its project and gets no issue"
                   continue
                 fi
                 held_issue "$pkg_name" "$status_file"
