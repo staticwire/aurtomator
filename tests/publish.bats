@@ -844,7 +844,7 @@ current: '1.0.0'"
 
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
 }
@@ -871,7 +871,7 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"${jane:0:12}"*"Fix the desktop file"* ]]
   [[ "$output" != *"aur state"* ]]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD^)" = "$jane" ]
 }
 
@@ -1014,6 +1014,7 @@ current: '1.0.0'"
   cd "$TEST_TMPDIR"
   # Two paths are relative to the directory of the run, ssh expands the ~ of the next one, and the
   # last one stops the update
+  # shellcheck disable=SC2088
   for key in "$TEST_TMPDIR/keys/aur%h" "$TEST_TMPDIR/keys/aur%%" "$TEST_TMPDIR/keys/aur\${HOME}" 'keys/rel%h' 'keys/rel' "~$(id -un)/keys/none" '~/keys/aur%h'; do
     [[ "$key" == \~* ]] || /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$key" >/dev/null
     n=$((n + 1))
@@ -1280,7 +1281,7 @@ current: '1.0.0'"
   [ "$status" -eq 0 ]
   run publish_pkg demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   # shellcheck disable=SC2016
   [ "$(git -C "$AUR_REMOTE" show HEAD:PKGBUILD | head -n 1)" = '# $Id$' ]
 }
@@ -1297,8 +1298,8 @@ current: '1.0.0'"
   git config --file "$GIT_CONFIG_GLOBAL" core.autocrlf true
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
-  ! git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q $'\r'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  ! grep -q $'\r' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "update-pkg: names the missing PKGBUILD of an empty AUR repo" {
@@ -1780,7 +1781,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [[ "$output" == *"Updating checksums"* ]]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "            '$H2')"
+  grep -qx "            '$H2')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 # The tarball and signature pair of lib32-gettext
@@ -1817,7 +1818,7 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [[ "$output" == *"Updating checksums"* ]]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "sha256sums=('$H2'"
+  grep -qx "sha256sums=('$H2'" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)" = "$(cat "$TEST_TMPDIR/new.SRCINFO")" ]
 }
 
@@ -1948,7 +1949,7 @@ current: '1.0.0'"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx 'ssh://aur@aur.archlinux.org/demo.git' "$TEST_TMPDIR/clone-urls"
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("current_asset")')" = "false" ]
@@ -2206,7 +2207,7 @@ fail_date() {
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
 }
@@ -2548,7 +2549,7 @@ setup_canary_publish() {
   setup_canary_publish
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q '^_canary='
+  grep -q '^_canary=' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   canary_untouched
   [ ! -e "$TEST_TMPDIR/curl-calls" ]
 }
@@ -2603,7 +2604,7 @@ setup_canary_publish() {
   run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/demo")" = "updated: 1.1.0" ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -q '^_canary='
+  grep -q '^_canary=' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.1.0" ]
   canary_untouched
   [ ! -e "$TEST_TMPDIR/curl-calls" ]
@@ -2790,7 +2791,7 @@ provides_from_pkgver() {
   commit_aur_state "conflicts"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tconflicts = demo-legacy<1.0.0'
+  grep -qx $'\tconflicts = demo-legacy<1.0.0' < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
 }
 
 @test "publish-pkg: refuses a downgrade, a version jump and a held alert against the AUR" {
@@ -2816,7 +2817,7 @@ provides_from_pkgver() {
   yq -i 'del(.alerts) | .allow_downgrade = true' "$pkg"
   publish_version 0.9.0
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 0.9.0'
+  grep -qx $'\tpkgver = 0.9.0' < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
 }
 
 @test "publish-pkg: --dry-run pushes nothing" {
@@ -3447,7 +3448,7 @@ use_source() {
 
 # Under en_US.UTF-8 the range [0-9a-fA-F] of bash takes letters such as à
 @test "verify-pkg: refuses a commit id outside ASCII under any locale" {
-  locale -a | grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  grep -qix 'en_US.utf8' < <(locale -a) || locale_needed "no en_US.UTF-8 locale"
   setup_verify
   make_upstream
   use_source "git+https://example.com/demo.git#commit=à$(printf 'a%.0s' {1..39})"
@@ -4004,7 +4005,7 @@ EOF
   prepare_arch 28+23 aarch64
   run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')"
+  grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   run ! grep -q aarch64 <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
   [ "$(pkg_get "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" .current)" = "28+23" ]
 }
@@ -4042,8 +4043,8 @@ EOF
   prepare_arch 28+23 aarch64
   run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "sha256sums_aarch64=('$(arch_sum aarch64 28+23)')"
+  grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qx "sha256sums_aarch64=('$(arch_sum aarch64 28+23)')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "publish-pkg: needs no commit for an arch of arch_out that arch=() names again, and drops it" {
@@ -4052,7 +4053,7 @@ EOF
   prepare_arch 28+23 ""
   run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
+  grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(pkg_get "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" 'has("arch_out")')" = false ]
 }
 
@@ -4165,7 +4166,7 @@ setup_lost_push() {
   refuse_yq 'del(.accept_moved)'
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tpkgver = 1.1.0'
+  grep -qx $'\tpkgver = 1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
   cmp "$yml" "$TEST_TMPDIR/yml.before"
   [ "$(ls -A "$TEST_TMPDIR/packages")" = demo.yml ]
   # The sync of the next run takes the push, and its own failed writes leave the YAML as well
@@ -4611,7 +4612,7 @@ stale_srcinfo_head() {
   prepare_arch 28+24 riscv64
   run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out riscv64
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le')"
+  grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(pkg_get "$yml" '.arch_out | to_entries | map(.key + "=" + .value) | join(" ")')" = "riscv64=$first" ]
 }
 
@@ -4638,8 +4639,8 @@ stale_srcinfo_head() {
   prepare_arch 28+24 aarch64
   run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out aarch64
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')"
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=28+24'
+  grep -qx "arch=('x86_64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qx 'pkgver=28+24' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
@@ -4720,9 +4721,9 @@ stale_srcinfo_head() {
   prepare_arch 28+24 ""
   run publish_pkg jdk-temurin-ea-bin 28+24 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qx $'\tdepends_aarch64 = zlib'
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qxF $'\tsource_aarch64 = '"$(arch_source_url aarch64 28+24)"
+  grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qx $'\tdepends_aarch64 = zlib' < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
+  grep -qxF $'\tsource_aarch64 = '"$(arch_source_url aarch64 28+24)" < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
 }
 
 @test "publish-pkg: puts an arch out back at the version the AUR has, with its pkgrel" {
@@ -4730,10 +4731,10 @@ stale_srcinfo_head() {
   prepare_arch 28+23 ""
   run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out ""
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=28+23'
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=1'
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')"
-  git -C "$AUR_REMOTE" show HEAD:.SRCINFO | grep -qxF $'\tsource_aarch64 = '"$(arch_source_url aarch64 28+23)"
+  grep -qx 'pkgver=28+23' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qx 'pkgrel=1' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qx "arch=('x86_64' 'aarch64' 'powerpc64le' 'riscv64')" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  grep -qxF $'\tsource_aarch64 = '"$(arch_source_url aarch64 28+23)" < <(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
 }
 
 @test "publish-pkg: refuses an arch put back with a raised pkgrel" {
@@ -6511,7 +6512,7 @@ current: '1.0.0'"
 
 # makepkg prints the line in the translation of pacman-scripts that the locale gives
 @test "check-all --prepare: names the file in the translated download line of makepkg" {
-  locale -a | grep -qix 'en_US.utf8' || locale_needed "no en_US.UTF-8 locale"
+  grep -qix 'en_US.utf8' < <(locale -a) || locale_needed "no en_US.UTF-8 locale"
   [[ -e /usr/share/locale/de/LC_MESSAGES/pacman-scripts.mo ]] || locale_needed "no German translation of pacman-scripts"
   create_test_package "pkg" "github-release" "upstream:
   project: owner/repo
@@ -9238,6 +9239,7 @@ make_staged_aur_clone() {
   git config --global committer.name "Work Name"
   git config --global committer.email work@example.invalid
   # load_config sets the identity of .aurtomator.conf as shell variables, not exported
+  # shellcheck disable=SC2034
   GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid
   AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
   [ "$status" -eq 0 ]
@@ -12141,7 +12143,7 @@ publish_skip_rebuild() {
   MOVED=$(git -C "$AUR_REMOTE" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
   publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+  grep -qx 'pkgrel=4' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "publish-pkg --rebuild: pushes nothing on the own rebuild when yq fails on accept_moved" {
@@ -12156,7 +12158,7 @@ publish_skip_rebuild() {
   setup_skip_rebuild "Jane Doe"
   publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+  grep -qx 'pkgrel=4' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "publish-pkg --rebuild: pushes the rebuild on top of an own commit that keeps pkgrel" {
@@ -12165,7 +12167,7 @@ publish_skip_rebuild() {
   push_aur_work aurtomator "Describe the tool"
   publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=3'
+  grep -qx 'pkgrel=3' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "publish-pkg --rebuild: pushes the rebuild on top of an own push of the version" {
@@ -12177,7 +12179,7 @@ publish_skip_rebuild() {
   push_aur_work aurtomator "1.0.0-3 release from github-tag"
   publish_skip_rebuild --rebuild
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgrel=4'
+  grep -qx 'pkgrel=4' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
 }
 
 @test "publish-pkg --rebuild: takes no own rebuild without the arches of the update" {
@@ -12231,7 +12233,7 @@ publish_skip_rebuild() {
   setup_asset_package 2.4.6 "$V246_2" 3 2.4.6 "$V246_3" 4
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3"
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx "pkgrel=4"
+  grep -qx "pkgrel=4" < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "2.4.6-4 release from github-tag" ]
   [ "$(yq -r .current_asset "$TEST_TMPDIR/packages/demo.yml")" = "$V246_3" ]
 }
@@ -12926,7 +12928,7 @@ current: '1.0.0'"
   hand_aur_log "$TEST_TMPDIR/out/demo"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
-  git -C "$AUR_REMOTE" show HEAD:PKGBUILD | grep -qx 'pkgver=1.1.0'
+  grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
 }
 

@@ -1698,11 +1698,11 @@ EOF
 
 # ssh expands % tokens in the path of -i, so verify gives it a path to the key file that setup uploads
 @test "setup verify: ssh loads the key file of AUR_SSH_KEY when its path holds %h" {
-  local i key
+  local key
   export SSH_ID_PORT SSH_ID_DIR="$TEST_TMPDIR"
   SSH_ID_PORT=$(shuf -i 20000-40000 -n 1)
   python3 -I "$TESTS_DIR/helpers/ssh-banner.py" "$SSH_ID_PORT" "$TEST_TMPDIR/ready" >/dev/null 2>&1 3>&- &
-  for i in {1..50}; do
+  for _ in {1..50}; do
     [[ ! -e "$TEST_TMPDIR/ready" ]] || break
     sleep 0.1
   done

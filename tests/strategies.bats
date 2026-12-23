@@ -1029,7 +1029,7 @@ run_pin() {
     create_test_package "test-crates" "crates" "upstream:
   registry: $name"
     run "$TEST_TMPDIR/strategies/crates.sh" "test-crates"
-    tail -n 1 "$CURL_ARGS_LOG" | grep -q " https://index.crates.io/$path\$" || {
+    grep -q " https://index.crates.io/$path\$" < <(tail -n 1 "$CURL_ARGS_LOG") || {
       echo "$name: $(tail -n 1 "$CURL_ARGS_LOG")"
       return 1
     }
