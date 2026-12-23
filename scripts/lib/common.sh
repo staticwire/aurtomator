@@ -1161,23 +1161,32 @@ utf8_bsdtar() {
   LC_ALL=C.UTF-8 bsdtar "$@"
 }
 
+# Print the setting for git -c that keeps HTTPS URL $1 on https, or nothing. It is the longest insteadOf
+# match, past a rewrite of the user to ssh, and rewrites to https, such as to a mirror, stay.
+https_insteadof() {
+  local url
+  url=$(git ls-remote --get-url "$1" 2>/dev/null) || return 0
+  [[ "$url" == https://* ]] || printf 'url.%s.insteadOf=%s\n' "$1" "$1"
+}
+
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
 # Runs with --update have no time limit. The variables that end a stall win over the http section of the user.
 remote_tags() {
-  local rc=0 refs only=(--refs)
+  local rc=0 refs keep only=(--refs)
   [[ "${2:-}" != commits ]] || only=()
   refs=$(download_temp) || return 1
   if ! git_request_begin "$1"; then
     rm -f -- "$refs"
     return 1
   fi
+  keep=$(https_insteadof "$1")
   # The refs take at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
   # Empty GIT_ASKPASS and credential.helper turn off core.askPass, SSH_ASKPASS and the credential helpers
   # of the user, which GIT_TERMINAL_PROMPT=0 leaves on
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
     GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
       GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-      exec git -c credential.helper= ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
+      exec git -c credential.helper= ${keep:+-c "$keep"} ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
   request_end "$rc"
   if ((rc == 0)) && ((${#only[@]} == 0)); then
     # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object

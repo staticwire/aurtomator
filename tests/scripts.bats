@@ -2533,11 +2533,12 @@ MOCKCURL
   [ "$output" = "https://example.com/a: The requested URL returned error: 404" ]
 }
 
-# Helper: a git that logs its arguments and the request in flight to git.log,
-# and prints one tag
+# Helper: a git that logs its arguments and the request in flight to git.log and prints one tag;
+# --get-url prints the URL and asks no server
 logging_git() {
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"
 request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
 printf '%s|%s|%s %s\n' "$*" "$request" "${GIT_HTTP_LOW_SPEED_LIMIT-}" "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
 printf 'abc\trefs/tags/v1.0.0\n'
@@ -2619,7 +2620,7 @@ MOCKGIT
   export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   # bats has no terminal for git to prompt on, so each clone, fetch and ls-remote logs GIT_TERMINAL_PROMPT
   mkdir "$TEST_TMPDIR/gitwrap"
-  printf '#!/bin/sh\ncase " $* " in *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
+  printf '#!/bin/sh\ncase " $* " in *" --get-url "*) ;; *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
     "$TEST_TMPDIR/prompt" >"$TEST_TMPDIR/gitwrap/git"
   chmod +x "$TEST_TMPDIR/gitwrap/git"
   export PATH="$TEST_TMPDIR/gitwrap:/usr/bin:$PATH"
@@ -3774,7 +3775,7 @@ run_split() {
   [ "$output" = 0 ]
   # Each request removes its files once it ends
   [ -z "$(find "$AURTOMATOR_RUN_CACHE" -name 'download.*')" ]
-  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" >>"%s"\nprintf "abc\\trefs/tags/v1.0.0\\n"\n' "$TEST_TMPDIR/refs-path" \
+  printf '#!/usr/bin/env bash\n[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"\nreadlink "/proc/$$/fd/1" >>"%s"\nprintf "abc\\trefs/tags/v1.0.0\\n"\n' "$TEST_TMPDIR/refs-path" \
     >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_requires 'remote_tags https://git.example/repo.git'

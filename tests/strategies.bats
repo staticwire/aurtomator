@@ -391,6 +391,30 @@ EOF
   grep -qx 'GIT_TERMINAL_PROMPT=0' "$TEST_TMPDIR/ls-remote.env"
 }
 
+@test "github-tag: reads the tags over https past an insteadOf of the user to ssh" {
+  local base
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  for base in git@github.com: ssh://git@github.com/; do
+    git config --global "url.$base.insteadOf" https://github.com/
+    run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+    [ "$status" -eq 0 ]
+    [ "$output" = "2.0.0" ]
+    [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = https://github.com/owner/repo.git ]
+    rm "$TEST_TMPDIR/ls-remote.urls"
+    git config --global --remove-section "url.$base"
+  done
+}
+
+@test "github-tag: reads the tags from the https mirror of an insteadOf of the user" {
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  git config --global url.https://mirror.example/github/.insteadOf https://github.com/
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = https://mirror.example/github/owner/repo.git ]
+}
+
 @test "github-tag: fails when git cannot read the tags" {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: missing-owner/missing-repo"
@@ -427,11 +451,12 @@ EOF
 }
 
 # Real git with the file transport alone, so a listing of a github.com URL that no insteadOf rewrites
-# fails. Each call of git writes its environment to git.env.
+# fails. Each call of git writes its environment to git.env. The file address of a rewrite stands for the
+# https address of a mirror, so --get-url prints the URL as it is.
 local_github_repo() {
   local up="$TEST_TMPDIR/up"
   local g=(/usr/bin/git -c user.name=u -c user.email=u@example.invalid -c commit.gpgsign=false)
-  printf '#!/usr/bin/env bash\nenv >"%s"\nexport GIT_ALLOW_PROTOCOL=file\nexec /usr/bin/git "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"\nenv >"%s"\nexport GIT_ALLOW_PROTOCOL=file\nexec /usr/bin/git "$@"\n' \
     "$TEST_TMPDIR/git.env" >"$MOCK_DIR/git"
   "${g[@]}" init -q -b main "$up"
   "${g[@]}" -C "$up" commit -q --allow-empty -m A
@@ -1474,7 +1499,8 @@ fake_git_upstream() {
     git -C "$fake_repo" commit -q -m "commit $i"
   done
 
-  # The clone logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, 1 when SIGXFSZ
+  # The clone logs the address that insteadOf of the user leaves to git-clone, and to git-clone-limits
+  # its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, 1 when SIGXFSZ
   # is ignored, which is bit 24 of SigIgn, and its stall limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
@@ -1484,7 +1510,7 @@ while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
   shift 2
 done
 if [[ " \$* " == *" clone "* ]]; then
-  echo "\${GIT_ALLOW_PROTOCOL:-unset} \${@: -2:1}" >>"$TEST_TMPDIR/git-clone"
+  echo "\${GIT_ALLOW_PROTOCOL:-unset} \$(/usr/bin/git "\${configs[@]}" ls-remote --get-url "\${@: -2:1}")" >>"$TEST_TMPDIR/git-clone"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/git-clone-options"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
   echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1)) stall=\${GIT_HTTP_LOW_SPEED_LIMIT-},\${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git-clone-limits"
@@ -1513,6 +1539,17 @@ EOF
   type: github
   project: owner/repo"
 
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]
+}
+
+@test "git-latest: clones over https past an insteadOf of the user to ssh" {
+  fake_git_upstream
+  create_test_package "test-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo"
+  git config --global url.git@github.com:.insteadOf https://github.com/
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]

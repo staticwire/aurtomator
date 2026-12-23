@@ -7,8 +7,16 @@ while [[ "${1:-}" == -c && $# -ge 2 ]]; do
   configs+=(-c "$2")
   shift 2
 done
-if [[ "${1:-}" != ls-remote ]]; then
+if [[ "${1:-}" != ls-remote || " $* " == *" --get-url "* ]]; then
   exec /usr/bin/git "${configs[@]}" "$@"
+fi
+
+# insteadOf of the user can send the URL to another address, which ls-remote.urls logs
+url=$(/usr/bin/git "${configs[@]}" ls-remote --get-url "${*: -1}" 2>/dev/null) || url=${*: -1}
+echo "$url" >>"$TEST_TMPDIR/ls-remote.urls"
+if [[ "$url" != https://* ]]; then
+  echo "fatal: transport '${url%%:*}' not allowed" >&2
+  exit 128
 fi
 
 echo "$*" >>"$TEST_TMPDIR/ls-remote.args"
