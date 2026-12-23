@@ -9012,17 +9012,18 @@ for n in range(0, len(cps), 10):
 
 # Whoever pushes to the AUR repo chooses the length of both texts
 @test "aur_others: cuts a long name and a long subject between two characters" {
-  local long name subject whole
+  local long euros name subject whole
   long=$(printf 'é%.0s' {1..300})
+  euros=$(printf '€%.0s' {1..300})
   name=$(printf 'n%.0s' {1..100})
   subject=$(printf 's%.0s' {1..200})
   others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
   others_commit "$name" jane@example.invalid "$subject"
   whole=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
-  others_commit "J$long" jane@example.invalid "Fix$long"
+  others_commit "Jo$euros" jane@example.invalid "Fix$long"
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"J${long:0:49}..."$'\tunsigned\t'"Fix${long:0:98}..." ]
+  [ "${lines[0]}" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jo${euros:0:32}..."$'\tunsigned\t'"Fix${long:0:98}..." ]
   [ "${lines[1]}" = "$whole"$'\t'"$name"$'\tunsigned\t'"$subject" ]
 }
 
