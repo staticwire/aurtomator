@@ -4052,6 +4052,31 @@ EOF
   [ "$(pkg_get "$yml" .last_updated)" = "$(date -u +%Y-%m-%d)" ]
 }
 
+# Exit code 2 says that the AUR already has the version
+@test "publish-pkg: exits with 1 when grep or sed fails on a PKGBUILD in a push with --arch-out" {
+  local cmd text call head yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare
+  archive_missing aarch64 28+23
+  prepare_arch 28+23 aarch64
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  cp "$yml" "$TEST_TMPDIR/before.yml"
+  while read -r cmd text; do
+    # The loop ends at the first push with fewer calls
+    for call in {1..30}; do
+      refuse_cmd "$cmd" "$text" 2 "$call"
+      run publish_pkg jdk-temurin-ea-bin 28+23 "$PREPARED" --arch-out aarch64
+      [ "$status" -le 1 ]
+      git -C "$AUR_REMOTE" update-ref HEAD "$head"
+      cp "$TEST_TMPDIR/before.yml" "$yml"
+      [ "$(wc -l <"$TEST_TMPDIR/$cmd.calls")" -ge "$call" ] || break
+    done
+    [ "$status" -eq 0 ]
+    [ "$call" -gt 1 ]
+    # Call 0 is none
+    refuse_cmd "$cmd" "$text" 2 0
+  done <<<$'grep arch\\+?=\nsed s/^pkgver=//p\nsed s/^pkgrel=//p'
+}
+
 # The commit step commits nothing when the branch moved during the run, so the next
 # run finds the AUR at the version without the arch and the YAML from before the push
 @test "publish-pkg: writes arch_out when the YAML of the push that took the arch out was lost" {

@@ -338,7 +338,7 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
   exit 2
 fi
 
-prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1)
+prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1
 if [[ "$prepared_ver" != "$VERSION" ]]; then
   log_err "Prepared 'PKGBUILD' has pkgver=${prepared_ver}, expected ${VERSION}"
   exit 1
@@ -369,7 +369,8 @@ fi
 taken_out=""
 put_back=""
 if [[ -n "$arch_words" ]]; then
-  aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD" | tr '\n' ' ')
+  aur_arches=$(pkgbuild_arch_words "$aur_files/PKGBUILD") || exit 1
+  aur_arches=${aur_arches//$'\n'/ }
   gone=$(arch_minus "$aur_arches" "$arch_words") || exit 1
   taken_out=$(srcinfo_built "$aur_files/.SRCINFO" "$gone") || exit 1
   # Arches put back at the pkgver and pkgrel of the AUR make no new release
@@ -383,7 +384,7 @@ fi
 
 # The checks above hold pkgrel to 1, to the AUR pkgrel plus one for a rebuild,
 # or to the AUR pkgrel for arches put back
-pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1)
+pkgrel=$(sed -n 's/^pkgrel=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1
 write_others "$pkgrel" || exit 1
 push_day=$(date -u +%Y-%m-%d) || exit 1
 yml_begin || exit 1
