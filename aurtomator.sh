@@ -101,10 +101,10 @@ check_tags() {
 }
 # git for the copy of aurtomator, without the variables that hooks of the user repository set
 cache_git() (
-  local names
-  names=$(git rev-parse --local-env-vars) || exit 1
-  # shellcheck disable=SC2086
-  unset $names
+  local text names
+  text=$(git rev-parse --local-env-vars) || exit 1
+  mapfile -t names <<<"$text"
+  unset "${names[@]}"
   git "$@"
 )
 # The repository of aurtomator, which every pin of the calling workflows names; a

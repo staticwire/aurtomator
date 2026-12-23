@@ -86,7 +86,7 @@ The nested job '<job>' is requesting '<permissions>', but is only allowed '<perm
 
 **Causes:**
 
-1. The account of `AUR_SSH_KEY` cannot push to the package: it is an orphan, or it belongs to another account that has not made yours a co-maintainer. Adopt the package on the AUR, ask its maintainer to add your account as a co-maintainer, or delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
+1. The account of `AUR_SSH_KEY` cannot push to the package: it is an orphan, or it belongs to another account that has not made yours a co-maintainer. Request the adoption of the orphan on the AUR, which a Package Maintainer grants, ask the maintainer of the package to add your account as a co-maintainer, or delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
 2. The AUR deleted the package, and the refusal reads `<package> was deleted; pushing does not restore it`. Delete its YAML, see [Remove a package](/add-a-package/#remove-a-package).
 
 With `Permission denied (publickey)` in the log, the AUR does not know the key, see [SSH: Permission denied (publickey)](#ssh-permission-denied-publickey).

@@ -116,7 +116,7 @@ See [Strategies](https://aurtomator.dev/strategies/) for strategy details and YA
 In PKGBUILDs, aurtomator changes these lines and no others:
 
 - `pkgver`, to the new version
-- `pkgrel`, to 1 for new versions, or one up when upstream rebuilds the same version under a new file name
+- `pkgrel`, to 1 for new versions, or one up when upstream rebuilds the same version under a new file name or you accept sources that upstream changed under the same version
 - checksums
 - variable that `upstream.asset_var` names, when upstream puts more than the version into its file names, as liquidsoap does in `liquidsoap_2.4.6-debian-forky-ocaml5.4.0-3_amd64.deb`
 - `arch=()`, when releases lack the archive of an arch other than `x86_64`

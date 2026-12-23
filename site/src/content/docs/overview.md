@@ -66,7 +66,7 @@ flowchart TD
 1. Clone the AUR repository.
 2. Audit the PKGBUILD for what aurtomator cannot update, which blocks the update or warns.
 3. Set `pkgver`, and the `upstream.asset_var` line for packages that have one.
-4. Set `pkgrel` to 1, or to the AUR `pkgrel` plus one for rebuilds with a new asset value.
+4. Set `pkgrel` to 1, or to the AUR `pkgrel` plus one for rebuilds with a new asset value or from accepted [moved sources](/features/moved-sources/).
 5. Check source URLs: `HEAD` request, HTTP status and `Content-Type`.
 6. Run `updpkgsums`.
 7. Run `makepkg --verifysource`, which also checks the signatures of PKGBUILDs with `validpgpkeys`.

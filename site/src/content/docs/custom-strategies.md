@@ -11,7 +11,7 @@ Strategies are bash scripts in `strategies/` of aurtomator that print the latest
 - Failure: error on stderr, non-zero exit code.
 - Version: after `pkgver_dash` replaces the dashes, `check-update.sh` refuses versions of more than 64 characters, without digits, or with characters outside `A-Za-z0-9._+`, see [Package YAML](/package-yaml/).
 
-Scripts can use `yq`, `curl` and the `scripts/lib/common.sh` functions below. `common.sh` sets `AURTOMATOR_DIR` to the aurtomator checkout and `AURTOMATOR_DATA_DIR` to the directory with `packages/`, see [Prerequisites](/develop/local-testing/#prerequisites).
+Scripts can use `yq` and the `scripts/lib/common.sh` functions below, and send their requests through `http_get` or `http_get_json`. `common.sh` sets `AURTOMATOR_DIR` to the aurtomator checkout and `AURTOMATOR_DATA_DIR` to the directory with `packages/`, see [Prerequisites](/develop/local-testing/#prerequisites).
 
 ## Template
 
