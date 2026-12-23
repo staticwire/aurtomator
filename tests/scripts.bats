@@ -5108,6 +5108,21 @@ EOF
   [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
+# In the C locale bsdtar leaves such a member of a zip out of the count
+@test "pyrules.sh: python_imports counts a wheel member with a name outside ASCII toward the 20 MB" {
+  imports_env
+  mkdir -p "$TEST_TMPDIR/wheel/demo"
+  echo 'import os' >"$TEST_TMPDIR/wheel/demo/__init__.py"
+  truncate -s 21M "$TEST_TMPDIR/wheel/demo/"$'\303\244.py'
+  # Exported, LC_ALL gives bsdtar the C locale of the callers
+  export LC_ALL=C.UTF-8
+  pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
+}
+
 # Zip streams list each member as 0 bytes
 @test "pyrules.sh: python_imports reads no zip stream past 20 MB of Python files" {
   imports_env
