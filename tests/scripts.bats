@@ -2539,13 +2539,13 @@ logging_git() {
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
 request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
-printf '%s|%s\n' "$*" "$request" >>"$TEST_TMPDIR/git.log"
+printf '%s|%s|%s %s\n' "$*" "$request" "${GIT_HTTP_LOW_SPEED_LIMIT-}" "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
 printf 'abc\trefs/tags/v1.0.0\n'
 MOCKGIT
   chmod +x "$MOCK_DIR/git"
 }
 
-@test "lib.sh: remote_tags and aur_clone name their request and the URL of git for the HEAD check" {
+@test "lib.sh: remote_tags and aur_clone name their request and the URL of git, and end a stall" {
   keep_host_memory
   logging_git
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -2556,8 +2556,8 @@ MOCKGIT
   run aur_clone https://aur.archlinux.org/pkg.git "$TEST_TMPDIR/aur" --no-checkout
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
--c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack|102400 60
+-c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|102400 60" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -4032,8 +4032,7 @@ python_files_db() {
   [ "$output" = "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO"$'\n'"$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" ]
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
-  # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --depth 1 --no-checkout https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }

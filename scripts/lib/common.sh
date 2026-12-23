@@ -1162,7 +1162,7 @@ utf8_bsdtar() {
 }
 
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
-# Runs with --update have no time limit, so a stall ends the listing as it ends a fetch in verify.
+# Runs with --update have no time limit. The variables that end a stall win over the http section of the user.
 remote_tags() {
   local rc=0 refs only=(--refs)
   [[ "${2:-}" != commits ]] || only=()
@@ -1175,8 +1175,9 @@ remote_tags() {
   # Empty GIT_ASKPASS and credential.helper turn off core.askPass, SSH_ASKPASS and the credential helpers
   # of the user, which GIT_TERMINAL_PROMPT=0 leaves on
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
-    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c credential.helper= \
-      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
+    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+      GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+      exec git -c credential.helper= ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
   request_end "$rc"
   if ((rc == 0)) && ((${#only[@]} == 0)); then
     # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object

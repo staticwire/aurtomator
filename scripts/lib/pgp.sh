@@ -275,13 +275,14 @@ pgp_verify_tag() {
   fi
   mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
   # The fetch reads no git config of the user, as makepkg sets it for its clones
-  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+    GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
   git init --quiet --bare -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
   local refspec="+refs/tags/$tag:refs/tags/$tag" fetched=true size
   local -a fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
-    -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$work/clone" fetch --quiet)
+    -C "$work/clone" fetch --quiet)
   if ! _pgp_fetch "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" 2>"$work/clone.err"; then
     # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
     # in the mirror clone of makepkg

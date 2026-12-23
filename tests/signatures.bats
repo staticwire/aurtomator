@@ -736,7 +736,7 @@ aur_commit_key() {
 upstream_git() {
   [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
   # Each such fetch also logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT,
-  # and 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, to tag-fetch-limits
+  # 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, and its stall limits to tag-fetch-limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
@@ -747,7 +747,7 @@ done
 if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; then
   printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-fetches"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
-  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-fetch-limits"
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1)) stall=\${GIT_HTTP_LOW_SPEED_LIMIT-},\${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/tag-fetch-limits"
   if [[ -e "$TEST_TMPDIR/shallow-error" && " \$* " == *" --depth "* ]]; then
     cat "$TEST_TMPDIR/shallow-error" >&2
     exit 128
@@ -812,12 +812,13 @@ https://example.com/h.tar.gz.sign" ]
 @test "pgp: verifies a signed tag through a fetch without blobs" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$B_FPR" "$A_FPR"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
   [ "$(cat "$TEST_TMPDIR/tag-fetches")" = "https -C $TEST_TMPDIR/tag/clone fetch --quiet --depth 1 --filter=blob:none --no-tags -- https://example.com/up.git +refs/tags/v1.1.0:refs/tags/v1.1.0" ]
   # A server can send any pack whatever the filter asks, so the fetch takes the limits of verify
-  [ "$(cat "$TEST_TMPDIR/tag-fetch-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=2097152 alloc=2147483648 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/tag-fetch-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 files=2097152 alloc=2147483648 xfsz=1 stall=102400,60" ]
   [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]

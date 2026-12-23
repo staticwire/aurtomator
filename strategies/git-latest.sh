@@ -58,9 +58,9 @@ git_request_begin "$repo_url" || exit 1
 # Servers send any pack, whatever the filter asks, so the clone stops at 1 GiB for the pack and for
 # one object; an ignored SIGXFSZ makes a write past it fail, no dump.
 if ! (trap '' XFSZ && ulimit -f $((1024 * 1024)) && GIT_ALLOC_LIMIT=$((1024 * 1024 * 1024)) GIT_ALLOW_PROTOCOL=https \
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
   git -c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-  -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 clone "${clone_args[@]}" -- "$repo_url" "$tmp_dir/repo"); then
+  clone "${clone_args[@]}" -- "$repo_url" "$tmp_dir/repo"); then
   request_end 1
   echo "Failed to clone $repo_url" >&2
   exit 1

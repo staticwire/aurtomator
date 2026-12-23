@@ -3624,10 +3624,12 @@ EOF
   mkdir "$TEST_TMPDIR/downloads"
   truncate -s $((SOURCES_MAX - 100 * 1024)) "$TEST_TMPDIR/downloads/earlier"
   hash -r
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the budget of 4 GiB of the package"* ]]
-  grep -q -- '-c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C ' "$TEST_TMPDIR/git-fetch-args"
+  grep -q -- '-c fetch.unpackLimit=1 -C ' "$TEST_TMPDIR/git-fetch-args"
+  [ "$(cat "$TEST_TMPDIR/git-fetch-stall")" = "102400 60" ]
   (($(cat "$TEST_TMPDIR/git-fetch-ulimit") <= 100))
   # SIGXFSZ would end git with a core dump
   [ "$(cat "$TEST_TMPDIR/git-fetch-traps")" = "trap -- '' SIGXFSZ" ]

@@ -522,14 +522,17 @@ local_github_repo() {
   grep -qx 'GIT_TERMINAL_PROMPT=0' "$TEST_TMPDIR/ls-remote.env"
 }
 
-# Runs with --update have no time limit, and a stall ends the listing as it ends a fetch of verify
+# Runs with --update have no time limit, and a stall ends the listing as it ends a fetch of verify,
+# also past the limits in the environment and in the http.<url> section of the user
 @test "git-tag: lists the tags under the speed limit of a fetch in verify" {
   create_test_package "test-git-tag" "git-tag" "upstream:
   url: https://git.example.org/~owner/repo"
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
 
   run "$TEST_TMPDIR/strategies/git-tag.sh" "test-git-tag"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/ls-remote.configs")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60" ]
+  grep -qx 'GIT_HTTP_LOW_SPEED_LIMIT=102400' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx 'GIT_HTTP_LOW_SPEED_TIME=60' "$TEST_TMPDIR/ls-remote.env"
 }
 
 @test "git-tag: tag_version_replace builds the version from the groups" {
@@ -1471,8 +1474,8 @@ fake_git_upstream() {
     git -C "$fake_repo" commit -q -m "commit $i"
   done
 
-  # The clone logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, and 1 when
-  # SIGXFSZ is ignored, which is bit 24 of SigIgn
+  # The clone logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, 1 when SIGXFSZ
+  # is ignored, which is bit 24 of SigIgn, and its stall limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
@@ -1484,7 +1487,7 @@ if [[ " \$* " == *" clone "* ]]; then
   echo "\${GIT_ALLOW_PROTOCOL:-unset} \${@: -2:1}" >>"$TEST_TMPDIR/git-clone"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/git-clone-options"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
-  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/git-clone-limits"
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1)) stall=\${GIT_HTTP_LOW_SPEED_LIMIT-},\${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git-clone-limits"
   exec env -u GIT_ALLOW_PROTOCOL /usr/bin/git "\${configs[@]}" clone "\${@:2:\$#-3}" "file://$fake_repo" "\${@: -1}"
 fi
 exec env GIT_NO_LAZY_FETCH=1 /usr/bin/git "\${configs[@]}" "\$@"
@@ -1543,6 +1546,7 @@ EOF
 # a check. The strategy reads commits and tags only.
 # Servers send any pack, whatever the filter asks
 @test "git-latest: clones under the limits of a fetch in verify" {
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
   type: git
@@ -1550,7 +1554,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=1048576 alloc=1073741824 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 files=1048576 alloc=1073741824 xfsz=1 stall=102400,60" ]
 }
 
 @test "git-latest: clones without trees" {
