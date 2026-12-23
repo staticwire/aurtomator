@@ -3,10 +3,12 @@
 # pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but warn_maintainer_line and
 # warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
 
-# Run bash script $2 with PKGBUILD $1 as its $1 and $3... after it. makepkg sources the file in its directory and
-# with CARCH set, which makepkg.conf on x86_64 and aarch64 sets to what uname -m prints
+# Run bash script $2 with PKGBUILD $1 as its $1 and $3... after it, under what makepkg sets before it sources
+# the file: its directory, startdir and the settings of makepkg.conf, such as CARCH
 with_pkgbuild() {
-  (cd -- "$(dirname -- "$1")" && CARCH=${CARCH:-$(uname -m)} bash -c "$2" -- "./${1##*/}" "${@:3}")
+  (cd -P -- "$(dirname -- "$1")" && startdir=$PWD bash -c '
+    source /usr/share/makepkg/util/config.sh && load_makepkg_config || exit
+    '"$2" -- "./${1##*/}" "${@:3}")
 }
 
 # === CHECKSUMS ===
@@ -111,6 +113,11 @@ audit_pkgbuild() {
   local strategy="${2:-}"
   local warnings=0
   local fatals=0
+
+  if ! with_pkgbuild "$pkgbuild" :; then
+    log_err "The settings of makepkg cannot be read, so the PKGBUILD cannot be checked"
+    return 1
+  fi
 
   # pkgver() blocks every strategy but git-latest and github-nightly, unless it only prints
   # pkgver; bash finds the function under any header form it accepts

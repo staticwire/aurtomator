@@ -468,13 +468,15 @@ EOF
   [ "$status" -eq 0 ]
 }
 
-@test "pkgbuild.sh: the checksums belong to the sources that CARCH picks" {
+@test "pkgbuild.sh: the checksums belong to the sources that CARCH of makepkg.conf picks" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   unset CARCH
+  export MAKEPKG_CONF="$TEST_TMPDIR/makepkg.conf"
+  echo CARCH=riscv64 >"$MAKEPKG_CONF"
   cat >"$TEST_TMPDIR/PKGBUILD" <<'EOF'
 pkgname=app
 pkgver=1.0
-if [[ $CARCH == "$(uname -m)" ]]; then
+if [[ $CARCH == riscv64 ]]; then
   source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")
 fi
 sha256sums=('abc123' 'SKIP')
@@ -482,14 +484,19 @@ EOF
   has_remote_hash "$TEST_TMPDIR/PKGBUILD"
   run has_skip_checksums "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 1 ]
+
+  # Every check would read an empty PKGBUILD
+  rm "$MAKEPKG_CONF"
+  run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
 }
 
-# makepkg sources a PKGBUILD in its directory
+# makepkg sets startdir to the directory of the PKGBUILD
 @test "pkgbuild.sh: every check reads the file beside the PKGBUILD that it sources" {
   local aur="$TEST_TMPDIR/aur" file='source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")'
   source "$TEST_TMPDIR/scripts/lib.sh"
   mkdir "$aur"
-  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64')" "sha256sums=('abc123' 'SKIP')" 'source ./more.sh' >"$aur/PKGBUILD"
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64')" "sha256sums=('abc123' 'SKIP')" 'source "$startdir/more.sh"' >"$aur/PKGBUILD"
   echo "$file" >"$aur/more.sh"
   has_remote_hash "$aur/PKGBUILD"
   run has_skip_checksums "$aur/PKGBUILD"
