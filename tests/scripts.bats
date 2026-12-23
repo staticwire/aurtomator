@@ -2563,26 +2563,15 @@ MOCKGIT
 # GIT_TERMINAL_PROMPT=0 leaves GIT_ASKPASS, SSH_ASKPASS and credential helpers on, and KDE, VS Code
 # and gh auth setup-git set them; the helper is set in the plain and in the per-host form
 @test "git requests: a 401 of an https remote starts no askpass program or credential helper" {
-  local port i url
-  port=$(shuf -i 20000-40000 -n 1)
-  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
-    -keyout "$TEST_TMPDIR/key.pem" -out "$TEST_TMPDIR/cert.pem" >/dev/null 2>&1
-  python3 -I "$TESTS_DIR/helpers/auth-server.py" "$port" "$TEST_TMPDIR/ready" \
-    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" >/dev/null 2>&1 3>&- &
-  for i in $(seq 50); do
-    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
-    sleep 0.1
-  done
-  url="https://127.0.0.1:$port/repo.git"
-  printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
-  chmod +x "$TEST_TMPDIR/askpass"
+  local url
+  start_auth_server
+  url="$AUTH_URL/repo.git"
   printf '#!/bin/sh\necho "$*" >>"%s"\nprintf "username=u\\npassword=p\\n"\n' "$TEST_TMPDIR/helped" >"$TEST_TMPDIR/helper"
   chmod +x "$TEST_TMPDIR/helper"
   printf '[url "%s/"]\n\tinsteadOf = https://aur.archlinux.org/\n[credential]\n\thelper = %s\n[credential "%s"]\n\thelper = %s\n' \
-    "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" "https://127.0.0.1:$port" "$TEST_TMPDIR/helper" >"$GIT_CONFIG_GLOBAL"
+    "$AUTH_URL" "$TEST_TMPDIR/helper" "$AUTH_URL" "$TEST_TMPDIR/helper" >"$GIT_CONFIG_GLOBAL"
   # aur_head and draft.sh leave the protocols of git as they are, and the AUR goes to 127.0.0.1
-  export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
-  export GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
+  export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   # bats has no terminal for git to prompt on, so each clone, fetch and ls-remote logs GIT_TERMINAL_PROMPT
   mkdir "$TEST_TMPDIR/gitwrap"
   printf '#!/bin/sh\ncase " $* " in *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
