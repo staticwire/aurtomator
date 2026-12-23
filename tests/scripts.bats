@@ -484,6 +484,42 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+# makepkg sources a PKGBUILD in its directory
+@test "pkgbuild.sh: every check reads the file beside the PKGBUILD that it sources" {
+  local aur="$TEST_TMPDIR/aur" file='source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  mkdir "$aur"
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64')" "sha256sums=('abc123' 'SKIP')" 'source ./more.sh' >"$aur/PKGBUILD"
+  echo "$file" >"$aur/more.sh"
+  has_remote_hash "$aur/PKGBUILD"
+  run has_skip_checksums "$aur/PKGBUILD"
+  [ "$status" -eq 1 ]
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+
+  printf '#!/usr/bin/env bash\nprintf "404 text/plain"\n' >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  run validate_source_urls "$aur/PKGBUILD"
+  [ "$status" -eq 1 ]
+  echo 'source_x86_64=("https://example.com/app-1.0-x86_64.tar.gz")' >"$aur/more.sh"
+  run arch_answers "$aur/PKGBUILD" x86_64
+  [ "$status" -eq 1 ]
+
+  printf '%s\n' "$file" 'epoch=1' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 2 ]
+  echo 'source=("fix.patch" "https://example.com/app-1.0.tar.gz.sig")' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 2 ]
+  printf '%s\n' "$file" 'pkgver() { git describe; }' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+  # This pkgver() only prints pkgver
+  printf '%s\n' "$file" 'pkgver() { echo "$pkgver"; }' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+}
+
 # makepkg sets CARCH and sources the file in its directory
 @test "audit_pkgbuild: takes the sources of a PKGBUILD that reads CARCH or a file beside it" {
   local line url='source=("https://example.com/app-1.0.tar.gz")'
@@ -492,7 +528,7 @@ EOF
   mkdir "$TEST_TMPDIR/aur"
   echo "$url" >"$TEST_TMPDIR/aur/urls.sh"
   for line in "if [[ \$CARCH == x86_64 ]]; then $url; fi" "case \"\$CARCH\" in aarch64) $url ;; esac" 'source ./urls.sh' \
-    "[[ \$CARCH == aarch64 ]] || exit 1; $url"; do
+    "[[ \$CARCH == aarch64 ]] || exit 1; $url" "fi; $url"; do
     printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" "$line" 'package() { :; }' >"$TEST_TMPDIR/aur/PKGBUILD"
     run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
     [ "$status" -eq 0 ] || {
@@ -500,8 +536,12 @@ EOF
       return 1
     }
   done
+  # makepkg builds an any package under the CARCH of the machine
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('any')" "if [[ \$CARCH == $(uname -m) ]]; then $url; fi" >"$TEST_TMPDIR/aur/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
   # Metapackages can read CARCH as well
-  printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" '[[ $CARCH == x86_64 ]] || depends=(bash)' \
+  printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" '[[ $CARCH == "$(uname -m)" ]] && depends=(bash)' \
     >"$TEST_TMPDIR/aur/PKGBUILD"
   run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
   [ "$status" -eq 1 ]
