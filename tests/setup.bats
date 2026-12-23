@@ -1190,6 +1190,16 @@ log_gh_calls() {
   [ ! -e "$TEST_TMPDIR/gh.args" ]
 }
 
+@test "setup secrets: stops before the first secret without an SSH key" {
+  write_full_config "600D000000000123"
+  sed -i "/^AUR_SSH_KEY=/d" "$TEST_TMPDIR/.aurtomator.conf"
+  log_gh_calls
+
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/gh.args" ]
+}
+
 @test "setup secrets: manual path refuses a passphrase-protected key" {
   mock_gh_unavailable
   write_full_config ""
