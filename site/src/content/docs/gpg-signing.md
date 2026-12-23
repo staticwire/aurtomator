@@ -36,7 +36,7 @@ Pass the key ID:
 ./aurtomator.sh setup --gpg-key <subkey-id>
 ```
 
-The key ID is the hex ID of 8, 16, 40 or 64 digits that gpg prints, with or without its spaces and `0x`. The setup refuses e-mail addresses, names and IDs that end in `!`, since gpg can select the primary key for them. It also refuses subkeys that CI cannot sign with: expired and revoked ones, and those whose secret is on a smartcard or on another machine.
+The key ID is the hex ID of 8, 16, 40 or 64 digits that gpg prints, with or without its spaces and `0x`. The setup refuses e-mail addresses, names and IDs that end in `!`, since gpg can select the primary key for them. It also refuses subkeys that CI cannot sign with: expired and revoked ones, and those whose secret is on a smartcard or on another machine. For an ID of 8 digits, it goes on with the fingerprint of the subkey and saves that.
 
 Or run the GPG step and answer `y` to "Enable GPG commit signing? (y/N)":
 

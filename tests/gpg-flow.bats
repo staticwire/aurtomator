@@ -1117,7 +1117,38 @@ v5_gpg() {
     run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" gpg \
       --gpg-key "$id" --non-interactive
     [ "$status" -eq 0 ]
-    [[ "$output" == *"GPG key: $id (no passphrase, ready for CI)"* ]]
+    [[ "$output" == *"GPG key: $id"*" (no passphrase, ready for CI)"* ]]
+  done
+}
+
+# gpg finds no subkey by its ID when one of the primary key and the subkey is v4 and the other v5, and
+# exports no v5 subkey by 8 digits
+@test "gpg-real: setup.sh writes the secret of a subkey of v4 and v5 keys by each ID that gpg lists" {
+  local primary sub user id file verify="$TEST_TMPDIR/verify"
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/gh"
+  for primary in ed25519 ed25519/v5; do
+    for sub in ed25519 ed25519/v5; do
+      user="${primary//\//}-${sub//\//}@test"
+      v5_gpg --quick-gen-key "Test <$user>" "$primary" cert never
+      v5_gpg --quick-add-key "$(key_fpr "$user")" "$sub" sign never
+      id=$(last_field "$user" ssb 5)
+      # Short IDs are the end of a v4 fingerprint and the start of a v5 one
+      if [[ "$sub" == */v5 ]]; then
+        set -- "$id" "${id:0:8}"
+      else
+        set -- "$id" "${id: -8}"
+      fi
+      for id in "$@"; do
+        run_setup gpg secrets --gpg-key "$id" --non-interactive
+        [ "$status" -eq 0 ]
+        file=$(echo "$TEST_TMPDIR"/tmp/GPG_SIGNING_KEY.*)
+        mkdir -m 0700 "$verify"
+        gpg --homedir "$verify" --batch --import "$file"
+        gpg --homedir "$verify" --batch --pinentry-mode error --sign --local-user "$(last_field "$user" fpr 10)!" <<<test >/dev/null
+        end_ring "$verify"
+        rm -r "$verify" "$file"
+      done
+    done
   done
 }
 

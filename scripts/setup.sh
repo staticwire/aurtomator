@@ -386,6 +386,11 @@ check_gpg_key() {
     printf "    gpg --list-secret-keys --keyid-format long\n\n"
     return 1
   fi
+
+  # Other keys can share 8 digits, and gpg exports no v5 subkey by them
+  if ((${#GPG_KEY_ID} == 8)) || ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+    GPG_KEY_ID=$fpr
+  fi
 }
 
 # Names what the setup goes on with
