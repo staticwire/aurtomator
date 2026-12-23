@@ -434,7 +434,7 @@ setup_gpg() {
 
     # The ! suffix exports this subkey alone; pinentry asks for its passphrase
     local exported_key
-    exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || true
+    exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || exported_key=""
     if [[ -z "$exported_key" ]]; then
       strip_failed "Failed to export key (wrong passphrase or cancelled)"
       remove_tmp_gnupg
@@ -472,11 +472,11 @@ setup_gpg() {
 
     # Export the clean key for the secrets step
     GPG_CLEAN_KEY=$(gpg --homedir "$TMP_GNUPG" --batch --pinentry-mode loopback \
-      --passphrase "" --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || true
+      --passphrase "" --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || GPG_CLEAN_KEY=""
     remove_tmp_gnupg
 
     if [[ -z "$GPG_CLEAN_KEY" ]]; then
-      strip_failed "Failed to export passphrase-free key"
+      strip_failed "Failed to export passphrase-free key (passphrase set in the 3rd dialog)"
       GPG_KEY_ID=""
       return 0
     fi

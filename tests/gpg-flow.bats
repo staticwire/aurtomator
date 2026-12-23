@@ -182,6 +182,13 @@ add_subkey() {
   gpg --batch --with-colons --list-secret-keys "$1" | awk -F: '$1 == "ssb" { id = $5 } END { print id }'
 }
 
+# Runs setup.sh with the SSH key of the test and without a display, so no dialog reaches the desktop
+run_setup() {
+  mkdir -p "$TEST_TMPDIR/tmp"
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE TMPDIR="$TEST_TMPDIR/tmp" \
+    "$TEST_TMPDIR/scripts/setup.sh" "$@" --ssh-key "$TEST_TMPDIR/ssh/aur.pem"
+}
+
 # Writes .aurtomator.conf with key ID $1
 write_gpg_config() {
   printf '%s\n' "GIT_AUTHOR_NAME='Test'" "GIT_AUTHOR_EMAIL='test@test.com'" "GPG_KEY_ID='$1'" \
@@ -313,6 +320,25 @@ EOF
   gpg --homedir "$verify" --batch --import "$TEST_TMPDIR/secret-GPG_SIGNING_KEY"
   [[ "$(GNUPGHOME="$verify" git -C "$TEST_TMPDIR/others" log -1 --format=%G?)" == [GU] ]]
   end_ring "$verify"
+}
+
+# When the user cancels the dialog, gpg fails after it wrote the rest of the export
+@test "setup gpg: tells a canceled first dialog from a key without a keygrip" {
+  use_fake_pinentry
+  sed -i "s/^    GETPIN\*)/    GETPIN*) echo 'ERR 83886179 Operation cancelled' ;;\n    NONE)/" "$TEST_TMPDIR/fake-pinentry"
+  run_setup gpg --gpg-key "$WITHPASS_SUBKEY_ID" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Failed to export key (wrong passphrase or cancelled)"* ]]
+  grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
+}
+
+@test "setup gpg: tells a new passphrase for the copy from an export of other secrets" {
+  use_fake_pinentry
+  sed -i "s/^        echo OK$/        printf 'D testpass123\\\\nOK\\\\n'/" "$TEST_TMPDIR/fake-pinentry"
+  run_setup gpg --gpg-key "$WITHPASS_SUBKEY_ID" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Failed to export passphrase-free key"* ]]
+  grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
 }
 
 # === aur_commit_push with GPG_KEY_ID ===
