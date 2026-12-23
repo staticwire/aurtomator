@@ -7354,13 +7354,13 @@ make_gpg_subkey() {
   return "$rc"
 }
 
-# Prints the armored key $2 of a new key: secret, public or protected
+# Prints the armored key of a new key $1: secret, public or protected; it expires after $2, or never without $2
 make_gpg_key() {
   local dir="$BATS_TEST_TMPDIR/keys-$1" pass=() rc=0
   mkdir -m 0700 "$dir"
   [[ "$1" != protected ]] || pass=(--passphrase secret)
   GNUPGHOME="$dir" gpg --batch --pinentry-mode loopback --passphrase "${pass[1]:-}" \
-    --quick-gen-key "Lab <lab@example.invalid>" ed25519 sign never >/dev/null 2>&1 || rc=$?
+    --quick-gen-key "Lab <lab@example.invalid>" ed25519 sign "${2:-never}" >/dev/null 2>&1 || rc=$?
   if [[ "$1" == public ]]; then
     GNUPGHOME="$dir" gpg --batch --armor --export || rc=$?
   else
@@ -7739,6 +7739,15 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$ends"$'\nkey-ending=primary' ]
 }
 
+@test "check-updates: Setup GPG hands over the end of a primary key that signs" {
+  local key day
+  day=$(date -u -d "+10 days" +%Y%m%d)
+  key=$(make_gpg_key secret "${day}T120000")
+  run_setup_gpg_step "$key"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/gpg-output")" = $'key-expires='"$(date -u -d "$day" +%F)"$'\nkey-ending=primary' ]
+}
+
 @test "check-updates: Setup GPG hands over both keys when they end on one day" {
   local key day hours primary subkey
   day=$(date -u -d "+10 days" +%Y%m%d)
@@ -7812,13 +7821,14 @@ EOF
 
 # gpg --quick-gen-key makes a primary key that signs, and the secret holds it without its secret part
 @test "check-updates: Setup GPG names the day an expired signing key ended" {
-  local key usage
-  for usage in cert sign,cert; do
-    echo "$usage"
-    key=$(make_gpg_subkey "expired-${usage/,/-}" 1d 20200101T000000 never "$usage")
+  local key keys usage primary
+  for keys in "cert never" "sign,cert never" "cert 50y"; do
+    echo "$keys"
+    read -r usage primary <<<"$keys"
+    key=$(make_gpg_subkey "expired-${usage/,/-}-$primary" 1d 20200101T000000 "$primary" "$usage")
     run_setup_gpg_step "$key"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"::error::"*"2020-01-02"* ]]
+    [[ "$output" == *"::error::The GPG signing key "*"2020-01-02"* ]]
     [ ! -s "$BATS_TEST_TMPDIR/env" ]
     [ ! -s "$BATS_TEST_TMPDIR/gpg-output" ]
   done
