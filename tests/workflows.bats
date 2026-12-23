@@ -7430,6 +7430,8 @@ key_records() {
   [ "$status" -eq 0 ]
   mkdir -p "$data"
   cp -r "$BATS_TEST_TMPDIR/runner/signer" "$data/signer"
+  [ "$(yq '.jobs.verify.steps[] | select(.name == "Download the public key") | .with.path' "$CHECK_UPDATES")" = \
+    "$(yq '.jobs.verify.steps[] | select(.name == "Import the public key") | .env.DATA' "$CHECK_UPDATES")/signer" ]
   make_keys_dir
   block=$(step_run verify "Import the public key")
   [[ "$block" == *'"/home/builder/.gnupg"'* ]]
@@ -7450,6 +7452,16 @@ key_records() {
   [ "$status" -eq 0 ]
   [[ "$(<"$BATS_TEST_TMPDIR/env")" =~ ^GPG_KEY_ID=[0-9A-F]{16}$ ]]
   [ "$(as_builder git config --global user.signingkey)" = "$(cut -d= -f2 "$BATS_TEST_TMPDIR/env")" ]
+}
+
+# Without a signing key, verify tells the own AUR commits by the author that publish gives them
+@test "check-updates: verify and publish get the same AUR author" {
+  local key author
+  for key in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL; do
+    author=$(KEY="$key" yq '.jobs.publish.steps[] | select(.name == "Publish updates") | .env[strenv(KEY)]' "$CHECK_UPDATES")
+    [[ "$author" == *secrets.AUR_GIT_* ]]
+    [ "$(KEY="$key" yq '.jobs.verify.steps[] | select(.name == "Verify checksums") | .env[strenv(KEY)]' "$CHECK_UPDATES")" = "$author" ]
+  done
 }
 
 # verify tells the own AUR commits by their author alone without the public key

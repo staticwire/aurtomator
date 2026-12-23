@@ -2429,7 +2429,7 @@ push_prepared_as_other() {
 @test "publish-pkg: fails without an aur-log of the form that verify writes, and pushes nothing" {
   local log
   setup_publish
-  for log in none link "" "$AUR_BASE" "$AUR_BASE"$'\tmine' "x$AUR_BASE"$'\town'; do
+  for log in none link "" "$AUR_BASE" "$AUR_BASE"$'\tmine' "$AUR_BASE"$'\townx' "x$AUR_BASE"$'\town'; do
     rm -f "$PREPARED/aur-log"
     case "$log" in
       none) ;;
