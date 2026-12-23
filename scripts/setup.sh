@@ -346,10 +346,15 @@ check_gpg_key() {
   fi
 }
 
-# Names a failed strip and what the setup goes on with
+# Names what the setup goes on with
+without_gpg() {
+  warn "Continuing without GPG: '.aurtomator.conf' keeps no GPG key, and 'GPG_SIGNING_KEY' stays as it is"
+}
+
+# Names a failed strip
 strip_failed() {
   fail "$1"
-  warn "Continuing without GPG: '.aurtomator.conf' keeps no GPG key, and 'GPG_SIGNING_KEY' stays as it is"
+  without_gpg
   warn "Run $SETUP_CMD gpg secrets to try again"
 }
 
@@ -387,7 +392,8 @@ setup_gpg() {
   else
     warn "This key has a passphrase. CI (GitHub Actions) requires a passphrase-free key."
     if [[ "$NON_INTERACTIVE" == "true" ]]; then
-      warn "Cannot remove passphrase in non-interactive mode. Skipping GPG."
+      warn "Cannot remove the passphrase with '--non-interactive'"
+      without_gpg
       GPG_KEY_ID=""
       return 0
     fi
@@ -399,7 +405,7 @@ setup_gpg() {
     local strip
     strip=$(ask "Proceed? (Y/n)")
     if [[ "$strip" == "n" || "$strip" == "N" ]]; then
-      warn "GPG signing will fail in CI. Continuing without GPG."
+      without_gpg
       GPG_KEY_ID=""
       return 0
     fi

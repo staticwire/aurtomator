@@ -262,7 +262,7 @@ In your repository, open Settings > Secrets and variables > Actions > New reposi
 
 Each `GITLAB_TOKEN_*` secret is a personal access token of its GitLab instance, with the scope `read_api` and an expiry date. These instances limit the requests without a token by address, and runners share addresses. The check job sends each token as root to its own instance alone, in a step that reads none of the answers. Packages on other GitLab instances are checked without a token.
 
-That GPG output works in CI only for keys without a passphrase. For keys with one, `./aurtomator.sh setup gpg secrets` prints a copy without it, see [Passphrase stripping](/gpg-signing/#passphrase-stripping-3-pinentry-dialogs).
+That GPG output works in CI only for keys without a passphrase. For keys with one, `./aurtomator.sh setup gpg secrets` makes a copy without it and sets it as the secret with `gh`. Without `gh`, it writes the copy to a file and prints the path: paste its contents as the secret, then delete the file, see [Passphrase stripping](/gpg-signing/#passphrase-stripping-3-pinentry-dialogs).
 
 ### 5. Run verify
 
@@ -294,7 +294,7 @@ Without a step, all steps run in order. Steps can be combined, as in `./aurtomat
 | `--git-email <email>` | git email of AUR commits |
 | `--gpg-key <id>` | this GPG key, with no GPG prompt |
 | `--ssh-key <path>` | this SSH private key, with no SSH prompt |
-| `--non-interactive` | no prompts. The name and email default to `user.name` and `user.email` of your global git config, the SSH key to `~/.ssh/aur_ed25519`. Values without a default are errors, and GPG is skipped without `--gpg-key` |
+| `--non-interactive` | no prompts. The name and email default to `user.name` and `user.email` of your global git config, the SSH key to `~/.ssh/aur_ed25519`. Values without a default are errors, and GPG is skipped without a key from `--gpg-key` or `.aurtomator.conf`, and for a key with a passphrase |
 | `-h`, `--help` | prints a usage summary |
 
 ```bash

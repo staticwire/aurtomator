@@ -1387,7 +1387,7 @@ EOF
 
   TMPDIR="$TEST_TMPDIR/tmp" run "$TEST_TMPDIR/scripts/setup.sh" gpg <<<"n"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"⚠️  GPG signing will fail in CI. Continuing without GPG."* ]]
+  [[ "$output" == *"⚠️  Continuing without GPG: '.aurtomator.conf' keeps no GPG key, and 'GPG_SIGNING_KEY' stays as it is"* ]]
   grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
   [ -z "$(ls -A "$TEST_TMPDIR/tmp")" ]
 }
