@@ -709,7 +709,7 @@ requirements_issue_body() {
 arch_issue_body() {
   # The backticks are Markdown code around the package, version and arches
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nVersion: `%s`\nMissing arches: `%s`\nRun: %s\n\nThe release of this version has no archive for these arches, so the AUR package builds without them. Each run asks for the archives again and puts an arch back once its archive is out.\n\nAuto-created by update workflow, which closes it when every arch is back.\n' "$1" "$2" "$3" "$4"
+  printf 'Package: `%s`\nVersion: `%s`\nMissing arches: `%s`\nRun: %s\n\nThe release of this version has no archive for these arches, so the AUR package builds without them. Each run asks for the archives again and puts an arch back once its archive is out.\n\nAuto-created by update workflow, which closes it once no arch is left out.\n' "$1" "$2" "$3" "$4"
 }
 
 # Print the comment for package $1 and run URL $2 on an issue that a run closes since the YAML
@@ -724,5 +724,5 @@ retired_close_comment() {
 arch_close_comment() {
   # The backticks are Markdown code around the package
   # shellcheck disable=SC2016
-  printf 'Every arch of `%s` is back as of %s.\n' "$1" "$2"
+  printf 'No arch of `%s` is left out as of %s.\n' "$1" "$2"
 }

@@ -16,7 +16,7 @@ Before it touches issues, the job writes the run summary, which the run page sho
 | `✋ <package>: source moved` | `update-held` | `moved`, see [Moved sources](/features/moved-sources/) | `updated`, `downgrade` or `rebuilt`, or `up_to_date` after the run compared the sources |
 | `🔔 <package>: <version> notice` | `update-notice` | pushes with alert notes | maintainer, after the edit, or the notice of another version of the package |
 | `🔔 <package>: commits by others in the AUR` | `update-notice` | pushes over commits of others, see [Commits of others in the AUR](#commits-of-others-in-the-aur) | next run |
-| `⚠️ <package>: <version> without <arches>` | `arch-missing` | pushes without some arches, see [Versions without some arches](/features/missing-arches/) | every arch is back |
+| `⚠️ <package>: <version> without <arches>` | `arch-missing` | pushes without some arches, see [Versions without some arches](/features/missing-arches/) | no arch is left out: each one is back, or the maintainer dropped it |
 | `🚀 aurtomator <release> available` | `aurtomator-update` | newer release, see [Updates of aurtomator](/features/aurtomator-updates/) | pin reaches the latest release, or newer releases get their own issue |
 | `⚠️ Packages need a python or ruby key` | `missing-key` | packages whose YAML names no source of their requirements, see [Update alerts](/features/update-alerts/) | every YAML has its key |
 | `⚠️ signing key expires on <date>` | `signing-key` | pushes signed with a GPG key that expires within 30 days, see [GPG signing](/gpg-signing/#extend-the-subkey) | pushes signed with a key of another end, or with no key |
