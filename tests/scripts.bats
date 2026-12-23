@@ -489,6 +489,12 @@ EOF
   run env SHELLOPTS=errexit:nounset bash -c 'source "$0/scripts/lib.sh"; has_remote_hash "$1"' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
   [ "$status" -eq 0 ]
 
+  echo 'source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")' >>"$TEST_TMPDIR/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+  # With this variable set, config.sh of makepkg defines no function
+  LIBMAKEPKG_UTIL_CONFIG_SH=1 run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
   # Every check would read an empty PKGBUILD
   rm "$MAKEPKG_CONF"
   run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
