@@ -873,6 +873,18 @@ https://example.com/h.tar.gz.sign" ]
   [ "$(find "$TEST_TMPDIR/tag/clone/objects" -name 'flood-*' | wc -l)" -eq "$count" ]
 }
 
+@test "pgp: verifies the tag of a SHA-1 repository under a SHA-256 default of the user" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  export GIT_DEFAULT_HASH=sha256
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  # The fetch of the whole tag goes into a new repository
+  : >"$TEST_TMPDIR/dumb-http"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
 @test "pgp: stops the whole fetch at its time limit" {
   upstream_git
   : >"$TEST_TMPDIR/dumb-http"

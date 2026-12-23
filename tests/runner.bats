@@ -936,6 +936,12 @@ EOF
   [ "$(git -C "$XDG_CACHE_HOME/aurtomator/$PINNED" rev-parse HEAD)" = "$PINNED" ]
 }
 
+@test "runner: fetches the pin under a SHA-256 default of the user" {
+  GIT_DEFAULT_HASH=sha256 run "$REPO/aurtomator.sh" sample
+  [ "$status" -eq 0 ]
+  [ "$output" = "name: pinned" ]
+}
+
 # Accounts that can write the cache, as with XDG_CACHE_HOME=/tmp, can make the copy during a fetch
 @test "runner: runs no copy that another process made during the fetch" {
   local bin="$TEST_TMPDIR/race" copy="$XDG_CACHE_HOME/aurtomator/$PINNED"

@@ -3707,6 +3707,17 @@ EOF
   [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
 }
 
+@test "_git_source_sum: fetches a SHA-1 repository under a SHA-256 default of the user" {
+  setup_verify
+  make_upstream
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  GIT_DEFAULT_HASH=sha256 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+}
+
 # One delta of a few bytes can make git allocate gigabytes, once in each thread of index-pack
 @test "_git_source_sum: limits each allocation of git to the budget left and index-pack to one thread" {
   setup_verify
@@ -9315,17 +9326,6 @@ make_staged_aur_clone() {
   done
 }
 
-@test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
-  make_staged_aur_clone aur
-  git config --global author.name "Work Name"
-  git config --global author.email work@example.invalid
-  git config --global committer.name "Work Name"
-  git config --global committer.email work@example.invalid
-  # load_config sets the identity of .aurtomator.conf as shell variables, not exported
-  # shellcheck disable=SC2034
-  GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid
-  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
-  [ "$status" -eq 0 ]
 @test "aur_clone and aur_commit_push: push to the AUR past clone.defaultRemoteName of the user" {
   make_staged_aur_clone src
   git config --global clone.defaultRemoteName upstream
@@ -9338,6 +9338,17 @@ make_staged_aur_clone() {
   [ "$(git -C "$TEST_TMPDIR/src.git" log -1 --format=%s master)" = "2 release from test" ]
 }
 
+@test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
+  make_staged_aur_clone aur
+  git config --global author.name "Work Name"
+  git config --global author.email work@example.invalid
+  git config --global committer.name "Work Name"
+  git config --global committer.email work@example.invalid
+  # load_config sets the identity of .aurtomator.conf as shell variables, not exported
+  # shellcheck disable=SC2034
+  GIT_AUTHOR_NAME=bot GIT_AUTHOR_EMAIL=bot@example.invalid
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
   [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>|%cn <%ce>' master)" = "bot <bot@example.invalid>|bot <bot@example.invalid>" ]
   # The next run, in CI without that config, takes the push as its own
   : >"$GIT_CONFIG_GLOBAL"

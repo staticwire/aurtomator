@@ -191,7 +191,7 @@ _git_source_sum() {
     GIT_ALLOC_LIMIT=$((left > 64 * 1024 * 1024 ? left : 64 * 1024 * 1024))
     refspec="$ref"
     [[ "${fragment%%=*}" != tag ]] || refspec="refs/tags/${ref}:refs/tags/${ref}"
-    if ! git init -q --bare --template= "$dir"; then
+    if ! git init -q --bare --template= --object-format=sha1 "$dir"; then
       rm -rf "$dir"
       log_err "Could not fetch ${fragment} of $url"
       return 1
