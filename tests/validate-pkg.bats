@@ -459,7 +459,9 @@ alerts:
   local note
   esc() { printf '\\%s%s' "$1" "$2"; }
   for note in "a$(esc u 2029)b" "$(esc u 3164)" "a$(esc u 115f)b" "a$(esc u 1160)b" "a$(esc u ffa0)b" "a$(esc u 2800)b" \
-    "a$(esc U 0001d159)b" "a$(esc u 034f)b" "a$(esc u fe0e)b" "a$(esc u fe0f)b" "a $(esc u 0301)b" "$(esc u 0301)b"; do
+    "a$(esc U 0001d159)b" "a$(esc u 034f)b" "a$(esc u fe0e)b" "a$(esc u fe0f)b" "a $(esc u 0301)b" "$(esc u 0301)b" \
+    "a $(esc u 0903)b" "$(esc u 0903)b" "a $(esc u 20dd)b" "$(esc u 20dd)b" "a$(esc u 17b4)b" "a$(esc u 17b5)b" \
+    "a$(esc u 180b)b" "a$(esc u 180d)b" "a$(esc u 180f)b"; do
     create_test_package "mypkg" "github-tag" "upstream:
   project: owner/repo
 alerts:
