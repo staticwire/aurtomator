@@ -2846,7 +2846,7 @@ ${entry%|*}
 alerts:
   - requires: changed"
     run "$TEST_TMPDIR/scripts/validate-pkg.sh" "mypkg"
-    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: 'alerts[0]': 'requires' does not apply with '${entry#*|}'"* ]] || {
+    [ "$status" -eq 1 ] && [[ "$output" == *"packages/mypkg.yml: 'alerts[0]': 'requires: changed' does not apply with '${entry#*|}'"* ]] || {
       echo "$entry"
       echo "$output"
       return 1

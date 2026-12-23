@@ -77,7 +77,7 @@ bats tests/scripts.bats
 bashcov -- tests/helpers/bashcov-bats.sh tests/ --recursive
 ```
 
-`--jobs` needs `parallel` and runs the tests side by side: the suite of about 2500 tests takes 4 min 24 s with 16 jobs on 12 CPU threads.
+`--jobs` needs `parallel` and runs the about 3000 tests of the suite side by side.
 
 `bashcov` and `ruby-simplecov-cobertura` come from the AUR. With `ruby-simplecov-cobertura` and `python-coverage` installed, the report also covers `scripts/lib/rb_requires.rb` and `scripts/lib/py_imports.py`.
 

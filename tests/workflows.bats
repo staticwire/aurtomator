@@ -5078,7 +5078,7 @@ EOF
   rm -rf "$BATS_TEST_TMPDIR/runner-temp"
   mkdir -p "$BATS_TEST_TMPDIR/runner-temp"
   run env -C "$ws" PATH="$bin:$PATH" GH_LOG="$GH_LOG" BODY_LOG="$BODY_LOG" GH_OPEN="${GH_OPEN:-}" GH_PULLS="${GH_PULLS:-}" GH_FAIL="${GH_FAIL:-}" GH_VIEW_FAIL="${GH_VIEW_FAIL:-}" \
-    GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork RUN_OK="${RUN_OK:-true}" GH_BODY="${GH_BODY:-}" \
+    GH_OTHER_OPEN="${GH_OTHER_OPEN:-}" GH_HAS_ISSUES="${GH_HAS_ISSUES:-}" GITHUB_REPOSITORY=owner/fork GH_BODY="${GH_BODY:-}" \
     RUNNER_TEMP="$BATS_TEST_TMPDIR/runner-temp" ISSUE_WRITE_PAUSE_MS=0 ISSUE_WRITE_MAX="${ISSUE_WRITE_MAX:-450}" UPDATED="${UPDATED:-true}" \
     RUN_URL=https://example.invalid/run sh -e "$BATS_TEST_TMPDIR/step.sh"
 }
@@ -6246,7 +6246,7 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
 @test "check-updates: the steps that write issues wait for Find newer runs" {
   local name names newer at condition
   mapfile -t names < <(yq '.jobs.issues.steps[] | select(.run // "" | test("issue_write")) | .name' "$CHECK_UPDATES")
-  [ "${#names[@]}" -eq 4 ]
+  [ "${#names[@]}" -eq 5 ]
   newer=$(yq '.jobs.issues.steps | to_entries | .[] | select(.value.id == "newer") | .key' "$CHECK_UPDATES")
   [ "$(yq ".jobs.issues.steps[$newer].name" "$CHECK_UPDATES")" = "Find newer runs" ]
   [ "$(yq ".jobs.issues.steps[$newer].if" "$CHECK_UPDATES")" = "always()" ]
@@ -6484,7 +6484,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
 }
 
 @test "check-updates: closes no issue of another package" {
-  GH_OPEN=$'12 ❌ foo-bar: check failed\n13 ❌ Check AUR Package Updates failed' RUN_OK=false \
+  GH_OPEN=$'12 ❌ foo-bar: check failed\n13 ❌ Check AUR Package Updates failed' \
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   run grep -c '^issue close' "$GH_LOG"
@@ -6591,18 +6591,37 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
 
 @test "check-updates: a run without a failed job closes the issue of a failed run" {
   GH_OPEN=$'12 ❌ foo: check failed\n13 ❌ Check AUR Package Updates failed' \
-    run_close_step foo="check_failed: API down"
+    CLOSE_STEP="Close the issue of a failed run" run_close_step foo="check_failed: API down"
   [ "$status" -eq 0 ]
   grep -qx 'issue close 13 --comment Run https://example.invalid/run succeeded.' "$GH_LOG"
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "1" ]
 }
 
-@test "check-updates: keeps the issue of a failed run after a failed prepare or verify" {
-  GH_OPEN=$'13 ❌ Check AUR Package Updates failed' RUN_OK=false run_close_step foo=up_to_date
+@test "check-updates: the close of a failed run lists nothing when Issues are disabled" {
+  GH_HAS_ISSUES=false GH_FAIL=1 CLOSE_STEP="Close the issue of a failed run" run_close_step foo=up_to_date
+  [ "$status" -eq 0 ]
+  run grep -c '^issue ' "$GH_LOG"
+  [ "$output" = "0" ]
+}
+
+@test "check-updates: the close of a failed run waits for the next run past the writes of the run" {
+  GH_OPEN='13 ❌ Check AUR Package Updates failed' ISSUE_WRITE_MAX=1 \
+    CLOSE_STEP="Close the issue of a failed run" run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# Steps without always() run only after no step of the job failed
+@test "check-updates: keeps the issue of a failed run after a failed job, the job of the step included" {
+  local job condition
+  condition=$(yq '.jobs.issues.steps[-1] | select(.name == "Close the issue of a failed run") | .if' "$CHECK_UPDATES")
+  for job in prepare verify rules publish; do
+    echo "$job"
+    [[ " && $condition && " == *" && (needs.$job.result == 'success' || needs.$job.result == 'skipped') && "* ]]
+  done
+  [[ "$condition" != *"always()"* && "$condition" != *"cancelled()"* && "$condition" != *"failure()"* ]]
 }
 
 @test "check-updates: closes the issue of a package that is no longer held" {
@@ -6796,7 +6815,7 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
     run_close_step foo=up_to_date
   [ "$status" -eq 0 ]
   [ "$(grep '^issue close' "$GH_LOG" | cut -d ' ' -f 3)" = $'16\n17' ]
-  [ "$(grep -c '^notice_close_comment foo 1.2 https://example.invalid/run$' "$BODY_LOG")" -eq 2 ]
+  [ "$(grep -c '^notice_close_comment foo 1.2 #18$' "$BODY_LOG")" -eq 2 ]
 }
 
 @test "check-updates: keeps the arch issues in a run without the _without of publish" {

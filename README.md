@@ -127,10 +127,12 @@ It writes `.SRCINFO` from the result with `makepkg --printsrcinfo`, and commits 
 - [`SKIP` next to a real checksum of a remote source](https://aurtomator.dev/supported-packages/#mixed-skip-and-real-checksums-blocked)
 - [Sources that do not follow `pkgver`](https://aurtomator.dev/supported-packages/#sources-that-do-not-follow-pkgver-blocked)
 - [Lines the check cannot read from the PKGBUILD](https://aurtomator.dev/supported-packages/#lines-the-check-cannot-read-from-the-pkgbuild-blocked)
+- [Parts of the version the check does not derive](https://aurtomator.dev/supported-packages/#parts-of-the-version-the-check-does-not-derive-blocked)
 - [Checksum arrays in other forms](https://aurtomator.dev/supported-packages/#checksum-arrays-in-other-forms-blocked)
 - [Lines the update cannot rewrite](https://aurtomator.dev/supported-packages/#lines-the-update-cannot-rewrite-blocked)
 - [Source URLs returning HTML or an error status](https://aurtomator.dev/supported-packages/#source-url-returns-html-blocked)
 - [Checksums verify cannot compute](https://aurtomator.dev/supported-packages/#checksums-verify-cannot-compute-blocked)
+- [Sources past the download limits of verify](https://aurtomator.dev/supported-packages/#sources-past-the-download-limits-of-verify-blocked)
 
 Patches in `source=()` get a warning. [Supported packages](https://aurtomator.dev/supported-packages/) lists every case.
 

@@ -75,11 +75,21 @@ only_waits() {
 # Print text $1 as a code block, where links, images and mentions do not
 # render. Longer texts keep their last $2 characters, 4000 by default.
 _code_block() {
-  local text="$1" fence='```' limit="${2:-4000}"
+  local text="$1" fence='```' limit="${2:-4000}" cut=0 gone="" re=$'^\\[first ([0-9]+) bytes cut\\]\n'
   # In the C locale of the job containers, bash counts bytes
   local LC_ALL=C.UTF-8
   if ((${#text} > limit)); then
-    text="[first $((${#text} - limit)) characters cut]"$'\n'"${text:${#text}-limit}"
+    # last_bytes of check-all.sh cuts an error too, and its count takes in the bytes cut here
+    if [[ "$text" =~ $re ]]; then
+      cut=${BASH_REMATCH[1]}
+      text=${text#*$'\n'}
+    fi
+    if ((${#text} > limit)); then
+      gone=${text:0:${#text}-limit}
+      text=${text:${#text}-limit}
+    fi
+    LC_ALL=C
+    text="[first $((cut + ${#gone})) bytes cut]"$'\n'"$text"
   fi
   # No run of backticks in the text can close a longer fence
   while [[ "$text" == *"$fence"* ]]; do
@@ -126,6 +136,7 @@ _line_field() {
 moved_issue_body() {
   local dir="${1%/*}" pkg="${1##*/}" version rel key src commit assets tag project old url name kind=other head
   local cause from next block close source_assets aur_value upstream_value names=""
+  local foot="The run that publishes the accepted source removes the lines and closes this issue."
   version=$(<"$1")
   version=${version#moved: }
   rel=$(_line_field "$dir/_moved" "$pkg" 2)
@@ -194,10 +205,14 @@ moved_issue_body() {
   close=$(printf 'To publish `%s` from %s, add the lines to [`packages/%s.yml`](https://github.com/%s/edit/%s/packages/%s.yml):\n\n```yaml\n%s\n```' \
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
+  if [[ "$next" == "$version" ]]; then
+    close="Rebuilds need an integer \`pkgrel\`, and the AUR has \`$version-$rel\`. Push a \`PKGBUILD\` with the upstream checksums and an integer \`pkgrel\` to the AUR by hand."
+    foot="The run that finds the upstream checksums in the AUR closes this issue."
+  fi
   # shellcheck disable=SC2016
-  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. The run that publishes the accepted source removes the lines and closes this issue.\n<!-- aur: %s -->\n' \
+  printf 'Package: `%s`\nPublished version: `%s-%s`\nRun: %s\n\n%s\n\n```\nAUR:      %s\nUpstream: %s\n```\n\n%s\n\nAuto-created by update workflow. %s\n<!-- aur: %s -->\n' \
     "$pkg" "$version" "$rel" "$2" "$cause" "$aur_value" "$upstream_value" "$close" \
-    "$head"
+    "$foot" "$head"
 }
 
 # Print the counts of the compare of the recorded commit and the commit of the tag in the line of the package of
@@ -278,11 +293,14 @@ others_issue_body() {
     "$key"
 }
 
-# Print the comment for package $1, version $2 and run URL $3 on a notice of another version that a run closes
+# Print the comment on a notice that a run closes for the one of version $2 of package $1, given as the URL $3 of
+# the run that opened it or as its number, #<n>
 notice_close_comment() {
+  local place="opened in $3"
+  [[ "$3" != '#'* ]] || place=$3
   # The backticks are Markdown code around the package
   # shellcheck disable=SC2016
-  printf 'The notice of version %s of `%s`, opened in %s, replaces this one.\n' "$2" "$1" "$3"
+  printf 'The notice of version %s of `%s`, %s, replaces this one.\n' "$2" "$1" "$place"
 }
 
 # Print the comment for package $1 and run URL $2 on the notice of commits by others that a run closes
@@ -621,22 +639,26 @@ issue_write() {
 # Print the body of the issue for failed packages $3 on, whose statuses are in directory $1, that the run $2
 # had no writes left for; errors hold text of upstream, so each goes in a code span without backticks
 grouped_issue_body() {
-  local dir=$1 run=$2 name error entry head foot items="" kept=0 LC_ALL=C.UTF-8
+  local dir=$1 run=$2 name error entry head foot left items="" kept=0 LC_ALL=C.UTF-8 re=$'^\\[first [0-9]+ bytes cut\\]\n'
   shift 2
-  head="The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in $run. The log of its step Write the run summary holds each whole error."$'\n\n'
+  head="The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in $run. The log of its step Write the run summary holds the last 3900 bytes of each error."$'\n\n'
   foot=$'\nAuto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML.\n'
   for name in "$@"; do
-    error=""
-    IFS= read -r error <"$dir/$name" || true
+    error=$(<"$dir/$name") || error=""
     error=${error#*: }
+    # Output of a tool can stand before the reason and its details after it, so the end shows
+    [[ ! "$error" =~ $re ]] || error=${error#*$'\n'}
+    error=${error//$'\n'/ / }
     error=${error//\`/\'}
+    ((${#error} <= 200)) || error="...${error: -197}"
     # shellcheck disable=SC2016 # Markdown code, not expansions
-    printf -v entry -- '- `%s`: `%s`\n' "$name" "${error:0:200}"
+    printf -v entry -- '- `%s`: `%s`\n' "$name" "$error"
     _issue_item_fits "$head$items$foot" "$entry" || break
     items+=$entry
     kept=$((kept + 1))
   done
-  printf '%s%s%s' "$head" "$items$(_issue_items_left $(($# - kept)) "the log of the step Write the run summary")" "$foot"
+  left=$(_issue_items_left $(($# - kept)) "the log of the step Write the run summary") || return 1
+  printf '%s%s%s' "$head" "$items${left:+$left$'\n'}" "$foot"
 }
 
 # Succeed when item $2 fits in a body of HOST_BODY_MAX characters beside text $1 and the line of
@@ -654,9 +676,11 @@ _issue_items_left() {
 # Print the body of the issue for the packages of requirements file $1, lines of a name and python or
 # ruby, or nothing when it names none; the body holds no run, so an equal list gives an equal body
 requirements_issue_body() {
-  local line entry head foot items="" kept=0 left=0 LC_ALL=C.UTF-8 re=$'^([a-z0-9][a-z0-9.+_-]*)\t(python|ruby)$'
+  local line entry head foot pages="" items="" kept=0 left=0 LC_ALL=C.UTF-8 re=$'^([a-z0-9][a-z0-9.+_-]*)\t(python|ruby)$'
   head=$'The YAML of each package below names no source of its requirements, so the requires rules cannot read them and the check of its next version fails:\n\n'
-  foot=$'\nSee '"$(_docs_url features/update-alerts python-packages)"$'\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
+  ! grep -qE $'^[a-z0-9][a-z0-9.+_-]*\tpython$' "$1" || pages=$(_docs_url features/update-alerts python-packages) || return 1
+  ! grep -qE $'^[a-z0-9][a-z0-9.+_-]*\truby$' "$1" || pages+="${pages:+ and }$(_docs_url features/update-alerts gems)" || return 1
+  foot=$'\nSee '"$pages"$'\n\nAuto-created by update workflow, which edits it when the list changes and closes it once no package is left.\n'
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ $re ]] || continue
     # shellcheck disable=SC2016 # Markdown code, not expansions
@@ -672,7 +696,8 @@ requirements_issue_body() {
     fi
   done <"$1"
   ((kept > 0)) || return 0
-  printf '%s%s%s' "$head" "$items$(_issue_items_left "$left" "the run summary of the step Create issues")" "$foot"
+  line=$(_issue_items_left "$left" "the run summary of the step Create issues") || return 1
+  printf '%s%s%s' "$head" "$items${line:+$line$'\n'}" "$foot"
 }
 
 # Print the body of the issue of package $1, published at version $2 without

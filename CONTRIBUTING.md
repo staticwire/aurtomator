@@ -15,9 +15,9 @@ cd aurtomator
 bats --jobs "$(nproc)" tests/ --recursive
 ```
 
-The suite holds about 2500 tests, and `--jobs`, which needs `parallel`, runs them side by side: 16 jobs on 12 CPU threads take 4 min 24 s.
+The suite holds about 3000 tests, and `--jobs`, which needs `parallel`, runs them side by side.
 
-`namcap` is optional: two tests skip without it, unless `CI` is set. Six tests of locales skip without their locale, unless `CI` is set: five need `en_US.UTF-8` and one the source of `tr_TR` in `/usr/share/i18n/locales/`. Eight tests of `tests/coverage.bats` skip without the coverage tools, unless `CI` is set: seven need `bashcov`, one of them also `ruby-simplecov-cobertura`, both from the AUR, and two need `python-coverage`.
+`namcap` is optional: two tests skip without it, unless `CI` is set. Eight tests of locales skip without their locale, unless `CI` is set: seven need `en_US.UTF-8` and one the source of `tr_TR` in `/usr/share/i18n/locales/`. Eight tests of `tests/coverage.bats` skip without the coverage tools, unless `CI` is set: seven need `bashcov`, one of them also `ruby-simplecov-cobertura`, both from the AUR, and two need `python-coverage`.
 
 ## Conventions
 
@@ -46,6 +46,8 @@ shfmt -d -i 2 -ci aurtomator.sh
 ./scripts/validate-pkg.sh --all
 bats tests/ --recursive
 ```
+
+The last step of the lint job refuses `$(...)` in places where bash drops its exit code, see [Lint job](https://aurtomator.dev/develop/ci/#lint-job).
 
 CI runs the suite under bashcov, which passes `errexit`, `nounset` and `pipefail` to every script a test starts, so mocks have to work under `set -euo pipefail`. `ci.yml` also calls `validate.yml` and `check-updates.yml` of the same commit, with aurtomator itself as the package repository, see [Validate and pipeline jobs](https://aurtomator.dev/develop/ci/#validate-and-pipeline-jobs). Pull requests from forks get a read-only token, so job `pipeline` runs only for pushes and for pull requests from aurtomator branches.
 

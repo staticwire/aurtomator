@@ -51,7 +51,7 @@ Without `gh`, set the secrets in the web UI, see [Manual setup](/setup/#manual-s
 1. Settings > Secrets and variables > Actions of your repository lists `AUR_SSH_KEY`, `AUR_GIT_NAME`, `AUR_GIT_EMAIL` and, with GPG, `GPG_SIGNING_KEY`.
 2. `./aurtomator.sh setup secrets` sets them again.
 3. Job `check-updates` of `.github/workflows/check-updates.yml` passes each secret by name, as [The calling workflows](/setup/#the-calling-workflows) shows. `secrets: inherit` passes none, see [Required](/setup/#required).
-4. The secret `AUR_SSH_KEY` holds a key with a passphrase, or no private key. `./aurtomator.sh setup ssh secrets` refuses both, and for a key with a passphrase it prints the commands that make a copy without it.
+4. The secret `AUR_SSH_KEY` holds a key with a passphrase, or no private key. `./aurtomator.sh setup ssh secrets` refuses both, and for a key with a passphrase it prints the commands that make a key for CI alone, whose public key you add to your AUR account beside your own.
 
 ## Invalid workflow file: a nested job requests more permissions
 
@@ -93,7 +93,7 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 
 ## updpkgsums fails
 
-**Symptom:** `Required command not found: updpkgsums`, or `updpkgsums failed` and no push.
+**Symptom:** `Required command not found: updpkgsums`, or `'updpkgsums' failed, refusing to push stale checksums`.
 
 **Causes:**
 
@@ -118,6 +118,6 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 4. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
 5. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
 6. `no signature found`: the tag of a `?signed` source carries no signature.
-7. `aurtomator checks the signatures of tags alone`, `aurtomator fetches signed tags over https alone` or `has signature files and SKIP checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+7. `aurtomator checks the signatures of tags alone`, `aurtomator fetches signed tags over https alone` or `has signature files and 'SKIP' checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
 
 Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so the update of this package asks it nothing more` name a keyserver that times out or fails, and the update asks the others.

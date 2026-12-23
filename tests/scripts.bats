@@ -1589,6 +1589,15 @@ MOCKCURL
   [ "$output" = https://example.com/8/demo-armv7h.tar.gz ]
 }
 
+@test "arch.sh: arch_urls fails when the read of the arch names fails" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' 'pkgbase = demo' $'\tpkgver = 64' $'\tarch = aarch64' \
+    $'\tsource_aarch64 = https://example.com/v64/demo-64-aarch64.tar.gz' >"$TEST_TMPDIR/.SRCINFO"
+  refuse_cmd awk 'words[key]'
+  run arch_urls "$TEST_TMPDIR/.SRCINFO" aarch64 64 65 "" "" "" "" ""
+  [ "$status" -eq 1 ]
+}
+
 # Helper: a curl that logs its arguments and prints $CURL_W and exits $CURL_RC, or $CURL_GET_W and $CURL_GET_RC
 # for a ranged GET and $CURL_ALL_W and $CURL_ALL_RC for a GET without a range, which default to the first two
 mock_probe_curl() {
@@ -4431,7 +4440,7 @@ ${4:-}"
   run_unmet "$TEST_TMPDIR/demo.SRCINFO" demo 1.0 "python:
   map:
     KubeDiagrams: kube-diagrams-git"
-  [ "$output" = $'notice\tkubediagrams>=0.9: kube-diagrams-git has r675.70e1dda, which PEP 440 cannot compare\nnotice\tpip @ URL: cannot compare' ]
+  [ "$output" = $'notice\tkubediagrams>=0.9: kube-diagrams-git has r675.70e1dda (AUR pkgver), which PEP 440 cannot compare\nnotice\tpip @ URL: cannot compare' ]
 }
 
 @test "pyrules.sh: python_unmet takes the pin of this release for a package of the repository with pin_from" {
@@ -6469,6 +6478,32 @@ ${4:-}"
   [ "$output" = $'hold\truby_version >= 3.5: ruby has 3.4.13' ]
 }
 
+@test "rbrules.sh: ruby_unmet gives a notice for a ruby_version that it cannot compare" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.5'
+  gem_v2 demo 2.0 '>= x'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 2.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\truby_version >= x: '* ]]
+  # pacman gives no X.Y.Z of ruby
+  sed -i 's/^ruby 3.4.13-1/ruby 3.4-1/' "$MOCK_PACMAN_SYNC"
+  rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\truby_version >= 3.5: '* ]]
+}
+
+@test "rbrules.sh: ruby_unmet gives a notice for a requirement that it cannot compare" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.2' 'bigx|>= x'
+  printf 'ruby-bigx 1.5-1 extra\n' >>"$MOCK_PACMAN_SYNC"
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby ruby-bigx
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'notice\tbigx >= x: ruby-bigx has 1.5 (pkgver)'* ]]
+}
+
 @test "rbrules.sh: ruby_unmet leaves out ruby.skip, compares the version of the gem and names pkgver otherwise" {
   gems_env 1.3.2
   gem_v2 demo 1.0 '>= 3.2' 'win32ole|>= 0' 'google-protobuf|>= 4.36, < 5' 'rexml|~> 3.4' 'json|>= 2.9' 'bigx|>= 2'
@@ -6490,6 +6525,18 @@ ${4:-}"
     "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 0 ]
   [ "$output" = $'adds new; drops old\nrubygems.org has no release 0.1 of bashcov to compare with' ]
+}
+
+@test "rbrules.sh: ruby_change leaves out the gems of ruby.skip" {
+  gem_v2 demo 1.0 '>= 3.2' 'wdm|>= 0' 'old|>= 1'
+  gem_v2 demo 2.0 '>= 3.2' 'win32ole|>= 0' 'new|>= 0'
+  create_test_package "pkg" "rubygems" "upstream:
+  registry: demo
+ruby:
+  skip: [win32ole, wdm]"
+  run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 0 ]
+  [ "$output" = 'adds new; drops old' ]
 }
 
 @test "lib.sh: fired_alerts runs listed requires rules on the gems of a package of strategy rubygems" {

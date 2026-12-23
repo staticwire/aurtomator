@@ -903,7 +903,7 @@ accept_named() {
 MOVED_READ=""
 declare -A MOVED_OPEN=()
 
-# Reads MOVED_OPEN from the first 100 open issues of label update-held that the workflow opened, once a run
+# Reads MOVED_OPEN from at most 1000 open issues of label update-held that the workflow opened, once a run
 read_moved_issues() {
   local LC_ALL=C json rows count page=1 title encoded body name commit assets head title_re='^✋ ([a-z0-9][a-z0-9.+_-]*): source moved$'
   local block_re=$'\naccept_moved:\n  commit: ([0-9a-f]{40})(\n  assets: ([0-9a-f]{64}))?(\n  aur: [0-9a-f]{40})?\n```'

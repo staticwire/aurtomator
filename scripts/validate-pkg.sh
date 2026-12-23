@@ -482,10 +482,10 @@ validate_alert() {
     log_err "$shown: '$key': 'requires: changed' does not apply with 'python.release' or 'python.pyproject'"
     errors=1
   elif [[ "$value" == changed && -n "$format" ]]; then
-    log_err "$shown: '$key': 'requires' does not apply with 'pkgver_format'"
+    log_err "$shown: '$key': 'requires: changed' does not apply with 'pkgver_format'"
     errors=1
   elif [[ "$value" == changed && "$5" == true ]]; then
-    log_err "$shown: '$key': 'requires' does not apply with 'pkgver_dash'"
+    log_err "$shown: '$key': 'requires: changed' does not apply with 'pkgver_dash'"
     errors=1
   fi
 

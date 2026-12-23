@@ -7547,6 +7547,15 @@ current: '1.0.0'"
   [ "${lines[-1]}" = "<!-- held: 29+2 -->" ]
 }
 
+# === notice_close_comment ===
+
+@test "notice_close_comment: names the newer notice by its number or by the run that opened it" {
+  run notice_close_comment foo 1.2 '#18'
+  [ "$output" = 'The notice of version 1.2 of `foo`, #18, replaces this one.' ]
+  run notice_close_comment foo 1.2 https://example.invalid/run
+  [ "$output" = 'The notice of version 1.2 of `foo`, opened in https://example.invalid/run, replaces this one.' ]
+}
+
 # === moved_issue_body ===
 
 # Writes status pkg moved: 0.16.0 into $TEST_TMPDIR, with the line of _moved of pkgrel $1, source $2 and head 0123...,
@@ -7649,12 +7658,19 @@ moved_statuses() {
 
 # Names of sources and tags come from the AUR and from upstream
 @test "moved_issue_body: puts the names of other sources and tags in code spans they cannot close" {
-  moved_statuses 1.1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
+  moved_statuses 1 'x`y`.tar.gz::https://example.com/x.tar.gz' "" 'v`1`' owner/repo
   GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
   [ "$status" -eq 0 ]
-  [ "${lines[1]}" = 'Published version: `0.16.0-1.1`' ]
+  [ "${lines[1]}" = 'Published version: `0.16.0-1`' ]
   [ "${lines[3]}" = 'The sha256 of ``x`y`.tar.gz`` in the AUR does not match its source.' ]
-  [[ "$output" == *'To publish `0.16.0` from these sources, add the lines to'* ]]
+  [[ "$output" == *'To publish `0.16.0-2` from these sources, add the lines to'* ]]
+}
+
+@test "moved_issue_body: gives no accept_moved lines for a pkgrel that no rebuild takes" {
+  moved_statuses 1.1 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`0.16.0-1.1`'*'<!-- aur: '* && "$output" != *accept_moved* && "$output" != *'removes the lines'* ]]
 }
 
 # === others_issue_body ===
@@ -7847,16 +7863,18 @@ EOF
 }
 
 # Errors hold text of upstream, so each goes in a code span without backticks, where @ mentions no one
-@test "grouped_issue_body: lists each package with the first line of its error" {
+@test "grouped_issue_body: lists each package with the end of its error in one line" {
   mkdir -p "$TEST_TMPDIR/st"
   printf 'check_failed: `boom` @octocat [x](https://evil.example)\nsecond line\n' >"$TEST_TMPDIR/st/c"
   echo "update_failed: $(printf 'x%.0s' {1..300})" >"$TEST_TMPDIR/st/d"
-  run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run c d
+  printf 'update_failed: [first 120 bytes cut]\nof makepkg\nreason\n' >"$TEST_TMPDIR/st/e"
+  run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run c d e
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in https://example.invalid/run. The log of its step Write the run summary holds each whole error." ]
-  [ "${lines[1]}" = "- \`c\`: \`'boom' @octocat [x](https://evil.example)\`" ]
-  [ "${lines[2]}" = "- \`d\`: \`$(printf 'x%.0s' {1..200})\`" ]
-  [ "${lines[3]}" = "Auto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML." ]
+  [ "${lines[0]}" = "The writes of the run to issues reached the limits of GitHub, so these packages failed without an issue of their own in https://example.invalid/run. The log of its step Write the run summary holds the last 3900 bytes of each error." ]
+  [ "${lines[1]}" = "- \`c\`: \`'boom' @octocat [x](https://evil.example) / second line\`" ]
+  [ "${lines[2]}" = "- \`d\`: \`...$(printf 'x%.0s' {1..197})\`" ]
+  [ "${lines[3]}" = "- \`e\`: \`of makepkg / reason\`" ]
+  [ "${lines[4]}" = "Auto-created by update workflow, which closes it once each of these packages recovered, has an issue of its own or has no YAML." ]
 }
 
 # GitHub refuses an issue body past 65536 characters
@@ -7871,7 +7889,7 @@ EOF
   run grouped_issue_body "$TEST_TMPDIR/st" https://example.invalid/run "${names[@]}"
   [ "$status" -eq 0 ]
   ((${#output} <= HOST_BODY_MAX))
-  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the log of the step Write the run summary lists"$'\n' ]]
+  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the log of the step Write the run summary lists"$'\n\n' ]]
   [ "$((BASH_REMATCH[1] + $(grep -c '^- `p' <<<"$output")))" = 600 ]
   for i in $(seq 601 1000); do
     printf 'p%s\tpython\n' "$i" >>"$TEST_TMPDIR/req"
@@ -7879,7 +7897,7 @@ EOF
   run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   ((${#output} <= HOST_BODY_MAX))
-  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the run summary of the step Create issues lists"$'\n' ]]
+  [[ "$output" =~ $'\n'"- and "([0-9]+)" more packages, which the run summary of the step Create issues lists"$'\n\n' ]]
   [ "$((BASH_REMATCH[1] + $(grep -c '^- `p' <<<"$output")))" = 1000 ]
 }
 
@@ -7902,6 +7920,16 @@ EOF
   AURTOMATOR_UPSTREAM=someone/aurtomator run requirements_issue_body "$TEST_TMPDIR/req"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nSee https://github.com/someone/aurtomator/blob/main/site/src/content/docs/features/update-alerts.md#python-packages\n'* ]]
+}
+
+@test "requirements_issue_body: links the section of each language in the list" {
+  printf 'foo\truby\n' >"$TEST_TMPDIR/req"
+  run requirements_issue_body "$TEST_TMPDIR/req"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'#gems'* && "$output" != *'#python-packages'* ]]
+  printf 'bar\tpython\n' >>"$TEST_TMPDIR/req"
+  run requirements_issue_body "$TEST_TMPDIR/req"
+  [[ "$output" == *'#python-packages and '*'#gems'* ]]
 }
 
 # === failure_key ===
@@ -7985,13 +8013,39 @@ EOF
   echo "update_failed: HEAD${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[5]}" = "[first 4 characters cut]" ]
+  [ "${lines[5]}" = "[first 4 bytes cut]" ]
   [ "${lines[6]}" = "$tail" ]
 
   # Errors of exactly 4000 characters stay whole
   echo "update_failed: ${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "${lines[5]}" = "$tail" ]
+}
+
+# The scripts keep the last bytes of an error, under a line that counts the others
+@test "host_issue_body: counts the bytes that the script and the issue cut" {
+  local i packages=()
+  mkdir -p "$TEST_TMPDIR/st"
+  for ((i = 1; i <= 60; i++)); do
+    printf 'update_failed: [first 91234 bytes cut]\n%s\n' "$(printf 'x%.0s' {1..3850})" >"$TEST_TMPDIR/st/q$i"
+    packages+=("q$i")
+  done
+  run host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "[first "([0-9]+)" bytes cut]"$'\n'(x+)$'\n' ]]
+  [ "$((BASH_REMATCH[1] + ${#BASH_REMATCH[2]}))" -eq $((91234 + 3850)) ]
+}
+
+@test "_code_block: keeps the whole error when only its line of cut bytes passes the limit" {
+  run _code_block $'[first 10 bytes cut]\nabcdef' 8
+  [ "$status" -eq 0 ]
+  [ "$output" = $'```\n[first 10 bytes cut]\nabcdef\n```' ]
+}
+
+@test "_code_block: counts the bytes of the characters it cuts" {
+  run _code_block $'[first 12 bytes cut]\n中中中中' 1
+  [ "$status" -eq 0 ]
+  [ "$output" = $'```\n[first 21 bytes cut]\n中\n```' ]
 }
 
 @test "failure_issue_body: cuts a long error by characters in the C locale" {
@@ -8002,7 +8056,7 @@ EOF
   LC_ALL=C
   run --keep-empty-lines failure_issue_body "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[5]}" = "[first 2 characters cut]" ]
+  [ "${lines[5]}" = "[first 2 bytes cut]" ]
   [ "${lines[6]}" = "$tail" ]
   printf '%s' "$output" | iconv -f UTF-8 -t UTF-8 >/dev/null
   # The caller keeps its locale
@@ -8026,7 +8080,7 @@ EOF
   echo "update_failed: ${tail}" >"$TEST_TMPDIR/demo"
   run --keep-empty-lines close_comment "$TEST_TMPDIR/demo" https://example.invalid/run
   [ "$status" -eq 0 ]
-  [ "${lines[3]}" = "[first 15 characters cut]" ]
+  [ "${lines[3]}" = "[first 15 bytes cut]" ]
   [ "${lines[4]}" = "$tail" ]
 }
 
@@ -8256,14 +8310,14 @@ numbered() {
   mapfile -t packages < <(numbered 5 p)
   run --keep-empty-lines host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
   [ "$status" -eq 0 ]
-  [ "${lines[7]}" = "[first 4 characters cut]" ]
-  [ "$(grep -c '^\[first 4 characters cut\]$' <<<"$output")" -eq 5 ]
+  [ "${lines[7]}" = "[first 4 bytes cut]" ]
+  [ "$(grep -c '^\[first 4 bytes cut\]$' <<<"$output")" -eq 5 ]
   long_failures 20 p 4004
   mapfile -t packages < <(numbered 20 p)
   run host_issue_body "$TEST_TMPDIR/st" h https://example.invalid/run "${packages[@]}"
   [ "$status" -eq 0 ]
   [ "$(grep -c '^Package: `p[0-9]*`$' <<<"$output")" -eq 20 ]
-  [ "$(grep -c '^\[first 10[0-9][0-9] characters cut\]$' <<<"$output")" -eq 20 ]
+  [ "$(grep -c '^\[first 10[0-9][0-9] bytes cut\]$' <<<"$output")" -eq 20 ]
   [[ "$output" != *"no room"* ]]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000 && ${#output} > 59900))
@@ -8289,7 +8343,7 @@ body_packages() {
   [ "$status" -eq 0 ]
   [ "$(body_packages "$output")" -eq 1000 ]
   [[ "$output" == *$'\n\nThis issue has no room for the errors of `package-name-of-30-characters-'*$'` and `package-name-of-30-characters-1000`.\n\nAuto-created by update workflow,'* ]]
-  [ "$(grep -c '^Package: `' <<<"$output")" -eq 41 ]
+  [ "$(grep -c '^Package: `' <<<"$output")" -eq 42 ]
   local LC_ALL=C.UTF-8
   ((${#output} <= 60000))
 }
@@ -10810,6 +10864,7 @@ write_srcinfo_archs() {
   refuse_cmd awk key=pkgver
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8
   [ "$status" -eq 1 ]
+  [ -z "$output" ]
   sed -i 's/foo>=1.0/foo>=1.1/' "$TEST_TMPDIR/prepared/.SRCINFO"
   refuse_cmd awk 'words[key]'
   run check_arches_back "$TEST_TMPDIR/arches" "$TEST_TMPDIR/prepared" aarch64 1.1 "" "" _build 8

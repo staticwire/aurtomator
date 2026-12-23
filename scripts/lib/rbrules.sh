@@ -223,13 +223,14 @@ ruby_match() {
 }
 
 # Print how the names of the runtime requirements change from release $3 to release $4 of gem $2 of
-# package file $1, as adds a, b; drops c, and nothing when they match
+# package file $1, as adds a, b; drops c, without the gems of ruby.skip, and nothing when they match
 ruby_change() {
-  local old new name added dropped rc=0
+  local old new name added dropped skip rc=0
   local -A in_old=() in_new=()
   local -a adds=() drops=()
   # shellcheck disable=SC2034 # _curl_get of common.sh reads it
   MAX_ANSWER_MB=$(max_answer_mb "$1") || return 1
+  skip=" $(pkg_get "$1" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') " || return 1
   gem_release "$2" "$4" || return 1
   new=$(cut -f1 <<<"$GEM_RUNTIME")
   gem_release "$2" "$3" 2>/dev/null || rc=$?
@@ -247,10 +248,10 @@ ruby_change() {
   done <<<"$old"
   while IFS= read -r name; do
     [[ -z "$name" ]] || in_new[$name]=1
-    [[ -z "$name" || -n "${in_old[$name]:-}" ]] || adds+=("$name")
+    [[ -z "$name" || -n "${in_old[$name]:-}" || "$skip" == *" $name "* ]] || adds+=("$name")
   done <<<"$new"
   while IFS= read -r name; do
-    [[ -z "$name" || -n "${in_new[$name]:-}" ]] || drops+=("$name")
+    [[ -z "$name" || -n "${in_new[$name]:-}" || "$skip" == *" $name "* ]] || drops+=("$name")
   done <<<"$old"
   printf -v added '%s, ' "${adds[@]}"
   printf -v dropped '%s, ' "${drops[@]}"
@@ -301,10 +302,16 @@ _ruby_unmet_one() {
   local file=$1 srcinfo=$2 pkgname=$3 name req rc relax text skip
   relax=$(pkg_bool "$file" .ruby.relax) || return 1
   skip=" $(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') "
-  if [[ -n "$GEM_RUBY" && -n "$RUBY_FULL" ]]; then
+  if [[ -n "$GEM_RUBY" && -z "$RUBY_FULL" ]]; then
+    printf 'notice\truby_version %s: pacman gives no version of ruby\n' "$GEM_RUBY"
+  elif [[ -n "$GEM_RUBY" ]]; then
     rc=0
     gem_holds "$RUBY_FULL" "$GEM_RUBY" || rc=$?
-    ((rc != 1)) || printf 'hold\truby_version %s: ruby has %s\n' "$GEM_RUBY" "$RUBY_FULL"
+    if ((rc == 1)); then
+      printf 'hold\truby_version %s: ruby has %s\n' "$GEM_RUBY" "$RUBY_FULL"
+    elif ((rc == 2)); then
+      printf 'notice\truby_version %s: ruby has %s, which RubyGems cannot compare\n' "$GEM_RUBY" "$RUBY_FULL"
+    fi
   fi
   while IFS=$'\t' read -r name req; do
     [[ -n "$name" && "$skip" != *" $name "* ]] || continue
@@ -321,7 +328,7 @@ _ruby_unmet_one() {
     rc=0
     gem_holds "$MATCH_VERSION" "$req" || rc=$?
     if ((rc == 2)); then
-      printf 'notice\t%s: %s has %s, which RubyGems cannot compare\n' "$name" "$MATCH_PKG" "$MATCH_VERSION"
+      printf 'notice\t%s, which RubyGems cannot compare\n' "$text"
     elif ((rc == 1)); then
       # RubyGems checks every clause at start; a PKGBUILD that rewrites ~> sets ruby.relax
       if [[ "$relax" == true && -n "$GEM_TILDE_UPPER" ]]; then
