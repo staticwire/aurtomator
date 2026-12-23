@@ -1459,9 +1459,9 @@ loop_start() {
 
 # === LOGGING ===
 
-# ⚠️ and ℹ️ end in U+FE0F, which terminals that ignore it draw one cell wide, so a second space follows them
-log_ok() { printf '✅ %s\n' "$*" >&2; }
+# Two spaces follow every mark: terminals that ignore the U+FE0F of ⚠️ and ℹ️ draw these one cell wide
+log_ok() { printf '✅  %s\n' "$*" >&2; }
 log_warn() { printf '⚠️  %s\n' "$*" >&2; }
-log_err() { printf '❌ %s\n' "$*" >&2; }
+log_err() { printf '❌  %s\n' "$*" >&2; }
 log_info() { printf 'ℹ️  %s\n' "$*" >&2; }
-log_new() { printf '✨ %s\n' "$*" >&2; }
+log_new() { printf '✨  %s\n' "$*" >&2; }

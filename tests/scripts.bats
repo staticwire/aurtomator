@@ -2602,11 +2602,11 @@ MOCKGIT
 @test "lib.sh: marks each line of the log with an emoji" {
   run bash -c 'source "$0/scripts/lib.sh"; log_ok done; log_warn slow; log_err failed; log_info read' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
-  [ "$output" = $'✅ done\n⚠️  slow\n❌ failed\nℹ️  read' ]
+  [ "$output" = $'✅  done\n⚠️  slow\n❌  failed\nℹ️  read' ]
   printf 'source "$1/scripts/lib.sh"\nlog_ok done\n' >"$TEST_TMPDIR/term.sh"
   run script -qec "bash $TEST_TMPDIR/term.sh $TEST_TMPDIR" /dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"✅ done"* && "$output" != *$'\e'* ]]
+  [[ "$output" == *"✅  done"* && "$output" != *$'\e'* ]]
 }
 
 # === validate_pkgver ===

@@ -9505,7 +9505,7 @@ second line of foo
   [ "$status" -eq 0 ]
   [[ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/foo")" == "update_failed: "*"time"* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/data/upload/status/bar")" = "new_version: 2.0" ]
-  [[ "$output" == *"✅ 'bar': status new_version,"* ]]
+  [[ "$output" == *"✅  'bar': status new_version,"* ]]
 }
 
 @test "prepare-batch: warns about a package whose status is a failure or missing" {
@@ -9513,15 +9513,15 @@ second line of foo
   set_mode bar no-status
   run_prepare_batch foo bar
   [ "$status" -eq 0 ]
-  [[ "$output" == *"⚠️ 'foo': status update_failed,"* ]]
-  [[ "$output" == *"⚠️ 'bar': status missing,"* ]]
+  [[ "$output" == *"⚠️  'foo': status update_failed,"* ]]
+  [[ "$output" == *"⚠️  'bar': status missing,"* ]]
 }
 
 @test "prepare-batch: reads the key of a status without a colon" {
   set_mode foo bare-status
   run_prepare_batch foo
   [ "$status" -eq 0 ]
-  [[ "$output" == *"✅ 'foo': status up_to_date,"* ]]
+  [[ "$output" == *"✅  'foo': status up_to_date,"* ]]
 }
 
 # Package code writes its own status, and the line of the package prints the key after workflow commands start again
@@ -9532,7 +9532,7 @@ second line of foo
   printf 'x\r##[group]forged\n' >"$BATS_TEST_TMPDIR/mode/bar.status"
   run_prepare_batch foo bar
   [ "$status" -eq 0 ]
-  [[ "$output" == *"⚠️ 'foo': status missing,"* && "$output" == *"⚠️ 'bar': status missing,"* ]]
+  [[ "$output" == *"⚠️  'foo': status missing,"* && "$output" == *"⚠️  'bar': status missing,"* ]]
 }
 
 @test "prepare-batch: fails when Hand over or the copy of its upload fails" {
