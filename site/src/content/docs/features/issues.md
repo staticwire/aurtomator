@@ -48,7 +48,7 @@ Without signing, own commits are those under the current `AUR_GIT_NAME` and `AUR
 
 Commits with a good signature of a key in `maintainers/` of your repository stay out of the list wherever they stand above the own commit, and the commits of others below them stay in it. Commits of revoked and expired keys of `maintainers/` open the notice. The list works without signing of your own, see [Keys of co-maintainers](/gpg-signing/#keys-of-co-maintainers).
 
-The notice lists the commits of others newest first with the short commit, the author name, the signature mark and the subject in a code block, 20 at most and the count of the rest, and links the AUR log of the package. The marks:
+The notice lists the commits of others newest first with the short commit, the author name, the signature mark and the subject in a code block, 20 at most and the count of the rest, and links the AUR log of the package. `verify` hands over at most the newest 1000 commits, and for a list that long the count of the rest starts with `at least`. Author names past 100 bytes and subjects past 200 bytes end in `...`. The marks:
 
 | Mark | Commit |
 |---|---|

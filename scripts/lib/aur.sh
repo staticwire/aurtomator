@@ -294,6 +294,9 @@ aur_head_day() {
   aur_commit_day "$1" "$2" "$is_own"
 }
 
+# Lines of aur_others at most: with the cuts of its texts, they stay under the 1 MiB that Hand over takes
+AUR_OTHERS_MAX=1000
+
 # Print the commits of others from $2 of AUR clone $1 above the newest own commit, or all when revoked keys made every
 # signature of fingerprint $4: commit, author, signature mark, subject; good signatures on keyring $3 are trusted
 aur_others() {
@@ -305,7 +308,14 @@ aur_others() {
   [[ -n "$own" || rc -eq 2 ]] || return 0
   [[ -z "$own" ]] || not=(--not "$own")
   pgp_git -C "$1" log -z --format='%H%x00%G?%x00%GP%x00%GK%x00%an%x00%s' "${2:-HEAD}" "${not[@]}" |
-    LC_ALL=C awk -v RS='\0' '
+    LC_ALL=C awk -v RS='\0' -v max="$AUR_OTHERS_MAX" '
+      # The first bytes of a longer text, without a character cut in its middle
+      function cut(text, bytes) {
+        if (length(text) <= bytes) return text
+        text = substr(text, 1, bytes)
+        sub(/[\300-\377][\200-\277]*$/, "", text)
+        return text "..."
+      }
       BEGIN {
         # Controls, and the format characters and separators of Unicode, such as U+202E and U+2028
         blank = "[\001-\037\177]|\302[\200-\237\255]|\330[\200-\205\234]|\333\235|\334\217|\340\242[\220\221]|" \
@@ -316,6 +326,7 @@ aur_others() {
       { field[NR % 6] = $0 }
       NR % 6 == 0 {
         if (field[2] ~ /^[GU]$/ && (length(field[3]) == 40 || length(field[3]) == 64) && field[3] !~ /[^0-9A-F]/) next
+        if (++n > max) next
         key = field[4]
         gsub(/[^0-9A-F]/, "", key)
         # The key of a signature outside the keyring is the one the signature claims
@@ -323,9 +334,11 @@ aur_others() {
         else if (field[2] ~ /^[RXY]$/) mark = "key " key (field[2] == "R" ? " revoked" : " expired")
         else if (key == "") mark = "unverified signature"
         else mark = field[2] == "B" ? "bad signature" : "unverified key " key
-        gsub(blank, " ", field[5])
-        gsub(blank, " ", field[0])
-        printf "%s\t%s\t%s\t%s\n", field[1], field[5], mark, field[0]
+        author = cut(field[5], 100)
+        subject = cut(field[0], 200)
+        gsub(blank, " ", author)
+        gsub(blank, " ", subject)
+        printf "%s\t%s\t%s\t%s\n", field[1], author, mark, subject
       }' || {
     log_err "'git log' failed with exit code $? on the signatures of the AUR clone"
     return 1

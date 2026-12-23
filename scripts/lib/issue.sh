@@ -239,10 +239,11 @@ moved_compare_counts() {
 }
 
 # Print the commits by others under the push of status file $1, from the lines of its package in _others
-# beside it: 20 at most, and the count of the rest
+# beside it: 20 at most, and the count of the rest, a lower bound for a list that aur_others cut
 others_issue_list() {
-  awk -F'\t' -v p="${1##*/}" '$1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s  %s\n", substr($3, 1, 8), $4, $5, $6 }
-    END { if (n > 20) printf "and %d more\n", n - 20 }' "${1%/*}/_others"
+  awk -F'\t' -v p="${1##*/}" -v max="$AUR_OTHERS_MAX" '
+    $1 "" == p "" && ++n <= 20 { printf "%s  <%s>  %s  %s\n", substr($3, 1, 8), $4, $5, $6 }
+    END { if (n > 20) printf "and %s%d more\n", (n < max + 0 ? "" : "at least "), n - 20 }' "${1%/*}/_others"
 }
 
 # Print the SHA-256 of the sorted hashes of the commits by others under the push of status file $1; the notice

@@ -7833,6 +7833,20 @@ moved_statuses() {
 
 # === others_issue_body ===
 
+# aur_others keeps the newest 1000 commits
+@test "others_issue_body: counts at least the rest of a list of 1000 commits" {
+  local n more
+  echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
+  for n in 999 1000; do
+    seq "$n" | awk '{ printf "pkg\t1.1.0-1\t%040d\tJane Doe\tunsigned\tFix\n", $1 }' >"$TEST_TMPDIR/_others"
+    run others_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run
+    [ "$status" -eq 0 ]
+    more="and 979 more"
+    [[ "$n" == 999 ]] || more="and at least 980 more"
+    grep -qxF "$more" <<<"$output"
+  done
+}
+
 @test "others_issue_body: lists 20 commits of the package in a code block, and counts the rest" {
   local i
   echo "updated: 1.1.0" >"$TEST_TMPDIR/pkg"
@@ -8944,17 +8958,60 @@ others_commit() {
 # Format characters of Unicode such as U+202E reorder the line on the screen; their neighbors stay
 @test "aur_others: puts a space for each format character and line or paragraph separator of names and subjects" {
   local -a texts
+  local i want=""
+  # Ten characters a commit, since aur_others cuts longer names
   mapfile -t texts < <(python3 -I -c 'import unicodedata as u
 blank = {i for i in range(128, 0x110000) if u.category(chr(i)) in ("Cf", "Zl", "Zp")}
 cps = sorted(blank | {i + d for i in blank for d in (-1, 1)})
-print("x".join(map(chr, cps)))
-print("x".join(" " if i in blank else chr(i) for i in cps))')
-  [ "${#texts[@]}" -eq 2 ]
+for n in range(0, len(cps), 10):
+    print("x".join(map(chr, cps[n:n + 10])))
+    print("x".join(" " if i in blank else chr(i) for i in cps[n:n + 10]))')
+  [ "${#texts[@]}" -gt 40 ]
   others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
-  others_commit "Jane${texts[0]}Doe" jane@example.invalid "Fix${texts[0]}end"
+  for ((i = 0; i < ${#texts[@]}; i += 2)); do
+    others_commit "Jane${texts[i]}Doe" jane@example.invalid "Fix${texts[i]}end"
+    want="$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[i + 1]}Doe"$'\tunsigned\t'"Fix${texts[i + 1]}end"$'\n'"$want"
+  done
   run aur_others "$TEST_TMPDIR/others"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"Jane${texts[1]}Doe"$'\tunsigned\t'"Fix${texts[1]}end" ]
+  [ "$output" = "${want%$'\n'}" ]
+}
+
+# Whoever pushes to the AUR repo chooses the length of both texts
+@test "aur_others: cuts a long name and a long subject between two characters" {
+  local long name subject whole
+  long=$(printf 'é%.0s' {1..300})
+  name=$(printf 'n%.0s' {1..100})
+  subject=$(printf 's%.0s' {1..200})
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  others_commit "$name" jane@example.invalid "$subject"
+  whole=$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)
+  others_commit "J$long" jane@example.invalid "Fix$long"
+  run aur_others "$TEST_TMPDIR/others"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$(git -C "$TEST_TMPDIR/others" rev-parse HEAD)"$'\t'"J${long:0:49}..."$'\tunsigned\t'"Fix${long:0:98}..." ]
+  [ "${lines[1]}" = "$whole"$'\t'"$name"$'\tunsigned\t'"$subject" ]
+}
+
+# Hand over drops files past 1048576 bytes, and publish fails without aur-log
+@test "aur_log: keeps the newest 1000 commits of others and a subject of 2 MiB within the limit of Hand over" {
+  local i now log="$TEST_TMPDIR/aur-log"
+  others_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release"
+  now=$(date +%s)
+  {
+    printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata 5\nFix 0\nfrom refs/heads/master^0\n\n' "$now"
+    for ((i = 1; i <= 1000; i++)); do
+      printf 'commit refs/heads/master\ncommitter Jane Doe <jane@example.invalid> %s +0000\ndata %s\nFix %s\n\n' "$((now + i))" "$((4 + ${#i}))" "$i"
+    done
+  } | git -C "$TEST_TMPDIR/others" fast-import --quiet
+  head -c 2097152 /dev/zero | tr '\0' x >"$TEST_TMPDIR/subject"
+  git -C "$TEST_TMPDIR/others" -c user.name=Jane -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -F "$TEST_TMPDIR/subject"
+  aur_log "$TEST_TMPDIR/others" HEAD "$TEST_TMPDIR/signers" "$TEST_TMPDIR/maintainers" >"$log"
+  [ "$(stat -c %s "$log")" -le 1048576 ]
+  [ "$(wc -l <"$log")" -eq 1001 ]
+  [ "$(sed -n 3p "$log" | cut -f 4)" = "Fix 1000" ]
+  [ "$(tail -n 1 "$log" | cut -f 4)" = "Fix 2" ]
 }
 
 # === aur_clone and aur_commit_push ===
