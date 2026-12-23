@@ -847,7 +847,7 @@ EOF
   chmod +x "$MOCK_DIR/git"
   for line in "" "$PINNED"$'\trefs/tags/v1.0.0'; do
     : >"$TEST_TMPDIR/requests"
-    TAG_LINE=$line GIT_ALLOW_PROTOCOL=file:https run "$REPO/aurtomator.sh" sample
+    TAG_LINE=$line GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https run "$REPO/aurtomator.sh" sample
     [ "$status" -ne 0 ]
     [ -s "$TEST_TMPDIR/requests" ]
     [ ! -e "$TEST_TMPDIR/asked" ]

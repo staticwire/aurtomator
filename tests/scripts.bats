@@ -1878,7 +1878,7 @@ EOF
 
 # A zero-length file has no byte 0, so a server that refuses HEAD answers the ranged GET with 416
 @test "lib.sh: url_answer takes an empty file behind a URL that refuses HEAD as a file" {
-  local port i code type
+  local port i code
   port=$(shuf -i 20000-40000 -n 1)
   python3 -I "$TESTS_DIR/helpers/answer-server.py" "$port" "$TEST_TMPDIR/ready" 6 >/dev/null 2>&1 3>&- &
   for i in $(seq 50); do
@@ -1889,7 +1889,7 @@ EOF
   source "$TEST_TMPDIR/scripts/lib.sh"
   run url_answer "http://127.0.0.1:$port/empty-416" http
   [ "$status" -eq 0 ]
-  read -r code type <<<"$output"
+  read -r code _ <<<"$output"
   [ "$code" = 200 ]
   printf 'pkgname=x\npkgver=1\nsource=("http://127.0.0.1:%s/empty-416")\n' "$port" >"$TEST_TMPDIR/PKGBUILD"
   run validate_source_urls "$TEST_TMPDIR/PKGBUILD"
@@ -2132,7 +2132,7 @@ MOCKCURL
 @test "check-all: checks and lists a file only under a stem of an AUR package name" {
   local stem
   local -a stems=($'a\nb' -x _assets Demo @x +x x@y)
-  ! locale -a 2>/dev/null | grep -qix 'en_US.utf8' || stems+=(fée)
+  ! grep -qix 'en_US.utf8' < <(locale -a 2>/dev/null) || stems+=(fée)
   stand_in_strategy step 2.0.0
   create_test_package "pkg" "step" "current: '1.0.0'"
   for stem in "${stems[@]}"; do
@@ -4895,7 +4895,7 @@ evil_sdist() {
 # with BSDTAR_EXTRACT_FAIL set, and runs the real one otherwise
 mock_bsdtar() {
   local real
-  real=$(type -a -P bsdtar | grep -vF -m 1 "$MOCK_DIR/")
+  real=$(grep -vF -m 1 "$MOCK_DIR/" < <(type -a -P bsdtar))
   cat >"$MOCK_DIR/bsdtar" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
@@ -4949,7 +4949,7 @@ EOF
 # load code of the runner into the helpers
 @test "pyrules.sh, rbrules.sh: the helpers run under timeout 60 with -I -S and --disable-gems" {
   local real
-  real=$(type -a -P timeout | grep -vF -m 1 "$MOCK_DIR/")
+  real=$(grep -vF -m 1 "$MOCK_DIR/" < <(type -a -P timeout))
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$TEST_TMPDIR/timeout.log" "$real" \
     >"$MOCK_DIR/timeout"
   chmod +x "$MOCK_DIR/timeout"
@@ -7220,8 +7220,8 @@ $1"
   grep -qxF 'Every package: [0-9](table/0-9.md) [a](table/a.md) [a-2](table/a-2.md) [b](table/b.md) [z](table/z.md)' "$TEST_TMPDIR/README.md"
   [ "$(tail -n 1 "$TEST_TMPDIR/README.md")" = end ]
   # Each page holds the rows of its letter
-  cat "$TEST_TMPDIR"/table/a*.md | grep -qF '>alpha</a>'
-  cat "$TEST_TMPDIR"/table/a*.md | grep -qF '>avocado</a>'
+  grep -qF '>alpha</a>' "$TEST_TMPDIR"/table/a*.md
+  grep -qF '>avocado</a>' "$TEST_TMPDIR"/table/a*.md
   run ! grep -qF '>beta</a>' "$TEST_TMPDIR/table/a.md" "$TEST_TMPDIR/table/a-2.md"
   grep -qF '>0ad</a>' "$TEST_TMPDIR/table/0-9.md"
   grep -qxF '[Back to the README](../README.md)' "$TEST_TMPDIR/table/z.md"

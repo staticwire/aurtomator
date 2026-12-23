@@ -7386,7 +7386,7 @@ run_export_key_step() {
 # Prints the records of the keys in file $1, one of pub, sec, sub and ssb a line
 key_records() {
   local dir="$BATS_TEST_TMPDIR/records"
-  mkdir -p -m 0700 "$dir"
+  (umask 077 && mkdir -p "$dir")
   gpg --homedir "$dir" --batch --with-colons --import-options show-only --import "$1" 2>/dev/null |
     awk -F: '$1 ~ /^(pub|sec|sub|ssb)$/ { print $1, $5 }'
   end_gpg_agent "$dir"
@@ -7431,7 +7431,7 @@ key_records() {
   run_export_key_step "$(make_gpg_key secret)"
   [ "$status" -eq 0 ]
   mkdir -p "$data"
-  cp -r "$BATS_TEST_TMPDIR/runner/signer" "$data/signer"
+  cp -R "$BATS_TEST_TMPDIR/runner/signer" "$data/signer"
   [ "$(yq '.jobs.verify.steps[] | select(.name == "Download the public key") | .with.path' "$CHECK_UPDATES")" = \
     "$(yq '.jobs.verify.steps[] | select(.name == "Import the public key") | .env.DATA' "$CHECK_UPDATES")/signer" ]
   make_keys_dir
