@@ -10300,21 +10300,24 @@ pkgver_dash: ''"
 }
 
 @test "check-asset: fails when yq fails on the date of the tag before" {
-  local real
-  real=$(command -v yq)
   liquidsoap_package
   yq -i '.current = "2.4.6"' "$TEST_TMPDIR/packages/liq.yml"
-  export DATES="$TEST_TMPDIR/dates"
-  # shellcheck disable=SC2016
-  printf '%s\n' '#!/usr/bin/env bash' 'if [[ "$*" == *.committer.date* ]]; then' '  echo x >>"$DATES"' \
-    '  [[ "$(wc -l <"$DATES")" -lt "$FAIL_AT" ]] || exit 1' 'fi' "exec $real"' "$@"' >"$MOCK_DIR/yq"
-  chmod +x "$MOCK_DIR/yq"
-  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 FAIL_AT=9 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  refuse_cmd yq .committer.date 1 3
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 3 ]
-  rm "$DATES"
-  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 FAIL_AT=2 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  refuse_cmd yq .committer.date 1 2
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
   [ "$status" -eq 1 ]
-  [ "$(wc -l <"$DATES")" -eq 2 ]
+}
+
+@test "check-asset: fails when grep fails on the tags of a package without tag_version_regex" {
+  liquidsoap_package
+  yq -i '.current = "2.4.6" | del(.upstream.tag_version_regex)' "$TEST_TMPDIR/packages/liq.yml"
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 3 ]
+  refuse_cmd grep '^v?[0-9]+(' 2
+  MOCK_LIST_EMPTY=1 MOCK_TAG_AGE=1 run "$TEST_TMPDIR/scripts/check-asset.sh" liq 2.5.0rc2
+  [ "$status" -eq 1 ]
 }
 
 # bash expands a tilde at the start of an assignment

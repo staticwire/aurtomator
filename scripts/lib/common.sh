@@ -1221,7 +1221,7 @@ newest_version() {
 # The tags of the form v1.2.3 or 1.2.3 among tags $1, one per line. Tag strategies
 # without tag_version_regex read only these, so pre-releases are never the version.
 release_tags() {
-  grep -E '^v?[0-9]+(\.[0-9]+)*$' <<<"$1" || true
+  grep -E '^v?[0-9]+(\.[0-9]+)*$' <<<"$1" || (($? == 1))
 }
 
 # Print tag_version_replace $1 with \1 to \9 filled from the groups in BASH_REMATCH and

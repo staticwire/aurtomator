@@ -118,7 +118,7 @@ wait_start() {
   taken=$tags
   [[ "$strategy" != github-tag ]] || regex=$(pkg_get "$PKG_FILE" '.upstream.tag_version_regex // ""') || return 1
   if [[ "$strategy" == github-tag && -z "$regex" ]]; then
-    taken=$(release_tags "$tags")
+    taken=$(release_tags "$tags") || return 1
   fi
   pairs=$(tag_pkgvers "$PKG_FILE" <<<"$taken") || return 1
   while IFS=$'\t' read -r tag pkgver; do
