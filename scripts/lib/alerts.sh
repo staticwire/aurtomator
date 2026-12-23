@@ -156,7 +156,7 @@ _fired_requires() {
     [[ -z "$line" ]] || joined+="${joined:+; }$line"
   done <<<"$lines"
   # Text of upstream and the AUR: a tab would split the line, and a terminal acts on control characters
-  joined=$(printf '%s' "$joined" | LC_ALL=C sed 's/[\x01-\x1f\x7f]/ /g; s/\xc2[\x80-\x9f]/ /g')
+  joined=$(printf '%s' "$joined" | LC_ALL=C sed 's/[\x01-\x1f\x7f]/ /g; s/\xc2[\x80-\x9f]/ /g') || return 1
   printf '%s\t%s\n' "$action" "${note:+$note: }$joined"
 }
 
@@ -339,7 +339,7 @@ requires_version() {
     srcinfo=$(aur_srcinfo "$name") || rc=$?
     ((rc == 0 || rc == 3)) || rc=1
     ((rc == 0)) || return "$rc"
-    version=$(srcinfo_pkgver "$srcinfo")
+    version=$(srcinfo_pkgver "$srcinfo") || return 1
   fi
   printf '%s\n' "$version"
 }

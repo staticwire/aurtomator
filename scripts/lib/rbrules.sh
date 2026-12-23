@@ -103,9 +103,9 @@ gem_release() {
     GEM_RUNTIME+="$name"$'\t'"$req"$'\n'
   done <<<"$runtime"
   GEM_RUNTIME=${GEM_RUNTIME%$'\n'}
-  GEM_RUBY=$(yq -p json -r '.ruby_version // ""' <<<"$json")
-  GEM_SHA=$(yq -p json -r '.sha // ""' <<<"$json")
-  GEM_URI=$(yq -p json -r '.gem_uri // ""' <<<"$json")
+  GEM_RUBY=$(yq -p json -r '.ruby_version // ""' <<<"$json") || return 1
+  GEM_SHA=$(yq -p json -r '.sha // ""' <<<"$json") || return 1
+  GEM_URI=$(yq -p json -r '.gem_uri // ""' <<<"$json") || return 1
   if [[ ! "$GEM_RUBY" =~ ^[=!\<\>~\ 0-9A-Za-z.,-]*$ || ! "$GEM_SHA" =~ ^[0-9a-f]{64}$ ||
     "$GEM_URI" != "https://rubygems.org/gems/$1-$2.gem" ]]; then
     log_err "https://rubygems.org/api/v2/rubygems/$1/versions/$2.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"
@@ -232,7 +232,7 @@ ruby_change() {
   MAX_ANSWER_MB=$(max_answer_mb "$1") || return 1
   skip=" $(pkg_get "$1" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') " || return 1
   gem_release "$2" "$4" || return 1
-  new=$(cut -f1 <<<"$GEM_RUNTIME")
+  new=$(cut -f1 <<<"$GEM_RUNTIME") || return 1
   gem_release "$2" "$3" 2>/dev/null || rc=$?
   if ((rc == 3)); then
     printf 'rubygems.org has no release %s of %s to compare with\n' "$3" "$2"
@@ -242,7 +242,7 @@ ruby_change() {
     gem_release "$2" "$3"
     return 1
   fi
-  old=$(cut -f1 <<<"$GEM_RUNTIME")
+  old=$(cut -f1 <<<"$GEM_RUNTIME") || return 1
   while IFS= read -r name; do
     [[ -z "$name" ]] || in_old[$name]=1
   done <<<"$old"
@@ -301,7 +301,7 @@ ruby_unmet() {
 _ruby_unmet_one() {
   local file=$1 srcinfo=$2 pkgname=$3 name req rc relax text skip
   relax=$(pkg_bool "$file" .ruby.relax) || return 1
-  skip=" $(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') "
+  skip=" $(pkg_get "$file" '.ruby.skip // [] | .[] | select(tag == "!!str")' | tr '\n' ' ') " || return 1
   if [[ -n "$GEM_RUBY" && -z "$RUBY_FULL" ]]; then
     printf 'notice\truby_version %s: pacman gives no version of ruby\n' "$GEM_RUBY"
   elif [[ -n "$GEM_RUBY" ]]; then
@@ -406,7 +406,7 @@ _ruby_imports_read() {
     return 0
   fi
   # yq refuses the !ruby/object tags of the spec, and the keys at column 0 hold what the rule reads
-  bindir=$(awk '/^bindir: / { print $2; exit }' "$work/spec")
+  bindir=$(awk '/^bindir: / { print $2; exit }' "$work/spec") || return 1
   text=$(awk '/^[a-z_]+:/ { key = $1; next } key == "executables:" && /^- / { print $2 }' "$work/spec") || return 1
   text_lines exes "$text"
   text=$(awk '/^[a-z_]+:/ { key = $1; next } key == "require_paths:" && /^- / { print $2 }' "$work/spec") || return 1

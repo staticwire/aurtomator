@@ -2940,6 +2940,18 @@ alerts:
   [[ "$output" == *"zensical: PyPI has no release 0.1.4"* ]]
 }
 
+@test "alerts.sh: requires_version fails when awk fails on the AUR pkgver" {
+  python_aur pkg
+  create_test_package "pkg" "pypi" "upstream:
+  registry: zensical"
+  run_requires 'requires_version "$1" || exit 1' "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 0 ]
+  [ -n "$output" ]
+  refuse_cmd awk key=pkgver
+  run_requires 'requires_version "$1" || exit 1' "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 1 ]
+}
+
 @test "lib.sh: fired_alerts fails on a requires rule other than its values or without a source" {
   create_test_package "pkg" "pypi" "upstream:
   registry: zensical
@@ -3479,6 +3491,19 @@ run_split() {
   run_requires 'requires_names "$(pypi_metadata aws-xray-sdk 2.15.0)" "aws-xray-sdk 2.15.0"'
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf '%s\n' botocore wrapt)" ]
+}
+
+# Lines past 2048 characters with a control character go through a sed of their own
+@test "requires.sh: _metadata_headers fails when sed fails on the lines or on a long line" {
+  local part
+  printf 'Metadata-Version: 2.4\nSummary: %s\001\nRequires-Dist: click\n' "$(repeat_char x 2100)" >"$TEST_TMPDIR/METADATA"
+  run_requires '_metadata_headers "$1" demo || exit 1' "$TEST_TMPDIR/METADATA"
+  [ "$status" -eq 0 ]
+  for part in x00 cntrl; do
+    refuse_cmd sed "$part"
+    run_requires '_metadata_headers "$1" demo || exit 1' "$TEST_TMPDIR/METADATA"
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "requires.sh: requires_names fails on a requirement it cannot read" {
@@ -6474,6 +6499,16 @@ ${4:-}"
   [[ "$stderr" == *"demo/versions/1.0.json?platform=ruby: 'ruby_version', 'sha' or 'gem_uri' is not what RubyGems writes"* ]]
 }
 
+@test "rbrules.sh: gem_release fails without a message of its own when yq fails on a field" {
+  local key
+  for key in .ruby_version .sha .gem_uri; do
+    refuse_yq "$key"
+    run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; gem_release bashcov 4.0.3 || exit 1' "$TEST_TMPDIR"
+    [ "$status" -eq 1 ]
+    [ -z "$stderr" ]
+  done
+}
+
 @test "rbrules.sh: ruby_unmet holds a requirement that the version of the gem fails, and gives nothing once it holds" {
   gems_env
   unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
@@ -6553,6 +6588,15 @@ ${4:-}"
   [ "${lines[0]}" = $'hold\twin32ole: not in depends' ]
 }
 
+@test "rbrules.sh: ruby_unmet fails when yq fails on ruby.skip" {
+  gems_env 1.3.2
+  gem_v2 demo 1.0 '>= 3.2' 'win32ole|>= 0'
+  unmet_srcinfo "$TEST_TMPDIR/d.SRCINFO" ruby-demo ruby
+  refuse_yq .ruby.skip
+  run_ruby_unmet "$TEST_TMPDIR/d.SRCINFO" demo 1.0 $'ruby:\n  skip: [win32ole]'
+  [ "$status" -eq 1 ]
+}
+
 @test "rbrules.sh: ruby_change names the gems that the new release adds and drops" {
   gem_v2 demo 1.0 '>= 3.2' 'old|>= 1' 'keep|~> 1'
   gem_v2 demo 2.0 '>= 3.2' 'keep|~> 2' 'new|>= 0'
@@ -6573,6 +6617,25 @@ ruby:
   skip: [win32ole, wdm]"
   run --separate-stderr bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 0 ]
+  [ "$output" = 'adds new; drops old' ]
+}
+
+@test "rbrules.sh: ruby_change fails when cut fails on the gems of either release" {
+  local name real
+  real=$(command -v cut)
+  gem_v2 demo 1.0 '>= 3.2' 'old|>= 1'
+  gem_v2 demo 2.0 '>= 3.2' 'new|>= 0'
+  create_test_package "pkg" "rubygems" "upstream:
+  registry: demo"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' '[[ "$*" == -f1 ]] || exec '"$real"' "$@"' 'in=$(cat)' \
+    '[[ "$in" != "$CUT_FAIL"* ]] || exit 1' 'exec '"$real"' -f1 <<<"$in"' >"$MOCK_DIR/cut"
+  chmod +x "$MOCK_DIR/cut"
+  for name in new old; do
+    CUT_FAIL=$name run bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0 || exit 1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
+    [ "$status" -eq 1 ]
+  done
+  CUT_FAIL=none run bash -c 'source "$0/scripts/lib.sh"; ruby_change "$1" demo 1.0 2.0 || exit 1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$output" = 'adds new; drops old' ]
 }
 
@@ -6644,6 +6707,15 @@ run_ruby_imports() {
   rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
+}
+
+@test "rbrules.sh: ruby_imports fails when awk fails on bindir" {
+  gems_env 1.3.2
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-simplecov
+  refuse_cmd awk '^bindir'
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 1 ]
 }
 
 @test "rbrules.sh: ruby_imports fails on a gem that does not match its sha256, and notes without ruby" {
@@ -6885,6 +6957,13 @@ alerts:
     offline="" PY_STATE=ready RB_STATE=none; _fired_requires unmet "" ""' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]
   [ "$output" = $'notice\ta b c d e\xc3\x82' ]
+}
+
+@test "alerts.sh: _fired_requires fails when sed fails on the text of the rule" {
+  refuse_cmd sed x01-
+  run bash -c 'source "$0/scripts/lib.sh"; _python_rule() { printf "hold\tdrops click\n"; }
+    offline="" PY_STATE=ready RB_STATE=none; _fired_requires changed true "" || exit 1' "$TEST_TMPDIR"
+  [ "$status" -eq 1 ]
 }
 
 # === ruby sources ===
