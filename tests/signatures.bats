@@ -876,6 +876,7 @@ https://example.com/h.tar.gz.sign" ]
   /usr/bin/git clone -q --bare "$KEYS/up" "$up"
   "${ug[@]}" clone -q "$up" "$TEST_TMPDIR/same-work"
   GNUPGHOME="$KEYS/sign" "${ug[@]}" -C "$TEST_TMPDIR/same-work" tag -s -u "$A_FPR" -m 'release same' same
+  end_agent "$KEYS/sign"
   "${ug[@]}" -C "$TEST_TMPDIR/same-work" commit -q --allow-empty -m 'branch commit'
   "${ug[@]}" -C "$TEST_TMPDIR/same-work" push -q origin HEAD:refs/heads/same refs/tags/same
   /usr/bin/git -C "$up" config uploadpack.allowFilter true
