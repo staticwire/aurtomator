@@ -4435,16 +4435,19 @@ stale_srcinfo_head() {
   [ "$(pkg_get "$yml" 'has("arch_out")')" = false ]
 }
 
-@test "wait_out: fails when awk fails on the arches of the commit of arch_wait" {
-  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
+@test "wait_out: fails when awk, sed or grep fails on the arches of the commit of arch_wait" {
+  local yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml" work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin" rc cmd text
   setup_arch_prepare
   COMMIT="$AUR_BASE" yq -i '.arch_wait = {"version": "28+23", "since": "2026-11-10T09:00:00Z", "commit": strenv(COMMIT), "arches": "aarch64"}' "$yml"
   run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
   [ "$status" -eq 0 ]
   [ "$output" = "aarch64"$'\n'"$AUR_BASE" ]
-  refuse_cmd awk 'arch = /{print'
-  run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
-  [ "$status" -eq 1 ]
+  while read -r rc cmd text; do
+    refuse_cmd "$cmd" "$text" "$rc"
+    run wait_out "$yml" "$work" x86_64 "$work/PKGBUILD"
+    [ "$status" -eq 1 ]
+    rm "$MOCK_DIR/$cmd"
+  done <<<$'1 awk arch = /{print\n1 sed #.*//\n2 grep source_aarch64['
 }
 
 @test "publish-pkg: writes arch_out from a lost push under a later push of the version" {
@@ -11182,7 +11185,7 @@ write_srcinfo_archs() {
   [[ "$output" == *"puts aarch64 back with source_aarch64 = https://example.com/demo-1.1-aarch64.tar.gz in pkgbase = demo, expected source_aarch64 = $url in pkgbase = demo"* ]]
 }
 
-@test "arch state: fails and writes nothing when yq fails on arch_out or arch_wait" {
+@test "arch state: fails and writes nothing when sed fails on the PKGBUILD or yq on arch_out or arch_wait" {
   local a b yml="$TEST_TMPDIR/packages/demo.yml"
   a=$(printf 'a%.0s' {1..40})
   b=$(printf 'b%.0s' {1..40})
@@ -11196,6 +11199,10 @@ arch_wait:
   arches: aarch64"
   write_pkgbuild "$TEST_TMPDIR/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
   cp "$yml" "$TEST_TMPDIR/yml.before"
+  refuse_cmd sed '#.*//'
+  run arch_state_after "$yml" "x86_64" "" "" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+  cmp "$yml" "$TEST_TMPDIR/yml.before"
   refuse_yq '.arch_out // {} | keys'
   run arches_back "$yml" ""
   [ "$status" -eq 1 ]

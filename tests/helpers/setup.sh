@@ -90,11 +90,12 @@ ${extra}
 EOF
 }
 
-# Command $1 that fails on the calls whose arguments hold $2 and runs the real one for the rest
+# Command $1 that fails with $3, 1 by default, on the calls whose arguments hold $2
+# and runs the real one for the rest
 refuse_cmd() {
   local real
   real=$(PATH=${PATH#"$MOCK_DIR:"} command -v "$1")
-  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit 1\nexec %q "$@"\n' "$2" "$real" >"$MOCK_DIR/$1"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *%q* ]] || exit %d\nexec %q "$@"\n' "$2" "${3:-1}" "$real" >"$MOCK_DIR/$1"
   chmod +x "$MOCK_DIR/$1"
   hash -r
 }

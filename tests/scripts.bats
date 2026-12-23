@@ -10936,6 +10936,20 @@ arch_wait:
   done
 }
 
+@test "check-arch: fails when sed or grep fails on the source line of an arch of arch_out" {
+  local rc cmd text
+  temurin_package "current: 28+23"
+  yq -i ".arch_out.aarch64 = \"$AUR_BASE\"" "$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  aur_arch_commit 28+23 x86_64 powerpc64le riscv64 >/dev/null
+  while read -r rc cmd text; do
+    refuse_cmd "$cmd" "$text" "$rc"
+    check_arch 28+24
+    [ "$ARCH_RC" -eq 1 ]
+    [ -z "$ARCH_OUT" ]
+    rm "$MOCK_DIR/$cmd"
+  done <<<$'1 sed #.*//\n2 grep source_aarch64['
+}
+
 # Commented-out lines assign no source, so the arch is dropped as well
 @test "check-arch: an arch of arch_out whose source line the AUR PKGBUILD comments out stays out" {
   local work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"

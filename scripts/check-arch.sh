@@ -99,9 +99,12 @@ mapfile -t arches <<<"$arch_text"
 out_now=()
 dropped=()
 for arch in "${out_keys[@]}"; do
+  assigned=0
+  pkgbuild_assigns_source "$work/HEAD/PKGBUILD" "$arch" || assigned=$?
+  ((assigned < 2)) || exit 1
   if [[ " ${arches[*]} " == *" $arch "* ]]; then
     log_info "$PKG_NAME: $arch of 'arch_out' is in 'arch=()' of the AUR again"
-  elif ! pkgbuild_assigns_source "$work/HEAD/PKGBUILD" "$arch"; then
+  elif ((assigned == 1)); then
     log_info "$PKG_NAME: the AUR 'PKGBUILD' has no 'source_$arch', so $arch stays out"
     dropped+=("$arch")
   else

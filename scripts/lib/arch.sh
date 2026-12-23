@@ -81,26 +81,29 @@ set_arch_wait() {
   fi
 }
 
-# Succeeds when PKGBUILD $1 assigns source_$2; an arch without one was dropped by the
-# maintainer and has nothing to come back with
+# Succeeds when PKGBUILD $1 assigns source_$2, and returns 2 when the read fails; an arch without one
+# was dropped by the maintainer and has nothing to come back with
 pkgbuild_assigns_source() {
   local -x LC_ALL=C
   local text
-  text=$(sed -E 's/(^|[[:space:]])#.*//' "$1") || return 1
+  text=$(sed -E 's/(^|[[:space:]])#.*//' "$1") || return 2
   grep -qE "(^|;)[[:space:]]*source_$2[+]?=" <<<"$text"
 }
 
 # Write the arch state of package file $1 after an update to the arch words $2 that leaves out
 # the arches $3 of AUR commit $4, with PKGBUILD $5; a published version needs no wait, unless $6 keeps it
 arch_state_after() {
-  local arch listed empty has_wait
+  local arch listed empty has_wait rc
   local -a keys=() out_arches
   listed=$(pkg_get "$1" '.arch_out // {} | keys | .[]') || return 1
   [[ -z "$listed" ]] || mapfile -t keys <<<"$listed"
   for arch in "${keys[@]}"; do
     [[ "$arch" =~ ^[a-z0-9_]+$ ]] || continue
-    # Arches out that the PKGBUILD has no source_<arch> for can no longer come back
-    if [[ " $2 " == *" $arch "* ]] || ! pkgbuild_assigns_source "$5" "$arch"; then
+    # Arches out that the PKGBUILD has no source_<arch> for cannot come back
+    rc=0
+    pkgbuild_assigns_source "$5" "$arch" || rc=$?
+    ((rc < 2)) || return 1
+    if ((rc == 1)) || [[ " $2 " == *" $arch "* ]]; then
       ARCH="$arch" yq -i 'del(.arch_out[strenv(ARCH)])' "$1"
     fi
   done
@@ -149,7 +152,7 @@ srcinfo_built() {
 # the arches of HEAD and $4 its PKGBUILD, and that the commit of arch_wait builds, then that commit
 wait_out() {
   local -x LC_ALL=C
-  local commit arches out arch srcinfo kept=""
+  local commit arches out arch srcinfo kept="" rc
   local -a built
   commit=$(pkg_get "$1" '.arch_wait.commit // ""') || return 1
   arches=$(pkg_get "$1" '.arch_wait.arches // ""') || return 1
@@ -163,7 +166,10 @@ wait_out() {
   # Arches that HEAD dropped together with their source_<arch> stay dropped
   read -ra built <<<"$out"
   for arch in "${built[@]}"; do
-    ! pkgbuild_assigns_source "$4" "$arch" || kept+="${kept:+ }$arch"
+    rc=0
+    pkgbuild_assigns_source "$4" "$arch" || rc=$?
+    ((rc < 2)) || return 1
+    ((rc == 1)) || kept+="${kept:+ }$arch"
   done
   [[ -z "$kept" ]] || printf '%s\n%s\n' "$kept" "$commit"
 }
