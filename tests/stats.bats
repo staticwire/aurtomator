@@ -32,6 +32,13 @@ lib() {
   [ "$output" = $'2026-11-08T05:17:41Z,a,tracked,1.0,,42\n2026-11-09T10:17:03Z,a,updated,1.1,1.0,43' ]
 }
 
+@test "stats_journal_ok: fails when dirname fails" {
+  ln -s stats "$TEST_TMPDIR/linked"
+  refuse_cmd dirname linked/events.csv
+  run bash -c 'source "$0/scripts/lib.sh"; stats_journal_ok "$1" || exit 1' "$TEST_TMPDIR" "$TEST_TMPDIR/linked/events.csv"
+  [ "$status" -eq 1 ]
+}
+
 @test "stats_rows: a wrong header prints nothing and fails" {
   printf '%s\n' 'time,package,event' '2026-11-08T05:17:41Z,a,tracked,1.0,,42' >"$J"
   run --separate-stderr lib stats_rows "$J"

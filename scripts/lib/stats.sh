@@ -12,7 +12,7 @@ STATS_ROW_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z,[a-z0-9][a
 # link, or the journal is there and no regular file
 stats_journal_ok() {
   local dir
-  dir=$(dirname -- "$1")
+  dir=$(dirname -- "$1") || return 1
   if [[ -L "$dir" || (-e "$dir" && ! -d "$dir") ]]; then
     log_err "$dir is a link or no directory, so it holds no journal"
     return 1
