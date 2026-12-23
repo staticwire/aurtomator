@@ -826,6 +826,35 @@ EOF
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
+# KDE and VS Code set askpass programs, which open a window for the login
+@test "runner: a 401 of GitHub to ls-remote or to the fetch starts no askpass program" {
+  local line
+  start_auth_server
+  git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
+  git config --global url."$AUTH_URL/".insteadOf https://github.com/
+  # bats has no terminal for git to prompt on, so each ls-remote and fetch logs GIT_TERMINAL_PROMPT
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" ls-remote "* || " \$* " == *" fetch "* ]]; then
+  echo "\${GIT_TERMINAL_PROMPT-unset}" >>"$TEST_TMPDIR/prompt"
+fi
+if [[ "\$1" == ls-remote && -n "\$TAG_LINE" ]]; then
+  echo "\$TAG_LINE"
+  exit 0
+fi
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  for line in "" "$PINNED"$'\trefs/tags/v1.0.0'; do
+    : >"$TEST_TMPDIR/requests"
+    TAG_LINE=$line GIT_ALLOW_PROTOCOL=file:https run "$REPO/aurtomator.sh" sample
+    [ "$status" -ne 0 ]
+    [ -s "$TEST_TMPDIR/requests" ]
+    [ ! -e "$TEST_TMPDIR/asked" ]
+  done
+  [ "$(<"$TEST_TMPDIR/prompt")" = $'0\n0\n0' ]
+}
+
 # Another repository can still run a copy that it fetched long ago, when a new pin cleans the cache
 @test "runner: the cleanup counts the age of a copy from its last run" {
   local cache="$XDG_CACHE_HOME/aurtomator"

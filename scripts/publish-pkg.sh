@@ -83,7 +83,7 @@ readonly PKG_FILE
 # check-all.sh takes --source from the line of the package in _sources, which holds the asset names of the release too
 SOURCE_NAMES=""
 if [[ -n "$SOURCE" && -f "${AURTOMATOR_DATA_DIR}/.status/_sources" ]]; then
-  SOURCE_NAMES=$(_line_field "${AURTOMATOR_DATA_DIR}/.status/_sources" "$PKG_NAME" 9)
+  SOURCE_NAMES=$(_line_field "${AURTOMATOR_DATA_DIR}/.status/_sources" "$PKG_NAME" 9) || exit 1
 fi
 readonly SOURCE_NAMES
 ASSET_VAR=$(pkg_asset_var "$PKG_FILE") || exit 1
@@ -92,7 +92,7 @@ check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
 load_config
 
-strategy=$(pkg_get "$PKG_FILE" .strategy)
+strategy=$(pkg_get "$PKG_FILE" .strategy) || exit 1
 
 base=$(prepared_base "$PREPARED") || exit 1
 rm -f -- "${PREPARED}/synced"

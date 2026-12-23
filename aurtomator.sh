@@ -192,10 +192,10 @@ if ! names_repo "$pin_repo"; then
   exit 1
 fi
 
-# Print the commit of the tag $1 of the repository; an annotated tag names its
-# commit on the line of <tag>^{}
+# Print the commit of the tag $1 of the repository; an annotated tag names its commit on the
+# line of <tag>^{}. HTTP 401 opens no login window, and credential helpers answer it for a private fork
 tag_commit() {
-  git ls-remote --tags "https://github.com/$repo" |
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git ls-remote --tags "https://github.com/$repo" |
     awk -v ref="refs/tags/$1" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }'
 }
 
@@ -553,7 +553,7 @@ if [[ ! -d "$copy" ]]; then
   tmp="$(mktemp -d "$copy.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
   cache_git -C "$tmp" init -q
-  cache_git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo" "$sha"
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo" "$sha"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"
   # Runs that started at the same time can make the copy first, and so can other accounts

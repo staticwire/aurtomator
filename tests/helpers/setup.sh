@@ -425,6 +425,23 @@ keep_host_memory() {
   fi
 }
 
+# Serve HTTP 401 with a Basic challenge at $AUTH_URL, log the paths in $TEST_TMPDIR/requests, and
+# give git an askpass program that logs its calls in $TEST_TMPDIR/asked
+start_auth_server() {
+  AUTH_URL="https://127.0.0.1:$(shuf -i 20000-40000 -n 1)"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$TEST_TMPDIR/key.pem" -out "$TEST_TMPDIR/cert.pem" >/dev/null 2>&1
+  python3 -I "$TESTS_DIR/helpers/auth-server.py" "${AUTH_URL##*:}" "$TEST_TMPDIR/ready" \
+    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" >/dev/null 2>&1 3>&- &
+  for _ in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/ready" ]] || break
+    sleep 0.1
+  done
+  printf '#!/bin/sh\necho "$*" >>"%s"\necho someone\n' "$TEST_TMPDIR/asked" >"$TEST_TMPDIR/askpass"
+  chmod +x "$TEST_TMPDIR/askpass"
+  export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
+}
+
 # Skips a test for the locale this machine lacks, reason $1, and fails it in CI, whose
 # test job builds the locales of the tests
 locale_needed() {

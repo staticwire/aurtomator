@@ -1890,6 +1890,24 @@ current: '1.0.0'"
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("accept_moved")')" = false ]
 }
 
+# Exit code 2 says that the AUR already has the version
+@test "publish-pkg --source: exits with 1 when awk fails on _sources or yq on the strategy" {
+  local c cmd text
+  c=$(printf 'c%.0s' {1..40})
+  setup_publish_github
+  mkdir -p "$TEST_TMPDIR/.status"
+  printf 'demo\t%s\t\t\tv1.1.0\towner/repo\t\t\t\n' "$c" >"$TEST_TMPDIR/.status/_sources"
+  while read -r cmd text; do
+    refuse_cmd "$cmd" "$text" 2
+    run publish_pkg demo 1.1.0 "$PREPARED" --source "$c" ""
+    [ "$status" -eq 1 ]
+    # Call 0 is none
+    refuse_cmd "$cmd" "$text" 2 0
+  done <<<$'awk n=9\nyq -r .strategy'
+  run publish_pkg demo 1.1.0 "$PREPARED" --source "$c" ""
+  [ "$status" -eq 0 ]
+}
+
 @test "publish-pkg: a push without --source drops current_source" {
   setup_publish_github
   yq -i ".current_source.commit = \"$(printf 'd%.0s' {1..40})\"" "$TEST_TMPDIR/packages/demo.yml"
