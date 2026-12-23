@@ -11767,6 +11767,17 @@ write_asset_srcinfo() {
   done
 }
 
+# The -1 of the signature is text, and the other line expands pkgrel
+@test "check_prepared_srcinfo: accepts a skipped source that holds the old pkgrel as text in a rebuild" {
+  local text='"demo-bin=${pkgver}-${pkgrel}" "demo.asc::https://e.com/demo_${pkgver}-1.asc"' name rel sum
+  while read -r name rel sum; do
+    printf 'pkgbase = demo\n\tpkgver = 1.9\n\tpkgrel = %s\n\tprovides = demo-bin=1.9-%s\n\tsource = https://e.com/d-1.9.tgz\n\tsource = demo.asc::https://e.com/demo_1.9-1.asc\n\tsha256sums = %s\n\tsha256sums = SKIP\n' \
+      "$rel" "$rel" "$sum" >"$TEST_TMPDIR/$name.SRCINFO"
+  done <<<$'old 1 11\nnew 2 22'
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.9 "" "" 2
+  [ "$status" -eq 0 ]
+}
+
 @test "check_prepared_srcinfo: accepts the pkgrel it is given" {
   write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" 2.4.6 1 "$V246_2" "$H1"
   write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 2.4.6 2 "$V246_3" "$H2"

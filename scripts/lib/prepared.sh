@@ -1049,7 +1049,7 @@ check_prepared_srcinfo() {
       source)
         n="${source_counts[$key]:-0}"
         source_counts[$key]=$((n + 1))
-        expected=$(_bump_version "$moved" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
+        expected=$(_bump_version "$old" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
         if [[ "$text" == *"$old_val"* ]]; then
           if [[ "$new" != "$old" ]]; then
             log_err "Prepared '.SRCINFO' line $((i + 1)) changes a value the 'PKGBUILD' holds as text: $(_shown_line "$new"), expected $(_shown_line "$old")"
@@ -1058,6 +1058,7 @@ check_prepared_srcinfo() {
         elif ! _bumped_any_rel "$old" "$new" "$old_ver" "$version" "$old_up" "$new_up" "$dash" "$old_asset" "$new_asset" "$old_rel" "$rel" "$expands" "$arch_words" &&
           ! { [[ -n "${skip_sources["${key#source}:$n"]:-}" ]] &&
             _name_differs_in_digits "$expected" "$new"; }; then
+          expected=$(_bump_version "$moved" "$old_ver" "$version" "$old_up" "$new_up" "$arch_words")
           log_err "Prepared '.SRCINFO' line $((i + 1)) is not the AUR source with the new version: $(_shown_line "$new"), expected $(_shown_line "$expected"). $UNDERIVED_PART"
           return 1
         fi
