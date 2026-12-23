@@ -150,6 +150,15 @@ teardown() {
   done
 }
 
+@test "lib.sh: pkg_asset_var fails when yq fails" {
+  create_test_package "pkg" "github-tag" "upstream:
+  asset_var: _deb"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  refuse_yq .upstream.asset_var
+  run pkg_asset_var "$TEST_TMPDIR/packages/pkg.yml"
+  [ "$status" -eq 1 ]
+}
+
 # A YAML that says no to missing arches would publish without them after 24 hours
 @test "check-update: fails the check of a package whose flag is no boolean" {
   local flag
@@ -2955,6 +2964,24 @@ alerts:
   refuse_yq '.alerts | length'
   run bash -c 'source "$0/scripts/lib.sh"; fired_alerts "$1" 28+25 29+1' "$TEST_TMPDIR" "$TEST_TMPDIR/packages/pkg.yml"
   [ "$status" -eq 1 ]
+}
+
+@test "lib.sh: aur_version_ok fails when awk fails on the AUR pkgver or on the alerts" {
+  local part
+  create_test_package "pkg" "github-release" "current: 28+25
+alerts:
+  - match: '^29\\+'
+    hold: true
+    note: Raise makedepends java-environment to 28"
+  printf 'pkgbase = pkg\n\tpkgver = 28+25\n' >"$TEST_TMPDIR/.SRCINFO"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
+  [ "$status" -eq 0 ]
+  for part in key=pkgver '== "hold"'; do
+    refuse_cmd awk "$part"
+    run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
+    [ "$status" -eq 1 ]
+  done
 }
 
 # === pep440.sh ===
@@ -12153,6 +12180,17 @@ cooldown_days: $days"
   run cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
   [ "$status" -eq 0 ]
   [ "$output" = "$(utc_day 7)" ]
+}
+
+@test "lib.sh: cooldown_until fails when yq fails on cooldown_days or last_updated" {
+  local key
+  create_test_package "pkg-git" "git-latest" "last_updated: '2026-11-05'"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for key in .cooldown_days .last_updated; do
+    refuse_yq "$key"
+    run cooldown_until "$TEST_TMPDIR/packages/pkg-git.yml"
+    [ "$status" -eq 1 ]
+  done
 }
 
 @test "check-all: an update of git-latest waits 7 days after the last push" {

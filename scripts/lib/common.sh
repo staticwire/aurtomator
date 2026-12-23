@@ -223,7 +223,7 @@ to_pkgver() {
 # match ^_[A-Za-z0-9_]+$. The name reaches a sed command and an awk program.
 pkg_asset_var() {
   local var LC_ALL=C
-  var=$(pkg_get "$1" '.upstream.asset_var // ""')
+  var=$(pkg_get "$1" '.upstream.asset_var // ""') || return 1
   if [[ -n "$var" && ! "$var" =~ ^_[A-Za-z0-9_]+$ ]]; then
     log_err "$1: 'upstream.asset_var' must be a name that starts with _: ${var@Q}"
     return 1
@@ -1056,8 +1056,8 @@ version_jump() {
 # Fails when version $4 of package $1 with file $2 goes below the pkgver of AUR .SRCINFO $3 without
 # allow_downgrade, jumps from it without allow_version_jump, or an alert holds it, as fired_alerts mode $5 finds
 aur_version_ok() {
-  local aur_pkgver allow_downgrade allow_version_jump alerts held current order
-  aur_pkgver=$(srcinfo_pkgver "$3" 2>/dev/null || true)
+  local aur_pkgver="" allow_downgrade allow_version_jump alerts held current order
+  [[ ! -f "$3" ]] || aur_pkgver=$(srcinfo_pkgver "$3") || return 1
   allow_downgrade=$(pkg_bool "$2" .allow_downgrade) || return 1
   allow_version_jump=$(pkg_bool "$2" .allow_version_jump) || return 1
   if ! validate_pkgver "$aur_pkgver" 2>/dev/null; then
@@ -1080,7 +1080,7 @@ aur_version_ok() {
     return 1
   fi
   alerts=$(fired_alerts "$2" "$aur_pkgver" "$4" "$5") || return 1
-  held=$(awk -F'\t' '$1 == "hold" { print $2; exit }' <<<"$alerts")
+  held=$(awk -F'\t' '$1 == "hold" { print $2; exit }' <<<"$alerts") || return 1
   if [[ -n "$held" ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and an alert holds $aur_pkgver to $4: $held"
     return 1
@@ -1115,7 +1115,7 @@ env_seconds() {
 # again, or nothing without a cooldown. Returns 1 when a field is not valid.
 cooldown_until() {
   local file="$1" days last strategy today
-  days=$(pkg_get "$file" '.cooldown_days // ""')
+  days=$(pkg_get "$file" '.cooldown_days // ""') || return 1
   if [[ -z "$days" ]]; then
     days=0
     strategy=$(pkg_get "$file" .strategy) || return 1
@@ -1126,7 +1126,7 @@ cooldown_until() {
     echo "'cooldown_days' must be a whole number from 0 to 365: $days" >&2
     return 1
   fi
-  last=$(pkg_get "$file" '.last_updated // ""')
+  last=$(pkg_get "$file" '.last_updated // ""') || return 1
   [[ -n "$last" ]] || return 0
   if ! valid_date "$last"; then
     echo "'last_updated' must be a date YYYY-MM-DD: $last" >&2
