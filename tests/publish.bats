@@ -971,7 +971,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/clone-urls")" = "ssh://aur@aur.archlinux.org/demo.git" ]
-  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: keeps the GIT_SSH_COMMAND of the user" {
@@ -989,6 +989,21 @@ current: '1.0.0'"
   GIT_SSH_COMMAND="ssh -F $TEST_TMPDIR/ssh_config" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
+}
+
+# ssh offers an agent key that ssh_config names before the key of -i, and an open shared connection takes no key
+@test "aur_git_ssh: uses no agent and no shared connection of ssh_config with AUR_SSH_KEY" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/key"
+  printf '%s\n' "Host aur.archlinux.org" "IdentityAgent $TEST_TMPDIR/agent" "ControlMaster auto" \
+    "ControlPath $TEST_TMPDIR/ctl" >"$TEST_TMPDIR/ssh_config"
+  unset GIT_SSH_COMMAND
+  AUR_SSH_KEY="$TEST_TMPDIR/key" aur_git_ssh
+  # ssh -G prints the settings in effect and connects to nothing
+  run --separate-stderr sh -c "$GIT_SSH_COMMAND -F '$TEST_TMPDIR/ssh_config' -G aur.archlinux.org"
+  [ "$status" -eq 0 ]
+  grep -qx 'identityagent none' <<<"$output"
+  [[ "$output" != *"controlpath $TEST_TMPDIR"* ]]
 }
 
 # ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
@@ -13192,7 +13207,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
-  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {
