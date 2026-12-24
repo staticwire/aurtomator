@@ -372,19 +372,17 @@ aur_log() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay key sign_key key_list url request_url
+  local dir="$1" version="$2" message attempt delay sign_key key_list url request_url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
   [[ -z "${5:-}" ]] || message="Add $5 to $version"
   log_info "Pushing to AUR"
-  # author.* and committer.* of any config file take precedence over user.*
-  for key in user author committer; do
-    git -C "$dir" config "$key.name" "${GIT_AUTHOR_NAME:-aurtomator}"
-    git -C "$dir" config "$key.email" "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
-  done
-  git -C "$dir" config commit.gpgsign false
-  git -C "$dir" commit -m "$message" || {
+  # These variables and the option take precedence over the git config of the user, whatever file or variable holds it
+  local -x GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}"
+  local -x GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  local -x GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+  git -C "$dir" commit --no-gpg-sign -m "$message" || {
     log_err "git commit failed in $dir"
     return 1
   }

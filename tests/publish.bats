@@ -9359,6 +9359,50 @@ make_staged_aur_clone() {
   [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
 }
 
+@test "aur_commit_push: leaves the config file that GIT_CONFIG of the user names as it is" {
+  local before
+  make_staged_aur_clone aur
+  git config --global user.name Jane
+  git config --global user.email jane@example.invalid
+  git config --global commit.gpgsign true
+  before=$(cat "$GIT_CONFIG_GLOBAL")
+  GIT_CONFIG="$GIT_CONFIG_GLOBAL" AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$GIT_CONFIG_GLOBAL")" = "$before" ]
+}
+
+@test "aur_commit_push: commits under the AUR identity past author.name in GIT_CONFIG_COUNT" {
+  make_staged_aur_clone aur
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=author.name GIT_CONFIG_VALUE_0=Jane \
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>' master)" = "aurtomator <aurtomator@users.noreply.github.com>" ]
+  run aur_own_commit "$TEST_TMPDIR/aur" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
+}
+
+@test "aur_commit_push: signs nothing without GPG_KEY_ID past commit.gpgsign in GIT_CONFIG_COUNT" {
+  make_staged_aur_clone aur
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexit 1\n' "$TEST_TMPDIR/sign.log" >"$MOCK_DIR/sign"
+  chmod +x "$MOCK_DIR/sign"
+  git config --global gpg.program "$MOCK_DIR/sign"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=true \
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ ! -e "$TEST_TMPDIR/sign.log" ]
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format=%s master)" = "2 release from test" ]
+}
+
+@test "aur_commit_push: commits under the AUR identity when GIT_CONFIG names a file that git commit does not read" {
+  make_staged_aur_clone aur
+  git config --global user.name Jane
+  git config --global user.email jane@example.invalid
+  GIT_CONFIG="$TEST_TMPDIR/other" AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>|%cn <%ce>' master)" = "aurtomator <aurtomator@users.noreply.github.com>|aurtomator <aurtomator@users.noreply.github.com>" ]
+}
+
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
   mock_sleep_and_clone
   make_unpushable_repo
