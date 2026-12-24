@@ -769,11 +769,51 @@ shape() {
   done
 }
 
+@test "runner: check-pins ends a tag listing that gets no answer" {
+  start_silent_server
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+[[ " \$* " != *" ls-remote "* ]] || set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  run timeout 10 "$REPO/aurtomator.sh" check-pins
+  kill "$SILENT_PID"
+  [ "$status" -eq 1 ]
+  [ "${lines[-1]}" = "Could not list the tags of staticwire/aurtomator" ]
+}
+
 @test "runner: check-pins reads the attestation from github.com when GH_HOST names another host" {
   template_workflows "$PINNED" v1.0.0
   GH_HOST=ghe.example.com GH_ARGS_LOG="$TEST_TMPDIR/gh-args" GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 0 ]
   [ "$(grep -c '^attestation verify ' "$TEST_TMPDIR/gh-args")" -eq 1 ]
+}
+
+@test "runner: ends a fetch of the pinned commit that gets no answer" {
+  start_silent_server
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+if [[ " \$* " == *" fetch "* ]]; then
+  : >"$TEST_TMPDIR/fetched"
+  set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
+fi
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  run timeout 10 "$REPO/aurtomator.sh" show-args
+  kill "$SILENT_PID"
+  [ -e "$TEST_TMPDIR/fetched" ]
+  [ "$status" -ne 0 ]
+  [ "$status" -ne 124 ]
+  # No directory of the fetch stays in the cache
+  [ -z "$(find "$XDG_CACHE_HOME/aurtomator" -mindepth 1 -maxdepth 1)" ]
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {
@@ -1552,6 +1592,26 @@ commit_pins() {
   GITHUB_EVENT_NAME=pull_request run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
   [ "$output" = "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" ]
+}
+
+@test "runner: check-pins of a pull request ends a fetch of the base that gets no answer" {
+  local shallow="$TEST_TMPDIR/shallow"
+  commit_pins "$PINNED" v1.0.0 "$TIP" v1.1.0
+  git clone -q --depth 1 "file://$REPO" "$shallow"
+  start_silent_server
+  git -C "$shallow" remote set-url origin "http://127.0.0.1:$SILENT_PORT/repo"
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+[[ "${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  GITHUB_EVENT_NAME=pull_request run timeout 10 "$shallow/aurtomator.sh" check-pins
+  kill "$SILENT_PID"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "The checkout holds no parent of the merge commit, and git could not fetch it"* ]]
 }
 
 # GitHub serves the commits of every fork under the name of the parent

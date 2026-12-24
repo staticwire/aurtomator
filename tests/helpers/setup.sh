@@ -443,6 +443,23 @@ start_auth_server() {
   export GIT_SSL_CAINFO="$TEST_TMPDIR/cert.pem" GIT_ASKPASS="$TEST_TMPDIR/askpass" SSH_ASKPASS="$TEST_TMPDIR/askpass"
 }
 
+# Starts a server on the port SILENT_PORT of 127.0.0.1 that takes connections and never answers, with the
+# process id SILENT_PID. It ends by itself after 30 seconds
+start_silent_server() {
+  SILENT_PORT=$(shuf -i 20000-40000 -n 1)
+  python3 -I -c 'import socket, sys, time
+s = socket.create_server(("127.0.0.1", int(sys.argv[1])))
+open(sys.argv[2], "w").close()
+time.sleep(30)' "$SILENT_PORT" "$TEST_TMPDIR/silent-ready" >/dev/null 2>&1 3>&- &
+  SILENT_PID=$!
+  for _ in $(seq 50); do
+    [[ ! -e "$TEST_TMPDIR/silent-ready" ]] || return 0
+    sleep 0.1
+  done
+  echo "the silent server did not start" >&2
+  return 1
+}
+
 # Skips a test for the locale this machine lacks, reason $1, and fails it in CI, whose
 # test job builds the locales of the tests
 locale_needed() {

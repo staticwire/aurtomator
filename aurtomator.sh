@@ -209,7 +209,9 @@ https_remote() {
 tag_commit() {
   local remote https_options
   https_remote
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git "${https_options[@]}" ls-remote --tags "$remote" |
+  # git ends a listing or a fetch that stalls for a minute
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+    git "${https_options[@]}" ls-remote --tags "$remote" |
     awk -v ref="refs/tags/$1" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }'
 }
 
@@ -378,7 +380,8 @@ if [[ "${1:-}" == check-pins ]]; then
   base=""
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request* ]] && ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
     if merge=$(git rev-parse HEAD); then
-      git fetch -q --no-tags --depth=2 origin "$merge" 2>/dev/null || true
+      GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+        git fetch -q --no-tags --depth=2 origin "$merge" 2>/dev/null || true
     fi
     if ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
       echo "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" >&2
@@ -577,7 +580,8 @@ if [[ ! -d "$copy" ]]; then
   trap 'rm -rf "$tmp"' EXIT
   cache_git -C "$tmp" init -q --object-format=sha1
   https_remote
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha"
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+    cache_git -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"
   # Runs that started at the same time can make the copy first, and so can other accounts
