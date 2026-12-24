@@ -192,10 +192,24 @@ if ! names_repo "$pin_repo"; then
   exit 1
 fi
 
+# Set remote and https_options, with which git reads the repository. An insteadOf of the user to ssh, where a
+# public read needs a login, is passed over, and one to an http, https or file address, such as a mirror, stays
+https_remote() {
+  local url
+  remote="https://github.com/$repo" https_options=()
+  url=$(git ls-remote --get-url "$remote" 2>/dev/null) || return 0
+  [[ ! "$url" =~ ^((https?|file)://|/) ]] || return 0
+  # The user has no insteadOf for this name
+  https_options=(-c "url.$remote.insteadOf=aurtomator-https:")
+  remote=aurtomator-https:
+}
+
 # Print the commit of the tag $1 of the repository; an annotated tag names its commit on the
 # line of <tag>^{}. HTTP 401 opens no login window, and credential helpers answer it for a private fork
 tag_commit() {
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git ls-remote --tags "https://github.com/$repo" |
+  local remote https_options
+  https_remote
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git "${https_options[@]}" ls-remote --tags "$remote" |
     awk -v ref="refs/tags/$1" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }'
 }
 
@@ -562,7 +576,8 @@ if [[ ! -d "$copy" ]]; then
   tmp="$(mktemp -d "$copy.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
   cache_git -C "$tmp" init -q --object-format=sha1
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo" "$sha"
+  https_remote
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"
   # Runs that started at the same time can make the copy first, and so can other accounts

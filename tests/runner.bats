@@ -850,6 +850,41 @@ EOF
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
+# The git of the test logs the address that insteadOf of the user leaves, and serves https://github.com from files
+@test "runner: reads aurtomator over https past an insteadOf of the user to ssh" {
+  local base prefix
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" ls-remote --tags "* || " $* " == *" fetch "* ]]; then
+  args=("$@") opts=()
+  for i in "${!args[@]}"; do
+    [[ "${args[i]}" != -c ]] || opts+=(-c "${args[i + 1]}")
+    if [[ "${args[i]}" == https://github.com/* || "${args[i]}" == aurtomator-https: ]]; then
+      url=$(/usr/bin/git "${opts[@]}" ls-remote --get-url "${args[i]}") || exit 128
+      echo "$url" >>"$TEST_TMPDIR/git.urls"
+      [[ "$url" == https://github.com/* ]] || exit 128
+      args[i]="file://$TEST_TMPDIR/github/${url#https://github.com/}"
+    fi
+  done
+  exec /usr/bin/git "${args[@]}"
+fi
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
+  for base in git@github.com: ssh://git@github.com/ git@github.com:staticwire/aurtomator; do
+    # insteadOf can hold the whole address too
+    prefix=https://github.com/
+    [[ "$base" != *aurtomator ]] || prefix+=staticwire/aurtomator
+    git config --global "url.$base.insteadOf" "$prefix"
+    XDG_CACHE_HOME="$TEST_TMPDIR/cache-${#base}" run "$REPO/aurtomator.sh" sample
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = https://github.com/staticwire/aurtomator ]
+    [ "$status" -eq 0 ]
+    [ "$output" = "name: pinned" ]
+    git config --global --remove-section "url.$base"
+  done
+}
+
 # KDE and VS Code set askpass programs, which open a window for the login
 @test "runner: a 401 of GitHub to ls-remote or to the fetch starts no askpass program" {
   local line
@@ -859,10 +894,10 @@ EOF
   # bats has no terminal for git to prompt on, so each ls-remote and fetch logs GIT_TERMINAL_PROMPT
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
-if [[ " \$* " == *" ls-remote "* || " \$* " == *" fetch "* ]]; then
+if [[ " \$* " != *" --get-url "* && (" \$* " == *" ls-remote "* || " \$* " == *" fetch "*) ]]; then
   echo "\${GIT_TERMINAL_PROMPT-unset}" >>"$TEST_TMPDIR/prompt"
 fi
-if [[ "\$1" == ls-remote && -n "\$TAG_LINE" ]]; then
+if [[ "\$1 \$2" == "ls-remote --tags" && -n "\$TAG_LINE" ]]; then
   echo "\$TAG_LINE"
   exit 0
 fi
@@ -1386,7 +1421,7 @@ EOF
 @test "runner: pin refuses a tag that names no commit SHA" {
   calling_workflows "$PINNED" v1.0.0
   cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
-  printf '#!/usr/bin/env bash\n[[ "$1" == ls-remote ]] && exec printf "&\\trefs/tags/v1.1.0\\n"\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" == "ls-remote --tags" ]] && exec printf "&\\trefs/tags/v1.1.0\\n"\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
 
   run "$REPO/aurtomator.sh" pin v1.1.0
