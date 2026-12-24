@@ -769,7 +769,8 @@ shape() {
   done
 }
 
-@test "runner: check-pins ends a tag listing that gets no answer" {
+@test "runner: pin and check-pins end a tag listing that gets no answer" {
+  local call
   start_silent_server
   # The stall limit of 60 seconds is 1 second here
   cat >"$MOCK_DIR/git" <<EOF
@@ -780,10 +781,13 @@ exec /usr/bin/git "\$@"
 EOF
   chmod +x "$MOCK_DIR/git"
   unset GIT_ALLOW_PROTOCOL
-  run timeout 10 "$REPO/aurtomator.sh" check-pins
+  for call in check-pins "pin v1.1.0"; do
+    # shellcheck disable=SC2086
+    run timeout 10 "$REPO/aurtomator.sh" $call
+    [ "$status" -eq 1 ]
+    [ "${lines[-1]}" = "Could not list the tags of staticwire/aurtomator" ]
+  done
   kill "$SILENT_PID"
-  [ "$status" -eq 1 ]
-  [ "${lines[-1]}" = "Could not list the tags of staticwire/aurtomator" ]
 }
 
 @test "runner: check-pins reads the attestation from github.com when GH_HOST names another host" {
@@ -890,9 +894,8 @@ EOF
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
-# The git of the test logs the address that insteadOf of the user leaves, and serves https://github.com from files
-@test "runner: reads aurtomator over https past an insteadOf of the user to ssh" {
-  local base prefix
+# Helper: a git that logs the address that insteadOf of the user leaves, and serves https://github.com from files
+mock_git_urls() {
   cat >"$MOCK_DIR/git" <<'EOF'
 #!/usr/bin/env bash
 if [[ " $* " == *" ls-remote --tags "* || " $* " == *" fetch "* ]]; then
@@ -911,6 +914,11 @@ fi
 exec /usr/bin/git "$@"
 EOF
   chmod +x "$MOCK_DIR/git"
+}
+
+@test "runner: reads aurtomator over https past an insteadOf of the user to ssh" {
+  local base prefix
+  mock_git_urls
   git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
   for base in git@github.com: ssh://git@github.com/ git@github.com:staticwire/aurtomator; do
     # insteadOf can hold the whole address too
@@ -921,6 +929,20 @@ EOF
     [ "$(sort -u "$TEST_TMPDIR/git.urls")" = https://github.com/staticwire/aurtomator ]
     [ "$status" -eq 0 ]
     [ "$output" = "name: pinned" ]
+    git config --global --remove-section "url.$base"
+  done
+}
+
+@test "runner: reads aurtomator from the mirror that an insteadOf of the user names" {
+  local base
+  mock_git_urls
+  git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
+  for base in http://mirror.example.com/ https://mirror.example.com/ "$TEST_TMPDIR/github/"; do
+    git config --global "url.$base.insteadOf" https://github.com/
+    # The git of the test ends after the address of a mirror
+    run "$REPO/aurtomator.sh" sample
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = "${base}staticwire/aurtomator" ]
+    rm "$TEST_TMPDIR/git.urls"
     git config --global --remove-section "url.$base"
   done
 }
@@ -1608,6 +1630,18 @@ EOF
   GITHUB_EVENT_NAME=pull_request run timeout 10 "$partial/aurtomator.sh" check-pins
   kill "$SILENT_PID"
   [ "$status" -eq 1 ]
+}
+
+@test "runner: check-pins of a pull request stops on an unread tree of the base branch" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git -C "$REPO" config uploadpack.allowAnySHA1InWant true
+  git clone -q --filter=tree:0 --depth 2 "file://$REPO" "$partial"
+  git -C "$partial" remote set-url origin "file://$TEST_TMPDIR/gone"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"# v1.0.0"* ]]
 }
 
 @test "runner: check-pins passes a pull request that adds a workflow" {
