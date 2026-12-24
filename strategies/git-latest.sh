@@ -50,7 +50,8 @@ trap 'rm -rf "$tmp_dir"' EXIT
 
 # Commits and tags only, since the strategy reads no files and the trees of a large repository
 # do not fit the time of a check; with --branch, HEAD of the bare clone is that branch
-clone_args=(--bare --quiet --filter=tree:0)
+output_lines clone_args no_hook_options || exit 1
+clone_args+=(--bare --quiet --filter=tree:0)
 if [[ -n "$branch" ]]; then
   clone_args+=("--branch=$branch")
 fi

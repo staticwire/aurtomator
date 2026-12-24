@@ -1188,6 +1188,17 @@ https_remote() {
   HTTPS_OPTIONS=("--config-env=url.$1.insteadOf=HTTPS_REMOTE")
 }
 
+# Print the options of git clone, one per line, that keep the hooks and the template of the user out, whatever form
+# of their git config sets them: writes to .git would go through the links of a template
+no_hook_options() {
+  local event
+  printf '%s\n' --template= --config core.hooksPath=/dev/null
+  for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
+    reference-transaction post-index-change pre-auto-gc; do
+    printf '%s\n' --config "hook.$event.enabled=false"
+  done
+}
+
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
 # Runs with --update have no time limit. The variables that end a stall win over the http section of the user.
 remote_tags() {

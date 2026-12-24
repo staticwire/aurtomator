@@ -1592,6 +1592,32 @@ EOF
   [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]
 }
 
+@test "git-latest: runs no hook of the user in its clone" {
+  local form
+  fake_git_upstream
+  create_test_package "test-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo"
+  mkdir -p "$TEST_TMPDIR/template/hooks"
+  printf '#!/bin/sh\nexit 1\n' >"$TEST_TMPDIR/template/hooks/reference-transaction"
+  chmod +x "$TEST_TMPDIR/template/hooks/reference-transaction"
+  for form in hooksPath templateDir hookConfig; do
+    echo "$form"
+    : >"$GIT_CONFIG_GLOBAL"
+    case "$form" in
+      hooksPath) git config --global core.hooksPath "$TEST_TMPDIR/template/hooks" ;;
+      templateDir) git config --global init.templateDir "$TEST_TMPDIR/template" ;;
+      hookConfig)
+        git config --global hook.probe.command "$TEST_TMPDIR/template/hooks/reference-transaction"
+        git config --global hook.probe.event reference-transaction
+        ;;
+    esac
+    run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
+  done
+}
+
 @test "git-latest: asks a silent host nothing" {
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
@@ -1657,7 +1683,7 @@ EOF
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
   [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
-  [ "$(cat "$TEST_TMPDIR/git-clone-options")" = "--bare --quiet --filter=tree:0 --" ]
+  [[ "$(cat "$TEST_TMPDIR/git-clone-options")" == *" --bare --quiet --filter=tree:0 --" ]]
 }
 
 @test "git-latest: fails on a repository without commits" {
@@ -1721,7 +1747,7 @@ current: '1.0.r2.000000000.git'"
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
   [ "$output" = "r4.$(git -C "$fake_repo" rev-parse feature | cut -c1-7)" ]
-  [ "$(cat "$TEST_TMPDIR/git-clone-options")" = "--bare --quiet --filter=tree:0 --branch=feature --" ]
+  [[ "$(cat "$TEST_TMPDIR/git-clone-options")" == *" --bare --quiet --filter=tree:0 --branch=feature --" ]]
 }
 
 @test "git-latest: counts the commits of a remote whose HEAD is no branch" {

@@ -2286,7 +2286,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2975,7 +2975,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -6959,6 +6959,20 @@ write_logging_hook() {
     [ "$(git -C "$remote" log -1 --format=%GF master)" = "$fpr" ]
     [ ! -s "$TEST_TMPDIR/hooks.log" ]
   done
+}
+
+@test "aur_clone: runs no core.fsmonitor program of the user in the AUR clone" {
+  local work="$TEST_TMPDIR/work"
+  git init -q -b master "$work"
+  printf 'pkgname=x\n' >"$work/PKGBUILD"
+  git -C "$work" add PKGBUILD
+  git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+  printf '#!/bin/sh\necho run >>"%s/monitor.log"\nexit 1\n' "$TEST_TMPDIR" >"$TEST_TMPDIR/monitor.sh"
+  chmod +x "$TEST_TMPDIR/monitor.sh"
+  git config --global core.fsmonitor "$TEST_TMPDIR/monitor.sh"
+  aur_clone "file://$work" "$TEST_TMPDIR/aur"
+  git -C "$TEST_TMPDIR/aur" status >/dev/null
+  [ ! -e "$TEST_TMPDIR/monitor.log" ]
 }
 
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more
