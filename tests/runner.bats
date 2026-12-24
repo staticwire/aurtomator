@@ -60,7 +60,8 @@ mock_gh() {
   cat >"$MOCK_DIR/gh" <<EOF
 #!/usr/bin/env bash
 [[ -z "\${GH_ARGS_LOG:-}" ]] || printf '%s\n' "\$*" >>"\$GH_ARGS_LOG"
-verb="\$1 \$2" item="\$3" repo="" dir="" bundle="" workflow="" ref="" digest="" deny="" patterns=()
+[[ "\${GH_HOST:-github.com}" == github.com ]] || exit 1
+verb="\$1 \$2" item="\${3:-}" repo="" dir="" bundle="" workflow="" ref="" digest="" deny="" patterns=()
 if [[ "\$verb" == "auth token" ]]; then
   [[ -e "$TEST_TMPDIR/gh-login" || -n "\${GITHUB_TOKEN:-}" ]] && exit 0
   echo "no oauth token found for github.com" >&2
@@ -766,6 +767,13 @@ shape() {
     [ "$status" -eq 1 ]
     grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED # v1.0.0" "$REPO/.github/workflows/check-updates.yml"
   done
+}
+
+@test "runner: check-pins reads the attestation from github.com when GH_HOST names another host" {
+  template_workflows "$PINNED" v1.0.0
+  GH_HOST=ghe.example.com GH_ARGS_LOG="$TEST_TMPDIR/gh-args" GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^attestation verify ' "$TEST_TMPDIR/gh-args")" -eq 1 ]
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {

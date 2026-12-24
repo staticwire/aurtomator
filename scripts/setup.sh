@@ -28,6 +28,9 @@ source "$SCRIPT_DIR/lib/config.sh"
 # shellcheck source=lib/aur.sh
 source "$SCRIPT_DIR/lib/aur.sh"
 
+# gh sends calls that name no host to GH_HOST, and origin_repo takes repositories of github.com alone
+export GH_HOST=github.com
+
 # The printed commands start with this; aurtomator.sh of the template sets
 # AURTOMATOR_RUNNER to the path it was run by
 SETUP_CMD="$0"
@@ -567,7 +570,7 @@ setup_secrets() {
 
   local has_gh=false
   # Any login that GitHub takes can read its rate limit, and gh auth status fails for a bad login of any host
-  if command -v gh &>/dev/null && gh api --hostname github.com rate_limit --silent &>/dev/null; then
+  if command -v gh &>/dev/null && gh api rate_limit --silent &>/dev/null; then
     has_gh=true
     local gh_user
     # gh prints the body of an error answer on stdout
@@ -806,7 +809,7 @@ verify_all() {
 
   # The repository on GitHub: its secrets, Issues and the two workflows. gh auth status fails for a bad login
   # of any host, and a saved login that GitHub refuses fails the reads below.
-  if command -v gh &>/dev/null && gh auth token --hostname github.com &>/dev/null; then
+  if command -v gh &>/dev/null && gh auth token &>/dev/null; then
     local gh_repo
     gh_repo=$(origin_repo)
     if [[ -z "$gh_repo" ]]; then

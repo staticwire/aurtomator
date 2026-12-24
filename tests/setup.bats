@@ -838,6 +838,23 @@ EOF
   grep -qx 'secret set AUR_SSH_KEY -R test/repo' "$TEST_TMPDIR/gh.args"
 }
 
+# Helper: a gh that fails for each host but github.com, where GH_HOST of the user names the default host
+gh_of_github_alone() {
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-github"
+  printf '#!/usr/bin/env bash\n[[ "${GH_HOST:-github.com}" == github.com ]] || exit 1\nexec "%s/gh-github" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+}
+
+@test "setup secrets: sets the secrets on github.com when GH_HOST names another host" {
+  write_full_config ""
+  log_gh_calls
+  gh_of_github_alone
+
+  GH_HOST=ghe.example.com run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  grep -qx 'secret set AUR_SSH_KEY -R test/repo' "$TEST_TMPDIR/gh.args"
+}
+
 @test "setup secrets: sets nothing through gh when GitHub refuses its login" {
   write_full_config ""
   log_gh_calls
@@ -1677,6 +1694,17 @@ EOF
   [[ "$output" == *"Secrets: 2/3 configured"* ]]
   [[ "$output" == *"Issues: off"* ]]
   [[ "$output" == *"2 issue(s) found."* ]]
+}
+
+@test "setup verify: checks the repository on github.com when GH_HOST names another host" {
+  write_full_config ""
+  gh_of_github_alone
+
+  GH_HOST=ghe.example.com GH_SECRETS=$'AUR_SSH_KEY\t2026-03-26\nAUR_GIT_NAME\t2026-03-26' GH_HAS_ISSUES=false \
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Secrets: 2/3 configured"* ]]
+  [[ "$output" == *"Issues: off"* ]]
 }
 
 @test "setup verify: a login that GitHub refuses is an issue" {

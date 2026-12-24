@@ -241,8 +241,10 @@ check_published() {
 attested=" "
 check_attested() {
   local archive="aurtomator-${1#v}.tar.gz" dir out version rc=0
+  # GH_HOST of the user can name another default host for gh
+  local -x GH_HOST=github.com
   [[ "$attested" != *" $1 "* ]] || return 0
-  if ! command -v gh >/dev/null || ! gh auth token --hostname github.com >/dev/null 2>&1; then
+  if ! command -v gh >/dev/null || ! gh auth token >/dev/null 2>&1; then
     if [[ "${3:-}" != api ]]; then
       echo "Warning: the attestation of the release $1 of $repo stays unchecked without the GitHub CLI 'gh' and a login or GITHUB_TOKEN" >&2
       return 0
