@@ -137,9 +137,9 @@ log_info "Cloning AUR repo: $PKG_NAME"
 aur_clone "ssh://aur@aur.archlinux.org/${PKG_NAME}.git" "$aur_dir" --no-checkout || exit 1
 aur_reanchor "$aur_dir" --no-checkout
 
-# End as an update whose AUR repo has another head than the jobs before publish found
+# End as an update whose AUR repo has another head than the jobs before publish found, $1 or base
 aur_moved() {
-  log_warn "The AUR repo of $PKG_NAME moved from $base to $head since the update was prepared. The next run prepares it again."
+  log_warn "The AUR repo of $PKG_NAME moved from ${1:-$base} to $head since the update was prepared. The next run prepares it again."
   exit 3
 }
 
@@ -168,10 +168,13 @@ if [[ ! "$seen" =~ ^[0-9a-f]{40}$'\t'(own|other)$ ]]; then
 fi
 head_own=""
 [[ "$seen" != *$'\t'own ]] || head_own=1
-if [[ "$head" != "${seen%$'\t'*}" ]]; then
-  # Commits right on that head with the prepared files by the author of the runs are the push of an earlier attempt
+seen=${seen%$'\t'*}
+if [[ "$head" != "$seen" ]]; then
+  # Commits right on that head with the prepared files by the author of the runs are the push of an earlier attempt.
+  # Runs push on base alone, and prepare can write any commit there, so base has to be the head that verify found.
+  [[ "$base" == "$seen" ]] || aur_moved "$seen"
   parent=$(git -C "$aur_dir" rev-parse -q --verify "$head^") || parent=""
-  [[ "$parent" == "${seen%$'\t'*}" ]] || aur_moved
+  [[ "$parent" == "$seen" ]] || aur_moved
   by_author=$(aur_by_author "$aur_dir" "$head") || exit 1
   [[ -n "$by_author" ]] || aur_moved
   [[ -z "$head_own" ]] || others=""

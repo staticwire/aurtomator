@@ -2637,6 +2637,77 @@ push_empty() {
   [ ! -e "$TEST_TMPDIR/gpg-calls" ]
 }
 
+# Helper: unsigned head FORGED by the author name of the runs, pushed after verify with the files $1: old, between
+# (at 1.0.5) or prepared; base names it, or with $2 an older commit that holds its demo.install
+setup_forged_head() {
+  local work="$TEST_TMPDIR/aur-work-demo" dir older=""
+  setup_verify
+  make_own_key
+  for dir in "$PREPARED" "$work"; do
+    sed -i "s/^license=.*/&\ninstall=demo.install/" "$dir/PKGBUILD"
+    sed -i "s/^\tlicense = .*/&\n\tinstall = demo.install/" "$dir/.SRCINFO"
+  done
+  echo "# install" >"$work/demo.install"
+  commit_aur_state "Add an install file"
+  push_empty aurtomator "1.0.0-2 release from github-release" "$OWN_FPR"
+  cp "$work/PKGBUILD" "$TEST_TMPDIR/old.PKGBUILD"
+  cp "$work/.SRCINFO" "$TEST_TMPDIR/old.SRCINFO"
+  if [[ -n "${2:-}" ]]; then
+    echo "# forged" >"$work/demo.install"
+    commit_aur_state "Change the install file"
+    older=$(<"$PREPARED/base")
+    echo "# install" >"$work/demo.install"
+  fi
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  commit_aur_state "Update to 1.1.0"
+  if [[ "$1" != prepared ]]; then
+    cp "$TEST_TMPDIR/old.PKGBUILD" "$work/PKGBUILD"
+    cp "$TEST_TMPDIR/old.SRCINFO" "$work/.SRCINFO"
+  fi
+  if [[ "$1" == between ]]; then
+    sed -i "s/^pkgver=.*/pkgver=1.0.5/; s/^pkgrel=.*/pkgrel=1/" "$work/PKGBUILD"
+    sed -i "s/1\.0\.0/1.0.5/; s/pkgrel = .*/pkgrel = 1/" "$work/.SRCINFO"
+  fi
+  echo "# forged" >"$work/demo.install"
+  git -C "$work" add -A
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q -m "1.1.0 release from github-release"
+  FORGED=$(git -C "$work" rev-parse HEAD)
+  echo "${older:-$FORGED}" >"$PREPARED/base"
+  GPG_KEY_ID="$OWN_FPR" "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+# Helper: publish-pkg.sh with signing defers to the next run, which reads the signatures again
+defers_forged_head() {
+  GPG_KEY_ID="$OWN_FPR" run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  echo "status $status, current $(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current), forged $FORGED, AUR head $(git -C "$AUR_REMOTE" log -1 --format='%H %an %s')"
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$FORGED" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+  [ "$status" -eq 3 ]
+}
+
+@test "publish-pkg: defers when base names a forged own head that verify did not see" {
+  setup_forged_head old
+  defers_forged_head
+}
+
+@test "publish-pkg: takes no version from a forged own head that verify did not see" {
+  setup_forged_head between
+  defers_forged_head
+}
+
+@test "publish-pkg: takes no forged head with the prepared files as the push of an earlier attempt" {
+  setup_forged_head prepared
+  defers_forged_head
+}
+
+# The tree of the forged head is that of base with the prepared files
+@test "publish-pkg: takes no forged head on another commit than base as the push of an earlier attempt" {
+  setup_forged_head prepared older
+  defers_forged_head
+}
+
 # === PKGBUILD code runs in prepare alone ===
 
 # Helper: setup_publish with the canary of add_canary in the AUR PKGBUILD and the prepared one,
