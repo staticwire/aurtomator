@@ -198,10 +198,11 @@ aur_signers() {
     fi
   fi
   [[ -n "${GPG_KEY_ID:-}" ]] || return 0
-  own=$(gpg --batch --no-tty --with-colons --list-keys -- "$GPG_KEY_ID" 2>/dev/null |
+  # gpg.conf stays out: a keyring in it can list the key twice, and gpg stops at an option it does not know
+  own=$(gpg --no-options --batch --no-tty --with-colons --list-keys -- "$GPG_KEY_ID" 2>/dev/null |
     awk -F: '$1 == "pub" { keys++; want = 1; next } $1 == "fpr" && want { fpr = $10; want = 0 }
       END { if (keys == 1) print fpr }')
-  if [[ -z "$own" ]] || ! gpg --batch --no-tty --armor --export -- "$own" >"$1.own" ||
+  if [[ -z "$own" ]] || ! gpg --no-options --batch --no-tty --armor --export -- "$own" >"$1.own" ||
     ! pgp_take "$1" "$own" "$1.own" "$1.scratch" export-clean; then
     log_warn "The keyring holds no one public key of GPG_KEY_ID $GPG_KEY_ID, so the AUR author marks own commits"
     return 0

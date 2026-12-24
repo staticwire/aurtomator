@@ -14,6 +14,7 @@ setup() {
   cat >"$MOCK_DIR/gpg" <<'MOCKEOF'
 #!/usr/bin/env bash
 echo "$*" >>"$TEST_TMPDIR/gpg.args"
+[[ "${1:-}" != --no-options ]] || shift
 if [[ "$*" == *"--list-packets"* ]]; then
   if grep -q mocked; then
     printf ':secret key packet:\n\tgnu-dummy, algo: 0, simple checksum, hash: 0\n\tkeyid: ABCDEF1234567890\n'
@@ -422,7 +423,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 5B00000000000002 --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
-  grep -qx -- '--batch --pinentry-mode error --sign --local-user 5B00000000000002!' "$TEST_TMPDIR/gpg.args"
+  grep -qx -- '--no-options --batch --pinentry-mode error --sign --local-user 5B00000000000002!' "$TEST_TMPDIR/gpg.args"
 }
 
 @test "setup gpg: refuses a primary key" {

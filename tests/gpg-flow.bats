@@ -356,14 +356,13 @@ EOF
   grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
 }
 
-# local-user in gpg.conf adds its key to each signature, and keyring there can hold the public key
+# local-user in gpg.conf adds its key to each signature, and gpg stops at an option that it does not know
 @test "setup gpg: takes a subkey without a passphrase under any gpg.conf" {
   echo "local-user withpass@test" >"$GNUPGHOME/gpg.conf"
   run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
-  mv "$GNUPGHOME/pubring.kbx" "$GNUPGHOME/own.kbx"
-  printf '%s\n' no-default-keyring "keyring $GNUPGHOME/own.kbx" >"$GNUPGHOME/gpg.conf"
+  echo no-such-option >"$GNUPGHOME/gpg.conf"
   run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
@@ -400,7 +399,7 @@ EOF
 
 # gpg exports a subkey on a smartcard as a stub that names the card
 @test "setup.sh gpg_export_is_subkey: takes the subkey itself and refuses the stub of one on a smartcard" {
-  sed -n '/^gpg_export_is_subkey()/,/^}/p' "$TEST_TMPDIR/scripts/setup.sh" >"$TEST_TMPDIR/function.sh"
+  sed -nE '/^(user_gpg|gpg_export_is_subkey)\(\)/,/^}/p' "$TEST_TMPDIR/scripts/setup.sh" >"$TEST_TMPDIR/function.sh"
   source "$TEST_TMPDIR/function.sh"
   gpg --batch --export-secret-subkeys "$NOPASS_SUBKEY_ID!" >"$TEST_TMPDIR/own"
   run gpg_export_is_subkey <"$TEST_TMPDIR/own"
@@ -1083,6 +1082,28 @@ EOF
   [ -z "$output" ]
 }
 
+# Helper: succeeds when a commit that GPG_KEY_ID signed under another author name is own with line $1 in gpg.conf
+own_head_with_gpg_conf() {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  stage_aur_update
+  GIT_AUTHOR_NAME=Old GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  echo "$1" >"$GNUPGHOME/gpg.conf"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_log "$AUR_DIR" HEAD "$TEST_TMPDIR/signers" "$TEST_TMPDIR/none"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\town'* ]]
+}
+
+@test "aur_log: takes a commit of GPG_KEY_ID as own when gpg.conf names a second keyring with the key" {
+  mkdir -m 0700 "$TEST_TMPDIR/make-ring"
+  gpg --batch --export "$NOPASS_MASTER_ID" | gpg --homedir "$TEST_TMPDIR/make-ring" --batch --import 2>/dev/null
+  own_head_with_gpg_conf "keyring $TEST_TMPDIR/make-ring/pubring.kbx"
+}
+
+@test "aur_log: takes a commit of GPG_KEY_ID as own when gpg refuses gpg.conf" {
+  own_head_with_gpg_conf no-such-option
+}
+
 # === setup.sh GPG step with real keys ===
 
 @test "gpg-real: setup.sh refuses a master key" {
@@ -1238,6 +1259,14 @@ EOF
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [[ "$output" == *"GPG: cannot sign with $id"* ]]
   [[ "$output" != *"GPG: signing works"* ]]
+}
+
+@test "gpg-real: setup.sh verify signs with the saved subkey when gpg.conf names a key with a passphrase" {
+  echo "pinentry-program /usr/bin/false" >>"$GNUPGHOME/gpg-agent.conf"
+  echo "local-user withpass@test" >"$GNUPGHOME/gpg.conf"
+  write_gpg_config "$NOPASS_SUBKEY_ID"
+  run_setup verify --non-interactive
+  [[ "$output" == *"GPG: signing works with $NOPASS_SUBKEY_ID"* ]]
 }
 
 @test "gpg-real: setup.sh rejects nonexistent key" {
