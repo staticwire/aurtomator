@@ -499,6 +499,31 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "setup secrets: ends the login check of a GitHub that gives no answer" {
+  local call
+  write_full_config
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.args"\n[[ "$1 $2" != "$GH_STALL" ]] || exec sleep 10\nexec "%s/gh-mock" "$@"\n' \
+    "$TEST_TMPDIR" "$MOCK_DIR" >"$MOCK_DIR/gh"
+  # The time limit of 20 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#20/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/gh" "$MOCK_DIR/timeout"
+  for call in "api rate_limit" "api user"; do
+    : >"$TEST_TMPDIR/gh.args"
+    SECONDS=0
+    GH_STALL="$call" run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+    [ "$SECONDS" -lt 8 ]
+    [ "$status" -eq 0 ]
+    grep -q "^$call" "$TEST_TMPDIR/gh.args"
+    # Without a login check no secret is set, and without the name of the login all are
+    if [[ "$call" == "api rate_limit" ]]; then
+      run ! grep -q '^secret set ' "$TEST_TMPDIR/gh.args"
+    else
+      [ "$(grep -c '^secret set ' "$TEST_TMPDIR/gh.args")" -eq 3 ]
+    fi
+  done
+}
+
 @test "setup ssh: expands tilde in path" {
   # Create real key in fake home
   mkdir -p "$TEST_TMPDIR/fakehome/keys"

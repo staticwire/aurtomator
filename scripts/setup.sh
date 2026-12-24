@@ -568,16 +568,21 @@ setup_secrets() {
     check_gpg_key || return 1
   fi
 
-  local has_gh=false
+  local has_gh=false login_rc=0
   # Any login that GitHub takes can read its rate limit, and gh auth status fails for a bad login of any host
-  if command -v gh &>/dev/null && gh api rate_limit --silent &>/dev/null; then
+  command -v gh &>/dev/null && gh_read api rate_limit --silent &>/dev/null || login_rc=$?
+  if ((login_rc == 0)); then
     has_gh=true
     local gh_user
     # gh prints the body of an error answer on stdout
-    gh_user=$(gh api user --jq '.login' 2>/dev/null) || gh_user="unknown"
+    gh_user=$(gh_read api user --jq '.login' 2>/dev/null) || gh_user="unknown"
     ok "gh CLI authenticated ($gh_user)"
   else
-    warn "gh CLI not available or not authenticated"
+    if ((login_rc == 124)); then
+      warn "GitHub did not answer gh within 20 seconds"
+    else
+      warn "gh CLI not available or not authenticated"
+    fi
     warn "Set the secrets manually"
   fi
 
