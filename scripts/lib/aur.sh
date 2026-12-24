@@ -44,6 +44,19 @@ aur_request_url() {
   fi
 }
 
+# Set HTTPS_REMOTE and HTTPS_OPTIONS for AUR URL $1 as https_remote does when an insteadOf of the user sends it to
+# ssh, where a public read would need a login. Other rewrites stay, and so does an ssh URL.
+aur_https_remote() {
+  local url
+  HTTPS_REMOTE=$1 HTTPS_OPTIONS=()
+  [[ "$1" == https://* ]] || return 0
+  url=$(git ls-remote --get-url "$1" 2>/dev/null) || return 0
+  # An address with no scheme that is no path is host:path of ssh
+  if [[ "$url" =~ ^(git\+)?ssh(\+git)?:// || ("$url" != *://* && "$url" == *:* && "$url" != /*) ]]; then
+    https_remote "$1"
+  fi
+}
+
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts AURTOMATOR_RETRY_DELAY
 # seconds apart. The variables that end a stall win over the http section of the user.
 aur_clone() {
@@ -57,11 +70,15 @@ aur_clone() {
   done
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   request_url=$(aur_request_url "$1") || return 1
+  aur_https_remote "$1"
   git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git -c credential.helper= clone -q --template= --origin origin "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
+      git -c credential.helper= "${HTTPS_OPTIONS[@]}" clone -q --template= --origin origin "${no_hooks[@]}" "${@:3}" \
+      "$HTTPS_REMOTE" "$2"; then
       request_end
+      # The name that stands for the URL means nothing to git without the options
+      ((${#HTTPS_OPTIONS[@]} == 0)) || git -C "$2" remote set-url origin "$1" || return 1
       return 0
     fi
     if [[ "$attempt" -eq 3 ]]; then
@@ -79,9 +96,10 @@ aur_clone() {
 # Stalls of a minute end the request, as they end a listing of tags.
 aur_head() {
   local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
+  aur_https_remote "$url"
   git_request_begin "$url" || return 1
   refs=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-    git -c credential.helper= ls-remote "$url" refs/heads/master) || rc=$?
+    git -c credential.helper= "${HTTPS_OPTIONS[@]}" ls-remote "$HTTPS_REMOTE" refs/heads/master) || rc=$?
   request_end "$rc"
   ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"

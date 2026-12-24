@@ -2677,6 +2677,7 @@ MOCKGIT
   keep_host_memory
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ " $* " != *" --get-url "* ]] || exec /usr/bin/git "$@"
 request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
 printf '%s|%s|%s %s %s\n' "$*" "$request" "${GIT_TERMINAL_PROMPT-}" "${GIT_HTTP_LOW_SPEED_LIMIT-}" \
   "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"

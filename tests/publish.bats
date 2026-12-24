@@ -9359,6 +9359,65 @@ make_staged_aur_clone() {
   [ "$(git -C "$TEST_TMPDIR/src.git" log -1 --format=%s master)" = "2 release from test" ]
 }
 
+# Helper: git that serves $TEST_TMPDIR/src.git for the AUR over https alone, and logs to git.urls the address
+# to which the git config of the user sends each clone and listing
+https_aur_git() {
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+all=("$@") opts=()
+while [[ "${1:-}" == -c || "${1:-}" == --config-env=* ]]; do
+  opts+=("$1")
+  if [[ "$1" == -c ]]; then
+    opts+=("$2")
+    shift
+  fi
+  shift
+done
+case "${1:-} ${2:-}" in
+  "ls-remote --get-url") exec /usr/bin/git "${all[@]}" ;;
+  "clone "*) url=${*: -2:1} ;;
+  "ls-remote "*) url=$2 ;;
+  *) exec /usr/bin/git "${all[@]}" ;;
+esac
+url=$(/usr/bin/git "${opts[@]}" ls-remote --get-url "$url") || exit 128
+echo "$url" >>"$TEST_TMPDIR/git.urls"
+[[ "$url" == https://aur.archlinux.org/demo.git ]] || exit 128
+if [[ "$1" == clone ]]; then
+  exec /usr/bin/git clone "${@:2:$#-3}" "file://$TEST_TMPDIR/src.git" "${@: -1}"
+fi
+exec /usr/bin/git ls-remote "file://$TEST_TMPDIR/src.git" "${@:3}"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  hash -r
+}
+
+@test "aur_clone: reads the AUR over https past an insteadOf of the user to ssh" {
+  local base prefix
+  make_staged_aur_clone src
+  https_aur_git
+  for base in ssh://aur@aur.archlinux.org/ aur@aur.archlinux.org: ssh://aur@aur.archlinux.org/demo.git; do
+    # insteadOf can hold the whole address too
+    prefix=https://aur.archlinux.org/
+    [[ "$base" != *demo.git ]] || prefix+=demo.git
+    git config --global "url.$base.insteadOf" "$prefix"
+    AURTOMATOR_RETRY_DELAY=0 run aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/clone-${#base}" --no-checkout
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = https://aur.archlinux.org/demo.git ]
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_TMPDIR/clone-${#base}" config remote.origin.url)" = https://aur.archlinux.org/demo.git ]
+    git config --global --remove-section "url.$base"
+  done
+}
+
+@test "aur_head: reads the AUR over https past an insteadOf of the user to ssh" {
+  make_staged_aur_clone src
+  https_aur_git
+  git config --global url.ssh://aur@aur.archlinux.org/.insteadOf https://aur.archlinux.org/
+  run aur_head demo
+  [ "$(cat "$TEST_TMPDIR/git.urls")" = https://aur.archlinux.org/demo.git ]
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/src.git" rev-parse master)" ]
+}
+
 @test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
   make_staged_aur_clone aur
   git config --global author.name "Work Name"
