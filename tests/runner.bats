@@ -752,6 +752,22 @@ shape() {
   grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$TIP # v1.1.0" "$REPO/.github/workflows/check-updates.yml"
 }
 
+@test "runner: pin ends a gh that gets no answer" {
+  local call
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" != "${GH_STALL:-}" ]] || exec sleep 10\nexec "%s/gh-mock" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  # The time limit of 60 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#60/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/gh" "$MOCK_DIR/timeout"
+  for call in "release download" "attestation verify"; do
+    SECONDS=0
+    GH_STALL="$call" run "$REPO/aurtomator.sh" pin v1.1.0
+    [ "$SECONDS" -lt 8 ]
+    [ "$status" -eq 1 ]
+    grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED # v1.0.0" "$REPO/.github/workflows/check-updates.yml"
+  done
+}
+
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {
   run env PATH="$(path_without_gh)" GITHUB_TOKEN=secret "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
