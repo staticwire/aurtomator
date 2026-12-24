@@ -283,21 +283,40 @@ gpg_signing_secret() {
   printf '%s\n%s\n' "$1" "$public"
 }
 
+# Print GPG_SIGNING_KEY for the signing subkey GPG_KEY_ID; prints the reason on stderr and fails otherwise
+gpg_subkey_secret() {
+  local secret
+  # "!" exports this subkey alone, without the other secret subkeys
+  secret=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || secret=""
+  if [[ -z "$secret" ]]; then
+    fail "GPG_SIGNING_KEY: gpg exports no secret of subkey $GPG_KEY_ID" >&2
+  elif ! gpg_export_is_subkey <<<"$secret"; then
+    fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone" >&2
+  elif ! gpg_signing_secret "$secret"; then
+    fail "GPG_SIGNING_KEY: gpg exports no public key of $GPG_KEY_ID" >&2
+  else
+    return 0
+  fi
+  return 1
+}
+
 # Key IDs, long or short, and fingerprints name the primary key when the fingerprint of the
 # primary key ends with them, or starts with them for v5 keys, whose fingerprints have 64 digits
 # Args: $1=key id
 gpg_is_primary_key() {
-  local id="${1#0x}" fpr
-  fpr=$(gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
-    awk -F: '$1 == "fpr" { print $10; exit }')
-  fpr=${fpr^^}
+  local id="${1#0x}" fpr fprs
+  # An ID can name the primary key of one key and a subkey of another
+  fprs=$(gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
+    awk -F: '$1 == "sec" { want = 1; next } $1 == "fpr" && want { print toupper($10); want = 0 }')
   id=${id^^}
-  [[ -n "$fpr" ]] || return 1
-  if ((${#fpr} == 64)); then
-    [[ "$fpr" == "$id"* ]]
-  else
-    [[ "$fpr" == *"$id" ]]
-  fi
+  while IFS= read -r fpr; do
+    if ((${#fpr} == 64)); then
+      [[ "$fpr" != "$id"* ]] || return 0
+    elif [[ -n "$fpr" && "$fpr" == *"$id" ]]; then
+      return 0
+    fi
+  done <<<"$fprs"
+  return 1
 }
 
 # gpg also takes e-mail addresses, names and IDs with !, which can select the primary key
@@ -626,14 +645,10 @@ setup_secrets() {
         failed=true
       fi
     elif [[ "$gpg_source" == "key" ]]; then
-      # "!" exports this subkey alone, without the other secret subkeys
       local signing_key
-      signing_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || signing_key=""
-      if [[ -n "$signing_key" ]] && ! gpg_export_is_subkey <<<"$signing_key"; then
-        fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone"
+      if ! signing_key=$(gpg_subkey_secret); then
         failed=true
-      elif signing_key=$(gpg_signing_secret "$signing_key") &&
-        echo "$signing_key" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
+      elif echo "$signing_key" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
         ok "GPG_SIGNING_KEY"
       else
         fail "GPG_SIGNING_KEY"
@@ -659,10 +674,8 @@ setup_secrets() {
       key_file=$(mktemp -t GPG_SIGNING_KEY.XXXXXX) || return 1
       if [[ "$gpg_source" == "copy" ]]; then
         printf '%s\n' "$GPG_CLEAN_KEY" >"$key_file"
-      elif ! signing_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) ||
-        ! gpg_export_is_subkey <<<"$signing_key" || ! signing_key=$(gpg_signing_secret "$signing_key"); then
+      elif ! signing_key=$(gpg_subkey_secret); then
         rm -f "$key_file"
-        fail "GPG_SIGNING_KEY: the export is not the secret of subkey $GPG_KEY_ID alone"
         return 1
       else
         printf '%s\n' "$signing_key" >"$key_file"

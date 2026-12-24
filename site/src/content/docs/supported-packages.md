@@ -68,6 +68,8 @@ When the keyservers add to the AUR copy, or the repository has no copy, the push
 
 Packages with `validpgpkeys` for which aurtomator skips `updpkgsums`, see [Packages with VCS checksums](#packages-with-vcs-checksums-skip), get their signed git tags checked through a fetch of the tag without file contents, over HTTPS alone. In these packages other `?signed` sources, at a commit, a branch or the default branch, stop the update, and so do signature files: `updpkgsums` gives their sources real checksums, and the PKGBUILD pushed with them gets the check above.
 
+`use-keyboxd` in `/etc/gnupg/common.conf` is not supported: the update then stops with `gpg cannot use its keyring, see its error above`. In `~/.gnupg/common.conf` the option does not reach this check, which uses keyrings of its own.
+
 ### Other tag formats, dashes and fixed text
 
 `tag_version_regex` reads the version from tags such as `0.1.8-stable`, `release-v2.3.0` or `app/v1.5.0`, see [github-release](/strategies/#github-release). `pkgver_dash` stands for the dash of versions such as `1.9.0-1`, and `pkgver_format` for fixed text around the upstream version, such as `4.4215` for build `4215`, see [Package YAML](/package-yaml/). The PKGBUILD turns the form back where source URLs need it, as `${pkgver//_/-}` or `${pkgver#4.}` do.

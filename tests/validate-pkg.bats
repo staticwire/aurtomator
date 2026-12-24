@@ -2022,6 +2022,18 @@ refused_entry() {
   [[ "$output" != *"maintainers/d"* ]]
 }
 
+@test "validate --maintainers: leaves no temporary directory when gpg cannot use the keyring" {
+  local temp="$BATS_TEST_TMPDIR/temp"
+  mkdir "$temp" "$TEST_TMPDIR/maintainers"
+  cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 2' >"$MOCK_DIR/gpg"
+  chmod +x "$MOCK_DIR/gpg"
+  TMPDIR="$temp" run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gpg cannot use its keyring"* ]]
+  [ -z "$(ls -A "$temp")" ]
+}
+
 # validate.yml runs these as root, and gpg reads the keys of maintainers/ as builder alone
 @test "validate --all and --changed: read no file of maintainers/" {
   local list="$BATS_TEST_TMPDIR/changed"

@@ -1569,7 +1569,11 @@ check_maintainers() {
     return 0
   fi
   ring=$(mktemp -d)
-  _pgp_ring "$ring/pgp" || exit 1
+  if ! _pgp_ring "$ring/pgp"; then
+    pgp_end "$ring/pgp"
+    rm -rf -- "$ring"
+    exit 1
+  fi
   for path in "${paths[@]}"; do
     why=$(aur_maintainer_key "$ring/pgp" "$path") && continue
     entry=${path##*/}
