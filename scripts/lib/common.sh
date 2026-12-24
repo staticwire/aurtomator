@@ -1219,12 +1219,16 @@ remote_tags() {
 # the environment, hidden from ps, after the GIT_CONFIG_COUNT keys, so insteadOf and proxy of the user stay.
 github_tags() {
   (
+    local n=${GIT_CONFIG_COUNT:-0} basic header=""
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-      local n=${GIT_CONFIG_COUNT:-0} basic
       if [[ ! "$n" =~ ^[0-9]+$ ]]; then
         echo "GIT_CONFIG_COUNT is no number: $n" >&2
         return 1
       fi
+      header=$(git config --get-urlmatch http.extraHeader "https://github.com/$1.git") || header=""
+    fi
+    # git sends each extraHeader, so the token stays out beside an Authorization header of the user
+    if [[ -n "${GITHUB_TOKEN:-}" && "${header,,}" != authorization:* ]]; then
       basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0) || return 1
       export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/.extraHeader"
       export "GIT_CONFIG_VALUE_$((10#$n))=Authorization: Basic $basic" GIT_CONFIG_COUNT=$((10#$n + 1))

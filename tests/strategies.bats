@@ -512,6 +512,21 @@ local_github_repo() {
   grep -qx "GIT_CONFIG_VALUE_1=Authorization: Basic $basic" "$TEST_TMPDIR/git.env"
 }
 
+@test "github-tag: gives git one Authorization header beside the extraHeader of the user for GitHub" {
+  local line
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  git config --global http.https://github.com/.extraHeader "Authorization: Basic dXNlcjp1c2Vy"
+  GITHUB_TOKEN=standin-token run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "2.0.0" ]
+  # The config that git of the listing had: it sends each value of the key as a header
+  while IFS= read -r line; do
+    export "${line?}"
+  done <"$TEST_TMPDIR/ls-remote.env"
+  [ "$(/usr/bin/git config --get-all http.https://github.com/.extraHeader)" = "Authorization: Basic dXNlcjp1c2Vy" ]
+}
+
 @test "github-tag: runs no git when GIT_CONFIG_COUNT is not decimal digits" {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
