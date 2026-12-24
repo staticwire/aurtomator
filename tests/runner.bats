@@ -1572,6 +1572,55 @@ commit_pins() {
   [ "${#lines[@]}" -eq 4 ]
 }
 
+# A checkout with a filter, such as a sparse one, holds the trees of the base branch without the files
+# that differ, and git fetches a file when it reads it
+@test "runner: check-pins of a pull request stops when it cannot read a workflow of the base branch" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git -C "$REPO" config uploadpack.allowAnySHA1InWant true
+  git clone -q --filter=blob:none --depth 2 "file://$REPO" "$partial"
+  git -C "$partial" remote set-url origin "file://$TEST_TMPDIR/gone"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"# v1.0.0"* ]]
+  git -C "$partial" remote set-url origin "file://$REPO"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [ "$output" = ".github/workflows/check-updates.yml moves the pin of staticwire/aurtomator from v1.1.0 of the base branch back to v1.0.0; pull requests move pins forward alone" ]
+}
+
+@test "runner: check-pins of a pull request ends a read of a base workflow that gets no answer" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git clone -q --filter=blob:none --depth 2 "file://$REPO" "$partial"
+  start_silent_server
+  git -C "$partial" remote set-url origin "http://127.0.0.1:$SILENT_PORT/repo"
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+[[ "${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  GITHUB_EVENT_NAME=pull_request run timeout 10 "$partial/aurtomator.sh" check-pins
+  kill "$SILENT_PID"
+  [ "$status" -eq 1 ]
+}
+
+@test "runner: check-pins passes a pull request that adds a workflow" {
+  git -C "$REPO" init -q
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
+  template_workflows "$PINNED" v1.0.0
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m head
+  GITHUB_EVENT_NAME=pull_request run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
 # The pins job of older templates checks out the merge commit alone, and GitHub serves its
 # parents by its SHA
 @test "runner: check-pins fetches the base of a pull request that the checkout lacks" {

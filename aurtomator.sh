@@ -375,13 +375,14 @@ if [[ "${1:-}" == check-pins ]]; then
   cd "$root"
   use_re='^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+([^[:space:]]+)'
   release_re='#[[:space:]]*(v[0-9]+[.][0-9]+[.][0-9]+)'
+  # The time limit of a stall holds for the reads of the base branch too, which fetch what the checkout lacks
+  export GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
   # The merge commit of a pull request has the base branch as its first parent, which a checkout
   # of one commit leaves out and GitHub serves by the SHA of the merge commit
   base=""
   if [[ "${GITHUB_EVENT_NAME:-}" == pull_request* ]] && ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
     if merge=$(git rev-parse HEAD); then
-      GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-        git fetch -q --no-tags --depth=2 origin "$merge" 2>/dev/null || true
+      git fetch -q --no-tags --depth=2 origin "$merge" 2>/dev/null || true
     fi
     if ! base=$(git rev-parse --verify -q 'HEAD^1^{commit}' 2>/dev/null); then
       echo "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" >&2
@@ -398,8 +399,14 @@ if [[ "${1:-}" == check-pins ]]; then
     # The newest release that the base branch pins in this file
     base_release=""
     if [[ -n "$base" ]]; then
-      base_release=$(git show "$base:$file" 2>/dev/null |
-        grep -oiE "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+${repo}[^@[:space:]]*@[0-9a-f]{40}[[:space:]]+${release_re}" |
+      # git fetches a file that the filter of a partial clone left out when it reads the file
+      base_text=""
+      if ! base_entry=$(git ls-tree --full-tree "$base" -- "$file") ||
+        { [[ -n "$base_entry" ]] && ! base_text=$(git show "$base:$file"); }; then
+        echo "git could not read '$file' of the base branch, so 'check-pins' cannot compare its pins" >&2
+        exit 1
+      fi
+      base_release=$(grep -oiE "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+${repo}[^@[:space:]]*@[0-9a-f]{40}[[:space:]]+${release_re}" <<<"$base_text" |
         grep -oE 'v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n 1) || base_release=""
     fi
     check_shape "$file"
