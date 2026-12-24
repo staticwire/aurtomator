@@ -140,7 +140,7 @@ _git_full_fetch() {
 _git_source_sum() {
   local entry="$1" url="${1#*::}" name fragment="" ref dir sum refspec left size rc=0
   local -a fetch
-  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/etc/makepkg.d/gitconfig
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/etc/makepkg.d/gitconfig GIT_CONFIG_COUNT=0 GIT_CONFIG_PARAMETERS=''
   url="${url#git+}"
   if [[ "$url" == *#* ]]; then
     fragment="${url#*#}"

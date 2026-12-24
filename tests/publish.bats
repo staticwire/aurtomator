@@ -3509,8 +3509,11 @@ use_source() {
   git clone -q --bare "$work" "$TEST_TMPDIR/upstream.git"
   use_source "git+https://example.com/demo.git#commit=$GIT_COMMIT"
   sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 \
-    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-v2"
+  printf '#!/usr/bin/env bash\nGIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 exec "%s/git-v2" "$@"\n' \
+    "$MOCK_DIR" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
 }
@@ -3757,6 +3760,31 @@ EOF
   [ "$status" -eq 0 ]
   [ "$output" = "$GIT_SUM" ]
   [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
+}
+
+# Helper: the checksum of a git source with git config key $1 set to $2 in the environment of the user
+sum_with_config() {
+  setup_verify
+  make_upstream
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$1" GIT_CONFIG_VALUE_0="$2" run _git_source_sum \
+    "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+}
+
+@test "_git_source_sum: reads no insteadOf of the user from GIT_CONFIG_COUNT" {
+  sum_with_config url.file:///nonexistent/.insteadOf file://
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+}
+
+@test "_git_source_sum: runs no hook that GIT_CONFIG_COUNT names" {
+  mkdir "$TEST_TMPDIR/hooks"
+  printf '#!/bin/sh\nexit 1\n' >"$TEST_TMPDIR/hooks/reference-transaction"
+  chmod +x "$TEST_TMPDIR/hooks/reference-transaction"
+  sum_with_config core.hooksPath "$TEST_TMPDIR/hooks"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
 }
 
 @test "_git_source_sum: fetches a SHA-1 repository under a SHA-256 default of the user" {
