@@ -10932,8 +10932,15 @@ check_text_commit() {
     check_text_commit 1.0+abc1234 1.0+def5678 "$commit"
     [ "$status" -eq 0 ]
   done
-  # A longer hash of the same commit
+  # A longer and a shorter hash of the same commit
   check_text_commit 1.0+abc1234 1.1+abc1234d abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 0 ]
+  check_text_commit 1.0+abc1234d 1.1+abc1234 abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 0 ]
+}
+
+@test "check_prepared_srcinfo: keeps a SHA-256 checksum that starts with the old hash" {
+  check_text_commit 1.0+abc1234 1.0+def5678 "abc1234$(printf '%057d' 0)"
   [ "$status" -eq 0 ]
 }
 
