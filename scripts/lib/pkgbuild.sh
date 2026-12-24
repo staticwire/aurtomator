@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
 #
-# pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but warn_maintainer_line and
-# warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
+# pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but makepkg_conf_silent,
+# warn_maintainer_line and warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
+
+# Fails when a makepkg.conf prints text, which makepkg writes into .SRCINFO and into the checksums for updpkgsums
+makepkg_conf_silent() {
+  local out
+  out=$(bash -c "set +eu; source /usr/share/makepkg/util/config.sh && load_makepkg_config" 2>/dev/null) || true
+  [[ -n "$out" ]] || return 0
+  log_err "'makepkg.conf' prints text that would go into 'PKGBUILD' and '.SRCINFO': ${out%%$'\n'*}"
+  return 1
+}
 
 # Run bash script $2 with PKGBUILD $1 as its $1 and $3... after it, under what makepkg sets before it sources
-# the file: its directory, startdir and the settings of makepkg.conf, such as CARCH
+# the file: its directory, startdir and the settings of makepkg.conf, such as CARCH, without the text that one prints
 with_pkgbuild() {
   (cd -P -- "$(dirname -- "$1")" && startdir=$PWD bash -c '
     set +eu
-    source /usr/share/makepkg/util/config.sh && load_makepkg_config || exit
+    source /usr/share/makepkg/util/config.sh && load_makepkg_config >&2 || exit
     '"$2" -- "./${1##*/}" "${@:3}")
 }
 

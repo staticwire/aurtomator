@@ -502,6 +502,16 @@ EOF
 }
 
 # makepkg sets startdir to the directory of the PKGBUILD
+@test "pkgbuild.sh: arch_answers asks for the sources alone when makepkg.conf prints text" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  mkdir "$TEST_TMPDIR/home"
+  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
+  printf '%s\n' pkgname=app pkgver=1 pkgrel=1 "arch=('x86_64')" "source_x86_64=('https://example.com/f')" >"$TEST_TMPDIR/PKGBUILD"
+  probe_url() { [[ "$1" == https://example.com/f ]]; }
+  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run arch_answers "$TEST_TMPDIR/PKGBUILD" x86_64
+  [ "$status" -eq 0 ]
+}
+
 @test "pkgbuild.sh: every check reads the file beside the PKGBUILD that it sources" {
   local aur="$TEST_TMPDIR/aur" file='source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")'
   source "$TEST_TMPDIR/scripts/lib.sh"

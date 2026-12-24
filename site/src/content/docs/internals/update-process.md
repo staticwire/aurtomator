@@ -30,7 +30,7 @@ check-all.sh [--update | --prepare <dir> | --verify <dir> | --publish <dir> | --
 
 ## Step-by-step
 
-1. Read `.aurtomator.conf` as data, see [Configuration file](/setup/#configuration-file). In CI, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and `GPG_KEY_ID` come from the workflow.
+1. Read `.aurtomator.conf` as data, see [Configuration file](/setup/#configuration-file). In CI, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and `GPG_KEY_ID` come from the workflow. Text that a `makepkg.conf` prints stops the update, since makepkg would write it into `PKGBUILD` and `.SRCINFO`.
 2. Clone `ssh://aur@aur.archlinux.org/<package-name>.git`, with up to 3 attempts 5 seconds apart. Attempts of the clone and of the push fail when ssh gets no connection within 30 seconds or no answer for a minute. Local runs without `AUR_SSH_KEY` or with a `GIT_SSH_COMMAND` of your own follow your ssh settings, which set no such limits by default. Clones without a PKGBUILD stop the update, and so do clones whose `.SRCINFO` holds another `pkgver` or `pkgrel` than the PKGBUILD: the AUR shows the version of `.SRCINFO`, and pushes by hand without `makepkg --printsrcinfo` leave the old one there. The message names both versions and the command that writes the file.
 3. Reset `master` to `origin/master` when the clone lands on a detached `HEAD`, so the push is a fast-forward. Then apply the rules of downgrades, version jumps and alerts with `hold: true` to the step from `pkgver` of the AUR `.SRCINFO` to the new version, since `current` lags the AUR after a push by hand. Versions they hold stop the update.
 4. Warn when the PKGBUILD has no `# Maintainer:` line.

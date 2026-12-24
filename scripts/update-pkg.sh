@@ -86,6 +86,7 @@ readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
 load_config
+makepkg_conf_silent || exit 1
 
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 

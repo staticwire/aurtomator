@@ -512,6 +512,17 @@ current: '1.0.0'"
   done
 }
 
+# makepkg writes the text into .SRCINFO and into the checksum arrays that updpkgsums takes from it
+@test "update-pkg --prepare: stops when the makepkg.conf of the user prints text" {
+  namcap_case
+  mkdir "$TEST_TMPDIR/home"
+  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
+
+  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
 @test "update-pkg --prepare: takes the findings of namcap of every package of a split PKGBUILD" {
   namcap_case
   printf '#!/usr/bin/env bash\necho "PKGBUILD (demo-a) W: Missing Maintainer tag"\necho "PKGBUILD (demo-b) I: Info"\n' >"$MOCK_DIR/namcap"
