@@ -79,9 +79,9 @@ _download_source() {
     if url_host "$1" >/dev/null; then
       request_begin "$1" || return 1
     fi
-    # Retried and with the cookie engine on, as makepkg does. The AUR copy
-    # picks the URL, so redirects stay on https and size and stalls are bounded.
-    curl -qgfsSL -b '' --retry 3 --retry-delay 3 --proto '=https' \
+    # Retried and with the cookie engine on, as makepkg does. The AUR copy picks the URL, so redirects stay
+    # on https and size and stalls are bounded, those before the end of the TLS handshake by --connect-timeout
+    curl -qgfsSL -b '' --retry 3 --retry-delay 3 --connect-timeout 60 --proto '=https' \
       --proto-redir '=https' --max-filesize "$left" --speed-limit 102400 \
       --speed-time 60 -o "$file" "$1" || rc=$?
     request_end "$rc"

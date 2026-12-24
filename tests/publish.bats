@@ -3125,6 +3125,24 @@ commit_aur_state() {
   grep -q -- " --max-filesize $((2 * 1024 * 1024 * 1024)) --speed-limit 102400 --speed-time 60 -o " "$TEST_TMPDIR/curl.args"
 }
 
+# The stall limit of curl starts after the TLS handshake
+@test "verify-pkg: ends a download from a host that takes the connection and is silent" {
+  setup_verify
+  start_silent_server
+  # The limits of 60 seconds and the retries 3 seconds apart are 1 second and one retry after 1 second here
+  cat >"$MOCK_DIR/curl" <<EOF
+#!/usr/bin/env bash
+: >"$TEST_TMPDIR/curl.ran"
+set -- "\${@/#60/1}"
+exec /usr/bin/curl "\${@/#3/1}" --connect-to "::127.0.0.1:$SILENT_PORT"
+EOF
+  run timeout 15 "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  kill "$SILENT_PID"
+  [ -e "$TEST_TMPDIR/curl.ran" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not download https://example.com/demo-1.1.0.tar.gz"* ]]
+}
+
 # Sparse files stand for the downloads of the package before this one
 @test "_source_file: gives a download what the budget of the package leaves" {
   local downloads="$TEST_TMPDIR/downloads" left
