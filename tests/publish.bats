@@ -9133,6 +9133,26 @@ make_export_clone() {
   [ ! -e "$clone/PKGBUILD" ]
 }
 
+@test "aur_reanchor: leaves the repository of a git alias that runs the script in a linked work tree" {
+  local repo="$TEST_TMPDIR/packages-repo" before
+  make_staged_aur_clone aur
+  make_staged_aur_clone packages-repo
+  git -C "$repo" -c user.name=a -c user.email=a@example.invalid commit -qm local
+  before=$(git -C "$repo" rev-parse master)
+  git -C "$repo" checkout -q -b work
+  git -C "$repo" worktree add -q --detach "$TEST_TMPDIR/linked" master
+  cat >"$TEST_TMPDIR/update.sh" <<'UPDATE'
+source "$TEST_TMPDIR/scripts/lib.sh"
+aur_clone "file://$TEST_TMPDIR/aur.git" "$TEST_TMPDIR/next" --no-checkout
+aur_reanchor "$TEST_TMPDIR/next" --no-checkout
+UPDATE
+  # git exports GIT_DIR to an alias in a linked work tree
+  run git -C "$TEST_TMPDIR/linked" -c "alias.update=!bash $TEST_TMPDIR/update.sh" update
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$repo" rev-parse master)" = "$before" ]
+  run ! git -C "$TEST_TMPDIR/linked" symbolic-ref -q HEAD
+}
+
 # === aur_others ===
 
 # Helper: commit with subject $3 to repo $TEST_TMPDIR/others as author $1 <$2>

@@ -4,6 +4,12 @@
 #
 # Usage: source "${SCRIPT_DIR}/../scripts/lib/common.sh"
 
+# git sets these for hooks and for an alias in a linked work tree, and they win over the directory of
+# git -C, so a command for a clone would work on the repository of the user
+unset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS \
+  GIT_PREFIX GIT_NAMESPACE GIT_CONFIG
+
 set -euo pipefail
 
 # The root of this checkout. The scripts and lib/version.sh read it.
