@@ -2022,16 +2022,20 @@ refused_entry() {
   [[ "$output" != *"maintainers/d"* ]]
 }
 
-@test "validate --maintainers: leaves no temporary directory when gpg cannot use the keyring" {
-  local temp="$BATS_TEST_TMPDIR/temp"
+# gpg makes a directory for its sockets outside the keyring, which gpgconf removes
+@test "validate --maintainers: leaves no directory when gpg cannot use the keyring" {
+  local temp="$BATS_TEST_TMPDIR/temp" sockets="$BATS_TEST_TMPDIR/sockets"
   mkdir "$temp" "$TEST_TMPDIR/maintainers"
   cp "$KEYS/b.asc" "$TEST_TMPDIR/maintainers/$KEY_B.asc"
-  printf '%s\n' '#!/usr/bin/env bash' 'exit 2' >"$MOCK_DIR/gpg"
-  chmod +x "$MOCK_DIR/gpg"
+  printf '%s\n' '#!/usr/bin/env bash' "mkdir -- '$sockets'" 'exit 2' >"$MOCK_DIR/gpg"
+  printf '%s\n' '#!/usr/bin/env bash' "[[ \"\$*\" != *--list-dirs* ]] || exec echo '$sockets'" \
+    "[[ \"\$*\" != *--remove-socketdir* ]] || rmdir -- '$sockets'" >"$MOCK_DIR/gpgconf"
+  chmod +x "$MOCK_DIR/gpg" "$MOCK_DIR/gpgconf"
   TMPDIR="$temp" run "$TEST_TMPDIR/scripts/validate-pkg.sh" --maintainers
   [ "$status" -eq 1 ]
   [[ "$output" == *"gpg cannot use its keyring"* ]]
   [ -z "$(ls -A "$temp")" ]
+  [ ! -e "$sockets" ]
 }
 
 # validate.yml runs these as root, and gpg reads the keys of maintainers/ as builder alone
