@@ -3,10 +3,11 @@
 # pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but makepkg_conf_silent,
 # warn_maintainer_line and warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
 
-# Fails when a makepkg.conf prints text, which makepkg writes into .SRCINFO and into the checksums for updpkgsums
+# Fails when a makepkg.conf prints text, which makepkg writes into .SRCINFO and into the checksums for updpkgsums.
+# makepkg.conf reads the path of makepkg in $0
 makepkg_conf_silent() {
   local out
-  out=$(bash -c "set +eu; source /usr/share/makepkg/util/config.sh && load_makepkg_config" 2>/dev/null) || true
+  out=$(bash -c "set +eu; source /usr/share/makepkg/util/config.sh && load_makepkg_config" /usr/bin/makepkg 2>/dev/null) || true
   [[ -n "$out" ]] || return 0
   log_err "'makepkg.conf' prints text that would go into 'PKGBUILD' and '.SRCINFO': ${out%%$'\n'*}"
   return 1

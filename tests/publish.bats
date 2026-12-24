@@ -514,13 +514,18 @@ current: '1.0.0'"
 
 # makepkg writes the text into .SRCINFO and into the checksum arrays that updpkgsums takes from it
 @test "update-pkg --prepare: stops when the makepkg.conf of the user prints text" {
+  local line
   namcap_case
   mkdir "$TEST_TMPDIR/home"
-  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
-
-  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
-  [ "$status" -eq 1 ]
-  [ ! -e "$TEST_TMPDIR/out/demo" ]
+  # Text can depend on the variables that the update sets and on the name of the program
+  for line in "echo a line" '[[ -z "${SRCDEST:-}" ]] || echo a line' '[[ -z "${BUILDDIR:-}" ]] || echo a line' \
+    '[[ "${0##*/}" != makepkg ]] || echo a line'; do
+    echo "$line" | tee "$TEST_TMPDIR/home/.makepkg.conf"
+    HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run env -u SRCDEST -u BUILDDIR \
+      "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ]
+    [ ! -e "$TEST_TMPDIR/out/demo" ]
+  done
 }
 
 @test "update-pkg --prepare: takes the findings of namcap of every package of a split PKGBUILD" {
@@ -1008,7 +1013,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/clone-urls")" = "ssh://aur@aur.archlinux.org/demo.git" ]
-  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-F|none|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: keeps the GIT_SSH_COMMAND of the user" {
@@ -1028,19 +1033,40 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
 }
 
+# Helper: an ssh whose user has the config $TEST_TMPDIR/ssh_config. ssh finds the real one by the passwd entry, so
+# the first -F stands for it, and a later one wins
+mock_ssh_config() {
+  printf '#!/usr/bin/env bash\nexec /usr/bin/ssh -F "%s" "$@"\n' "$TEST_TMPDIR/ssh_config" >"$MOCK_DIR/ssh"
+  chmod +x "$MOCK_DIR/ssh"
+}
+
 # ssh offers an agent key that ssh_config names before the key of -i, and an open shared connection takes no key
 @test "aur_git_ssh: uses no agent and no shared connection of ssh_config with AUR_SSH_KEY" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/key"
   printf '%s\n' "Host aur.archlinux.org" "IdentityAgent $TEST_TMPDIR/agent" "ControlMaster auto" \
     "ControlPath $TEST_TMPDIR/ctl" >"$TEST_TMPDIR/ssh_config"
+  mock_ssh_config
   unset GIT_SSH_COMMAND
   AUR_SSH_KEY="$TEST_TMPDIR/key" aur_git_ssh
   # ssh -G prints the settings in effect and connects to nothing
-  run --separate-stderr sh -c "$GIT_SSH_COMMAND -F '$TEST_TMPDIR/ssh_config' -G aur.archlinux.org"
+  run --separate-stderr sh -c "$GIT_SSH_COMMAND -G aur.archlinux.org"
   [ "$status" -eq 0 ]
   grep -qx 'identityagent none' <<<"$output"
   [[ "$output" != *"controlpath $TEST_TMPDIR"* ]]
+}
+
+# ssh tries the IdentityFile entries of its config after the key of -i
+@test "aur_git_ssh: offers no IdentityFile of the ssh config beside AUR_SSH_KEY" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/key"
+  printf '%s\n' "Host aur.archlinux.org" "IdentityFile $TEST_TMPDIR/other" >"$TEST_TMPDIR/ssh_config"
+  mock_ssh_config
+  unset GIT_SSH_COMMAND
+  AUR_SSH_KEY="$TEST_TMPDIR/key" aur_git_ssh
+  run --separate-stderr sh -c "$GIT_SSH_COMMAND -G aur.archlinux.org"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^identityfile ' <<<"$output")" = "identityfile $TEST_TMPDIR/key" ]
 }
 
 # ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
@@ -1092,7 +1118,7 @@ current: '1.0.0'"
     fi
     [ "$status" -eq 0 ]
     if [[ "$key" == \~* ]]; then
-      [[ "$(<"$TEST_TMPDIR/ssh-cmd")" == "ssh -i '$key' "* ]]
+      [[ "$(<"$TEST_TMPDIR/ssh-cmd")" == "ssh -F none -i '$key' "* ]]
       continue
     fi
     want=/aur-ssh-key
@@ -3097,6 +3123,24 @@ commit_aur_state() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -q -- " --max-filesize $((2 * 1024 * 1024 * 1024)) --speed-limit 102400 --speed-time 60 -o " "$TEST_TMPDIR/curl.args"
+}
+
+# The stall limit of curl starts after the TLS handshake
+@test "verify-pkg: ends a download from a host that takes the connection and is silent" {
+  setup_verify
+  start_silent_server
+  # The limits of 60 seconds and the retries 3 seconds apart are 1 second and one retry after 1 second here
+  cat >"$MOCK_DIR/curl" <<EOF
+#!/usr/bin/env bash
+: >"$TEST_TMPDIR/curl.ran"
+set -- "\${@/#60/1}"
+exec /usr/bin/curl "\${@/#3/1}" --connect-to "::127.0.0.1:$SILENT_PORT"
+EOF
+  run timeout 15 "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  kill "$SILENT_PID"
+  [ -e "$TEST_TMPDIR/curl.ran" ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not download https://example.com/demo-1.1.0.tar.gz"* ]]
 }
 
 # Sparse files stand for the downloads of the package before this one
@@ -13361,7 +13405,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
-  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-F|none|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {

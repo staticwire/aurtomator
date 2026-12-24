@@ -1268,10 +1268,11 @@ github_tags() {
       echo "GIT_CONFIG_COUNT is no number: $n" >&2
       return 1
     fi
-    # git sends each extraHeader, so the token stays out beside an Authorization header of the user
+    # git sends each extraHeader, so the token stays out beside an Authorization header of the user. It skips one
+    # less specific than one before it, such as a header of the user for the owner, so the key names the whole URL
     if [[ -n "${GITHUB_TOKEN:-}" ]] && ! _sends_authorization "https://github.com/$1.git"; then
       basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0) || return 1
-      export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/.extraHeader"
+      export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/$1.git.extraHeader"
       export "GIT_CONFIG_VALUE_$((10#$n))=Authorization: Basic $basic" GIT_CONFIG_COUNT=$((10#$n + 1))
     fi
     remote_tags "https://github.com/$1.git" "${2:-}"

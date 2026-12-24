@@ -86,7 +86,6 @@ readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
 load_config
-makepkg_conf_silent || exit 1
 
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
@@ -100,6 +99,8 @@ aur_dir="${tmp_dir}/aur-${PKG_NAME}"
 # makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user, and
 # leaves a directory of the package in their BUILDDIR
 export SRCDEST="$aur_dir" BUILDDIR="${tmp_dir}/build"
+# Conditions of makepkg.conf see the two variables here as in the runs of makepkg below
+makepkg_conf_silent || exit 1
 # Prepared and dry runs push nothing, and the job that prepares an update has no SSH key
 if [[ -n "$PREPARE_DIR" || -n "$DRY_RUN" ]]; then
   aur_url="https://aur.archlinux.org/${PKG_NAME}.git"
@@ -374,7 +375,7 @@ else
   read_signers
   if ((${#pgp_keys[@]} == 0)); then
     log_info "Verifying checksums"
-    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck --ignorearch) || {
+    (cd "$aur_dir" && makepkg --verifysource --nosign --skippgpcheck --ignorearch) || {
       log_err "Checksum verification failed, aborting"
       exit 1
     }

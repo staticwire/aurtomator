@@ -192,10 +192,26 @@ if ! names_repo "$pin_repo"; then
   exit 1
 fi
 
+# Set remote and https_options, with which git reads the repository. An insteadOf of the user to ssh, where a
+# public read needs a login, is passed over, and one to an http, https or file address, such as a mirror, stays
+https_remote() {
+  local url
+  remote="https://github.com/$repo" https_options=()
+  url=$(git ls-remote --get-url "$remote" 2>/dev/null) || return 0
+  [[ ! "$url" =~ ^((https?|file)://|/) ]] || return 0
+  # The user has no insteadOf for this name
+  https_options=(-c "url.$remote.insteadOf=aurtomator-https:")
+  remote=aurtomator-https:
+}
+
 # Print the commit of the tag $1 of the repository; an annotated tag names its commit on the
 # line of <tag>^{}. HTTP 401 opens no login window, and credential helpers answer it for a private fork
 tag_commit() {
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git ls-remote --tags "https://github.com/$repo" |
+  local remote https_options
+  https_remote
+  # git ends a listing or a fetch that stalls for a minute
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+    git "${https_options[@]}" ls-remote --tags "$remote" |
     awk -v ref="refs/tags/$1" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }'
 }
 
@@ -359,6 +375,8 @@ if [[ "${1:-}" == check-pins ]]; then
   cd "$root"
   use_re='^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+([^[:space:]]+)'
   release_re='#[[:space:]]*(v[0-9]+[.][0-9]+[.][0-9]+)'
+  # The time limit of a stall holds for the reads of the base branch too, which fetch what the checkout lacks
+  export GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
   # The merge commit of a pull request has the base branch as its first parent, which a checkout
   # of one commit leaves out and GitHub serves by the SHA of the merge commit
   base=""
@@ -381,8 +399,14 @@ if [[ "${1:-}" == check-pins ]]; then
     # The newest release that the base branch pins in this file
     base_release=""
     if [[ -n "$base" ]]; then
-      base_release=$(git show "$base:$file" 2>/dev/null |
-        grep -oiE "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+${repo}[^@[:space:]]*@[0-9a-f]{40}[[:space:]]+${release_re}" |
+      # git fetches a file that the filter of a partial clone left out when it reads the file
+      base_text=""
+      if ! base_entry=$(git ls-tree --full-tree "$base" -- "$file") ||
+        { [[ -n "$base_entry" ]] && ! base_text=$(git show "$base:$file"); }; then
+        echo "git could not read '$file' of the base branch, so 'check-pins' cannot compare its pins" >&2
+        exit 1
+      fi
+      base_release=$(grep -oiE "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+${repo}[^@[:space:]]*@[0-9a-f]{40}[[:space:]]+${release_re}" <<<"$base_text" |
         grep -oE 'v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n 1) || base_release=""
     fi
     check_shape "$file"
@@ -562,7 +586,9 @@ if [[ ! -d "$copy" ]]; then
   tmp="$(mktemp -d "$copy.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
   cache_git -C "$tmp" init -q --object-format=sha1
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo" "$sha"
+  https_remote
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+    cache_git -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"
   # Runs that started at the same time can make the copy first, and so can other accounts

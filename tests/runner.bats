@@ -769,11 +769,55 @@ shape() {
   done
 }
 
+@test "runner: pin and check-pins end a tag listing that gets no answer" {
+  local call
+  start_silent_server
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+[[ " \$* " != *" ls-remote "* ]] || set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  for call in check-pins "pin v1.1.0"; do
+    # shellcheck disable=SC2086
+    run timeout 10 "$REPO/aurtomator.sh" $call
+    [ "$status" -eq 1 ]
+    [ "${lines[-1]}" = "Could not list the tags of staticwire/aurtomator" ]
+  done
+  kill "$SILENT_PID"
+}
+
 @test "runner: check-pins reads the attestation from github.com when GH_HOST names another host" {
   template_workflows "$PINNED" v1.0.0
   GH_HOST=ghe.example.com GH_ARGS_LOG="$TEST_TMPDIR/gh-args" GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 0 ]
   [ "$(grep -c '^attestation verify ' "$TEST_TMPDIR/gh-args")" -eq 1 ]
+}
+
+@test "runner: ends a fetch of the pinned commit that gets no answer" {
+  start_silent_server
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+if [[ " \$* " == *" fetch "* ]]; then
+  : >"$TEST_TMPDIR/fetched"
+  set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
+fi
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  run timeout 10 "$REPO/aurtomator.sh" show-args
+  kill "$SILENT_PID"
+  [ -e "$TEST_TMPDIR/fetched" ]
+  [ "$status" -ne 0 ]
+  [ "$status" -ne 124 ]
+  # No directory of the fetch stays in the cache
+  [ -z "$(find "$XDG_CACHE_HOME/aurtomator" -mindepth 1 -maxdepth 1)" ]
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {
@@ -850,6 +894,59 @@ EOF
   [ ! -e "$XDG_CACHE_HOME/aurtomator" ]
 }
 
+# Helper: a git that logs the address that insteadOf of the user leaves, and serves https://github.com from files
+mock_git_urls() {
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *" ls-remote --tags "* || " $* " == *" fetch "* ]]; then
+  args=("$@") opts=()
+  for i in "${!args[@]}"; do
+    [[ "${args[i]}" != -c ]] || opts+=(-c "${args[i + 1]}")
+    if [[ "${args[i]}" == https://github.com/* || "${args[i]}" == aurtomator-https: ]]; then
+      url=$(/usr/bin/git "${opts[@]}" ls-remote --get-url "${args[i]}") || exit 128
+      echo "$url" >>"$TEST_TMPDIR/git.urls"
+      [[ "$url" == https://github.com/* ]] || exit 128
+      args[i]="file://$TEST_TMPDIR/github/${url#https://github.com/}"
+    fi
+  done
+  exec /usr/bin/git "${args[@]}"
+fi
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+}
+
+@test "runner: reads aurtomator over https past an insteadOf of the user to ssh" {
+  local base prefix
+  mock_git_urls
+  git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
+  for base in git@github.com: ssh://git@github.com/ git@github.com:staticwire/aurtomator; do
+    # insteadOf can hold the whole address too
+    prefix=https://github.com/
+    [[ "$base" != *aurtomator ]] || prefix+=staticwire/aurtomator
+    git config --global "url.$base.insteadOf" "$prefix"
+    XDG_CACHE_HOME="$TEST_TMPDIR/cache-${#base}" run "$REPO/aurtomator.sh" sample
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = https://github.com/staticwire/aurtomator ]
+    [ "$status" -eq 0 ]
+    [ "$output" = "name: pinned" ]
+    git config --global --remove-section "url.$base"
+  done
+}
+
+@test "runner: reads aurtomator from the mirror that an insteadOf of the user names" {
+  local base
+  mock_git_urls
+  git config --global --remove-section "url.file://$TEST_TMPDIR/github/"
+  for base in http://mirror.example.com/ https://mirror.example.com/ "$TEST_TMPDIR/github/"; do
+    git config --global "url.$base.insteadOf" https://github.com/
+    # The git of the test ends after the address of a mirror
+    run "$REPO/aurtomator.sh" sample
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = "${base}staticwire/aurtomator" ]
+    rm "$TEST_TMPDIR/git.urls"
+    git config --global --remove-section "url.$base"
+  done
+}
+
 # KDE and VS Code set askpass programs, which open a window for the login
 @test "runner: a 401 of GitHub to ls-remote or to the fetch starts no askpass program" {
   local line
@@ -859,10 +956,10 @@ EOF
   # bats has no terminal for git to prompt on, so each ls-remote and fetch logs GIT_TERMINAL_PROMPT
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
-if [[ " \$* " == *" ls-remote "* || " \$* " == *" fetch "* ]]; then
+if [[ " \$* " != *" --get-url "* && (" \$* " == *" ls-remote "* || " \$* " == *" fetch "*) ]]; then
   echo "\${GIT_TERMINAL_PROMPT-unset}" >>"$TEST_TMPDIR/prompt"
 fi
-if [[ "\$1" == ls-remote && -n "\$TAG_LINE" ]]; then
+if [[ "\$1 \$2" == "ls-remote --tags" && -n "\$TAG_LINE" ]]; then
   echo "\$TAG_LINE"
   exit 0
 fi
@@ -1386,7 +1483,7 @@ EOF
 @test "runner: pin refuses a tag that names no commit SHA" {
   calling_workflows "$PINNED" v1.0.0
   cp -R "$REPO/.github/workflows" "$TEST_TMPDIR/before"
-  printf '#!/usr/bin/env bash\n[[ "$1" == ls-remote ]] && exec printf "&\\trefs/tags/v1.1.0\\n"\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" == "ls-remote --tags" ]] && exec printf "&\\trefs/tags/v1.1.0\\n"\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
 
   run "$REPO/aurtomator.sh" pin v1.1.0
@@ -1497,6 +1594,67 @@ commit_pins() {
   [ "${#lines[@]}" -eq 4 ]
 }
 
+# A checkout with a filter, such as a sparse one, holds the trees of the base branch without the files
+# that differ, and git fetches a file when it reads it
+@test "runner: check-pins of a pull request stops when it cannot read a workflow of the base branch" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git -C "$REPO" config uploadpack.allowAnySHA1InWant true
+  git clone -q --filter=blob:none --depth 2 "file://$REPO" "$partial"
+  git -C "$partial" remote set-url origin "file://$TEST_TMPDIR/gone"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"# v1.0.0"* ]]
+  git -C "$partial" remote set-url origin "file://$REPO"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [ "$output" = ".github/workflows/check-updates.yml moves the pin of staticwire/aurtomator from v1.1.0 of the base branch back to v1.0.0; pull requests move pins forward alone" ]
+}
+
+@test "runner: check-pins of a pull request ends a read of a base workflow that gets no answer" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git clone -q --filter=blob:none --depth 2 "file://$REPO" "$partial"
+  start_silent_server
+  git -C "$partial" remote set-url origin "http://127.0.0.1:$SILENT_PORT/repo"
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+[[ "${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  GITHUB_EVENT_NAME=pull_request run timeout 10 "$partial/aurtomator.sh" check-pins
+  kill "$SILENT_PID"
+  [ "$status" -eq 1 ]
+}
+
+@test "runner: check-pins of a pull request stops on an unread tree of the base branch" {
+  local partial="$TEST_TMPDIR/partial"
+  commit_pins "$TIP" v1.1.0 "$PINNED" v1.0.0
+  git -C "$REPO" config uploadpack.allowFilter true
+  git -C "$REPO" config uploadpack.allowAnySHA1InWant true
+  git clone -q --filter=tree:0 --depth 2 "file://$REPO" "$partial"
+  git -C "$partial" remote set-url origin "file://$TEST_TMPDIR/gone"
+  GITHUB_EVENT_NAME=pull_request run "$partial/aurtomator.sh" check-pins
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"# v1.0.0"* ]]
+}
+
+@test "runner: check-pins passes a pull request that adds a workflow" {
+  git -C "$REPO" init -q
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
+  template_workflows "$PINNED" v1.0.0
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m head
+  GITHUB_EVENT_NAME=pull_request run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
 # The pins job of older templates checks out the merge commit alone, and GitHub serves its
 # parents by its SHA
 @test "runner: check-pins fetches the base of a pull request that the checkout lacks" {
@@ -1517,6 +1675,26 @@ commit_pins() {
   GITHUB_EVENT_NAME=pull_request run "$REPO/aurtomator.sh" check-pins
   [ "$status" -eq 1 ]
   [ "$output" = "The checkout holds no parent of the merge commit, and git could not fetch it, so 'check-pins' cannot compare the pins with the base branch; add 'fetch-depth: 2' to the checkout of the job 'pins'" ]
+}
+
+@test "runner: check-pins of a pull request ends a fetch of the base that gets no answer" {
+  local shallow="$TEST_TMPDIR/shallow"
+  commit_pins "$PINNED" v1.0.0 "$TIP" v1.1.0
+  git clone -q --depth 1 "file://$REPO" "$shallow"
+  start_silent_server
+  git -C "$shallow" remote set-url origin "http://127.0.0.1:$SILENT_PORT/repo"
+  # The stall limit of 60 seconds is 1 second here
+  cat >"$MOCK_DIR/git" <<'EOF'
+#!/usr/bin/env bash
+[[ "${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
+exec /usr/bin/git "$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+  GITHUB_EVENT_NAME=pull_request run timeout 10 "$shallow/aurtomator.sh" check-pins
+  kill "$SILENT_PID"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "The checkout holds no parent of the merge commit, and git could not fetch it"* ]]
 }
 
 # GitHub serves the commits of every fork under the name of the parent
