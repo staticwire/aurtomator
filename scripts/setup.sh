@@ -28,6 +28,9 @@ source "$SCRIPT_DIR/lib/config.sh"
 # shellcheck source=lib/aur.sh
 source "$SCRIPT_DIR/lib/aur.sh"
 
+# gh sends calls that name no host to GH_HOST, and origin_repo takes repositories of github.com alone
+export GH_HOST=github.com
+
 # The printed commands start with this; aurtomator.sh of the template sets
 # AURTOMATOR_RUNNER to the path it was run by
 SETUP_CMD="$0"
@@ -230,19 +233,23 @@ setup_ssh() {
   fi
 }
 
+# gpg on the keyring of the user without gpg.conf, which CI does not have: its local-user adds a signer,
+# and gpg stops at an option that it does not know
+user_gpg() {
+  gpg --no-options "$@"
+}
+
 # Signs with subkey $1 alone, as ! asks, without pinentry and after a reload that flushes the cached
 # passphrases of the agent: signing fails when the subkey has a passphrase
 gpg_key_has_passphrase() {
-  local sign=(--batch --pinentry-mode error --sign --local-user "$1!")
   gpgconf --reload gpg-agent 2>/dev/null || true
-  # local-user in gpg.conf adds a signer, whose passphrase fails the first signature too
-  ! gpg "${sign[@]}" <<<test >/dev/null 2>&1 && ! gpg --no-options "${sign[@]}" <<<test >/dev/null 2>&1
+  ! user_gpg --batch --pinentry-mode error --sign --local-user "$1!" <<<test >/dev/null 2>&1
 }
 
 # Prints fingerprint:validity:capabilities:token of each secret subkey that answers to ID $1 as in gpg_is_primary_key.
 # The list is that of the keyring: gpg finds no subkey by its ID when one of it and its primary key is v4, the other v5.
 gpg_subkeys() {
-  gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: -v id="$1" '
+  user_gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: -v id="$1" '
     $1 == "sec" || $1 == "ssb" { sub_key = $1 == "ssb"; state = $2 ":" $12 ":" $15; next }
     $1 == "fpr" && sub_key {
       sub_key = 0
@@ -256,7 +263,7 @@ gpg_subkeys() {
 # Succeeds when the export on stdin holds the secret of one subkey and no other secret: an export of
 # subkeys holds the primary key as gnu-dummy, which is the key without its secret, as gnu-divert-to-card is
 gpg_export_is_subkey() {
-  gpg --batch --list-packets 2>/dev/null | awk '
+  user_gpg --batch --list-packets 2>/dev/null | awk '
     function close_packet() {
       if (packet != "" && !dummy) secrets[packet]++
       packet = ""
@@ -273,12 +280,12 @@ gpg_export_is_subkey() {
 # subkey, by the fingerprint of the one secret key that answers to the ID; CI checks earlier AUR commits with it
 gpg_signing_secret() {
   local fpr public
-  fpr=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null | awk -F: '
+  fpr=$(user_gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null | awk -F: '
     $1 == "sec" { keys++; want = 1; next }
     $1 == "fpr" && want { fpr = $10; want = 0 }
     END { if (keys == 1) print fpr }')
   [[ "$fpr" =~ ^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$ ]] || return 1
-  public=$(gpg --batch --armor --export --export-options export-clean -- "$fpr" 2>/dev/null) || return 1
+  public=$(user_gpg --batch --armor --export --export-options export-clean -- "$fpr" 2>/dev/null) || return 1
   [[ -n "$1" && -n "$public" ]] || return 1
   printf '%s\n%s\n' "$1" "$public"
 }
@@ -287,7 +294,7 @@ gpg_signing_secret() {
 gpg_subkey_secret() {
   local secret
   # "!" exports this subkey alone, without the other secret subkeys
-  secret=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || secret=""
+  secret=$(user_gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || secret=""
   if [[ -z "$secret" ]]; then
     fail "GPG_SIGNING_KEY: gpg exports no secret of subkey $GPG_KEY_ID" >&2
   elif ! gpg_export_is_subkey <<<"$secret"; then
@@ -306,7 +313,7 @@ gpg_subkey_secret() {
 gpg_is_primary_key() {
   local id="${1#0x}" fpr fprs
   # An ID can name the primary key of one key and a subkey of another
-  fprs=$(gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
+  fprs=$(user_gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
     awk -F: '$1 == "sec" { want = 1; next } $1 == "fpr" && want { print toupper($10); want = 0 }')
   id=${id^^}
   while IFS= read -r fpr; do
@@ -407,7 +414,7 @@ check_gpg_key() {
   fi
 
   # Other keys can share 8 digits, and gpg exports no v5 subkey by them
-  if ((${#GPG_KEY_ID} == 8)) || ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+  if ((${#GPG_KEY_ID} == 8)) || ! user_gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
     GPG_KEY_ID=$fpr
   fi
 }
@@ -489,7 +496,7 @@ setup_gpg() {
 
     # The ! suffix exports this subkey alone; pinentry asks for its passphrase
     local exported_key
-    exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || exported_key=""
+    exported_key=$(user_gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || exported_key=""
     if [[ -z "$exported_key" ]]; then
       strip_failed "Failed to export key (wrong passphrase or cancelled)"
       remove_tmp_gnupg
@@ -562,10 +569,12 @@ setup_secrets() {
   fi
 
   local has_gh=false
-  if command -v gh &>/dev/null && gh auth status &>/dev/null 2>&1; then
+  # Any login that GitHub takes can read its rate limit, and gh auth status fails for a bad login of any host
+  if command -v gh &>/dev/null && gh api rate_limit --silent &>/dev/null; then
     has_gh=true
     local gh_user
-    gh_user=$(gh api user --jq '.login' 2>/dev/null || echo "unknown")
+    # gh prints the body of an error answer on stdout
+    gh_user=$(gh api user --jq '.login' 2>/dev/null) || gh_user="unknown"
     ok "gh CLI authenticated ($gh_user)"
   else
     warn "gh CLI not available or not authenticated"
@@ -686,10 +695,15 @@ setup_secrets() {
   fi
 }
 
+# Runs gh with the arguments $@ for at most 20 seconds, since gh sets no time limit on an answer of GitHub
+gh_read() {
+  timeout --foreground 20 gh "$@"
+}
+
 # Checks that repository $1 has Issues on, where the runs report failures and alerts
 verify_issues() {
   local has_issues
-  if ! has_issues=$(gh api "repos/$1" --jq .has_issues 2>/dev/null); then
+  if ! has_issues=$(gh_read api "repos/$1" --jq .has_issues 2>/dev/null); then
     fail "Issues: cannot read the settings of $1"
     return 1
   fi
@@ -722,7 +736,10 @@ verify_workflow() {
 warn_run_issue() {
   local number
   # gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
-  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
+  if ! number=$(gh_read api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null); then
+    warn "Run issues: cannot read the issues of $1"
+    return 0
+  fi
   [[ -z "$number" ]] || warn "Run issue #${number%%$'\n'*} is open: a run without a failed job closes it"
 }
 
@@ -731,7 +748,7 @@ verify_release() {
   local version latest
   version=$(aurtomator_version)
   [[ -n "$version" ]] || return 0
-  if ! latest=$(gh api "repos/$AURTOMATOR_UPSTREAM/releases/latest" --jq .tag_name 2>/dev/null); then
+  if ! latest=$(gh_read api "repos/$AURTOMATOR_UPSTREAM/releases/latest" --jq .tag_name 2>/dev/null); then
     warn "aurtomator: cannot read the latest release"
   elif [[ "$latest" == "v$version" ]]; then
     ok "aurtomator: $version, the latest release"
@@ -780,7 +797,7 @@ verify_all() {
   fi
 
   if [[ -n "$GPG_KEY_ID" ]]; then
-    if echo "test" | gpg --sign --armor --local-user "$GPG_KEY_ID!" >/dev/null 2>&1; then
+    if echo "test" | user_gpg --sign --armor --local-user "$GPG_KEY_ID!" >/dev/null 2>&1; then
       ok "GPG: signing works with $GPG_KEY_ID"
     else
       fail "GPG: cannot sign with $GPG_KEY_ID"
@@ -790,16 +807,17 @@ verify_all() {
     ok "GPG: skipped (not configured)"
   fi
 
-  # The repository on GitHub: its secrets, Issues and the two workflows
-  if command -v gh &>/dev/null && gh auth status &>/dev/null 2>&1; then
+  # The repository on GitHub: its secrets, Issues and the two workflows. gh auth status fails for a bad login
+  # of any host, and a saved login that GitHub refuses fails the reads below.
+  if command -v gh &>/dev/null && gh auth token &>/dev/null; then
     local gh_repo
     gh_repo=$(origin_repo)
     if [[ -z "$gh_repo" ]]; then
       fail "GitHub: the origin of $AURTOMATOR_DATA_DIR is not a github.com repository"
       errors=$((errors + 1))
     else
-      local secret_list
-      secret_list=$(gh secret list -R "$gh_repo" 2>/dev/null || true)
+      local secret_list secrets_read=true
+      secret_list=$(gh_read secret list -R "$gh_repo" 2>/dev/null) || secrets_read=false
       local secret_count=0
       local secret_expected=3 # AUR_SSH_KEY + AUR_GIT_NAME + AUR_GIT_EMAIL
       secret_listed "$secret_list" AUR_SSH_KEY && ((secret_count++)) || true
@@ -809,7 +827,10 @@ verify_all() {
         ((secret_expected++))
         secret_listed "$secret_list" GPG_SIGNING_KEY && ((secret_count++)) || true
       fi
-      if [[ "$secret_count" -eq "$secret_expected" ]]; then
+      if [[ "$secrets_read" != true ]]; then
+        fail "Secrets: cannot list the secrets of $gh_repo"
+        errors=$((errors + 1))
+      elif [[ "$secret_count" -eq "$secret_expected" ]]; then
         ok "Secrets: ${secret_count}/${secret_expected} configured"
       else
         warn "Secrets: ${secret_count}/${secret_expected} configured"
@@ -818,7 +839,7 @@ verify_all() {
 
       verify_issues "$gh_repo" || errors=$((errors + 1))
       local workflows
-      if workflows=$(gh api "repos/$gh_repo/actions/workflows" --jq '.workflows[] | "\(.path) \(.state)"' 2>/dev/null); then
+      if workflows=$(gh_read api "repos/$gh_repo/actions/workflows" --jq '.workflows[] | "\(.path) \(.state)"' 2>/dev/null); then
         verify_workflow check-updates.yml "$workflows" || errors=$((errors + 1))
         verify_workflow validate.yml "$workflows" || errors=$((errors + 1))
       else
@@ -829,7 +850,7 @@ verify_all() {
     fi
     verify_release
   else
-    warn "Secrets: cannot verify (gh not available)"
+    warn "Secrets: cannot verify (gh not available or not logged in to github.com)"
   fi
 
   if [[ "$errors" -eq 0 ]]; then

@@ -4,6 +4,12 @@
 #
 # Usage: source "${SCRIPT_DIR}/../scripts/lib/common.sh"
 
+# git sets these for hooks and for an alias in a linked work tree, and they win over the directory of
+# git -C, so a command for a clone would work on the repository of the user
+unset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS \
+  GIT_PREFIX GIT_NAMESPACE GIT_CONFIG
+
 set -euo pipefail
 
 # The root of this checkout. The scripts and lib/version.sh read it.
@@ -1070,7 +1076,7 @@ version_jump() {
 # Fails when version $4 of package $1 with file $2 goes below the pkgver of AUR .SRCINFO $3 without
 # allow_downgrade, jumps from it without allow_version_jump, or an alert holds it, as fired_alerts mode $5 finds
 aur_version_ok() {
-  local aur_pkgver="" allow_downgrade allow_version_jump alerts held current order
+  local aur_pkgver="" aur_pkgrel allow_downgrade allow_version_jump alerts held current order
   [[ ! -f "$3" ]] || aur_pkgver=$(srcinfo_pkgver "$3") || return 1
   allow_downgrade=$(pkg_bool "$2" .allow_downgrade) || return 1
   allow_version_jump=$(pkg_bool "$2" .allow_version_jump) || return 1
@@ -1088,6 +1094,15 @@ aur_version_ok() {
   if [[ "$order" -gt 0 && "$allow_downgrade" != true ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and $4 is below it"
     return 1
+  fi
+  # Another spelling of an equal version, as 2026.1.2 of 2026.01.02, starts at pkgrel 1
+  if [[ "$order" -eq 0 && "$allow_downgrade" != true ]]; then
+    aur_pkgrel=$(srcinfo_value "$3" pkgrel) || return 1
+    order=$(vercmp "$aur_pkgver-${aur_pkgrel:-1}" "$4-1") || return 1
+    if [[ "$order" -gt 0 ]]; then
+      log_err "$1 has $aur_pkgver-$aur_pkgrel on the AUR, and $4-1 is below it"
+      return 1
+    fi
   fi
   if version_jump "$aur_pkgver" "$4" && [[ "$allow_version_jump" != true ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and $aur_pkgver to $4 is a version jump"
@@ -1173,6 +1188,17 @@ https_remote() {
   HTTPS_OPTIONS=("--config-env=url.$1.insteadOf=HTTPS_REMOTE")
 }
 
+# Print the options of git clone, one per line, that keep the hooks and the template of the user out, whatever form
+# of their git config sets them: writes to .git would go through the links of a template
+no_hook_options() {
+  local event
+  printf '%s\n' --template= --config core.hooksPath=/dev/null
+  for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
+    reference-transaction post-index-change pre-auto-gc; do
+    printf '%s\n' --config "hook.$event.enabled=false"
+  done
+}
+
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
 # Runs with --update have no time limit. The variables that end a stall win over the http section of the user.
 remote_tags() {
@@ -1209,16 +1235,41 @@ remote_tags() {
   return "$rc"
 }
 
+# Succeeds when git sends URL $1 an Authorization header from its config. git skips an http.extraHeader less
+# specific than one before it, and an empty value drops the headers before it.
+_sends_authorization() {
+  local entry url value last config="" i=0 sent=false
+  local -a entries
+  nul_fields entries git config --null --get-regexp '^http\.(.*\.)?extraheader$' || return 1
+  for entry in "${entries[@]}"; do
+    url=${entry%%$'\n'*} value=${entry#*$'\n'}
+    url=${url#http.} url=${url%extraheader}
+    url=${url%.} url=${url//\\/\\\\}
+    config+="[http${url:+ \"${url//\"/\\\"}\"}]"$'\n'"extraHeader = $((++i))"$'\n'
+    # git prints the last header that it sends to the URL: this one, unless git skips it
+    last=$(git config --file - --get-urlmatch http.extraHeader "$1" <<<"$config") || last=""
+    if [[ "$last" != "$i" ]]; then
+      continue
+    elif [[ -z "$value" ]]; then
+      sent=false
+    elif [[ "${value,,}" == authorization:* ]]; then
+      sent=true
+    fi
+  done
+  $sent
+}
+
 # Print the tag names of GitHub repository $1, owner/repo, as remote_tags with its $2. GITHUB_TOKEN goes in
 # the environment, hidden from ps, after the GIT_CONFIG_COUNT keys, so insteadOf and proxy of the user stay.
 github_tags() {
   (
-    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-      local n=${GIT_CONFIG_COUNT:-0} basic
-      if [[ ! "$n" =~ ^[0-9]+$ ]]; then
-        echo "GIT_CONFIG_COUNT is no number: $n" >&2
-        return 1
-      fi
+    local n=${GIT_CONFIG_COUNT:-0} basic
+    if [[ -n "${GITHUB_TOKEN:-}" && ! "$n" =~ ^[0-9]+$ ]]; then
+      echo "GIT_CONFIG_COUNT is no number: $n" >&2
+      return 1
+    fi
+    # git sends each extraHeader, so the token stays out beside an Authorization header of the user
+    if [[ -n "${GITHUB_TOKEN:-}" ]] && ! _sends_authorization "https://github.com/$1.git"; then
       basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0) || return 1
       export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/.extraHeader"
       export "GIT_CONFIG_VALUE_$((10#$n))=Authorization: Basic $basic" GIT_CONFIG_COUNT=$((10#$n + 1))

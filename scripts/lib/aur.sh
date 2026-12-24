@@ -31,7 +31,8 @@ aur_git_ssh() {
     return 1
   fi
   # The limits of git for a stall hold over https alone, and ssh by default waits for a silent server without end
-  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes -o ConnectTimeout=30 -o ServerAliveInterval=15"
+  # ssh offers an agent key that ssh_config names before the key of -i, and an open shared connection takes no key
+  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes -o IdentityAgent=none -o ControlPath=none -o ConnectTimeout=30 -o ServerAliveInterval=15"
 }
 
 # Print URL $1 of a git repo, or for an AUR repo over ssh the https URL of the same repo, since
@@ -44,24 +45,38 @@ aur_request_url() {
   fi
 }
 
+# Set HTTPS_REMOTE and HTTPS_OPTIONS for AUR URL $1 as https_remote does when an insteadOf of the user sends it to
+# ssh, where a public read would need a login. Other rewrites stay, and so does an ssh URL.
+aur_https_remote() {
+  local url
+  HTTPS_REMOTE=$1 HTTPS_OPTIONS=()
+  [[ "$1" == https://* ]] || return 0
+  url=$(git ls-remote --get-url "$1" 2>/dev/null) || return 0
+  # An address with no scheme that is no path is host:path of ssh
+  if [[ "$url" =~ ^(git\+)?ssh(\+git)?:// || ("$url" != *://* && "$url" == *:* && "$url" != /*) ]]; then
+    https_remote "$1"
+  fi
+}
+
 # Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts AURTOMATOR_RETRY_DELAY
 # seconds apart. The variables that end a stall win over the http section of the user.
 aur_clone() {
-  local attempt delay event request_url
-  # No hook of the git config of the user runs in the clone, whatever form sets it, and their template
-  # stays out: writes to .git would go through its links
-  local -a no_hooks=(--config core.hooksPath=/dev/null)
-  for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
-    reference-transaction post-index-change pre-auto-gc; do
-    no_hooks+=(--config "hook.$event.enabled=false")
-  done
+  local attempt delay request_url
+  local -a options
+  output_lines options no_hook_options || return 1
+  # The program of core.fsmonitor of the user stays out of the clone too
+  options+=(--config core.fsmonitor=false)
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   request_url=$(aur_request_url "$1") || return 1
+  aur_https_remote "$1"
   git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git -c credential.helper= clone -q --template= --origin origin "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
+      git -c credential.helper= "${HTTPS_OPTIONS[@]}" clone -q --origin origin "${options[@]}" "${@:3}" \
+      "$HTTPS_REMOTE" "$2"; then
       request_end
+      # The name that stands for the URL means nothing to git without the options
+      ((${#HTTPS_OPTIONS[@]} == 0)) || git -C "$2" remote set-url origin "$1" || return 1
       return 0
     fi
     if [[ "$attempt" -eq 3 ]]; then
@@ -79,9 +94,10 @@ aur_clone() {
 # Stalls of a minute end the request, as they end a listing of tags.
 aur_head() {
   local rc=0 refs url="https://aur.archlinux.org/$1.git" re=$'^([0-9a-f]{40})\trefs/heads/master$'
+  aur_https_remote "$url"
   git_request_begin "$url" || return 1
   refs=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-    git -c credential.helper= ls-remote "$url" refs/heads/master) || rc=$?
+    git -c credential.helper= "${HTTPS_OPTIONS[@]}" ls-remote "$HTTPS_REMOTE" refs/heads/master) || rc=$?
   request_end "$rc"
   ((rc == 0)) && [[ "$refs" =~ $re ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
@@ -179,10 +195,11 @@ aur_signers() {
     fi
   fi
   [[ -n "${GPG_KEY_ID:-}" ]] || return 0
-  own=$(gpg --batch --no-tty --with-colons --list-keys -- "$GPG_KEY_ID" 2>/dev/null |
+  # gpg.conf stays out: a keyring in it can list the key twice, and gpg stops at an option it does not know
+  own=$(gpg --no-options --batch --no-tty --with-colons --list-keys -- "$GPG_KEY_ID" 2>/dev/null |
     awk -F: '$1 == "pub" { keys++; want = 1; next } $1 == "fpr" && want { fpr = $10; want = 0 }
       END { if (keys == 1) print fpr }')
-  if [[ -z "$own" ]] || ! gpg --batch --no-tty --armor --export -- "$own" >"$1.own" ||
+  if [[ -z "$own" ]] || ! gpg --no-options --batch --no-tty --armor --export -- "$own" >"$1.own" ||
     ! pgp_take "$1" "$own" "$1.own" "$1.scratch" export-clean; then
     log_warn "The keyring holds no one public key of GPG_KEY_ID $GPG_KEY_ID, so the AUR author marks own commits"
     return 0
@@ -372,29 +389,28 @@ aur_log() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay key sign_key key_list url request_url
+  local dir="$1" version="$2" message attempt delay sign_key key_list program url request_url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
   [[ -z "${5:-}" ]] || message="Add $5 to $version"
   log_info "Pushing to AUR"
-  # author.* and committer.* of any config file take precedence over user.*
-  for key in user author committer; do
-    git -C "$dir" config "$key.name" "${GIT_AUTHOR_NAME:-aurtomator}"
-    git -C "$dir" config "$key.email" "${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
-  done
-  git -C "$dir" config commit.gpgsign false
-  git -C "$dir" commit -m "$message" || {
+  # These variables and the option take precedence over the git config of the user, whatever file or variable holds it
+  local -x GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}"
+  local -x GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
+  local -x GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+  git -C "$dir" -c i18n.commitEncoding=UTF-8 commit --no-gpg-sign -m "$message" || {
     log_err "git commit failed in $dir"
     return 1
   }
 
   if [[ -n "${GPG_KEY_ID:-}" ]]; then
-    # The ! on a subkey ID makes gpg sign with that subkey, as setup checks and exports it;
-    # gpg.format=openpgp overrides the format of the user config
-    sign_key="$GPG_KEY_ID"
-    key_list=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
-    if awk -F: -v id="${GPG_KEY_ID^^}" '
+    # The ! on a subkey ID makes gpg sign with that subkey, as setup checks and exports it. gpg takes an ID with
+    # 0x and a fingerprint with spaces, and lists fingerprints without them.
+    sign_key="${GPG_KEY_ID//[[:space:]]/}"
+    sign_key="${sign_key#0[xX]}"
+    key_list=$(gpg --no-options --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
+    if awk -F: -v id="${sign_key^^}" '
       $1 == "sec" { in_sub = 0; next }
       $1 == "ssb" { in_sub = 1; next }
       $1 == "fpr" && in_sub {
@@ -406,10 +422,15 @@ aur_commit_push() {
       }
       END { exit !found }' <<<"$key_list"; then
       sign_key+="!"
+    else
+      sign_key="$GPG_KEY_ID"
     fi
-    git -C "$dir" -c user.signingkey="$sign_key" \
-      -c gpg.format=openpgp -c commit.gpgsign=true \
-      commit --amend --no-edit || {
+    # git takes the last of both keys. gpg.format=openpgp overrides the format of the user config, and the stub
+    # keeps gpg.conf out, whose local-user adds a signer.
+    program=$(git -C "$dir" config --type=path --get-regexp '^gpg\.(openpgp\.)?program$' | tail -n 1) || program=""
+    AUR_GPG_PROGRAM="${program#* }" git -C "$dir" -c user.signingkey="$sign_key" \
+      -c gpg.openpgp.program="$AURTOMATOR_DIR/scripts/lib/gpg-sign-stub.sh" -c gpg.format=openpgp -c commit.gpgsign=true \
+      -c i18n.commitEncoding=UTF-8 commit --amend --no-edit || {
       log_err "GPG signing with key $GPG_KEY_ID failed, nothing pushed"
       return 1
     }

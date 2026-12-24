@@ -14,6 +14,7 @@ setup() {
   cat >"$MOCK_DIR/gpg" <<'MOCKEOF'
 #!/usr/bin/env bash
 echo "$*" >>"$TEST_TMPDIR/gpg.args"
+[[ "${1:-}" != --no-options ]] || shift
 if [[ "$*" == *"--list-packets"* ]]; then
   if grep -q mocked; then
     printf ':secret key packet:\n\tgnu-dummy, algo: 0, simple checksum, hash: 0\n\tkeyid: ABCDEF1234567890\n'
@@ -422,7 +423,7 @@ EOF
   run "$TEST_TMPDIR/scripts/setup.sh" gpg --gpg-key 5B00000000000002 --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
-  grep -qx -- '--batch --pinentry-mode error --sign --local-user 5B00000000000002!' "$TEST_TMPDIR/gpg.args"
+  grep -qx -- '--no-options --batch --pinentry-mode error --sign --local-user 5B00000000000002!' "$TEST_TMPDIR/gpg.args"
 }
 
 @test "setup gpg: refuses a primary key" {
@@ -824,6 +825,50 @@ EOF
 
 # The values can come from a file a commit changed, so they show before the
 # question, a key path as the file it names
+# gh auth status checks the login of every host, such as that of a GitHub Enterprise server
+@test "setup secrets: sets the secrets when the login of another host fails" {
+  write_full_config ""
+  log_gh_calls
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-login"
+  printf '#!/usr/bin/env bash\n[[ "$*" != "auth status" ]] || exit 1\nexec "%s/gh-login" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  grep -qx 'secret set AUR_SSH_KEY -R test/repo' "$TEST_TMPDIR/gh.args"
+}
+
+# Helper: a gh that fails for each host but github.com, where GH_HOST of the user names the default host
+gh_of_github_alone() {
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-github"
+  printf '#!/usr/bin/env bash\n[[ "${GH_HOST:-github.com}" == github.com ]] || exit 1\nexec "%s/gh-github" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+}
+
+@test "setup secrets: sets the secrets on github.com when GH_HOST names another host" {
+  write_full_config ""
+  log_gh_calls
+  gh_of_github_alone
+
+  GH_HOST=ghe.example.com run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  grep -qx 'secret set AUR_SSH_KEY -R test/repo' "$TEST_TMPDIR/gh.args"
+}
+
+@test "setup secrets: sets nothing through gh when GitHub refuses its login" {
+  write_full_config ""
+  log_gh_calls
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-login"
+  # gh prints the saved token without a request, and its other reads fail
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" == "auth token" || "$1" == secret ]] || exit 1\nexec "%s/gh-login" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Contents of: $TEST_TMPDIR/ssh/aur.pem"* ]]
+  [[ ! -f "$TEST_TMPDIR/gh.args" || "$(<"$TEST_TMPDIR/gh.args")" != *"secret set"* ]]
+}
+
 @test "setup secrets: shows each value and the key file before it sets them" {
   write_full_config "600D000000000123"
   sed -i "s|^AUR_SSH_KEY=.*|AUR_SSH_KEY='ssh/../ssh/aur.pem'|" "$TEST_TMPDIR/.aurtomator.conf"
@@ -1614,14 +1659,63 @@ EOF
   [[ "$output" == *"1 issue(s) found."* ]]
 }
 
+@test "setup verify: a failed read of the secrets counts none of them" {
+  write_full_config ""
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" != "secret list" ]] || exit 1\nexec "%s/gh-mock" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"/3 configured"* ]]
+  [[ "$output" == *"1 issue(s) found."* ]]
+}
+
 @test "setup verify: without gh the secrets go unchecked" {
   write_full_config ""
   mock_gh_unavailable
 
   run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
-  [[ "$output" == *"⚠️  Secrets: cannot verify (gh not available)"* ]]
+  [[ "$output" == *"⚠️  Secrets: cannot verify (gh not available or not logged in to github.com)"* ]]
   [[ "$output" == *"Ready."* ]]
+}
+
+# gh auth status checks the login of every host, such as that of a GitHub Enterprise server
+@test "setup verify: checks the repository when the login of another host fails" {
+  write_full_config ""
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\n[[ "$*" != "auth status" ]] || exit 1\nexec "%s/gh-mock" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  GH_SECRETS=$'AUR_SSH_KEY\t2026-03-26\nAUR_GIT_NAME\t2026-03-26' GH_HAS_ISSUES=false \
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Secrets: 2/3 configured"* ]]
+  [[ "$output" == *"Issues: off"* ]]
+  [[ "$output" == *"2 issue(s) found."* ]]
+}
+
+@test "setup verify: checks the repository on github.com when GH_HOST names another host" {
+  write_full_config ""
+  gh_of_github_alone
+
+  GH_HOST=ghe.example.com GH_SECRETS=$'AUR_SSH_KEY\t2026-03-26\nAUR_GIT_NAME\t2026-03-26' GH_HAS_ISSUES=false \
+    run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Secrets: 2/3 configured"* ]]
+  [[ "$output" == *"Issues: off"* ]]
+}
+
+@test "setup verify: a login that GitHub refuses is an issue" {
+  write_full_config ""
+  # gh prints the saved token without a request, and its other calls fail
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" == "auth token" ]]\n' >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"Ready."* ]]
 }
 
 # === Data directory ===
@@ -1719,6 +1813,20 @@ EOF
   [[ "$output" == *"2 issue(s) found."* ]]
 }
 
+@test "setup verify: ends the reads of GitHub that get no answer" {
+  write_full_config ""
+  echo 0.8.3 >"$TEST_TMPDIR/VERSION"
+  # Each of the five reads waits longer than the test allows for all of them
+  printf '#!/usr/bin/env bash\n[[ "$1" != auth ]] || exit 0\nexec sleep 15\n' >"$MOCK_DIR/gh"
+  # The time limit of 20 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#20/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/gh" "$MOCK_DIR/timeout"
+  SECONDS=0
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$SECONDS" -lt 14 ]
+  [ "$status" -eq 1 ]
+}
+
 # notify-failure opens it, and a run without a failed job closes it
 @test "setup verify: names an open run issue without counting it" {
   write_full_config ""
@@ -1738,6 +1846,25 @@ EOF
     run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" != *"Run issue"* ]]
+}
+
+# gh api prints the body of an error answer on stdout and fails
+@test "setup verify: a failed read of the issues names no run issue" {
+  write_full_config ""
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  cat >"$MOCK_DIR/gh" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *"/issues?"* ]]; then
+  printf '%s' '{"message": "Resource not accessible by personal access token"}'
+  exit 1
+fi
+exec "$MOCK_DIR/gh-mock" "\$@"
+EOF
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" verify --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"Run issue #"* ]]
 }
 
 @test "setup verify: compares aurtomator with its latest release" {

@@ -512,6 +512,64 @@ local_github_repo() {
   grep -qx "GIT_CONFIG_VALUE_1=Authorization: Basic $basic" "$TEST_TMPDIR/git.env"
 }
 
+# Helper: the login header of a user, built here since GitHub reports its full text as a secret
+login_header() {
+  printf 'Authorization: Basic %s' "$(printf user:user | base64)"
+}
+
+@test "github-tag: gives git one Authorization header beside the extraHeader of the user for GitHub" {
+  local line login
+  login=$(login_header)
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  git config --global http.https://github.com/.extraHeader "$login"
+  GITHUB_TOKEN=standin-token run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "2.0.0" ]
+  # The config that git of the listing had: it sends each value of the key as a header
+  while IFS= read -r line; do
+    export "${line?}"
+  done <"$TEST_TMPDIR/ls-remote.env"
+  [ "$(/usr/bin/git config --get-all http.https://github.com/.extraHeader)" = "$login" ]
+}
+
+# Helper: succeeds when git of github-tag gets GITHUB_TOKEN beside the config $1=$2 and $3=$4 of the user
+token_beside() {
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  GITHUB_TOKEN=standin-token GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="$1" GIT_CONFIG_VALUE_0="$2" \
+    GIT_CONFIG_KEY_1="$3" GIT_CONFIG_VALUE_1="$4" "$TEST_TMPDIR/strategies/github-tag.sh" test-gh-tag >/dev/null || return 2
+  grep -qx 'GIT_CONFIG_COUNT=3' "$TEST_TMPDIR/ls-remote.env"
+}
+
+@test "github-tag: adds no token to an Authorization header of the user before another header" {
+  local key login
+  login=$(login_header)
+  for key in http.extraHeader http.https://github.com/.extraHeader http.https://github.com/owner/.extraHeader; do
+    echo "$key"
+    rm -f "$TEST_TMPDIR/ls-remote.env"
+    run token_beside "$key" "${login,}" http.https://github.com/owner/.extraHeader "X-Trace: 1"
+    [ "$status" -eq 1 ]
+  done
+  rm -f "$TEST_TMPDIR/ls-remote.env"
+  run token_beside 'http.https://a"b\.extraHeader' "X-Trace: 1" http.extraHeader "$login"
+  [ "$status" -eq 1 ]
+}
+
+# git sends no header of another URL, none less specific than one before it and none before an empty value
+@test "github-tag: adds the token when git sends no Authorization header of the user" {
+  local login site=http.https://github.com/.extraHeader
+  login=$(login_header)
+  run token_beside http.https://github.com/other/.extraHeader "$login" "$site" "X-Trace: 1"
+  [ "$status" -eq 0 ]
+  rm "$TEST_TMPDIR/ls-remote.env"
+  run token_beside "$site" "X-Trace: 1" http.extraHeader "$login"
+  [ "$status" -eq 0 ]
+  rm "$TEST_TMPDIR/ls-remote.env"
+  run token_beside http.extraHeader "$login" "$site" ""
+  [ "$status" -eq 0 ]
+}
+
 @test "github-tag: runs no git when GIT_CONFIG_COUNT is not decimal digits" {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
@@ -1577,6 +1635,32 @@ EOF
   [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]
 }
 
+@test "git-latest: runs no hook of the user in its clone" {
+  local form
+  fake_git_upstream
+  create_test_package "test-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo"
+  mkdir -p "$TEST_TMPDIR/template/hooks"
+  printf '#!/bin/sh\nexit 1\n' >"$TEST_TMPDIR/template/hooks/reference-transaction"
+  chmod +x "$TEST_TMPDIR/template/hooks/reference-transaction"
+  for form in hooksPath templateDir hookConfig; do
+    echo "$form"
+    : >"$GIT_CONFIG_GLOBAL"
+    case "$form" in
+      hooksPath) git config --global core.hooksPath "$TEST_TMPDIR/template/hooks" ;;
+      templateDir) git config --global init.templateDir "$TEST_TMPDIR/template" ;;
+      hookConfig)
+        git config --global hook.probe.command "$TEST_TMPDIR/template/hooks/reference-transaction"
+        git config --global hook.probe.event reference-transaction
+        ;;
+    esac
+    run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
+  done
+}
+
 @test "git-latest: asks a silent host nothing" {
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
@@ -1642,7 +1726,7 @@ EOF
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
   [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
-  [ "$(cat "$TEST_TMPDIR/git-clone-options")" = "--bare --quiet --filter=tree:0 --" ]
+  [[ "$(cat "$TEST_TMPDIR/git-clone-options")" == *" --bare --quiet --filter=tree:0 --" ]]
 }
 
 @test "git-latest: fails on a repository without commits" {
@@ -1706,7 +1790,7 @@ current: '1.0.r2.000000000.git'"
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
   [ "$output" = "r4.$(git -C "$fake_repo" rev-parse feature | cut -c1-7)" ]
-  [ "$(cat "$TEST_TMPDIR/git-clone-options")" = "--bare --quiet --filter=tree:0 --branch=feature --" ]
+  [[ "$(cat "$TEST_TMPDIR/git-clone-options")" == *" --bare --quiet --filter=tree:0 --branch=feature --" ]]
 }
 
 @test "git-latest: counts the commits of a remote whose HEAD is no branch" {

@@ -60,7 +60,8 @@ mock_gh() {
   cat >"$MOCK_DIR/gh" <<EOF
 #!/usr/bin/env bash
 [[ -z "\${GH_ARGS_LOG:-}" ]] || printf '%s\n' "\$*" >>"\$GH_ARGS_LOG"
-verb="\$1 \$2" item="\$3" repo="" dir="" bundle="" workflow="" ref="" digest="" deny="" patterns=()
+[[ "\${GH_HOST:-github.com}" == github.com ]] || exit 1
+verb="\$1 \$2" item="\${3:-}" repo="" dir="" bundle="" workflow="" ref="" digest="" deny="" patterns=()
 if [[ "\$verb" == "auth token" ]]; then
   [[ -e "$TEST_TMPDIR/gh-login" || -n "\${GITHUB_TOKEN:-}" ]] && exit 0
   echo "no oauth token found for github.com" >&2
@@ -750,6 +751,29 @@ shape() {
   run "$REPO/aurtomator.sh" pin v1.1.0
   [ "$status" -eq 0 ]
   grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$TIP # v1.1.0" "$REPO/.github/workflows/check-updates.yml"
+}
+
+@test "runner: pin ends a gh that gets no answer" {
+  local call
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" != "${GH_STALL:-}" ]] || exec sleep 10\nexec "%s/gh-mock" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  # The time limit of 60 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#60/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/gh" "$MOCK_DIR/timeout"
+  for call in "release download" "attestation verify"; do
+    SECONDS=0
+    GH_STALL="$call" run "$REPO/aurtomator.sh" pin v1.1.0
+    [ "$SECONDS" -lt 8 ]
+    [ "$status" -eq 1 ]
+    grep -qxF "    uses: staticwire/aurtomator/.github/workflows/check-updates.yml@$PINNED # v1.0.0" "$REPO/.github/workflows/check-updates.yml"
+  done
+}
+
+@test "runner: check-pins reads the attestation from github.com when GH_HOST names another host" {
+  template_workflows "$PINNED" v1.0.0
+  GH_HOST=ghe.example.com GH_ARGS_LOG="$TEST_TMPDIR/gh-args" GITHUB_TOKEN=secret run "$REPO/aurtomator.sh" check-pins
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^attestation verify ' "$TEST_TMPDIR/gh-args")" -eq 1 ]
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {

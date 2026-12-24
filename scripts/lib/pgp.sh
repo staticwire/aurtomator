@@ -25,10 +25,10 @@ _pgp_gpg() {
   gpg --homedir "$home" --batch --no-tty --quiet "$@"
 }
 
-# Run git with OpenPGP as its one signature check, no gpg output in front of the format of a log and
-# UTF-8 as the encoding of a log: X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
+# Run git with gpg on the keyring of GNUPGHOME as its one signature check, no gpg output in a log and UTF-8 as its
+# encoding: X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
 pgp_git() {
-  git -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
+  git -c gpg.openpgp.program=gpg -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
     -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8 "$@"
 }
 
@@ -279,9 +279,10 @@ pgp_verify_tag() {
   fi
   mkdir -p -- "$work" && rm -rf -- "$work/clone" || return 1
   # The fetch reads no git config of the user, as makepkg sets it for its clones
-  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0 GIT_CONFIG_PARAMETERS='' \
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
     GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
-  git init --quiet --bare --object-format=sha1 -- "$work/clone" || return 1
+  git init --quiet --bare --template= --object-format=sha1 -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
   local refspec="+refs/tags/$tag:refs/tags/$tag" fetched=true size
@@ -292,7 +293,7 @@ pgp_verify_tag() {
     # in the mirror clone of makepkg
     fetched=false
     if grep -qF 'dumb http transport does not support shallow capabilities' "$work/clone.err" &&
-      rm -rf -- "$work/clone" && git init --quiet --bare --object-format=sha1 -- "$work/clone" &&
+      rm -rf -- "$work/clone" && git init --quiet --bare --template= --object-format=sha1 -- "$work/clone" &&
       _pgp_fetch git_fetch_capped "$work/clone" "$SOURCE_FILE_MAX" "${fetch[@]}" --no-tags -- "$url" "$refspec" \
         2>>"$work/clone.err"; then
       fetched=true

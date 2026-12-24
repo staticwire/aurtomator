@@ -152,6 +152,20 @@ current: '0.9.0'"
 
 # Without current, the rules of check-all.sh compare the new version with nothing, so
 # update-pkg.sh compares it with pkgver of the AUR .SRCINFO
+@test "update-pkg --prepare: prepares no equal version in another spelling below the AUR pkgrel" {
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: 1.0.0"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.00.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
 @test "update-pkg --prepare: without current, holds a downgrade, a jump and a held alert against the AUR" {
   write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
@@ -483,6 +497,29 @@ current: '1.0.0'"
   [ "$status" -eq 1 ]
   [[ "$output" == *"namcap printed lines that are no findings:"* ]]
   [[ "$output" == *"Error: Problem reading PKGBUILD"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+# bash and python print warnings of their own under these variables
+@test "update-pkg --prepare: runs namcap without the locale and the python variables of the user" {
+  local var
+  namcap_case
+  printf '#!/usr/bin/env bash\n[[ "${LC_ALL:-}" != de_DE.UTF-8 && -z "${PYTHONWARNINGS:-}${PYTHONVERBOSE:-}" ]] || echo "a warning"\n' >"$MOCK_DIR/namcap"
+  for var in LC_ALL=de_DE.UTF-8 PYTHONWARNINGS=default PYTHONVERBOSE=1; do
+    echo "$var"
+    run env "$var" "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out-$var"
+    [ "$status" -eq 0 ]
+  done
+}
+
+# makepkg writes the text into .SRCINFO and into the checksum arrays that updpkgsums takes from it
+@test "update-pkg --prepare: stops when the makepkg.conf of the user prints text" {
+  namcap_case
+  mkdir "$TEST_TMPDIR/home"
+  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
+
+  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
@@ -971,7 +1008,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/clone-urls")" = "ssh://aur@aur.archlinux.org/demo.git" ]
-  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: keeps the GIT_SSH_COMMAND of the user" {
@@ -989,6 +1026,21 @@ current: '1.0.0'"
   GIT_SSH_COMMAND="ssh -F $TEST_TMPDIR/ssh_config" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/git-ssh")" = "ssh -F $TEST_TMPDIR/ssh_config" ]
+}
+
+# ssh offers an agent key that ssh_config names before the key of -i, and an open shared connection takes no key
+@test "aur_git_ssh: uses no agent and no shared connection of ssh_config with AUR_SSH_KEY" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$TEST_TMPDIR/key"
+  printf '%s\n' "Host aur.archlinux.org" "IdentityAgent $TEST_TMPDIR/agent" "ControlMaster auto" \
+    "ControlPath $TEST_TMPDIR/ctl" >"$TEST_TMPDIR/ssh_config"
+  unset GIT_SSH_COMMAND
+  AUR_SSH_KEY="$TEST_TMPDIR/key" aur_git_ssh
+  # ssh -G prints the settings in effect and connects to nothing
+  run --separate-stderr sh -c "$GIT_SSH_COMMAND -F '$TEST_TMPDIR/ssh_config' -G aur.archlinux.org"
+  [ "$status" -eq 0 ]
+  grep -qx 'identityagent none' <<<"$output"
+  [[ "$output" != *"controlpath $TEST_TMPDIR"* ]]
 }
 
 # ssh expands % tokens and ${VAR} in the path of -i, so the command that git runs through sh gets a path that loads the key
@@ -2234,7 +2286,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2923,7 +2975,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -3457,8 +3509,11 @@ use_source() {
   git clone -q --bare "$work" "$TEST_TMPDIR/upstream.git"
   use_source "git+https://example.com/demo.git#commit=$GIT_COMMIT"
   sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 \
-    run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  mv "$MOCK_DIR/git" "$MOCK_DIR/git-v2"
+  printf '#!/usr/bin/env bash\nGIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.version GIT_CONFIG_VALUE_0=0 exec "%s/git-v2" "$@"\n' \
+    "$MOCK_DIR" >"$MOCK_DIR/git"
+  chmod +x "$MOCK_DIR/git"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
   grep -q -- " fetch -q --depth 1 --no-tags https://example.com/demo.git $GIT_COMMIT\$" "$TEST_TMPDIR/git-fetch-args"
 }
@@ -3705,6 +3760,43 @@ EOF
   [ "$status" -eq 0 ]
   [ "$output" = "$GIT_SUM" ]
   [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
+}
+
+# Helper: the checksum of a git source with the variables $@ in the environment of the user
+sum_with_env() {
+  setup_verify
+  make_upstream
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  local -x "$@"
+  run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+}
+
+@test "_git_source_sum: reads no insteadOf of the user from GIT_CONFIG_COUNT" {
+  sum_with_env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///nonexistent/.insteadOf GIT_CONFIG_VALUE_0=file://
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+}
+
+# Helper: a hook in $TEST_TMPDIR/hooks that fails every change of a ref
+failing_ref_hook() {
+  mkdir "$TEST_TMPDIR/hooks"
+  printf '#!/bin/sh\nexit 1\n' >"$TEST_TMPDIR/hooks/reference-transaction"
+  chmod +x "$TEST_TMPDIR/hooks/reference-transaction"
+}
+
+@test "_git_source_sum: runs no hook that GIT_CONFIG_COUNT names" {
+  failing_ref_hook
+  sum_with_env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$TEST_TMPDIR/hooks"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+}
+
+@test "_git_source_sum: runs no hook that GIT_CONFIG_PARAMETERS names" {
+  failing_ref_hook
+  sum_with_env "GIT_CONFIG_PARAMETERS='core.hooksPath'='$TEST_TMPDIR/hooks'"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
 }
 
 @test "_git_source_sum: fetches a SHA-1 repository under a SHA-256 default of the user" {
@@ -6909,6 +7001,20 @@ write_logging_hook() {
   done
 }
 
+@test "aur_clone: runs no core.fsmonitor program of the user in the AUR clone" {
+  local work="$TEST_TMPDIR/work"
+  git init -q -b master "$work"
+  printf 'pkgname=x\n' >"$work/PKGBUILD"
+  git -C "$work" add PKGBUILD
+  git -C "$work" -c user.name=a -c user.email=a@example.invalid commit -qm one
+  printf '#!/bin/sh\necho run >>"%s/monitor.log"\nexit 1\n' "$TEST_TMPDIR" >"$TEST_TMPDIR/monitor.sh"
+  chmod +x "$TEST_TMPDIR/monitor.sh"
+  git config --global core.fsmonitor "$TEST_TMPDIR/monitor.sh"
+  aur_clone "file://$work" "$TEST_TMPDIR/aur"
+  git -C "$TEST_TMPDIR/aur" status >/dev/null
+  [ ! -e "$TEST_TMPDIR/monitor.log" ]
+}
+
 # Helper: a date whose first reading of epoch seconds gives 1000000 and every later one $1 seconds more
 # Usage: clock_after <seconds>
 clock_after() {
@@ -9133,6 +9239,26 @@ make_export_clone() {
   [ ! -e "$clone/PKGBUILD" ]
 }
 
+@test "aur_reanchor: leaves the repository of a git alias that runs the script in a linked work tree" {
+  local repo="$TEST_TMPDIR/packages-repo" before
+  make_staged_aur_clone aur
+  make_staged_aur_clone packages-repo
+  git -C "$repo" -c user.name=a -c user.email=a@example.invalid commit -qm local
+  before=$(git -C "$repo" rev-parse master)
+  git -C "$repo" checkout -q -b work
+  git -C "$repo" worktree add -q --detach "$TEST_TMPDIR/linked" master
+  cat >"$TEST_TMPDIR/update.sh" <<'UPDATE'
+source "$TEST_TMPDIR/scripts/lib.sh"
+aur_clone "file://$TEST_TMPDIR/aur.git" "$TEST_TMPDIR/next" --no-checkout
+aur_reanchor "$TEST_TMPDIR/next" --no-checkout
+UPDATE
+  # git exports GIT_DIR to an alias in a linked work tree
+  run git -C "$TEST_TMPDIR/linked" -c "alias.update=!bash $TEST_TMPDIR/update.sh" update
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$repo" rev-parse master)" = "$before" ]
+  run ! git -C "$TEST_TMPDIR/linked" symbolic-ref -q HEAD
+}
+
 # === aur_others ===
 
 # Helper: commit with subject $3 to repo $TEST_TMPDIR/others as author $1 <$2>
@@ -9339,6 +9465,65 @@ make_staged_aur_clone() {
   [ "$(git -C "$TEST_TMPDIR/src.git" log -1 --format=%s master)" = "2 release from test" ]
 }
 
+# Helper: git that serves $TEST_TMPDIR/src.git for the AUR over https alone, and logs to git.urls the address
+# to which the git config of the user sends each clone and listing
+https_aur_git() {
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+all=("$@") opts=()
+while [[ "${1:-}" == -c || "${1:-}" == --config-env=* ]]; do
+  opts+=("$1")
+  if [[ "$1" == -c ]]; then
+    opts+=("$2")
+    shift
+  fi
+  shift
+done
+case "${1:-} ${2:-}" in
+  "ls-remote --get-url") exec /usr/bin/git "${all[@]}" ;;
+  "clone "*) url=${*: -2:1} ;;
+  "ls-remote "*) url=$2 ;;
+  *) exec /usr/bin/git "${all[@]}" ;;
+esac
+url=$(/usr/bin/git "${opts[@]}" ls-remote --get-url "$url") || exit 128
+echo "$url" >>"$TEST_TMPDIR/git.urls"
+[[ "$url" == https://aur.archlinux.org/demo.git ]] || exit 128
+if [[ "$1" == clone ]]; then
+  exec /usr/bin/git clone "${@:2:$#-3}" "file://$TEST_TMPDIR/src.git" "${@: -1}"
+fi
+exec /usr/bin/git ls-remote "file://$TEST_TMPDIR/src.git" "${@:3}"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  hash -r
+}
+
+@test "aur_clone: reads the AUR over https past an insteadOf of the user to ssh" {
+  local base prefix
+  make_staged_aur_clone src
+  https_aur_git
+  for base in ssh://aur@aur.archlinux.org/ aur@aur.archlinux.org: ssh://aur@aur.archlinux.org/demo.git; do
+    # insteadOf can hold the whole address too
+    prefix=https://aur.archlinux.org/
+    [[ "$base" != *demo.git ]] || prefix+=demo.git
+    git config --global "url.$base.insteadOf" "$prefix"
+    AURTOMATOR_RETRY_DELAY=0 run aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/clone-${#base}" --no-checkout
+    [ "$(sort -u "$TEST_TMPDIR/git.urls")" = https://aur.archlinux.org/demo.git ]
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_TMPDIR/clone-${#base}" config remote.origin.url)" = https://aur.archlinux.org/demo.git ]
+    git config --global --remove-section "url.$base"
+  done
+}
+
+@test "aur_head: reads the AUR over https past an insteadOf of the user to ssh" {
+  make_staged_aur_clone src
+  https_aur_git
+  git config --global url.ssh://aur@aur.archlinux.org/.insteadOf https://aur.archlinux.org/
+  run aur_head demo
+  [ "$(cat "$TEST_TMPDIR/git.urls")" = https://aur.archlinux.org/demo.git ]
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/src.git" rev-parse master)" ]
+}
+
 @test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {
   make_staged_aur_clone aur
   git config --global author.name "Work Name"
@@ -9357,6 +9542,63 @@ make_staged_aur_clone() {
   run aur_own_commit "$TEST_TMPDIR/next" HEAD ""
   [ "$status" -eq 0 ]
   [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
+}
+
+@test "aur_commit_push: leaves the config file that GIT_CONFIG of the user names as it is" {
+  local before
+  make_staged_aur_clone aur
+  git config --global user.name Jane
+  git config --global user.email jane@example.invalid
+  git config --global commit.gpgsign true
+  before=$(cat "$GIT_CONFIG_GLOBAL")
+  GIT_CONFIG="$GIT_CONFIG_GLOBAL" AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(cat "$GIT_CONFIG_GLOBAL")" = "$before" ]
+}
+
+@test "aur_commit_push: commits under the AUR identity past author.name in GIT_CONFIG_COUNT" {
+  make_staged_aur_clone aur
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=author.name GIT_CONFIG_VALUE_0=Jane \
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>' master)" = "aurtomator <aurtomator@users.noreply.github.com>" ]
+  run aur_own_commit "$TEST_TMPDIR/aur" HEAD ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
+}
+
+# git log turns the name into UTF-8 from the encoding that the commit names
+@test "aur_commit_push: makes an own commit under another i18n.commitEncoding of the user" {
+  make_unpushable_repo
+  git init -q --bare "$TEST_TMPDIR/pushed.git"
+  git -C "$TEST_TMPDIR/clone" remote add origin "$TEST_TMPDIR/pushed.git"
+  git config --global i18n.commitEncoding ISO-8859-1
+  export GIT_AUTHOR_NAME=$'J\xc3\xbcrgen'
+  run aur_commit_push "$TEST_TMPDIR/clone" 1.0.0 test
+  [ "$status" -eq 0 ]
+  run aur_by_author "$TEST_TMPDIR/clone" HEAD
+  [ "$output" = 1 ]
+}
+
+@test "aur_commit_push: signs nothing without GPG_KEY_ID past commit.gpgsign in GIT_CONFIG_COUNT" {
+  make_staged_aur_clone aur
+  printf '#!/bin/sh\necho "$*" >>"%s"\nexit 1\n' "$TEST_TMPDIR/sign.log" >"$MOCK_DIR/sign"
+  chmod +x "$MOCK_DIR/sign"
+  git config --global gpg.program "$MOCK_DIR/sign"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=true \
+    AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ ! -e "$TEST_TMPDIR/sign.log" ]
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format=%s master)" = "2 release from test" ]
+}
+
+@test "aur_commit_push: commits under the AUR identity when GIT_CONFIG names a file that git commit does not read" {
+  make_staged_aur_clone aur
+  git config --global user.name Jane
+  git config --global user.email jane@example.invalid
+  GIT_CONFIG="$TEST_TMPDIR/other" AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur.git" log -1 --format='%an <%ae>|%cn <%ce>' master)" = "aurtomator <aurtomator@users.noreply.github.com>|aurtomator <aurtomator@users.noreply.github.com>" ]
 }
 
 @test "aur_clone and aur_commit_push: wait 5 s between attempts by default" {
@@ -10679,6 +10921,56 @@ write_srcinfo_lookalike() {
   run check_prepared_srcinfo "_commit=ce29402fe272" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1+7cc75ff7579a
   [ "$status" -eq 1 ]
   [[ "$output" == *"holds the old version in a line the update keeps: _commit=ce29402fe272."* ]]
+}
+
+# Checks an update from version $1 to $2 whose first source follows pkgver and whose second one
+# stays at commit $3, which the PKGBUILD holds as text
+check_text_commit() {
+  local data=$'\n\t'"source = https://example.com/$3/data.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$1" "source = https://example.com/demo-$1.tar.gz$data"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$2" "source = https://example.com/demo-$2.tar.gz$data"
+  run check_prepared_srcinfo "_commit=$3" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$2"
+}
+
+@test "check_prepared_srcinfo: stops at a full commit id that starts with the old hash" {
+  check_text_commit 1.0+abc1234 1.0+def5678 abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: keeps a commit id of another commit or of the new hash" {
+  local commit
+  for commit in 0abc1234def567890000000000000000000000aa def5678900000000000000000000000000000000; do
+    echo "$commit"
+    check_text_commit 1.0+abc1234 1.0+def5678 "$commit"
+    [ "$status" -eq 0 ]
+  done
+  # A longer and a shorter hash of the same commit
+  check_text_commit 1.0+abc1234 1.1+abc1234d abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 0 ]
+  check_text_commit 1.0+abc1234d 1.1+abc1234 abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 0 ]
+}
+
+@test "check_prepared_srcinfo: keeps a SHA-256 checksum that starts with the old hash" {
+  check_text_commit 1.0+abc1234 1.0+def5678 "abc1234$(printf '%057d' 0)"
+  [ "$status" -eq 0 ]
+}
+
+# git-latest prints r<count>.<hash>, and <tag>.r<count>.g<hash> with upstream.describe
+@test "check_prepared_srcinfo: stops at a commit id that holds the old hash of git-latest" {
+  local commit
+  for commit in abc1234 abc1234def5678900000000000000000000000aa; do
+    echo "$commit"
+    check_text_commit r5.abc1234 r9.def5678 "$commit"
+    [ "$status" -eq 1 ]
+    check_text_commit 1.2.0.r5.gabc1234 1.2.0.r9.gdef5678 "$commit"
+    [ "$status" -eq 1 ]
+  done
+}
+
+@test "check_prepared_srcinfo: stops at a commit id without the g of the old version" {
+  check_text_commit 1.0+gabc1234 1.0+gdef5678 abc1234
+  [ "$status" -eq 1 ]
 }
 
 # Sources that hold the old version as text download the old file at every update
@@ -13069,7 +13361,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
-  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|IdentityAgent=none|-o|ControlPath=none|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {

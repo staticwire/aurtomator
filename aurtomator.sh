@@ -240,9 +240,11 @@ check_published() {
 # since key holders of the App can tag any commit; without $3=api the check warns when gh cannot run
 attested=" "
 check_attested() {
-  local archive="aurtomator-${1#v}.tar.gz" dir out version
+  local archive="aurtomator-${1#v}.tar.gz" dir out version rc=0
+  # GH_HOST of the user can name another default host for gh
+  local -x GH_HOST=github.com
   [[ "$attested" != *" $1 "* ]] || return 0
-  if ! command -v gh >/dev/null || ! gh auth token --hostname github.com >/dev/null 2>&1; then
+  if ! command -v gh >/dev/null || ! gh auth token >/dev/null 2>&1; then
     if [[ "${3:-}" != api ]]; then
       echo "Warning: the attestation of the release $1 of $repo stays unchecked without the GitHub CLI 'gh' and a login or GITHUB_TOKEN" >&2
       return 0
@@ -252,14 +254,21 @@ check_attested() {
   fi
   dir=$(mktemp -d)
   trap 'rm -rf -- "$dir"' EXIT
-  if ! out=$(gh release download "$1" -R "$repo" -p "$archive" -p "$archive.sigstore.json" -D "$dir" 2>&1); then
+  # gh sets no time limit on an answer of GitHub
+  out=$(timeout --foreground 60 gh release download "$1" -R "$repo" -p "$archive" -p "$archive.sigstore.json" -D "$dir" 2>&1) || rc=$?
+  if ((rc != 0)); then
+    ((rc != 124)) || out="No answer within 60 seconds"
     echo "Could not download $archive and its Sigstore bundle from the release $1 of $repo:" >&2
     printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
     exit 1
   fi
-  if ! out=$(gh attestation verify "$dir/$archive" --bundle "$dir/$archive.sigstore.json" -R "$repo" \
+  out=$(timeout --foreground 60 gh attestation verify "$dir/$archive" --bundle "$dir/$archive.sigstore.json" -R "$repo" \
     --signer-workflow "$repo/.github/workflows/release-please.yml" --source-ref refs/heads/main \
-    --source-digest "$2" --deny-self-hosted-runners 2>&1); then
+    --source-digest "$2" --deny-self-hosted-runners 2>&1) || rc=$?
+  if ((rc == 124)); then
+    echo "'gh attestation verify' of $archive got no answer within 60 seconds" >&2
+    exit 1
+  elif ((rc != 0)); then
     echo "'gh attestation verify' finds no attestation of release-please.yml of $repo on main at $2 for $archive:" >&2
     printf '  %s\n' "${out//$'\n'/$'\n  '}" >&2
     exit 1

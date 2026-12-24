@@ -97,6 +97,23 @@ teardown() {
   [ "$output" = "$BATS_TEST_TMPDIR/-P/packages/foo.yml" ]
 }
 
+# git lists the variables that name a repository, and those of its config belong to the user
+@test "lib.sh: drops the variables that name a repository of the caller" {
+  local name
+  local -a names
+  mapfile -t names < <(git rev-parse --local-env-vars | grep -vxE 'GIT_CONFIG_(PARAMETERS|COUNT)')
+  [[ " ${names[*]} " == *" GIT_INDEX_FILE "* ]]
+  # git reads this one as well, and its list lacks it
+  names+=(GIT_NAMESPACE)
+  # shellcheck disable=SC2016
+  run env "${names[@]/%/=x}" bash -c 'source "$0/scripts/lib.sh"; compgen -e' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  for name in "${names[@]}"; do
+    echo "$name"
+    [[ $'\n'"$output"$'\n' != *$'\n'"$name"$'\n'* ]]
+  done
+}
+
 @test "lib.sh: pkg_get reads YAML field" {
   create_test_package "mypkg" "github-release" "upstream:
   type: github
@@ -502,6 +519,16 @@ EOF
 }
 
 # makepkg sets startdir to the directory of the PKGBUILD
+@test "pkgbuild.sh: arch_answers asks for the sources alone when makepkg.conf prints text" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  mkdir "$TEST_TMPDIR/home"
+  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
+  printf '%s\n' pkgname=app pkgver=1 pkgrel=1 "arch=('x86_64')" "source_x86_64=('https://example.com/f')" >"$TEST_TMPDIR/PKGBUILD"
+  probe_url() { [[ "$1" == https://example.com/f ]]; }
+  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run arch_answers "$TEST_TMPDIR/PKGBUILD" x86_64
+  [ "$status" -eq 0 ]
+}
+
 @test "pkgbuild.sh: every check reads the file beside the PKGBUILD that it sources" {
   local aur="$TEST_TMPDIR/aur" file='source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")'
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -2654,7 +2681,7 @@ MOCKGIT
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
   [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack|102400 60
--c credential.helper= clone -q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|102400 60" ]
+-c credential.helper= clone -q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|102400 60" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -2677,6 +2704,7 @@ MOCKGIT
   keep_host_memory
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ " $* " != *" --get-url "* ]] || exec /usr/bin/git "$@"
 request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
 printf '%s|%s|%s %s %s\n' "$*" "$request" "${GIT_TERMINAL_PROMPT-}" "${GIT_HTTP_LOW_SPEED_LIMIT-}" \
   "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
@@ -3145,6 +3173,24 @@ alerts:
     run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 28+26 held
     [ "$status" -eq 1 ]
   done
+}
+
+# vercmp reads 2026.01.02 and 2026.1.2 as equal, and a version in another spelling starts at pkgrel 1
+@test "lib.sh: aur_version_ok refuses an equal version in another spelling below the AUR pkgrel" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  create_test_package "pkg" "github-release" "current: 2026.01.02"
+  printf 'pkgbase = pkg\n\tpkgver = 2026.01.02\n\tpkgrel = 2\n' >"$TEST_TMPDIR/.SRCINFO"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.01.02 offline
+  [ "$status" -eq 0 ]
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 1 ]
+  create_test_package "pkg" "github-release" "allow_downgrade: true"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 0 ]
+  create_test_package "pkg" "github-release" "current: 2026.01.02"
+  printf 'pkgbase = pkg\n\tpkgver = 2026.01.02\n\tpkgrel = 1\n' >"$TEST_TMPDIR/.SRCINFO"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 0 ]
 }
 
 # === pep440.sh ===
@@ -4129,7 +4175,7 @@ python_files_db() {
   [ "$output" = "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO"$'\n'"$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" ]
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
-  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --depth 1 --no-checkout https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --origin origin --template= --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --config core.fsmonitor=false --depth 1 --no-checkout https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }

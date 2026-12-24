@@ -86,6 +86,7 @@ readonly ASSET_VAR
 check_asset_option "$ASSET_VAR" "$ASSET" || exit 1
 
 load_config
+makepkg_conf_silent || exit 1
 
 strategy=$(pkg_get "$PKG_FILE" .strategy)
 
@@ -391,7 +392,12 @@ fi
 if command -v namcap &>/dev/null; then
   log_info "Running namcap lint"
   namcap_rc=0
-  namcap_out=$(namcap "${aur_dir}/PKGBUILD" 2>&1) || namcap_rc=$?
+  # bash warns of a locale that is missing, and python prints more under its own variables
+  namcap_env=(LC_ALL=C.UTF-8)
+  for name in "${!PYTHON@}"; do
+    namcap_env=(-u "$name" "${namcap_env[@]}")
+  done
+  namcap_out=$(env "${namcap_env[@]}" namcap "${aur_dir}/PKGBUILD" 2>&1) || namcap_rc=$?
   if ((namcap_rc != 0)); then
     log_err "namcap exited with code $namcap_rc:"
     printf '%s\n' "$namcap_out" >&2

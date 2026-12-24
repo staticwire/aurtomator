@@ -825,6 +825,53 @@ https://example.com/h.tar.gz.sign" ]
   [ -z "$(awk '$2 == "blob"' "$TEST_TMPDIR/objects")" ]
 }
 
+# Helper: a reference-transaction hook in directory $1 that fails every change of a ref
+failing_hook() {
+  mkdir -p "$1"
+  printf '#!/bin/sh\nexit 1\n' >"$1/reference-transaction"
+  chmod +x "$1/reference-transaction"
+}
+
+@test "pgp: verifies a signed tag past the git config of the user in GIT_CONFIG_COUNT" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///nonexistent/.insteadOf GIT_CONFIG_VALUE_0=file:// \
+    run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
+@test "pgp: runs no hook that GIT_CONFIG_COUNT names in the fetch of a signed tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  failing_hook "$TEST_TMPDIR/hooks"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$TEST_TMPDIR/hooks" \
+    run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
+# git hands the options of git -c to the command of an alias in this variable
+@test "pgp: runs no hook that GIT_CONFIG_PARAMETERS names in the fetch of a signed tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  failing_hook "$TEST_TMPDIR/hooks"
+  GIT_CONFIG_PARAMETERS="'core.hooksPath'='$TEST_TMPDIR/hooks'" \
+    run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
+@test "pgp: runs no hook of GIT_TEMPLATE_DIR in the fetch of a signed tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  failing_hook "$TEST_TMPDIR/template/hooks"
+  export GIT_TEMPLATE_DIR="$TEST_TMPDIR/template"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  # The fetch of the whole tag goes into a new repository
+  : >"$TEST_TMPDIR/dumb-http"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
 @test "pgp: fetches the whole tag when the server has no shallow fetch" {
   upstream_git
   : >"$TEST_TMPDIR/dumb-http"
