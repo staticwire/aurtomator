@@ -6572,6 +6572,14 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date _packages=c
   [ "$status" -eq 0 ]
   grep -q '^issue close 5' "$GH_LOG"
+  # Held, pending and skipped updates are no failures
+  local status_line
+  for status_line in "held: 1.2" "moved: 1.1" "pending: 1.2" "cooldown: 2026-12-31" "jump_skipped: 2026.1" "downgrade_skipped: 1.0"; do
+    echo "$status_line"
+    GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date d="$status_line"
+    [ "$status" -eq 0 ]
+    grep -q '^issue close 5' "$GH_LOG"
+  done
   # Unread bodies stop the step and close nothing
   GH_VIEW_FAIL=1 GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date d=up_to_date
   [ "$status" -ne 0 ]
