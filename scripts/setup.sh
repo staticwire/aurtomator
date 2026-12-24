@@ -559,6 +559,15 @@ setup_gpg() {
   fi
 }
 
+# Sets the secret $1 of repository $2 to the text of stdin, for at most 60 seconds, since gh sets no time
+# limit on an answer of GitHub. gh prints a line for the secret on stdout and its errors on stderr
+set_secret() {
+  local rc=0
+  timeout --foreground 60 gh secret set "$1" -R "$2" >/dev/null || rc=$?
+  ((rc != 124)) || echo "GitHub did not answer within 60 seconds" >&2
+  return "$rc"
+}
+
 setup_secrets() {
   header "secrets" "GitHub Secrets"
 
@@ -624,10 +633,9 @@ setup_secrets() {
 
     printf "\n  Setting secrets on %s:\n" "$gh_repo"
 
-    # gh prints a line for each secret on stdout and its errors on stderr
     local failed=false
     if [[ -n "$GIT_AUTHOR_NAME" ]]; then
-      if echo "$GIT_AUTHOR_NAME" | gh secret set AUR_GIT_NAME -R "$gh_repo" >/dev/null; then
+      if echo "$GIT_AUTHOR_NAME" | set_secret AUR_GIT_NAME "$gh_repo"; then
         ok "AUR_GIT_NAME"
       else
         fail "AUR_GIT_NAME"
@@ -636,7 +644,7 @@ setup_secrets() {
     fi
 
     if [[ -n "$GIT_AUTHOR_EMAIL" ]]; then
-      if echo "$GIT_AUTHOR_EMAIL" | gh secret set AUR_GIT_EMAIL -R "$gh_repo" >/dev/null; then
+      if echo "$GIT_AUTHOR_EMAIL" | set_secret AUR_GIT_EMAIL "$gh_repo"; then
         ok "AUR_GIT_EMAIL"
       else
         fail "AUR_GIT_EMAIL"
@@ -644,7 +652,7 @@ setup_secrets() {
       fi
     fi
 
-    if gh secret set AUR_SSH_KEY -R "$gh_repo" <"$AUR_SSH_KEY" >/dev/null; then
+    if set_secret AUR_SSH_KEY "$gh_repo" <"$AUR_SSH_KEY"; then
       ok "AUR_SSH_KEY"
     else
       fail "AUR_SSH_KEY"
@@ -652,7 +660,7 @@ setup_secrets() {
     fi
 
     if [[ "$gpg_source" == "copy" ]]; then
-      if echo "$GPG_CLEAN_KEY" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
+      if echo "$GPG_CLEAN_KEY" | set_secret GPG_SIGNING_KEY "$gh_repo"; then
         ok "GPG_SIGNING_KEY (passphrase-free copy)"
       else
         fail "GPG_SIGNING_KEY"
@@ -662,7 +670,7 @@ setup_secrets() {
       local signing_key
       if ! signing_key=$(gpg_subkey_secret); then
         failed=true
-      elif echo "$signing_key" | gh secret set GPG_SIGNING_KEY -R "$gh_repo" >/dev/null; then
+      elif echo "$signing_key" | set_secret GPG_SIGNING_KEY "$gh_repo"; then
         ok "GPG_SIGNING_KEY"
       else
         fail "GPG_SIGNING_KEY"

@@ -821,6 +821,25 @@ EOF
   grep -qx "GIT_AUTHOR_NAME='Jane Doe'" "$TEST_TMPDIR/.aurtomator.conf"
 }
 
+@test "setup secrets: ends a secret that GitHub does not answer and sets the others" {
+  local name
+  write_full_config "600D000000000123"
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-mock"
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/gh.args"\n[[ "$1 $2 $3" != "secret set $GH_STALL" ]] || exec sleep 10\nexec "%s/gh-mock" "$@"\n' \
+    "$TEST_TMPDIR" "$MOCK_DIR" >"$MOCK_DIR/gh"
+  # The time limit of 60 seconds is 1 second here
+  printf '#!/usr/bin/env bash\nexec /usr/bin/timeout "${@/#60/1}"\n' >"$MOCK_DIR/timeout"
+  chmod +x "$MOCK_DIR/gh" "$MOCK_DIR/timeout"
+  for name in AUR_GIT_NAME AUR_GIT_EMAIL AUR_SSH_KEY GPG_SIGNING_KEY; do
+    : >"$TEST_TMPDIR/gh.args"
+    SECONDS=0
+    GH_STALL="$name" run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+    [ "$SECONDS" -lt 8 ]
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^secret set ' "$TEST_TMPDIR/gh.args")" -eq 4 ]
+  done
+}
+
 # === Secrets step ===
 
 @test "setup secrets: sets all secrets via gh" {
