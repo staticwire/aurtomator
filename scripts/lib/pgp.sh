@@ -25,10 +25,10 @@ _pgp_gpg() {
   gpg --homedir "$home" --batch --no-tty --quiet "$@"
 }
 
-# Run git with OpenPGP as its one signature check, no gpg output in front of the format of a log and
-# UTF-8 as the encoding of a log: X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
+# Run git with gpg on the keyring of GNUPGHOME as its one signature check, no gpg output in a log and UTF-8 as its
+# encoding: X.509 and SSH signatures fail with no line on stderr, as gpgsm trusts the certificate inside one
 pgp_git() {
-  git -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
+  git -c gpg.openpgp.program=gpg -c gpg.x509.program=false -c gpg.ssh.program="$AURTOMATOR_DIR/scripts/lib/ssh-keygen-stub.sh" \
     -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8 "$@"
 }
 

@@ -916,6 +916,21 @@ EOF
   [ "$output" = "$expected" ]
 }
 
+# The keyring that aur_signers makes decides which commits are of others, not the one of the wrapper
+@test "aur_others: lists the commits of others when git config names a gpg with a keyring of its own" {
+  local expected
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  own_commit 1.0.0
+  sig_commit "Co Author" co@example.invalid "Bump pkgrel" "$OTHER_FPR"
+  expected=$(lines_of HEAD "unverified key ${OTHER_FPR: -16}")
+  printf '#!/usr/bin/env bash\nGNUPGHOME=%q exec /usr/bin/gpg "$@"\n' "$GNUPGHOME" >"$TEST_TMPDIR/own-gpg"
+  chmod +x "$TEST_TMPDIR/own-gpg"
+  git config --global gpg.program "$TEST_TMPDIR/own-gpg"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run --separate-stderr publish_others
+  [ "$status" -eq 0 ]
+  [ "$output" = "$expected" ]
+}
+
 @test "aur_commit_time: prints the commit time of a signed commit when git config sets log.showSignature" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   GIT_COMMITTER_DATE=2026-11-12T23:30:00+00:00 own_commit 1.0.0
