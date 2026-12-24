@@ -31,8 +31,8 @@ aur_git_ssh() {
     return 1
   fi
   # The limits of git for a stall hold over https alone, and ssh by default waits for a silent server without end
-  # ssh offers an agent key that ssh_config names before the key of -i, and an open shared connection takes no key
-  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes -o IdentityAgent=none -o ControlPath=none -o ConnectTimeout=30 -o ServerAliveInterval=15"
+  # Keys of ssh_config log in when the AUR refuses the key of -i, and a shared connection takes no key
+  export GIT_SSH_COMMAND="ssh -F none -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes -o IdentityAgent=none -o ConnectTimeout=30 -o ServerAliveInterval=15"
 }
 
 # Print URL $1 of a git repo, or for an AUR repo over ssh the https URL of the same repo, since
