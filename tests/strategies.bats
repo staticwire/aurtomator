@@ -1709,6 +1709,18 @@ current: '1.0.r2.000000000.git'"
   [ "$(cat "$TEST_TMPDIR/git-clone-options")" = "--bare --quiet --filter=tree:0 --branch=feature --" ]
 }
 
+@test "git-latest: counts the commits of a remote whose HEAD is no branch" {
+  fake_git_upstream
+  git -C "$fake_repo" switch -q --detach HEAD~1
+  create_test_package "test-git" "git-latest" "upstream:
+  type: git
+  url: https://git.example.com/repo.git"
+
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [ "$output" = "r2.$(git -C "$fake_repo" rev-parse HEAD | cut -c1-7)" ]
+}
+
 @test "git-latest: fails on a branch the repository lacks" {
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
