@@ -545,11 +545,11 @@ two_signing_subkeys() {
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
 
-# Helper: push a signed commit with gpg.format $1 in the git config of the user
-signed_push_with_format() {
+# Helper: push a signed commit with git config $1 set to $2 by the user
+signed_push_with_config() {
   source "$TEST_TMPDIR/scripts/lib.sh"
   export GIT_CONFIG_GLOBAL="$TEST_TMPDIR/gitconfig"
-  git config --global gpg.format "$1"
+  git config --global "$1" "$2"
   stage_aur_update
   GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
   [ "$status" -eq 0 ]
@@ -557,11 +557,38 @@ signed_push_with_format() {
 }
 
 @test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format ssh" {
-  signed_push_with_format ssh
+  signed_push_with_config gpg.format ssh
 }
 
 @test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format x509" {
-  signed_push_with_format x509
+  signed_push_with_config gpg.format x509
+}
+
+@test "aur_commit_push: signs a UTF-8 commit under another i18n.commitEncoding of the user" {
+  export GIT_AUTHOR_NAME=$'J\xc3\xbcrgen'
+  signed_push_with_config i18n.commitEncoding ISO-8859-1
+  git -C "$TEST_TMPDIR/aur-remote.git" cat-file commit HEAD >"$TEST_TMPDIR/commit"
+  grep -qF "author $GIT_AUTHOR_NAME <" "$TEST_TMPDIR/commit"
+  run ! grep -q '^encoding ' "$TEST_TMPDIR/commit"
+}
+
+# exec of bash expands a tilde as git does, and git alone expands %(prefix)/, which is /usr/
+@test "aur_commit_push: signs with the gpg.program of the user" {
+  printf '#!/bin/sh\necho "$*" >>"%s/gpg.args"\nexec gpg "$@"\n' "$TEST_TMPDIR" >"$TEST_TMPDIR/own-gpg"
+  chmod +x "$TEST_TMPDIR/own-gpg"
+  signed_push_with_config gpg.program "%(prefix)/..$TEST_TMPDIR/own-gpg"
+  [[ "$(head -n 1 "$TEST_TMPDIR/gpg.args")" == "--no-options "*" -bsau $NOPASS_SUBKEY_ID!" ]]
+}
+
+@test "aur_commit_push: signs with the subkey that GPG_KEY_ID names when gpg refuses gpg.conf" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  echo no-such-option >"$GNUPGHOME/gpg.conf"
+  GPG_KEY_ID="$TWO_SUB_A" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  rm "$GNUPGHOME/gpg.conf"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
 
 # Helper: push a commit signed with GPG_KEY_ID under the line local-user $1 in gpg.conf
