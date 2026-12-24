@@ -692,10 +692,15 @@ setup_secrets() {
   fi
 }
 
+# Runs gh with the arguments $@ for at most 20 seconds, since gh sets no time limit on an answer of GitHub
+gh_read() {
+  timeout --foreground 20 gh "$@"
+}
+
 # Checks that repository $1 has Issues on, where the runs report failures and alerts
 verify_issues() {
   local has_issues
-  if ! has_issues=$(gh api "repos/$1" --jq .has_issues 2>/dev/null); then
+  if ! has_issues=$(gh_read api "repos/$1" --jq .has_issues 2>/dev/null); then
     fail "Issues: cannot read the settings of $1"
     return 1
   fi
@@ -728,7 +733,10 @@ verify_workflow() {
 warn_run_issue() {
   local number
   # gh issue list --label searches, which stops at 1000 issues, and the REST list pages without a cap
-  number=$(gh api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null) || true
+  if ! number=$(gh_read api "repos/$1/issues?labels=auto-update&state=open&per_page=100" --paginate --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == "❌ Check AUR Package Updates failed") | .number' 2>/dev/null); then
+    warn "Run issues: cannot read the issues of $1"
+    return 0
+  fi
   [[ -z "$number" ]] || warn "Run issue #${number%%$'\n'*} is open: a run without a failed job closes it"
 }
 
@@ -737,7 +745,7 @@ verify_release() {
   local version latest
   version=$(aurtomator_version)
   [[ -n "$version" ]] || return 0
-  if ! latest=$(gh api "repos/$AURTOMATOR_UPSTREAM/releases/latest" --jq .tag_name 2>/dev/null); then
+  if ! latest=$(gh_read api "repos/$AURTOMATOR_UPSTREAM/releases/latest" --jq .tag_name 2>/dev/null); then
     warn "aurtomator: cannot read the latest release"
   elif [[ "$latest" == "v$version" ]]; then
     ok "aurtomator: $version, the latest release"
@@ -796,16 +804,17 @@ verify_all() {
     ok "GPG: skipped (not configured)"
   fi
 
-  # The repository on GitHub: its secrets, Issues and the two workflows
-  if command -v gh &>/dev/null && gh auth status &>/dev/null 2>&1; then
+  # The repository on GitHub: its secrets, Issues and the two workflows. gh auth status fails for a bad login
+  # of any host, and a saved login that GitHub refuses fails the reads below.
+  if command -v gh &>/dev/null && gh auth token --hostname github.com &>/dev/null; then
     local gh_repo
     gh_repo=$(origin_repo)
     if [[ -z "$gh_repo" ]]; then
       fail "GitHub: the origin of $AURTOMATOR_DATA_DIR is not a github.com repository"
       errors=$((errors + 1))
     else
-      local secret_list
-      secret_list=$(gh secret list -R "$gh_repo" 2>/dev/null || true)
+      local secret_list secrets_read=true
+      secret_list=$(gh_read secret list -R "$gh_repo" 2>/dev/null) || secrets_read=false
       local secret_count=0
       local secret_expected=3 # AUR_SSH_KEY + AUR_GIT_NAME + AUR_GIT_EMAIL
       secret_listed "$secret_list" AUR_SSH_KEY && ((secret_count++)) || true
@@ -815,7 +824,10 @@ verify_all() {
         ((secret_expected++))
         secret_listed "$secret_list" GPG_SIGNING_KEY && ((secret_count++)) || true
       fi
-      if [[ "$secret_count" -eq "$secret_expected" ]]; then
+      if [[ "$secrets_read" != true ]]; then
+        fail "Secrets: cannot list the secrets of $gh_repo"
+        errors=$((errors + 1))
+      elif [[ "$secret_count" -eq "$secret_expected" ]]; then
         ok "Secrets: ${secret_count}/${secret_expected} configured"
       else
         warn "Secrets: ${secret_count}/${secret_expected} configured"
@@ -824,7 +836,7 @@ verify_all() {
 
       verify_issues "$gh_repo" || errors=$((errors + 1))
       local workflows
-      if workflows=$(gh api "repos/$gh_repo/actions/workflows" --jq '.workflows[] | "\(.path) \(.state)"' 2>/dev/null); then
+      if workflows=$(gh_read api "repos/$gh_repo/actions/workflows" --jq '.workflows[] | "\(.path) \(.state)"' 2>/dev/null); then
         verify_workflow check-updates.yml "$workflows" || errors=$((errors + 1))
         verify_workflow validate.yml "$workflows" || errors=$((errors + 1))
       else
@@ -835,7 +847,7 @@ verify_all() {
     fi
     verify_release
   else
-    warn "Secrets: cannot verify (gh not available)"
+    warn "Secrets: cannot verify (gh not available or not logged in to github.com)"
   fi
 
   if [[ "$errors" -eq 0 ]]; then
