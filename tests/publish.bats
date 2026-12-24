@@ -7104,6 +7104,7 @@ STUB
   chmod +x "$TEST_TMPDIR/scripts/check-update.sh"
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"
 echo "${*: -1}" >>"$TEST_TMPDIR/git-urls"
 MOCKGIT
   chmod +x "$MOCK_DIR/git"
