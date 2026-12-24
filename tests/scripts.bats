@@ -103,6 +103,8 @@ teardown() {
   local -a names
   mapfile -t names < <(git rev-parse --local-env-vars | grep -vxE 'GIT_CONFIG_(PARAMETERS|COUNT)')
   [[ " ${names[*]} " == *" GIT_INDEX_FILE "* ]]
+  # git reads this one as well, and its list lacks it
+  names+=(GIT_NAMESPACE)
   # shellcheck disable=SC2016
   run env "${names[@]/%/=x}" bash -c 'source "$0/scripts/lib.sh"; compgen -e' "$TEST_TMPDIR"
   [ "$status" -eq 0 ]

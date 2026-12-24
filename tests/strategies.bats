@@ -545,7 +545,7 @@ token_beside() {
     [ "$status" -eq 1 ]
   done
   rm -f "$TEST_TMPDIR/ls-remote.env"
-  run token_beside 'http.https://a"b\c/.extraHeader' "X-Trace: 1" http.extraHeader "Authorization: Basic dXNlcjp1c2Vy"
+  run token_beside 'http.https://a"b\.extraHeader' "X-Trace: 1" http.extraHeader "Authorization: Basic dXNlcjp1c2Vy"
   [ "$status" -eq 1 ]
 }
 
