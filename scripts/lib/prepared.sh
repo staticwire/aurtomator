@@ -806,8 +806,21 @@ _bumped_any_rel() {
   fi
 }
 
-# Succeeds when line $1 holds old version $2 in a form the check of a line moves to version $3: $4 and $5
-# are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
+# Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
+# as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
+_holds_old_commit() {
+  local LC_ALL=C old new re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
+  [[ "$2" =~ $re ]] || return 1
+  old="${BASH_REMATCH[3]}"
+  [[ "$3" =~ $re ]] || return 1
+  new="${BASH_REMATCH[3]}"
+  [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
+  re="(^|[^0-9A-Za-z])g?${old}[0-9a-f]{0,$((40 - ${#old}))}([^0-9A-Za-z]|\$)"
+  [[ "$1" =~ $re ]]
+}
+
+# Succeeds when line $1 holds the commit of old version $2 or a form of it that the check of a line moves to version
+# $3: $4 and $5 are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
 _moves_version() {
   local line="$1" bumped
   [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
@@ -815,6 +828,7 @@ _moves_version() {
     bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
     [[ "$bumped" == "$line" ]] || return 0
   fi
+  ! _holds_old_commit "$1" "$2" "$3" || return 0
   [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
 }
 

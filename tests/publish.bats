@@ -10833,6 +10833,49 @@ write_srcinfo_lookalike() {
   [[ "$output" == *"holds the old version in a line the update keeps: _commit=ce29402fe272."* ]]
 }
 
+# Checks an update from version $1 to $2 whose first source follows pkgver and whose second one
+# stays at commit $3, which the PKGBUILD holds as text
+check_text_commit() {
+  local data=$'\n\t'"source = https://example.com/$3/data.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" "$1" "source = https://example.com/demo-$1.tar.gz$data"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" "$2" "source = https://example.com/demo-$2.tar.gz$data"
+  run check_prepared_srcinfo "_commit=$3" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" "$2"
+}
+
+@test "check_prepared_srcinfo: stops at a full commit id that starts with the old hash" {
+  check_text_commit 1.0+abc1234 1.0+def5678 abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: keeps a commit id of another commit or of the new hash" {
+  local commit
+  for commit in 0abc1234def567890000000000000000000000aa def5678900000000000000000000000000000000; do
+    echo "$commit"
+    check_text_commit 1.0+abc1234 1.0+def5678 "$commit"
+    [ "$status" -eq 0 ]
+  done
+  # A longer hash of the same commit
+  check_text_commit 1.0+abc1234 1.1+abc1234d abc1234def5678900000000000000000000000aa
+  [ "$status" -eq 0 ]
+}
+
+# git-latest prints r<count>.<hash>, and <tag>.r<count>.g<hash> with upstream.describe
+@test "check_prepared_srcinfo: stops at a commit id that holds the old hash of git-latest" {
+  local commit
+  for commit in abc1234 abc1234def5678900000000000000000000000aa; do
+    echo "$commit"
+    check_text_commit r5.abc1234 r9.def5678 "$commit"
+    [ "$status" -eq 1 ]
+    check_text_commit 1.2.0.r5.gabc1234 1.2.0.r9.gdef5678 "$commit"
+    [ "$status" -eq 1 ]
+  done
+}
+
+@test "check_prepared_srcinfo: stops at a commit id without the g of the old version" {
+  check_text_commit 1.0+gabc1234 1.0+gdef5678 abc1234
+  [ "$status" -eq 1 ]
+}
+
 # Sources that hold the old version as text download the old file at every update
 @test "check_prepared_srcinfo: stops at a source of the PKGBUILD that holds the old version" {
   # shellcheck disable=SC2016
