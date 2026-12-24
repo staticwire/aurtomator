@@ -676,7 +676,7 @@ aur_commit_key() {
   signed_demo x86_64 ""
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck --ignorearch" ]
+  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --nosign --skippgpcheck --ignorearch" ]
   [ ! -e "$KS_DIR/requests" ]
 }
 
