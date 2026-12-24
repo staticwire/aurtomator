@@ -514,13 +514,18 @@ current: '1.0.0'"
 
 # makepkg writes the text into .SRCINFO and into the checksum arrays that updpkgsums takes from it
 @test "update-pkg --prepare: stops when the makepkg.conf of the user prints text" {
+  local line
   namcap_case
   mkdir "$TEST_TMPDIR/home"
-  echo "echo a line" >"$TEST_TMPDIR/home/.makepkg.conf"
-
-  HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
-  [ "$status" -eq 1 ]
-  [ ! -e "$TEST_TMPDIR/out/demo" ]
+  # Text can depend on the variables that the update sets and on the name of the program
+  for line in "echo a line" '[[ -z "${SRCDEST:-}" ]] || echo a line' '[[ -z "${BUILDDIR:-}" ]] || echo a line' \
+    '[[ "${0##*/}" != makepkg ]] || echo a line'; do
+    echo "$line" | tee "$TEST_TMPDIR/home/.makepkg.conf"
+    HOME="$TEST_TMPDIR/home" XDG_CONFIG_HOME="$TEST_TMPDIR/home" run env -u SRCDEST -u BUILDDIR \
+      "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+    [ "$status" -eq 1 ]
+    [ ! -e "$TEST_TMPDIR/out/demo" ]
+  done
 }
 
 @test "update-pkg --prepare: takes the findings of namcap of every package of a split PKGBUILD" {
