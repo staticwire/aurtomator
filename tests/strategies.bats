@@ -448,7 +448,7 @@ EOF
   run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
   [ "$status" -eq 0 ]
   grep -qx 'GIT_CONFIG_COUNT=1' "$TEST_TMPDIR/ls-remote.env"
-  grep -qx 'GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx 'GIT_CONFIG_KEY_0=http.https://github.com/owner/repo.git.extraHeader' "$TEST_TMPDIR/ls-remote.env"
   grep -qx "GIT_CONFIG_VALUE_0=Authorization: Basic $basic" "$TEST_TMPDIR/ls-remote.env"
   run ! grep -q -e standin-token -e "$basic" "$TEST_TMPDIR/ls-remote.args"
 }
@@ -508,7 +508,7 @@ local_github_repo() {
   [ "$status" -eq 0 ]
   grep -qx 'GIT_CONFIG_COUNT=2' "$TEST_TMPDIR/git.env"
   grep -qx "GIT_CONFIG_KEY_0=url.file://$TEST_TMPDIR/hub/.insteadOf" "$TEST_TMPDIR/git.env"
-  grep -qx 'GIT_CONFIG_KEY_1=http.https://github.com/.extraHeader' "$TEST_TMPDIR/git.env"
+  grep -qx 'GIT_CONFIG_KEY_1=http.https://github.com/owner/repo.git.extraHeader' "$TEST_TMPDIR/git.env"
   grep -qx "GIT_CONFIG_VALUE_1=Authorization: Basic $basic" "$TEST_TMPDIR/git.env"
 }
 
@@ -530,7 +530,7 @@ login_header() {
   while IFS= read -r line; do
     export "${line?}"
   done <"$TEST_TMPDIR/ls-remote.env"
-  [ "$(/usr/bin/git config --get-all http.https://github.com/.extraHeader)" = "$login" ]
+  [ "$(/usr/bin/git config --get-regexp 'extraheader$')" = "http.https://github.com/.extraheader $login" ]
 }
 
 # Helper: succeeds when git of github-tag gets GITHUB_TOKEN beside the config $1=$2 and $3=$4 of the user
@@ -570,6 +570,22 @@ token_beside() {
   [ "$status" -eq 0 ]
 }
 
+# git skips an http.extraHeader less specific than one before it, and prints here the last one that it sends
+@test "github-tag: sends the token beside a header of the user for the owner or the repository" {
+  local basic key line
+  basic=$(printf 'x-access-token:standin-token' | base64 -w0)
+  for key in http.https://github.com/owner/.extraHeader http.https://github.com/owner/repo.git.extraHeader; do
+    echo "$key"
+    rm -f "$TEST_TMPDIR/ls-remote.env"
+    run token_beside "$key" "X-Trace: 1" "$key" "X-Trace: 2"
+    [ "$status" -eq 0 ]
+    run env $(grep -E '^GIT_CONFIG_(COUNT|KEY_[0-9]+)=' "$TEST_TMPDIR/ls-remote.env") GIT_CONFIG_VALUE_0="X-Trace: 1" \
+      GIT_CONFIG_VALUE_1="X-Trace: 2" "$(grep '^GIT_CONFIG_VALUE_2=' "$TEST_TMPDIR/ls-remote.env")" \
+      /usr/bin/git config --get-urlmatch http.extraHeader https://github.com/owner/repo.git
+    [ "$output" = "Authorization: Basic $basic" ]
+  done
+}
+
 @test "github-tag: runs no git when GIT_CONFIG_COUNT is not decimal digits" {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
@@ -596,7 +612,7 @@ token_beside() {
   run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
   [ "$status" -eq 0 ]
   grep -qx 'GIT_CONFIG_COUNT=11' "$TEST_TMPDIR/ls-remote.env"
-  grep -qx 'GIT_CONFIG_KEY_10=http.https://github.com/.extraHeader' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx 'GIT_CONFIG_KEY_10=http.https://github.com/owner/repo.git.extraHeader' "$TEST_TMPDIR/ls-remote.env"
   grep -qx "GIT_CONFIG_VALUE_10=Authorization: Basic $basic" "$TEST_TMPDIR/ls-remote.env"
 }
 
