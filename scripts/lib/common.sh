@@ -1235,20 +1235,41 @@ remote_tags() {
   return "$rc"
 }
 
+# Succeeds when git sends URL $1 an Authorization header from its config. git skips an http.extraHeader less
+# specific than one before it, and an empty value drops the headers before it.
+_sends_authorization() {
+  local entry url value last config="" i=0 sent=false
+  local -a entries
+  nul_fields entries git config --null --get-regexp '^http\.(.*\.)?extraheader$' || return 1
+  for entry in "${entries[@]}"; do
+    url=${entry%%$'\n'*} value=${entry#*$'\n'}
+    url=${url#http.} url=${url%extraheader}
+    url=${url%.} url=${url//\\/\\\\}
+    config+="[http${url:+ \"${url//\"/\\\"}\"}]"$'\n'"extraHeader = $((++i))"$'\n'
+    # git prints the last header that it sends to the URL: this one, unless git skips it
+    last=$(git config --file - --get-urlmatch http.extraHeader "$1" <<<"$config") || last=""
+    if [[ "$last" != "$i" ]]; then
+      continue
+    elif [[ -z "$value" ]]; then
+      sent=false
+    elif [[ "${value,,}" == authorization:* ]]; then
+      sent=true
+    fi
+  done
+  $sent
+}
+
 # Print the tag names of GitHub repository $1, owner/repo, as remote_tags with its $2. GITHUB_TOKEN goes in
 # the environment, hidden from ps, after the GIT_CONFIG_COUNT keys, so insteadOf and proxy of the user stay.
 github_tags() {
   (
-    local n=${GIT_CONFIG_COUNT:-0} basic header=""
-    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-      if [[ ! "$n" =~ ^[0-9]+$ ]]; then
-        echo "GIT_CONFIG_COUNT is no number: $n" >&2
-        return 1
-      fi
-      header=$(git config --get-urlmatch http.extraHeader "https://github.com/$1.git") || header=""
+    local n=${GIT_CONFIG_COUNT:-0} basic
+    if [[ -n "${GITHUB_TOKEN:-}" && ! "$n" =~ ^[0-9]+$ ]]; then
+      echo "GIT_CONFIG_COUNT is no number: $n" >&2
+      return 1
     fi
     # git sends each extraHeader, so the token stays out beside an Authorization header of the user
-    if [[ -n "${GITHUB_TOKEN:-}" && "${header,,}" != authorization:* ]]; then
+    if [[ -n "${GITHUB_TOKEN:-}" ]] && ! _sends_authorization "https://github.com/$1.git"; then
       basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0) || return 1
       export "GIT_CONFIG_KEY_$((10#$n))=http.https://github.com/.extraHeader"
       export "GIT_CONFIG_VALUE_$((10#$n))=Authorization: Basic $basic" GIT_CONFIG_COUNT=$((10#$n + 1))
