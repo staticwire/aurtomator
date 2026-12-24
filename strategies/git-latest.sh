@@ -54,20 +54,22 @@ clone_args=(--bare --quiet --filter=tree:0)
 if [[ -n "$branch" ]]; then
   clone_args+=("--branch=$branch")
 fi
+https_remote "$repo_url"
 git_request_begin "$repo_url" || exit 1
 # Servers send any pack, whatever the filter asks, so the clone stops at 1 GiB for the pack and for
 # one object; an ignored SIGXFSZ makes a write past it fail, no dump.
 if ! (trap '' XFSZ && ulimit -f $((1024 * 1024)) && GIT_ALLOC_LIMIT=$((1024 * 1024 * 1024)) GIT_ALLOW_PROTOCOL=https \
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
   git -c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 \
-  -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 clone "${clone_args[@]}" -- "$repo_url" "$tmp_dir/repo"); then
+  "${HTTPS_OPTIONS[@]}" clone "${clone_args[@]}" -- "$HTTPS_REMOTE" "$tmp_dir/repo"); then
   request_end 1
   echo "Failed to clone $repo_url" >&2
   exit 1
 fi
 request_end
+# The setting safe.bareRepository=explicit of a user refuses a bare clone that git gets with -C.
 # --branch takes a tag as well, and HEAD of the clone is then no branch
-if [[ -n "$branch" ]] && ! git -C "$tmp_dir/repo" symbolic-ref -q HEAD >/dev/null; then
+if [[ -n "$branch" ]] && ! git --git-dir="$tmp_dir/repo" symbolic-ref -q HEAD >/dev/null; then
   echo "$repo_url has no branch '$branch', only a tag of that name" >&2
   exit 1
 fi
@@ -82,7 +84,7 @@ if [[ -n "$describe" ]]; then
   if [[ "$describe" == tags ]]; then
     describe_args+=(--tags)
   fi
-  described=$(git -C "$tmp_dir/repo" describe "${describe_args[@]}" HEAD 2>/dev/null) || {
+  described=$(git --git-dir="$tmp_dir/repo" describe "${describe_args[@]}" HEAD 2>/dev/null) || {
     echo "git describe finds no tag reachable from HEAD of $repo_url" >&2
     exit 1
   }
@@ -92,12 +94,12 @@ if [[ -n "$describe" ]]; then
   exit 0
 fi
 
-count=$(git -C "$tmp_dir/repo" rev-list --count HEAD 2>/dev/null) || {
+count=$(git --git-dir="$tmp_dir/repo" rev-list --count HEAD 2>/dev/null) || {
   echo "Failed to count commits" >&2
   exit 1
 }
 
-hash=$(git -C "$tmp_dir/repo" rev-parse HEAD 2>/dev/null) || {
+hash=$(git --git-dir="$tmp_dir/repo" rev-parse HEAD 2>/dev/null) || {
   echo "Failed to get HEAD hash" >&2
   exit 1
 }

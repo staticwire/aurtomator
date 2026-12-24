@@ -198,6 +198,14 @@ check_ssh_key() {
     printf "  on a line of its own beside your key, then run:\n"
     printf "    %s ssh --ssh-key %s-ci\n\n" "$SETUP_CMD" "$AUR_SSH_KEY"
     return 1
+  elif grep -qF "\": bad permissions" <<<"$key_check"; then
+    fail "Other users can read the SSH key, and ssh refuses it: $AUR_SSH_KEY"
+    printf "\n  Let only its owner read it, then run this step again:\n"
+    printf "    chmod 600 %s\n\n" "$AUR_SSH_KEY"
+    return 1
+  elif grep -qF "\": Permission denied" <<<"$key_check"; then
+    fail "You have no right to read the SSH key: $AUR_SSH_KEY"
+    return 1
   else
     fail "Not a valid private key: $AUR_SSH_KEY"
     return 1
@@ -225,27 +233,28 @@ setup_ssh() {
 # Signs with subkey $1 alone, as ! asks, without pinentry and after a reload that flushes the cached
 # passphrases of the agent: signing fails when the subkey has a passphrase
 gpg_key_has_passphrase() {
+  local sign=(--batch --pinentry-mode error --sign --local-user "$1!")
   gpgconf --reload gpg-agent 2>/dev/null || true
-  ! echo "test" | gpg --batch --pinentry-mode error --sign --local-user "$1!" >/dev/null 2>&1
+  # local-user in gpg.conf adds a signer, whose passphrase fails the first signature too
+  ! gpg "${sign[@]}" <<<test >/dev/null 2>&1 && ! gpg --no-options "${sign[@]}" <<<test >/dev/null 2>&1
 }
 
-# Succeeds when the subkey of ID $1 can sign: gpg lists the whole key for the ID of any subkey, so
-# the record of that subkey, found as in gpg_is_primary_key, has to hold the capability s
-gpg_key_can_sign() {
-  gpg --list-secret-keys --with-colons "$1" 2>/dev/null | awk -F: -v id="$1" '
-    $1 == "sec" || $1 == "ssb" { caps = $12; key = 1; next }
-    $1 == "fpr" && key {
-      key = 0
+# Prints fingerprint:validity:capabilities:token of each secret subkey that answers to ID $1 as in gpg_is_primary_key.
+# The list is that of the keyring: gpg finds no subkey by its ID when one of it and its primary key is v4, the other v5.
+gpg_subkeys() {
+  gpg --batch --list-secret-keys --with-colons 2>/dev/null | awk -F: -v id="$1" '
+    $1 == "sec" || $1 == "ssb" { sub_key = $1 == "ssb"; state = $2 ":" $12 ":" $15; next }
+    $1 == "fpr" && sub_key {
+      sub_key = 0
       fpr = toupper($10)
       if (length(fpr) == 64) named = index(fpr, id) == 1
       else named = substr(fpr, length(fpr) - length(id) + 1) == id
-      if (named && caps ~ /s/) found = 1
-    }
-    END { exit !found }'
+      if (named) print fpr ":" state
+    }'
 }
 
 # Succeeds when the export on stdin holds the secret of one subkey and no other secret: an export of
-# subkeys holds the primary key as gnu-dummy, which is the key without its secret
+# subkeys holds the primary key as gnu-dummy, which is the key without its secret, as gnu-divert-to-card is
 gpg_export_is_subkey() {
   gpg --batch --list-packets 2>/dev/null | awk '
     function close_packet() {
@@ -256,7 +265,7 @@ gpg_export_is_subkey() {
     /^:/ { close_packet() }
     /^:secret key packet:/ { packet = "key" }
     /^:secret sub key packet:/ { packet = "sub" }
-    packet != "" && /gnu-dummy/ { dummy = 1 }
+    packet != "" && /gnu-dummy|gnu-divert-to-card/ { dummy = 1 }
     END { close_packet(); exit !(secrets["sub"] == 1 && secrets["key"] == 0) }'
 }
 
@@ -316,10 +325,16 @@ remove_tmp_gnupg() {
   TMP_GNUPG=""
 }
 
-# Fails with a message unless GPG_KEY_ID names a signing subkey of the keyring, and writes the ID back
-# in the form of gpg_key_id
+# Names the command that makes a subkey for CI
+new_subkey_hint() {
+  printf "\n  Create a signing subkey and pass its ID:\n"
+  printf "    gpg --quick-add-key <fingerprint> ed25519 sign 1y\n\n"
+}
+
+# Fails with a message unless GPG_KEY_ID names one subkey of the keyring that CI can sign with, and writes
+# the ID back in the form of gpg_key_id, or as the fingerprint where gpg needs it
 check_gpg_key() {
-  local key_id
+  local key_id subkeys fpr validity caps token
   if ! key_id=$(gpg_key_id "$GPG_KEY_ID"); then
     fail "$GPG_KEY_ID is no key ID or fingerprint in hex"
     printf "\n  Pass the ID of the signing subkey, the ssb line with [S] in:\n"
@@ -328,25 +343,53 @@ check_gpg_key() {
   fi
   GPG_KEY_ID=$key_id
 
-  if ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
-    fail "Key not found in keyring: $GPG_KEY_ID"
-    return 1
-  fi
-
   # CI gets the signing subkey alone. The primary key certifies the others
   # and never leaves this machine.
   if gpg_is_primary_key "$GPG_KEY_ID"; then
     fail "$GPG_KEY_ID is a primary key. CI signs with a signing subkey."
-    printf "\n  Create a signing subkey and pass its ID:\n"
-    printf "    gpg --quick-add-key <fingerprint> ed25519 sign 1y\n\n"
+    new_subkey_hint
     return 1
   fi
 
-  if ! gpg_key_can_sign "$GPG_KEY_ID"; then
+  subkeys=$(gpg_subkeys "$GPG_KEY_ID") || true
+  if [[ -z "$subkeys" ]]; then
+    fail "Key not found in keyring: $GPG_KEY_ID"
+    return 1
+  elif [[ "$subkeys" == *$'\n'* ]]; then
+    fail "$GPG_KEY_ID names more than one subkey, or a subkey of two primary keys"
+    printf "\n  Pass the fingerprint of a subkey that one primary key holds, from:\n"
+    printf "    gpg --list-secret-keys --with-subkey-fingerprint\n\n"
+    return 1
+  fi
+  IFS=: read -r fpr validity caps token <<<"$subkeys"
+
+  # gpg gives a subkey the validity of a primary key that expired or is revoked
+  if [[ "$validity" == e ]]; then
+    fail "$GPG_KEY_ID or its primary key has expired"
+    printf "\n  Extend the subkey, or the primary key without the last argument, and run this step again:\n"
+    printf "    gpg --quick-set-expire <fingerprint> 1y %s\n\n" "$fpr"
+    return 1
+  elif [[ "$validity" == r ]]; then
+    fail "$GPG_KEY_ID or its primary key is revoked"
+    new_subkey_hint
+    return 1
+  elif [[ "$token" == "#" ]]; then
+    fail "The secret of $GPG_KEY_ID is not on this machine"
+    return 1
+  elif [[ "$token" != + ]]; then
+    fail "The secret of $GPG_KEY_ID is on a smartcard, which CI does not have"
+    new_subkey_hint
+    return 1
+  elif [[ "$caps" != *s* ]]; then
     fail "$GPG_KEY_ID cannot sign: gpg lists no signing flag [S] for this subkey"
     printf "\n  Pass the ID of the signing subkey, the ssb line with [S] in:\n"
     printf "    gpg --list-secret-keys --keyid-format long\n\n"
     return 1
+  fi
+
+  # Other keys can share 8 digits, and gpg exports no v5 subkey by them
+  if ((${#GPG_KEY_ID} == 8)) || ! gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1; then
+    GPG_KEY_ID=$fpr
   fi
 }
 
@@ -402,10 +445,11 @@ setup_gpg() {
       return 0
     fi
     printf "\n  Create a passphrase-free copy for CI? Your original key stays unchanged.\n\n"
-    printf "  Three pinentry dialogs will open:\n"
+    printf "  Four pinentry dialogs will open:\n"
     printf "    %s1st%s: current passphrase (to export the key)\n" "$BOLD" "$RESET"
     printf "    %s2nd%s: current passphrase again (isolated copy, separate keyring)\n" "$BOLD" "$RESET"
-    printf "    %s3rd%s: leave empty, press OK (set no passphrase for CI)\n\n" "$BOLD" "$RESET"
+    printf "    %s3rd%s: leave empty, press OK (set no passphrase for CI)\n" "$BOLD" "$RESET"
+    printf "    %s4th%s: confirm that the copy needs no protection\n\n" "$BOLD" "$RESET"
     local strip
     strip=$(ask "Proceed? (Y/n)")
     if [[ "$strip" == "n" || "$strip" == "N" ]]; then
@@ -426,7 +470,7 @@ setup_gpg() {
 
     # The ! suffix exports this subkey alone; pinentry asks for its passphrase
     local exported_key
-    exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || true
+    exported_key=$(gpg --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || exported_key=""
     if [[ -z "$exported_key" ]]; then
       strip_failed "Failed to export key (wrong passphrase or cancelled)"
       remove_tmp_gnupg
@@ -464,11 +508,11 @@ setup_gpg() {
 
     # Export the clean key for the secrets step
     GPG_CLEAN_KEY=$(gpg --homedir "$TMP_GNUPG" --batch --pinentry-mode loopback \
-      --passphrase "" --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || true
+      --passphrase "" --export-secret-subkeys --armor "${GPG_KEY_ID}!" 2>/dev/null) || GPG_CLEAN_KEY=""
     remove_tmp_gnupg
 
     if [[ -z "$GPG_CLEAN_KEY" ]]; then
-      strip_failed "Failed to export passphrase-free key"
+      strip_failed "Failed to export passphrase-free key (passphrase set in the 3rd dialog)"
       GPG_KEY_ID=""
       return 0
     fi
@@ -701,21 +745,24 @@ verify_all() {
     errors=$((errors + 1))
   fi
 
-  # The key alone, without the ssh config of this machine or an agent. AUR
-  # returns exit 1 even on success, so check output for "Welcome".
-  local ssh_out
+  # The key alone, without the ssh config of this machine or an agent. The AUR greets a login with "Welcome"
+  # and exit code 1, and ssh ends with 255 on its own errors, whose lines can hold the word too.
+  local ssh_out ssh_rc=0
   if aur_ssh_key "$AUR_SSH_KEY"; then
-    ssh_out=$(ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY_PATH" aur@aur.archlinux.org 2>&1 || true)
+    ssh_out=$(timeout --foreground 20 ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=5 -i "$AUR_SSH_KEY_PATH" aur@aur.archlinux.org 2>&1) || ssh_rc=$?
+    ((ssh_rc != 124)) || ssh_out+=$'\nNo answer within 20 seconds'
   else
     ssh_out="'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path"
   fi
   [[ -z "$AUR_SSH_LINK_DIR" ]] || rm -rf -- "$AUR_SSH_LINK_DIR"
-  if grep -qi "welcome" <<<"$ssh_out"; then
+  if ((ssh_rc != 255 && ssh_rc != 124)) && grep -qi "welcome" <<<"$ssh_out"; then
     ok "SSH: aur.archlinux.org accessible"
   else
     fail "SSH: cannot connect to aur.archlinux.org"
-    # The last line of ssh names the cause: a host key, the key or the network
-    [[ -z "$ssh_out" ]] || printf "    %s\n" "$(tail -n 1 <<<"$ssh_out")"
+    # The last line of ssh names the cause: a host key, the key or the network. Lines before it can
+    # name a key file that ssh did not use.
+    [[ -z "$ssh_out" ]] || awk '{ line[NR] = $0 }
+      END { for (i = 1; i <= NR; i++) if (i == NR || line[i] ~ /^(Load key|Warning: Identity file) /) print "    " line[i] }' <<<"$ssh_out"
     errors=$((errors + 1))
   fi
 

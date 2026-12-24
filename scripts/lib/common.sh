@@ -1156,8 +1156,25 @@ cooldown_until() {
   date -u -d "$last + $days days" +%F
 }
 
+# bsdtar in UTF-8, since it fails on a name outside ASCII in the C locale, which the callers set
+utf8_bsdtar() {
+  LC_ALL=C.UTF-8 bsdtar "$@"
+}
+
+# Set HTTPS_REMOTE and HTTPS_OPTIONS, the address and the options with which git reads HTTPS URL $1 over https
+# past an insteadOf of the user to ssh. Rewrites to https, such as to a mirror, stay.
+https_remote() {
+  local url
+  HTTPS_REMOTE=$1 HTTPS_OPTIONS=()
+  url=$(git ls-remote --get-url "$1" 2>/dev/null) || return 0
+  [[ "$url" != https://* ]] || return 0
+  # The user has no insteadOf for this name, and --config-env takes a URL with = in it, unlike -c
+  export HTTPS_REMOTE=aurtomator-https:
+  HTTPS_OPTIONS=("--config-env=url.$1.insteadOf=HTTPS_REMOTE")
+}
+
 # Print the tags of the git repository at HTTPS URL $1, one per line, or commit<TAB>tag with $2 = commits.
-# Runs with --update have no time limit, so a stall ends the listing as it ends a fetch in verify.
+# Runs with --update have no time limit. The variables that end a stall win over the http section of the user.
 remote_tags() {
   local rc=0 refs only=(--refs)
   [[ "${2:-}" != commits ]] || only=()
@@ -1166,12 +1183,14 @@ remote_tags() {
     rm -f -- "$refs"
     return 1
   fi
+  https_remote "$1"
   # The refs take at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
   # Empty GIT_ASKPASS and credential.helper turn off core.askPass, SSH_ASKPASS and the credential helpers
   # of the user, which GIT_TERMINAL_PROMPT=0 leaves on
   (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) &&
-    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' exec git -c credential.helper= \
-      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags "${only[@]}" "$1" >"$refs") || rc=$?
+    GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+      GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+      exec git -c credential.helper= "${HTTPS_OPTIONS[@]}" ls-remote --tags "${only[@]}" "$HTTPS_REMOTE" >"$refs") || rc=$?
   request_end "$rc"
   if ((rc == 0)) && ((${#only[@]} == 0)); then
     # The line of <tag>^{} names the commit of an annotated tag, and the line of <tag> its tag object

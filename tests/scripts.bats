@@ -453,6 +453,117 @@ EOF
   [ -z "$output" ]
 }
 
+@test "audit_pkgbuild: blocks a PKGBUILD without sources, such as that of a metapackage" {
+  local line
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  for line in "" "source=()"; do
+    printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('any')" "depends=('bash')" "$line" >"$TEST_TMPDIR/test.PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+    [ "$status" -eq 1 ]
+  done
+  # Sources of one arch are sources
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('aarch64')" 'source_aarch64=("https://example.com/app-${pkgver}.tar.gz")' \
+    "sha256sums_aarch64=('SKIP')" >"$TEST_TMPDIR/test.PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/test.PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+}
+
+@test "pkgbuild.sh: the checksums belong to the sources that CARCH of makepkg.conf picks" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  unset CARCH
+  export MAKEPKG_CONF="$TEST_TMPDIR/makepkg.conf"
+  echo CARCH=riscv64 >"$MAKEPKG_CONF"
+  cat >"$TEST_TMPDIR/PKGBUILD" <<'EOF'
+pkgname=app
+pkgver=1.0
+if [[ $CARCH == riscv64 ]]; then
+  source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")
+fi
+sha256sums=('abc123' 'SKIP')
+EOF
+  has_remote_hash "$TEST_TMPDIR/PKGBUILD"
+  run has_skip_checksums "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 1 ]
+
+  # makepkg runs without set -e and set -u, which an exported SHELLOPTS turns on, as under bashcov
+  run env SHELLOPTS=errexit:nounset bash -c 'source "$0/scripts/lib.sh"; has_remote_hash "$1"' "$TEST_TMPDIR" "$TEST_TMPDIR/PKGBUILD"
+  [ "$status" -eq 0 ]
+
+  echo 'source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")' >>"$TEST_TMPDIR/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+  # With this variable set, config.sh of makepkg defines no function
+  LIBMAKEPKG_UTIL_CONFIG_SH=1 run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+  # Every check would read an empty PKGBUILD
+  rm "$MAKEPKG_CONF"
+  run audit_pkgbuild "$TEST_TMPDIR/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+}
+
+# makepkg sets startdir to the directory of the PKGBUILD
+@test "pkgbuild.sh: every check reads the file beside the PKGBUILD that it sources" {
+  local aur="$TEST_TMPDIR/aur" file='source=("https://example.com/app-1.0.tar.gz" "https://example.com/app-1.0.tar.gz.sig")'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  mkdir "$aur"
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64')" "sha256sums=('abc123' 'SKIP')" 'source "$startdir/more.sh"' >"$aur/PKGBUILD"
+  echo "$file" >"$aur/more.sh"
+  has_remote_hash "$aur/PKGBUILD"
+  run has_skip_checksums "$aur/PKGBUILD"
+  [ "$status" -eq 1 ]
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+
+  printf '#!/usr/bin/env bash\nprintf "404 text/plain"\n' >"$MOCK_DIR/curl"
+  chmod +x "$MOCK_DIR/curl"
+  run validate_source_urls "$aur/PKGBUILD"
+  [ "$status" -eq 1 ]
+  echo 'source_x86_64=("https://example.com/app-1.0-x86_64.tar.gz")' >"$aur/more.sh"
+  run arch_answers "$aur/PKGBUILD" x86_64
+  [ "$status" -eq 1 ]
+
+  printf '%s\n' "$file" 'epoch=1' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 2 ]
+  echo 'source=("fix.patch" "https://example.com/app-1.0.tar.gz.sig")' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 2 ]
+  printf '%s\n' "$file" 'pkgver() { git describe; }' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+  # This pkgver() only prints pkgver
+  printf '%s\n' "$file" 'pkgver() { echo "$pkgver"; }' >"$aur/more.sh"
+  run audit_pkgbuild "$aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+}
+
+# makepkg sets CARCH and sources the file in its directory
+@test "audit_pkgbuild: takes the sources of a PKGBUILD that reads CARCH or a file beside it" {
+  local line url='source=("https://example.com/app-1.0.tar.gz")'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  unset CARCH
+  mkdir "$TEST_TMPDIR/aur"
+  echo "$url" >"$TEST_TMPDIR/aur/urls.sh"
+  for line in "if [[ \$CARCH == x86_64 ]]; then $url; fi" "case \"\$CARCH\" in aarch64) $url ;; esac" 'source ./urls.sh' \
+    "[[ \$CARCH == aarch64 ]] || exit 1; $url" "fi; $url"; do
+    printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" "$line" 'package() { :; }' >"$TEST_TMPDIR/aur/PKGBUILD"
+    run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+    [ "$status" -eq 0 ] || {
+      echo "$line: $output"
+      return 1
+    }
+  done
+  # makepkg builds an any package under the CARCH of the machine
+  printf '%s\n' pkgname=app pkgver=1.0 pkgrel=1 "arch=('any')" "if [[ \$CARCH == $(uname -m) ]]; then $url; fi" >"$TEST_TMPDIR/aur/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+  [ "$status" -eq 0 ]
+  # Metapackages can read CARCH as well
+  printf '%s\n' pkgname=meta pkgver=1.0 pkgrel=1 "arch=('x86_64' 'aarch64')" '[[ $CARCH == "$(uname -m)" ]] && depends=(bash)' \
+    >"$TEST_TMPDIR/aur/PKGBUILD"
+  run audit_pkgbuild "$TEST_TMPDIR/aur/PKGBUILD" github-release
+  [ "$status" -eq 1 ]
+}
+
 @test "audit_pkgbuild: blocks mixed SKIP and real checksums with remote sources" {
   source "$TEST_TMPDIR/scripts/lib.sh"
   cat >"$TEST_TMPDIR/test.PKGBUILD" <<'EOF'
@@ -2518,19 +2629,20 @@ MOCKCURL
   [ "$output" = "https://example.com/a: The requested URL returned error: 404" ]
 }
 
-# Helper: a git that logs its arguments and the request in flight to git.log,
-# and prints one tag
+# Helper: a git that logs its arguments and the request in flight to git.log and prints one tag;
+# --get-url prints the URL and asks no server
 logging_git() {
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"
 request=$(paste -sd ' ' "${AURTOMATOR_HOSTS_DIR:-/nonexistent}/request" 2>/dev/null)
-printf '%s|%s\n' "$*" "$request" >>"$TEST_TMPDIR/git.log"
+printf '%s|%s|%s %s\n' "$*" "$request" "${GIT_HTTP_LOW_SPEED_LIMIT-}" "${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git.log"
 printf 'abc\trefs/tags/v1.0.0\n'
 MOCKGIT
   chmod +x "$MOCK_DIR/git"
 }
 
-@test "lib.sh: remote_tags and aur_clone name their request and the URL of git for the HEAD check" {
+@test "lib.sh: remote_tags and aur_clone name their request and the URL of git, and end a stall" {
   keep_host_memory
   logging_git
   source "$TEST_TMPDIR/scripts/lib.sh"
@@ -2541,8 +2653,8 @@ MOCKGIT
   run aur_clone https://aur.archlinux.org/pkg.git "$TEST_TMPDIR/aur" --no-checkout
   [ "$status" -eq 0 ]
   [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
-  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack
--c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack" ]
+  [ "$(cat "$TEST_TMPDIR/git.log")" = "-c credential.helper= ls-remote --tags --refs https://git.example/repo.git|https://git.example/repo.git https://git.example/repo.git/info/refs?service=git-upload-pack|102400 60
+-c credential.helper= clone -q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout https://aur.archlinux.org/pkg.git $TEST_TMPDIR/aur|https://aur.archlinux.org/pkg.git https://aur.archlinux.org/pkg.git/info/refs?service=git-upload-pack|102400 60" ]
 }
 
 @test "lib.sh: remote_tags and aur_clone ask a silent host nothing" {
@@ -2604,7 +2716,7 @@ MOCKGIT
   export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file:https
   # bats has no terminal for git to prompt on, so each clone, fetch and ls-remote logs GIT_TERMINAL_PROMPT
   mkdir "$TEST_TMPDIR/gitwrap"
-  printf '#!/bin/sh\ncase " $* " in *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
+  printf '#!/bin/sh\ncase " $* " in *" --get-url "*) ;; *" clone "* | *" fetch "* | *" ls-remote "*) echo "${GIT_TERMINAL_PROMPT-unset}" >>"%s" ;; esac\nexec /usr/bin/git "$@"\n' \
     "$TEST_TMPDIR/prompt" >"$TEST_TMPDIR/gitwrap/git"
   chmod +x "$TEST_TMPDIR/gitwrap/git"
   export PATH="$TEST_TMPDIR/gitwrap:/usr/bin:$PATH"
@@ -3759,7 +3871,7 @@ run_split() {
   [ "$output" = 0 ]
   # Each request removes its files once it ends
   [ -z "$(find "$AURTOMATOR_RUN_CACHE" -name 'download.*')" ]
-  printf '#!/usr/bin/env bash\nreadlink "/proc/$$/fd/1" >>"%s"\nprintf "abc\\trefs/tags/v1.0.0\\n"\n' "$TEST_TMPDIR/refs-path" \
+  printf '#!/usr/bin/env bash\n[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"\nreadlink "/proc/$$/fd/1" >>"%s"\nprintf "abc\\trefs/tags/v1.0.0\\n"\n' "$TEST_TMPDIR/refs-path" \
     >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/git"
   run_requires 'remote_tags https://git.example/repo.git'
@@ -3813,6 +3925,24 @@ run_split() {
   pypi_fake_file demo 3.0 "$MOCK_FILES_DIR/demo-3.0.tar.gz" false
   run_requires 'pypi_metadata demo 3.0'
   [ "$status" -eq 4 ]
+}
+
+# bsdtar fails on a name outside ASCII in the C locale, which a missing LANG gives as well
+@test "requires.sh: pypi_metadata reads an sdist with a name outside ASCII in any locale" {
+  local name=$'\303\244.py' dir="$TEST_TMPDIR/uni/demo-1.0"
+  mkdir -p "$dir"
+  : >"$dir/$name"
+  printf 'Metadata-Version: 2.4\nName: demo\n' >"$dir/PKG-INFO"
+  LC_ALL=C.UTF-8 bsdtar -czf "$MOCK_FILES_DIR/demo-1.0.tar.gz" -C "$TEST_TMPDIR/uni" "demo-1.0/$name" demo-1.0/PKG-INFO
+  pypi_fake_file demo 1.0 "$MOCK_FILES_DIR/demo-1.0.tar.gz" false
+  export LC_ALL=C.UTF-8
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Name: demo"* ]]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_requires 'pypi_metadata demo 1.0'
+  [ "$status" -eq 0 ]
 }
 
 # Helper: runs requires_change for a pypi package of registry $1 from release $2 to $3, with
@@ -3999,8 +4129,7 @@ python_files_db() {
   [ "$output" = "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO"$'\n'"$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" ]
   cmp "$TEST_TMPDIR/run-cache/aur/ydiskarc.SRCINFO" "$FIXTURES_DIR/aur/ydiskarc.SRCINFO"
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
-  # The list of the packages that miss a key clones the AUR repository of each, so stalled clones end
-  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --depth 1 --no-checkout -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 https://aur.archlinux.org/ydiskarc.git "* ]]
+  [[ "$(<"$TEST_TMPDIR/clones")" == "-c credential.helper= clone -q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --depth 1 --no-checkout https://aur.archlinux.org/ydiskarc.git "* ]]
   run_archdb 'aur_srcinfo ydiskarc'
   [ "$(wc -l <"$TEST_TMPDIR/clones")" -eq 1 ]
 }
@@ -4725,6 +4854,24 @@ ${4:-}"
   [ "$status" -eq 1 ]
 }
 
+@test "pyrules.sh: python_imports reads a wheel with a name outside ASCII in any locale" {
+  local name=$'\303\244.py' note=$'notice\timport tqdm: python-tqdm not in depends'
+  imports_env
+  mkdir -p "$TEST_TMPDIR/wheel/demo"
+  echo 'import os' >"$TEST_TMPDIR/wheel/demo/$name"
+  export LC_ALL=C.UTF-8
+  demo_wheel
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python python-yaml
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ $'\n'"$output"$'\n' == *$'\n'"$note"$'\n'* ]]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [[ $'\n'"$output"$'\n' == *$'\n'"$note"$'\n'* ]]
+}
+
 @test "pyrules.sh: python_imports finds the imports of a script of the wheel" {
   imports_env
   local w="$TEST_TMPDIR/wheel"
@@ -5018,6 +5165,21 @@ EOF
   [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
 }
 
+# In the C locale bsdtar leaves such a member of a zip out of the count
+@test "pyrules.sh: python_imports counts a wheel member with a name outside ASCII toward the 20 MB" {
+  imports_env
+  mkdir -p "$TEST_TMPDIR/wheel/demo"
+  echo 'import os' >"$TEST_TMPDIR/wheel/demo/__init__.py"
+  truncate -s 21M "$TEST_TMPDIR/wheel/demo/"$'\303\244.py'
+  # Exported, LC_ALL gives bsdtar the C locale of the callers
+  export LC_ALL=C.UTF-8
+  pypi_fake_wheel demo 1.0 "$TEST_TMPDIR/wheel"
+  unmet_srcinfo "$TEST_TMPDIR/demo.SRCINFO" python-demo python
+  run_imports "$TEST_TMPDIR/demo.SRCINFO" demo 1.0
+  [ "$status" -eq 0 ]
+  [ "$output" = $'notice\timports: the release holds more than 20 MiB of Python files, not read' ]
+}
+
 # Zip streams list each member as 0 bytes
 @test "pyrules.sh: python_imports reads no zip stream past 20 MB of Python files" {
   imports_env
@@ -5269,6 +5431,18 @@ toml_reads() {
   pyproject: pyproject.toml"
   [ "$status" -eq 0 ]
   [ "$output" = $'pyproject demo 1.1.0\nName: demo\nRequires-Python: >=3.10\nRequires-Dist: click>=8\nRequires-Dist: rich' ]
+}
+
+@test "pyrules.sh: python_source reads a source archive with a name outside ASCII" {
+  local name=$'\303\244.py'
+  export LC_ALL=C.UTF-8
+  mkdir -p "$TEST_TMPDIR/src/demo-1.1.0"
+  : >"$TEST_TMPDIR/src/demo-1.1.0/$name"
+  pyproject_env "$TOML" pyproject.toml
+  run_source "python:
+  pyproject: pyproject.toml"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "pyproject demo 1.1.0" ]
 }
 
 @test "pyrules.sh: python_imports takes the scripts of the pyproject.toml of python.pyproject as entry points" {
@@ -6752,6 +6926,24 @@ run_ruby_imports() {
   rm -rf "${AURTOMATOR_RUN_CACHE:?}"/*
   run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
   [ "$output" = $'notice\trequire simplecov: ruby-simplecov not in depends' ]
+}
+
+@test "rbrules.sh: ruby_imports reads a gem with a name outside ASCII in any locale" {
+  local name=$'\303\244.rb' note=$'notice\trequire simplecov: ruby-simplecov not in depends'
+  gems_env 1.3.2
+  mkdir -p "$TEST_TMPDIR/gemsrc/lib"
+  : >"$TEST_TMPDIR/gemsrc/lib/$name"
+  export LC_ALL=C.UTF-8
+  bashcov_gem
+  unmet_srcinfo "$TEST_TMPDIR/b.SRCINFO" bashcov bash ruby ruby-erb
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$note" ]
+  unset LC_ALL
+  export LANG=xx_XX.UTF-8
+  run_ruby_imports "$TEST_TMPDIR/b.SRCINFO"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$note" ]
 }
 
 @test "rbrules.sh: ruby_imports fails when awk fails on bindir" {

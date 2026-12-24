@@ -403,8 +403,8 @@ _ruby_imports_read() {
     return 1
   fi
   # Each member takes at most MAX_ANSWER_MB, and an ignored SIGXFSZ makes a write past it fail
-  if ! (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) && bsdtar -xqOf "$work/gem" metadata.gz >"$work/metadata.gz" &&
-    bsdtar -xqOf "$work/gem" data.tar.gz >"$work/data.tar.gz" && gzip -dc "$work/metadata.gz" >"$work/spec") 2>/dev/null; then
+  if ! (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) && utf8_bsdtar -xqOf "$work/gem" metadata.gz >"$work/metadata.gz" &&
+    utf8_bsdtar -xqOf "$work/gem" data.tar.gz >"$work/data.tar.gz" && gzip -dc "$work/metadata.gz" >"$work/spec") 2>/dev/null; then
     printf 'notice\timports: %s holds no metadata.gz and data.tar.gz that bsdtar and gzip read, not read\n' "$name"
     return 0
   fi
@@ -428,7 +428,7 @@ _ruby_imports_read() {
   else
     bindir="" exes=()
   fi
-  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/data.tar.gz" "${include[@]}" >"$work/list" 2>"$work/errors")
+  (trap '' XFSZ && ulimit -f 16384 && utf8_bsdtar -tf "$work/data.tar.gz" "${include[@]}" >"$work/list" 2>"$work/errors")
   size=$(stat -c %s "$work/list") || return 1
   if _rb_bsdtar_failed "$work/errors" || ((size >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list the files of %s, not read\n' "$name"
@@ -440,13 +440,13 @@ _ruby_imports_read() {
     return 0
   fi
   # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
-  size=$( (trap '' PIPE && bsdtar -xOf "$work/data.tar.gz" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
+  size=$( (trap '' PIPE && utf8_bsdtar -xOf "$work/data.tar.gz" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
     printf 'notice\timports: the release holds more than 20 MiB of Ruby files, not read\n'
     return 0
   fi
   mkdir "$work/tree" || return 1
-  (trap '' XFSZ && ulimit -f $((20 * 1024)) && bsdtar -xf "$work/data.tar.gz" -C "$work/tree" --no-same-owner "${include[@]}" 2>"$work/errors")
+  (trap '' XFSZ && ulimit -f $((20 * 1024)) && utf8_bsdtar -xf "$work/data.tar.gz" -C "$work/tree" --no-same-owner "${include[@]}" 2>"$work/errors")
   if _rb_bsdtar_failed "$work/errors"; then
     printf 'notice\timports: bsdtar cannot extract the files of %s, not read\n' "$name"
     return 0

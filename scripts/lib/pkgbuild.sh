@@ -3,12 +3,21 @@
 # pkgbuild.sh - Checks of a PKGBUILD for update-pkg.sh; all but warn_maintainer_line and
 # warn_epoch source it in a child bash. Sourced by lib.sh, after common.sh.
 
+# Run bash script $2 with PKGBUILD $1 as its $1 and $3... after it, under what makepkg sets before it sources
+# the file: its directory, startdir and the settings of makepkg.conf, such as CARCH
+with_pkgbuild() {
+  (cd -P -- "$(dirname -- "$1")" && startdir=$PWD bash -c '
+    set +eu
+    source /usr/share/makepkg/util/config.sh && load_makepkg_config || exit
+    '"$2" -- "./${1##*/}" "${@:3}")
+}
+
 # === CHECKSUMS ===
 
 # Print every checksum of PKGBUILD $1 as "<hash><TAB><source>", from each array makepkg
 # knows, with and without an arch suffix, paired by index with source or source_<arch>
 pkgbuild_checksums() {
-  bash -c '
+  with_pkgbuild "$1" '
     source "$1" 2>/dev/null
     for arr in $(compgen -A variable | grep -E "^(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_.+)?$"); do
       declare -n sums_ref="$arr"
@@ -17,7 +26,7 @@ pkgbuild_checksums() {
         printf "%s\t%s\n" "${sums_ref[$i]}" "${src_ref[$i]:-}"
       done
     done
-  ' -- "$1" 2>/dev/null || true
+  ' 2>/dev/null || true
 }
 
 # Succeeds when a checksum of PKGBUILD $1 is SKIP for a source other than a signature, a
@@ -60,11 +69,28 @@ has_remote_hash() {
 
 # === PKGBUILD AUDIT ===
 
+# Succeeds when PKGBUILD $1 sets no source under the CARCH of this machine and of each of its arches;
+# fails for a file that bash cannot source
+pkgbuild_without_sources() {
+  with_pkgbuild "$1" '
+    arches=$(source "$1" >/dev/null && printf "%s\n" "${arch[@]}") || exit 1
+    for CARCH in "$CARCH" $arches; do
+      (
+        source "$1" >/dev/null
+        for arr in $(compgen -A variable | grep -E "^source(_.+)?$"); do
+          declare -n src_ref="$arr"
+          [[ -z "${src_ref[*]}" ]] || exit 1
+        done
+      ) || exit 1
+    done
+  ' 2>/dev/null
+}
+
 # Succeeds when pkgver() of PKGBUILD $1, as declare -f prints it, holds only cd lines to a word of text, $name and
 # ${name}, and one printf or echo of $pkgver, ${pkgver} or pkgver with its dash replaced, as streamrip has it
 pkgver_prints_pkgver() {
   local body
-  body=$(bash -c 'source "$1" 2>/dev/null; declare -f pkgver' -- "$1" 2>/dev/null) || return 1
+  body=$(with_pkgbuild "$1" 'source "$1" 2>/dev/null; declare -f pkgver' 2>/dev/null) || return 1
   awk '
     NR <= 2 || /^}$/ { next }
     { sub(/^ +/, ""); sub(/;$/, "") }
@@ -89,15 +115,27 @@ audit_pkgbuild() {
   local warnings=0
   local fatals=0
 
+  if ! with_pkgbuild "$pkgbuild" :; then
+    log_err "The settings of makepkg cannot be read, so the PKGBUILD cannot be checked"
+    return 1
+  fi
+
   # pkgver() blocks every strategy but git-latest and github-nightly, unless it only prints
   # pkgver; bash finds the function under any header form it accepts
-  if bash -c 'source "$1" 2>/dev/null; declare -F pkgver >/dev/null' -- "$pkgbuild"; then
+  if with_pkgbuild "$pkgbuild" 'source "$1" 2>/dev/null; declare -F pkgver >/dev/null'; then
     if [[ "$strategy" != "git-latest" && "$strategy" != "github-nightly" ]] && ! pkgver_prints_pkgver "$pkgbuild"; then
       log_err "BLOCKED: pkgver() function detected with strategy '$strategy'."
       log_err "  pkgver() computes version at build time, sed replacement is meaningless."
       log_err "  Drop pkgver() so that sed sets pkgver, or use 'git-latest' for a package built from git."
       fatals=$((fatals + 1))
     fi
+  fi
+
+  # updpkgsums fails on a PKGBUILD without sources
+  if pkgbuild_without_sources "$pkgbuild"; then
+    log_err "BLOCKED: the 'PKGBUILD' has no sources."
+    log_err "  aurtomator updates no packages without sources, such as metapackages: update this one by hand and delete its YAML, see https://aurtomator.dev/supported-packages/#packages-without-sources-blocked"
+    fatals=$((fatals + 1))
   fi
 
   # Real hashes of remote sources make update-pkg.sh run updpkgsums, which would hash a SKIP
@@ -114,7 +152,7 @@ audit_pkgbuild() {
 
   # Patches in source=() warn, by the name before :: or at the end of the URL, before its query
   local source_entries
-  source_entries=$(bash -c 'source "$1" 2>/dev/null; printf "%s\n" "${source[@]}"' -- "$pkgbuild" 2>/dev/null || true)
+  source_entries=$(with_pkgbuild "$pkgbuild" 'source "$1" 2>/dev/null; printf "%s\n" "${source[@]}"' 2>/dev/null || true)
   if grep -qE '\.(patch|diff)([?#].*|::.*)?$' <<<"$source_entries"; then
     log_warn "PKGBUILD has patches in source=(). May fail on new versions."
     warnings=$((warnings + 1))
@@ -122,7 +160,7 @@ audit_pkgbuild() {
 
   # Epochs warn, since pacman compares them before pkgver
   local epoch
-  epoch=$(bash -c 'source "$1" 2>/dev/null; printf "%s" "${epoch:-}"' -- "$pkgbuild" 2>/dev/null || true)
+  epoch=$(with_pkgbuild "$pkgbuild" 'source "$1" 2>/dev/null; printf "%s" "${epoch:-}"' 2>/dev/null || true)
   if [[ -n "$epoch" && "$epoch" != 0 ]]; then
     warn_epoch "$epoch"
     warnings=$((warnings + 1))
@@ -206,11 +244,8 @@ validate_source_urls() {
   local pkgbuild="$1"
   local errors=0
 
-  # makepkg sets CARCH from makepkg.conf, which on x86_64 and aarch64 is what
-  # uname -m prints, and a PKGBUILD may build a URL from it
-  local urls carch=${CARCH:-}
-  [[ -n "$carch" ]] || carch=$(uname -m) || return 1
-  urls=$(CARCH="$carch" bash -c '
+  local urls
+  urls=$(with_pkgbuild "$pkgbuild" '
     source "$1" 2>/dev/null
     for arr in source $(compgen -A variable | grep "^source_"); do
       [[ " $2 " != *" ${arr#source_} "* ]] || continue
@@ -220,7 +255,7 @@ validate_source_urls() {
         [[ "$url" == http* ]] && [[ "$url" != git+* ]] && echo "$url"
       done
     done
-  ' -- "$pkgbuild" "${2:-}" 2>/dev/null || true)
+  ' "${2:-}" 2>/dev/null || true)
 
   [[ -z "$urls" ]] && return 0
 
@@ -269,14 +304,14 @@ validate_source_urls() {
 # it for that arch, answers a HEAD request with a file
 arch_answers() {
   local url urls
-  urls=$(CARCH="$2" bash -c '
+  urls=$(CARCH="$2" with_pkgbuild "$1" '
     source "$1" 2>/dev/null
     declare -n ref="source_$2"
     for s in "${ref[@]}"; do
       url="${s##*::}"
       [[ "$url" == http* ]] && [[ "$url" != git+* ]] && echo "$url"
     done
-  ' -- "$1" "$2" 2>/dev/null || true)
+  ' "$2" 2>/dev/null || true)
   while IFS= read -r url; do
     [[ -z "$url" ]] || probe_url "$url" || return 1
   done <<<"$urls"
@@ -293,9 +328,9 @@ verify_sources() {
   fi
   for arch; do
     if [[ "$arch" == any ]]; then
-      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource) || return 1
+      (cd "$dir" && GNUPGHOME="$ring" makepkg --verifysource --nosign) || return 1
     else
-      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --ignorearch) || return 1
+      (cd "$dir" && GNUPGHOME="$ring" CARCH="$arch" makepkg --verifysource --nosign --ignorearch) || return 1
     fi
   done
 }

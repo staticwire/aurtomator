@@ -552,7 +552,7 @@ if [[ ! -d "$copy" ]]; then
   check_cache_dirs
   tmp="$(mktemp -d "$copy.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
-  cache_git -C "$tmp" init -q
+  cache_git -C "$tmp" init -q --object-format=sha1
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' cache_git -C "$tmp" fetch -q --depth 1 "https://github.com/$repo" "$sha"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"

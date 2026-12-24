@@ -96,8 +96,9 @@ tmp_dir=$(mktemp -d)
 trap 'pgp_end "$tmp_dir/pgp"; pgp_end "$tmp_dir/signers"; rm -rf "$tmp_dir" ${AUR_SSH_LINK_DIR:+"$AUR_SSH_LINK_DIR"}; [[ -z "$YML" ]] || rm -f -- "$YML"' EXIT
 
 aur_dir="${tmp_dir}/aur-${PKG_NAME}"
-# makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user
-export SRCDEST="$aur_dir"
+# makepkg takes a file of the same name, or resumes a .part, from the SRCDEST of the user, and
+# leaves a directory of the package in their BUILDDIR
+export SRCDEST="$aur_dir" BUILDDIR="${tmp_dir}/build"
 # Prepared and dry runs push nothing, and the job that prepares an update has no SSH key
 if [[ -n "$PREPARE_DIR" || -n "$DRY_RUN" ]]; then
   aur_url="https://aur.archlinux.org/${PKG_NAME}.git"
@@ -372,7 +373,7 @@ else
   read_signers
   if ((${#pgp_keys[@]} == 0)); then
     log_info "Verifying checksums"
-    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck) || {
+    (cd "$aur_dir" && makepkg --verifysource --skippgpcheck --ignorearch) || {
       log_err "Checksum verification failed, aborting"
       exit 1
     }

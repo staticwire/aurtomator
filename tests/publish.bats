@@ -1390,6 +1390,34 @@ EOF
   done <"$TEST_TMPDIR/srcdest"
 }
 
+# makepkg leaves a directory of the package in the BUILDDIR of the user
+@test "update-pkg: makepkg --verifysource takes a BUILDDIR that ends with the run" {
+  local dir
+  setup_hashed_demo
+  cat >"$MOCK_DIR/makepkg" <<EOF
+#!/usr/bin/env bash
+[[ " \$* " != *" --verifysource "* ]] || echo "\${BUILDDIR-unset}" >"$TEST_TMPDIR/builddir"
+echo "pkgbase = demo"
+EOF
+
+  BUILDDIR="$TEST_TMPDIR/user-builddir" run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  dir=$(<"$TEST_TMPDIR/builddir")
+  [[ "$dir" == /* && "$dir" != "$TEST_TMPDIR/user-builddir" ]]
+  [ ! -e "${dir%/*}" ]
+}
+
+# Writes to .git/info/attributes of the clone go through a link that the template brings
+@test "update-pkg: leaves a file linked in the git template of the user as it is" {
+  setup_hashed_demo
+  mkdir -p "$TEST_TMPDIR/template/info"
+  echo mine >"$TEST_TMPDIR/mine"
+  ln -s "$TEST_TMPDIR/mine" "$TEST_TMPDIR/template/info/attributes"
+  git config --global init.templateDir "$TEST_TMPDIR/template"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
+}
+
 @test "update-pkg: stops when makepkg --printsrcinfo fails" {
   setup_hashed_demo
   cat >"$MOCK_DIR/makepkg" <<'EOF'
@@ -2206,7 +2234,7 @@ fail_date() {
   aur_add_file demo.install "post_install() { :; }"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
   [ "$(git -C "$AUR_REMOTE" show HEAD:demo.install)" = "post_install() { :; }" ]
   [ "$(git -C "$AUR_REMOTE" ls-tree --name-only HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".SRCINFO PKGBUILD demo.install " ]
@@ -2895,7 +2923,7 @@ commit_aur_state() {
   setup_verify
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 0 ]
-  grep -qx -- '-q --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
+  grep -qx -- '-q --template= --origin origin --config core.hooksPath=/dev/null --config hook.post-checkout.enabled=false --config hook.pre-commit.enabled=false --config hook.prepare-commit-msg.enabled=false --config hook.commit-msg.enabled=false --config hook.post-commit.enabled=false --config hook.post-rewrite.enabled=false --config hook.pre-push.enabled=false --config hook.reference-transaction.enabled=false --config hook.post-index-change.enabled=false --config hook.pre-auto-gc.enabled=false --no-checkout' "$TEST_TMPDIR/clone-opts"
 }
 
 # Prepared files come from the job that runs upstream code, so verify compares with the AUR pkgver itself
@@ -3608,10 +3636,12 @@ EOF
   mkdir "$TEST_TMPDIR/downloads"
   truncate -s $((SOURCES_MAX - 100 * 1024)) "$TEST_TMPDIR/downloads/earlier"
   hash -r
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.2.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 1 ]
   [[ "$output" == *"The fetch of tag=v1.2.0 of https://example.com/demo.git passes the budget of 4 GiB of the package"* ]]
-  grep -q -- '-c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C ' "$TEST_TMPDIR/git-fetch-args"
+  grep -q -- '-c fetch.unpackLimit=1 -C ' "$TEST_TMPDIR/git-fetch-args"
+  [ "$(cat "$TEST_TMPDIR/git-fetch-stall")" = "102400 60" ]
   (($(cat "$TEST_TMPDIR/git-fetch-ulimit") <= 100))
   # SIGXFSZ would end git with a core dump
   [ "$(cat "$TEST_TMPDIR/git-fetch-traps")" = "trap -- '' SIGXFSZ" ]
@@ -3661,6 +3691,31 @@ EOF
   GIT_TREE_MAX=4 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
   [ "$status" -eq 0 ]
   [[ "$output" == *"$GIT_SUM"* ]]
+}
+
+@test "_git_source_sum: leaves a file linked in the git template of the user as it is" {
+  setup_verify
+  make_upstream
+  mkdir -p "$TEST_TMPDIR/downloads" "$TEST_TMPDIR/template/info"
+  echo mine >"$TEST_TMPDIR/mine"
+  ln -s "$TEST_TMPDIR/mine" "$TEST_TMPDIR/template/info/attributes"
+  hash -r
+  GIT_TEMPLATE_DIR="$TEST_TMPDIR/template" run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+  [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
+}
+
+@test "_git_source_sum: fetches a SHA-1 repository under a SHA-256 default of the user" {
+  setup_verify
+  make_upstream
+  mkdir "$TEST_TMPDIR/downloads"
+  hash -r
+  GIT_DEFAULT_HASH=sha256 run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 \
+    "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
 }
 
 # One delta of a few bytes can make git allocate gigabytes, once in each thread of index-pack
@@ -7049,6 +7104,7 @@ STUB
   chmod +x "$TEST_TMPDIR/scripts/check-update.sh"
   cat >"$MOCK_DIR/git" <<'MOCKGIT'
 #!/usr/bin/env bash
+[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"
 echo "${*: -1}" >>"$TEST_TMPDIR/git-urls"
 MOCKGIT
   chmod +x "$MOCK_DIR/git"
@@ -9269,6 +9325,18 @@ make_staged_aur_clone() {
     [ "$status" -eq 0 ]
     [ "$(git -C "$TEST_TMPDIR/aur$n.git" log -1 --format=%s master)" = "2 release from test" ]
   done
+}
+
+@test "aur_clone and aur_commit_push: push to the AUR past clone.defaultRemoteName of the user" {
+  make_staged_aur_clone src
+  git config --global clone.defaultRemoteName upstream
+  aur_clone "file://$TEST_TMPDIR/src.git" "$TEST_TMPDIR/aur" --no-checkout
+  git -C "$TEST_TMPDIR/aur" checkout -q HEAD -- .
+  printf 'pkgname=x\npkgver=2\n' >"$TEST_TMPDIR/aur/PKGBUILD"
+  git -C "$TEST_TMPDIR/aur" add PKGBUILD
+  AURTOMATOR_RETRY_DELAY=0 run aur_commit_push "$TEST_TMPDIR/aur" 2 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/src.git" log -1 --format=%s master)" = "2 release from test" ]
 }
 
 @test "aur_commit_push: commits under the AUR identity past author and committer of the git config of the user" {

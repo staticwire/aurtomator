@@ -463,7 +463,7 @@ _sdist_headers() {
   member="${member%.zip}/PKG-INFO"
   out=$(download_temp) || return 1
   # --fast-read stops at the first match, and an ignored SIGXFSZ makes a write past MAX_ANSWER_MB fail
-  if (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) && bsdtar -xqOf "$1" -- "$member" >"$out" 2>/dev/null); then
+  if (trap '' XFSZ && ulimit -f $((${MAX_ANSWER_MB:-50} * 1024)) && utf8_bsdtar -xqOf "$1" -- "$member" >"$out" 2>/dev/null); then
     headers=$(_metadata_headers "$out" "$2/$member") || rc=1
   else
     member=""

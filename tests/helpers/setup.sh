@@ -258,6 +258,7 @@ if [[ " \$* " == *" fetch "* && "\${@: -2:1}" == https://* ]]; then
   echo "\${@: -2:1}" >>"$TEST_TMPDIR/git-clone-urls"
   echo "\${GIT_ALLOW_PROTOCOL:-unset}" >>"$TEST_TMPDIR/git-allow"
   echo "\$*" >>"$TEST_TMPDIR/git-fetch-args"
+  echo "\${GIT_HTTP_LOW_SPEED_LIMIT-} \${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git-fetch-stall"
   ulimit -f >>"$TEST_TMPDIR/git-fetch-ulimit"
   trap -p XFSZ >>"$TEST_TMPDIR/git-fetch-traps"
   exec env -u GIT_ALLOW_PROTOCOL /usr/bin/git "\${@:1:\$#-2}" "file://$TEST_TMPDIR/upstream.git" "\${@: -1}"

@@ -262,7 +262,7 @@ In your repository, open Settings > Secrets and variables > Actions > New reposi
 
 Each `GITLAB_TOKEN_*` secret is a personal access token of its GitLab instance, with the scope `read_api` and an expiry date. These instances limit the requests without a token by address, and runners share addresses. The check job sends each token as root to its own instance alone, in a step that reads none of the answers. Packages on other GitLab instances are checked without a token.
 
-That GPG output works in CI only for keys without a passphrase. For keys with one, `./aurtomator.sh setup gpg secrets` makes a copy without it and sets it as the secret with `gh`. Without `gh`, it writes the copy to a file and prints the path: paste its contents as the secret, then delete the file, see [Passphrase stripping](/gpg-signing/#passphrase-stripping-3-pinentry-dialogs).
+That GPG output works in CI only for keys without a passphrase. For keys with one, `./aurtomator.sh setup gpg secrets` makes a copy without it and sets it as the secret with `gh`. Without `gh`, it writes the copy to a file and prints the path: paste its contents as the secret, then delete the file, see [Passphrase stripping](/gpg-signing/#passphrase-stripping).
 
 ### 5. Run verify
 

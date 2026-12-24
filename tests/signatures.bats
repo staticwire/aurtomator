@@ -517,6 +517,18 @@ $(vks "$B_FPR")" ]
   done
 }
 
+# makepkg looks for the GPGKEY of a BUILDENV with sign in GNUPGHOME, which is the keyring of the check
+@test "pgp: makepkg checks the signatures for a user whose makepkg.conf signs packages" {
+  use_real_makepkg
+  printf 'BUILDENV=(!distcc color !ccache check sign)\nGPGKEY=%s\n' "$B_FPR" >"$SIG_DIR/home/.makepkg.conf"
+  make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
+  make_ring "$SIG_DIR/ring" "$KEYS/a-new.asc"
+  own_sig_dir
+  TMPDIR=/nonexistent run verify_sources "$SIG_DIR/app" "$SIG_DIR/ring" x86_64 any
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"app-1.0-x86_64.tar ... Passed"* ]]
+}
+
 @test "pgp: makepkg fails a bad signature of the second arch" {
   use_real_makepkg
   make_app "$SIG_DIR/app" "$KEYS/sig-a" "$A_FPR"
@@ -652,18 +664,19 @@ aur_commit_key() {
   [ "$status" -eq 0 ]
   mapfile -t calls <"$TEST_TMPDIR/makepkg.log"
   [ "${#calls[@]}" -eq 2 ]
-  [[ "${calls[0]}" =~ ^CARCH=x86_64\ GNUPGHOME=(/[^ ]+/pgp)\ --verifysource\ --ignorearch$ ]]
+  [[ "${calls[0]}" =~ ^CARCH=x86_64\ GNUPGHOME=(/[^ ]+/pgp)\ --verifysource\ --nosign\ --ignorearch$ ]]
   local home="${BASH_REMATCH[1]}"
-  [ "${calls[1]}" = "CARCH=aarch64 GNUPGHOME=$home --verifysource --ignorearch" ]
+  [ "${calls[1]}" = "CARCH=aarch64 GNUPGHOME=$home --verifysource --nosign --ignorearch" ]
   [ ! -e "$home" ]
   [ ! -e "$TEST_TMPDIR/out/demo/keys" ]
 }
 
-@test "update-pkg: keeps --skippgpcheck without validpgpkeys" {
+# makepkg refuses a PKGBUILD whose arches leave out that of the machine, and the update builds nothing
+@test "update-pkg: takes --skippgpcheck and any arch without validpgpkeys" {
   signed_demo x86_64 ""
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck" ]
+  [ "$(cat "$TEST_TMPDIR/makepkg.log")" = "CARCH= GNUPGHOME= --verifysource --skippgpcheck --ignorearch" ]
   [ ! -e "$KS_DIR/requests" ]
 }
 
@@ -672,7 +685,7 @@ aur_commit_key() {
   serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
-  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" =~ ^CARCH=\ GNUPGHOME=/[^\ ]+/pgp\ --verifysource$ ]]
+  [[ "$(cat "$TEST_TMPDIR/makepkg.log")" =~ ^CARCH=\ GNUPGHOME=/[^\ ]+/pgp\ --verifysource\ --nosign$ ]]
 }
 
 @test "update-pkg: names the keys that no source holds when the check fails" {
@@ -723,7 +736,7 @@ aur_commit_key() {
 upstream_git() {
   [[ ! -e "$MOCK_DIR/git" ]] || mv "$MOCK_DIR/git" "$MOCK_DIR/git-aur"
   # Each such fetch also logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT,
-  # and 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, to tag-fetch-limits
+  # 1 when SIGXFSZ is ignored, which is bit 24 of SigIgn, and its stall limits to tag-fetch-limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
@@ -734,7 +747,7 @@ done
 if [[ " \$* " == *" fetch "* && " \$* " == *" https://example.com/up.git "* ]]; then
   printf '%s %s\n' "\${GIT_ALLOW_PROTOCOL:-unset}" "\$*" >>"$TEST_TMPDIR/tag-fetches"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
-  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/tag-fetch-limits"
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1)) stall=\${GIT_HTTP_LOW_SPEED_LIMIT-},\${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/tag-fetch-limits"
   if [[ -e "$TEST_TMPDIR/shallow-error" && " \$* " == *" --depth "* ]]; then
     cat "$TEST_TMPDIR/shallow-error" >&2
     exit 128
@@ -799,12 +812,13 @@ https://example.com/h.tar.gz.sign" ]
 @test "pgp: verifies a signed tag through a fetch without blobs" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$B_FPR" "$A_FPR"
   [ "$status" -eq 0 ]
   [[ "$output" == *"The tag v1.1.0 of https://example.com/up.git has a good signature of the key $A_FPR"* ]]
   [ "$(cat "$TEST_TMPDIR/tag-fetches")" = "https -C $TEST_TMPDIR/tag/clone fetch --quiet --depth 1 --filter=blob:none --no-tags -- https://example.com/up.git +refs/tags/v1.1.0:refs/tags/v1.1.0" ]
   # A server can send any pack whatever the filter asks, so the fetch takes the limits of verify
-  [ "$(cat "$TEST_TMPDIR/tag-fetch-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=2097152 alloc=2147483648 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/tag-fetch-limits")" = "-c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 files=2097152 alloc=2147483648 xfsz=1 stall=102400,60" ]
   [ "$(git -C "$TEST_TMPDIR/tag/clone" cat-file -t v1.1.0)" = tag ]
   git -C "$TEST_TMPDIR/tag/clone" cat-file --batch-all-objects --batch-check 2>/dev/null >"$TEST_TMPDIR/objects"
   [ "$(awk '$2 == "commit"' "$TEST_TMPDIR/objects" | wc -l)" -eq 1 ]
@@ -857,6 +871,18 @@ https://example.com/h.tar.gz.sign" ]
   [ "$count" -lt 500 ]
   sleep 0.5
   [ "$(find "$TEST_TMPDIR/tag/clone/objects" -name 'flood-*' | wc -l)" -eq "$count" ]
+}
+
+@test "pgp: verifies the tag of a SHA-1 repository under a SHA-256 default of the user" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  export GIT_DEFAULT_HASH=sha256
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  # The fetch of the whole tag goes into a new repository
+  : >"$TEST_TMPDIR/dumb-http"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
 }
 
 @test "pgp: stops the whole fetch at its time limit" {

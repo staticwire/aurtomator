@@ -182,14 +182,36 @@ add_subkey() {
   gpg --batch --with-colons --list-secret-keys "$1" | awk -F: '$1 == "ssb" { id = $5 } END { print id }'
 }
 
+# Prints field $3 of the last record $2 in the secret key of e-mail address $1
+last_field() {
+  gpg --batch --with-colons --with-keygrip --list-secret-keys "$1" |
+    awk -F: -v record="$2" -v field="$3" '$1 == record { value = $field } END { print value }'
+}
+
+# Runs setup.sh with the SSH key of the test and without a display, so no dialog reaches the desktop
+run_setup() {
+  mkdir -p "$TEST_TMPDIR/tmp"
+  run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE TMPDIR="$TEST_TMPDIR/tmp" \
+    "$TEST_TMPDIR/scripts/setup.sh" "$@" --ssh-key "$TEST_TMPDIR/ssh/aur.pem"
+}
+
+# Turns the subkey of nopass@test into the stub of a subkey on a smartcard
+make_card_subkey() {
+  local file
+  echo disable-scdaemon >"$GNUPGHOME/gpg-agent.conf"
+  file="$GNUPGHOME/private-keys-v1.d/$(last_field nopass@test grp 10).key"
+  gpgconf --kill gpg-agent
+  python3 -I "$BATS_TEST_DIRNAME/helpers/card-stub.py" "$file"
+}
+
 # Writes .aurtomator.conf with key ID $1
 write_gpg_config() {
   printf '%s\n' "GIT_AUTHOR_NAME='Test'" "GIT_AUTHOR_EMAIL='test@test.com'" "GPG_KEY_ID='$1'" \
     "AUR_SSH_KEY='$TEST_TMPDIR/ssh/aur.pem'" >"$TEST_TMPDIR/.aurtomator.conf"
 }
 
-# The pinentry of the user answers the three dialogs of setup_gpg: the passphrase twice, then no
-# passphrase for the copy
+# The pinentry of the user answers the four dialogs of setup_gpg: the passphrase twice, no passphrase for
+# the copy, and the confirmation of that
 use_fake_pinentry() {
   local fake="$TEST_TMPDIR/fake-pinentry"
   cat >"$fake" <<'EOF'
@@ -313,6 +335,81 @@ EOF
   gpg --homedir "$verify" --batch --import "$TEST_TMPDIR/secret-GPG_SIGNING_KEY"
   [[ "$(GNUPGHOME="$verify" git -C "$TEST_TMPDIR/others" log -1 --format=%G?)" == [GU] ]]
   end_ring "$verify"
+}
+
+# When the user cancels the dialog, gpg fails after it wrote the rest of the export
+@test "setup gpg: tells a canceled first dialog from a key without a keygrip" {
+  use_fake_pinentry
+  sed -i "s/^    GETPIN\*)/    GETPIN*) echo 'ERR 83886179 Operation cancelled' ;;\n    NONE)/" "$TEST_TMPDIR/fake-pinentry"
+  run_setup gpg --gpg-key "$WITHPASS_SUBKEY_ID" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Failed to export key (wrong passphrase or cancelled)"* ]]
+  grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
+}
+
+@test "setup gpg: tells a new passphrase for the copy from an export of other secrets" {
+  use_fake_pinentry
+  sed -i "s/^        echo OK$/        printf 'D testpass123\\\\nOK\\\\n'/" "$TEST_TMPDIR/fake-pinentry"
+  run_setup gpg --gpg-key "$WITHPASS_SUBKEY_ID" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Failed to export passphrase-free key"* ]]
+  grep -qx "GPG_KEY_ID=''" "$TEST_TMPDIR/.aurtomator.conf"
+}
+
+# local-user in gpg.conf adds its key to each signature, and keyring there can hold the public key
+@test "setup gpg: takes a subkey without a passphrase under any gpg.conf" {
+  echo "local-user withpass@test" >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no passphrase, ready for CI"* ]]
+  mv "$GNUPGHOME/pubring.kbx" "$GNUPGHOME/own.kbx"
+  printf '%s\n' no-default-keyring "keyring $GNUPGHOME/own.kbx" >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no passphrase, ready for CI"* ]]
+}
+
+# Without a refusal, --non-interactive goes on without GPG and exit code 0
+@test "setup gpg: refuses a subkey that expired or whose primary key is revoked" {
+  local past=$(($(date +%s) - 864000)) fpr
+  env gpg --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$past" \
+    --quick-gen-key 'Old <old@test>' ed25519 cert never
+  env gpg --batch --passphrase '' --pinentry-mode loopback --faked-system-time "$((past + 60))" \
+    --quick-add-key "$(key_fpr old@test)" ed25519 sign 1d
+  run_setup gpg --gpg-key "$(last_field old@test ssb 5)" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has expired"* ]]
+  fpr=$(key_fpr nopass@test)
+  sed 's/^:-----/-----/' "$GNUPGHOME/openpgp-revocs.d/$fpr.rev" | gpg --batch --quiet --import
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"is revoked"* ]]
+}
+
+@test "setup gpg: refuses a subkey whose secret is on a smartcard or on another machine" {
+  make_card_subkey
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"on a smartcard"* ]]
+  rm "$GNUPGHOME/private-keys-v1.d/$(last_field nopass@test grp 10).key"
+  gpgconf --kill gpg-agent
+  run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not on this machine"* ]]
+}
+
+# gpg exports a subkey on a smartcard as a stub that names the card
+@test "setup.sh gpg_export_is_subkey: takes the subkey itself and refuses the stub of one on a smartcard" {
+  sed -n '/^gpg_export_is_subkey()/,/^}/p' "$TEST_TMPDIR/scripts/setup.sh" >"$TEST_TMPDIR/function.sh"
+  source "$TEST_TMPDIR/function.sh"
+  gpg --batch --export-secret-subkeys "$NOPASS_SUBKEY_ID!" >"$TEST_TMPDIR/own"
+  run gpg_export_is_subkey <"$TEST_TMPDIR/own"
+  [ "$status" -eq 0 ]
+  make_card_subkey
+  gpg --batch --export-secret-subkeys "$NOPASS_SUBKEY_ID!" >"$TEST_TMPDIR/stub"
+  [ -s "$TEST_TMPDIR/stub" ]
+  run gpg_export_is_subkey <"$TEST_TMPDIR/stub"
+  [ "$status" -eq 1 ]
 }
 
 # === aur_commit_push with GPG_KEY_ID ===
@@ -1020,7 +1117,38 @@ v5_gpg() {
     run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" gpg \
       --gpg-key "$id" --non-interactive
     [ "$status" -eq 0 ]
-    [[ "$output" == *"GPG key: $id (no passphrase, ready for CI)"* ]]
+    [[ "$output" == *"GPG key: $id"*" (no passphrase, ready for CI)"* ]]
+  done
+}
+
+# gpg finds no subkey by its ID when one of the primary key and the subkey is v4 and the other v5, and
+# exports no v5 subkey by 8 digits
+@test "gpg-real: setup.sh writes the secret of a subkey of v4 and v5 keys by each ID that gpg lists" {
+  local primary sub user id file verify="$TEST_TMPDIR/verify"
+  printf '#!/bin/sh\nexit 1\n' >"$MOCK_DIR/gh"
+  for primary in ed25519 ed25519/v5; do
+    for sub in ed25519 ed25519/v5; do
+      user="${primary//\//}-${sub//\//}@test"
+      v5_gpg --quick-gen-key "Test <$user>" "$primary" cert never
+      v5_gpg --quick-add-key "$(key_fpr "$user")" "$sub" sign never
+      id=$(last_field "$user" ssb 5)
+      # Short IDs are the end of a v4 fingerprint and the start of a v5 one
+      if [[ "$sub" == */v5 ]]; then
+        set -- "$id" "${id:0:8}"
+      else
+        set -- "$id" "${id: -8}"
+      fi
+      for id in "$@"; do
+        run_setup gpg secrets --gpg-key "$id" --non-interactive
+        [ "$status" -eq 0 ]
+        file=$(echo "$TEST_TMPDIR"/tmp/GPG_SIGNING_KEY.*)
+        mkdir -m 0700 "$verify"
+        gpg --homedir "$verify" --batch --import "$file"
+        gpg --homedir "$verify" --batch --pinentry-mode error --sign --local-user "$(last_field "$user" fpr 10)!" <<<test >/dev/null
+        end_ring "$verify"
+        rm -r "$verify" "$file"
+      done
+    done
   done
 }
 

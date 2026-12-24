@@ -1,22 +1,39 @@
 #!/usr/bin/env bash
 # Mock git for the bats tests: ls-remote answers fixed tags by URL, every other command runs real git
 
-# Options of git -c come before the command, and ls-remote.configs logs them
+# Settings of git -c and --config-env come before the command, and ls-remote.configs logs them
 configs=()
-while [[ "${1:-}" == -c && $# -ge 2 ]]; do
-  configs+=(-c "$2")
-  shift 2
+while [[ "${1:-}" == -c && $# -ge 2 || "${1:-}" == --config-env=* ]]; do
+  if [[ "$1" == -c ]]; then
+    configs+=(-c "$2")
+    shift
+  else
+    configs+=("$1")
+  fi
+  shift
 done
-if [[ "${1:-}" != ls-remote ]]; then
+if [[ "${1:-}" != ls-remote || " $* " == *" --get-url "* ]]; then
   exec /usr/bin/git "${configs[@]}" "$@"
+fi
+
+# insteadOf of the user can send the URL to another address, which ls-remote.urls logs
+url=$(/usr/bin/git "${configs[@]}" ls-remote --get-url "${*: -1}") || exit 128
+echo "$url" >>"$TEST_TMPDIR/ls-remote.urls"
+if [[ "$url" != https://* ]]; then
+  echo "fatal: transport '${url%%:*}' not allowed" >&2
+  exit 128
 fi
 
 echo "$*" >>"$TEST_TMPDIR/ls-remote.args"
 echo "${configs[*]}" >>"$TEST_TMPDIR/ls-remote.configs"
 env | grep '^GIT_' | sort >>"$TEST_TMPDIR/ls-remote.env"
 
+# Mirrors serve the tags of the address they stand for
+repo=${*: -1}
+[[ "$repo" == https://* ]] || repo=$url
+
 tags=()
-case "${*: -1}" in
+case "$repo" in
   https://github.com/empty-owner/empty-repo.git) ;;
   https://github.com/missing-owner/missing-repo.git)
     echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2
@@ -82,7 +99,7 @@ case "${*: -1}" in
     tags=(v2.0.0 v1.9.0 v1.0.0)
     ;;
   # Host without a tags API, as git.sr.ht for wvkbd
-  https://git.example.org/~owner/repo)
+  https://git.example.org/~owner/repo | "https://git.example.org/?p=repo.git")
     tags=(v0.9 v0.19 v0.20 latest)
     ;;
   https://git.example.org/~owner/prefixed)
@@ -94,7 +111,7 @@ case "${*: -1}" in
     mapfile -t tags < <(seq -f 'v1.%g' 1 40000)
     ;;
   *)
-    echo "fatal: unexpected repository ${*: -1}" >&2
+    echo "fatal: unexpected repository $repo" >&2
     exit 128
     ;;
 esac

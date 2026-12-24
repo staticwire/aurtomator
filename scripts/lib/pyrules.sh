@@ -292,7 +292,7 @@ _python_imports_read() {
   [[ -z "$toml" ]] || include+=(--include "$toml")
   # The listing takes the members that the extraction takes, within 16 MiB, where an ignored SIGXFSZ
   # makes a write past it fail
-  (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$work/archive" "${include[@]}" >"$work/list" 2>"$work/errors")
+  (trap '' XFSZ && ulimit -f 16384 && utf8_bsdtar -tf "$work/archive" "${include[@]}" >"$work/list" 2>"$work/errors")
   size=$(stat -c %s "$work/list") || return 1
   if _bsdtar_failed "$work/errors" || ((size >= 16384 * 1024)); then
     printf 'notice\timports: bsdtar cannot list %s, not read\n' "$name"
@@ -304,13 +304,13 @@ _python_imports_read() {
     return 0
   fi
   # Zip streams list each member as 0 bytes, so the size is the bytes that the extraction writes
-  size=$( (trap '' PIPE && bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
+  size=$( (trap '' PIPE && utf8_bsdtar -xOf "$work/archive" "${include[@]}" 2>/dev/null) | head -c $((20 * 1024 * 1024 + 1)) | wc -c) || true
   if ((size > 20 * 1024 * 1024)); then
     printf 'notice\timports: the release holds more than 20 MiB of Python files, not read\n'
     return 0
   fi
   mkdir "$work/tree" || return 1
-  (trap '' XFSZ && ulimit -f $((20 * 1024)) && bsdtar -xf "$work/archive" -C "$work/tree" --no-same-owner \
+  (trap '' XFSZ && ulimit -f $((20 * 1024)) && utf8_bsdtar -xf "$work/archive" -C "$work/tree" --no-same-owner \
     "${include[@]}" 2>"$work/errors")
   if _bsdtar_failed "$work/errors"; then
     printf 'notice\timports: bsdtar cannot extract %s, not read\n' "$name"
@@ -808,7 +808,7 @@ _python_pyproject() {
   MAX_ANSWER_MB=$(max_answer_mb "$file") || return 1
   http_get "$url" -o "$dir/archive" || return 1
   # The listing takes at most 16 MiB, and an ignored SIGXFSZ makes a write past it fail
-  if ! (trap '' XFSZ && ulimit -f 16384 && bsdtar -tf "$dir/archive" >"$dir/list" 2>/dev/null) ||
+  if ! (trap '' XFSZ && ulimit -f 16384 && utf8_bsdtar -tf "$dir/archive" >"$dir/list" 2>/dev/null) ||
     ! IFS= read -r top <"$dir/list"; then
     log_err "$fail: 'bsdtar' cannot list $url"
     return 1
@@ -819,7 +819,7 @@ _python_pyproject() {
     return 1
   fi
   # pyproject.toml takes at most 256 KiB, and an ignored SIGXFSZ makes a write past it fail
-  (trap '' XFSZ && ulimit -f 257 && bsdtar -xqOf "$dir/archive" -- "$top/$path" >"$dir/pyproject.toml" 2>/dev/null)
+  (trap '' XFSZ && ulimit -f 257 && utf8_bsdtar -xqOf "$dir/archive" -- "$top/$path" >"$dir/pyproject.toml" 2>/dev/null)
   if [[ ! -s "$dir/pyproject.toml" ]]; then
     log_err "$fail: $url holds no $top/$path"
     return 1

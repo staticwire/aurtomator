@@ -125,6 +125,14 @@ upstream:
 
 Versions that a project publishes as a text asset are read with [webpage-scrape](/strategies/#webpage-scrape).
 
+### Packages without sources (BLOCKED)
+
+PKGBUILDs without entries in `source` and `source_<arch>`, such as those of metapackages. Their changes are mostly edits of `depends`, which aurtomator does not make.
+
+**Detection:** the audit reads the `source` array of every arch and blocks the update when all of them are empty.
+
+**Correct approach:** update the package by hand and delete its YAML, so no run checks it.
+
 ### Mixed SKIP and real checksums (BLOCKED)
 
 PKGBUILDs with `SKIP` and a real hash for a remote source, in any order and in any checksum array:

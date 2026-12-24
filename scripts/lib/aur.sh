@@ -43,11 +43,12 @@ aur_request_url() {
   fi
 }
 
-# Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts
-# AURTOMATOR_RETRY_DELAY seconds apart
+# Clone AUR repo $1 into $2 with options $3... of git clone, in 3 attempts AURTOMATOR_RETRY_DELAY
+# seconds apart. The variables that end a stall win over the http section of the user.
 aur_clone() {
   local attempt delay event request_url
-  # No hook of the git config of the user runs in the clone, whatever form sets it
+  # No hook of the git config of the user runs in the clone, whatever form sets it, and their template
+  # stays out: writes to .git would go through its links
   local -a no_hooks=(--config core.hooksPath=/dev/null)
   for event in post-checkout pre-commit prepare-commit-msg commit-msg post-commit post-rewrite pre-push \
     reference-transaction post-index-change pre-auto-gc; do
@@ -57,7 +58,8 @@ aur_clone() {
   request_url=$(aur_request_url "$1") || return 1
   git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
-    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' git -c credential.helper= clone -q "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
+    if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
+      git -c credential.helper= clone -q --template= --origin origin "${no_hooks[@]}" "${@:3}" "$1" "$2"; then
       request_end
       return 0
     fi

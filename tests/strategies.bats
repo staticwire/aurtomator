@@ -391,6 +391,44 @@ EOF
   grep -qx 'GIT_TERMINAL_PROMPT=0' "$TEST_TMPDIR/ls-remote.env"
 }
 
+@test "github-tag: reads the tags over https past an insteadOf of the user to ssh" {
+  local base prefix
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  for base in git@github.com: ssh://git@github.com/ git@github.com:owner/repo.git; do
+    # insteadOf can hold the whole address too
+    prefix=https://github.com/
+    [[ "$base" != *repo.git ]] || prefix+=owner/repo.git
+    git config --global "url.$base.insteadOf" "$prefix"
+    run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+    [ "$status" -eq 0 ]
+    [ "$output" = "2.0.0" ]
+    [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = https://github.com/owner/repo.git ]
+    rm "$TEST_TMPDIR/ls-remote.urls"
+    git config --global --remove-section "url.$base"
+  done
+}
+
+# git -c ends the name of a setting at the first =
+@test "git-tag: reads an address with = over https past an insteadOf of the user to ssh" {
+  create_test_package "test-tag" "git-tag" "upstream:
+  url: https://git.example.org/?p=repo.git"
+  git config --global url.ssh://git@git.example.org/.insteadOf https://git.example.org/
+  run "$TEST_TMPDIR/strategies/git-tag.sh" "test-tag"
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.20" ]
+  [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = "https://git.example.org/?p=repo.git" ]
+}
+
+@test "github-tag: reads the tags from the https mirror of an insteadOf of the user" {
+  create_test_package "test-gh-tag" "github-tag" "upstream:
+  project: owner/repo"
+  git config --global url.https://mirror.example/github/.insteadOf https://github.com/
+  run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/ls-remote.urls")" = https://mirror.example/github/owner/repo.git ]
+}
+
 @test "github-tag: fails when git cannot read the tags" {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: missing-owner/missing-repo"
@@ -427,11 +465,12 @@ EOF
 }
 
 # Real git with the file transport alone, so a listing of a github.com URL that no insteadOf rewrites
-# fails. Each call of git writes its environment to git.env.
+# fails. Each call of git writes its environment to git.env. The file address of a rewrite stands for the
+# https address of a mirror, so --get-url prints the URL as it is.
 local_github_repo() {
   local up="$TEST_TMPDIR/up"
   local g=(/usr/bin/git -c user.name=u -c user.email=u@example.invalid -c commit.gpgsign=false)
-  printf '#!/usr/bin/env bash\nenv >"%s"\nexport GIT_ALLOW_PROTOCOL=file\nexec /usr/bin/git "$@"\n' \
+  printf '#!/usr/bin/env bash\n[[ "$*" != *--get-url* ]] || exec echo "${@: -1}"\nenv >"%s"\nexport GIT_ALLOW_PROTOCOL=file\nexec /usr/bin/git "$@"\n' \
     "$TEST_TMPDIR/git.env" >"$MOCK_DIR/git"
   "${g[@]}" init -q -b main "$up"
   "${g[@]}" -C "$up" commit -q --allow-empty -m A
@@ -490,6 +529,9 @@ local_github_repo() {
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
   export GITHUB_TOKEN=standin-token GIT_CONFIG_COUNT=010
+  for i in {0..9}; do
+    export "GIT_CONFIG_KEY_$i=test.key" "GIT_CONFIG_VALUE_$i=value"
+  done
   local basic
   basic=$(printf 'x-access-token:standin-token' | base64 -w0)
 
@@ -522,14 +564,17 @@ local_github_repo() {
   grep -qx 'GIT_TERMINAL_PROMPT=0' "$TEST_TMPDIR/ls-remote.env"
 }
 
-# Runs with --update have no time limit, and a stall ends the listing as it ends a fetch of verify
+# Runs with --update have no time limit, and a stall ends the listing as it ends a fetch of verify,
+# also past the limits in the environment and in the http.<url> section of the user
 @test "git-tag: lists the tags under the speed limit of a fetch in verify" {
   create_test_package "test-git-tag" "git-tag" "upstream:
   url: https://git.example.org/~owner/repo"
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
 
   run "$TEST_TMPDIR/strategies/git-tag.sh" "test-git-tag"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/ls-remote.configs")" = "-c credential.helper= -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60" ]
+  grep -qx 'GIT_HTTP_LOW_SPEED_LIMIT=102400' "$TEST_TMPDIR/ls-remote.env"
+  grep -qx 'GIT_HTTP_LOW_SPEED_TIME=60' "$TEST_TMPDIR/ls-remote.env"
 }
 
 @test "git-tag: tag_version_replace builds the version from the groups" {
@@ -1471,20 +1516,26 @@ fake_git_upstream() {
     git -C "$fake_repo" commit -q -m "commit $i"
   done
 
-  # The clone logs its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, and 1 when
-  # SIGXFSZ is ignored, which is bit 24 of SigIgn
+  # The clone logs the address that insteadOf of the user leaves to git-clone, and to git-clone-limits
+  # its options of git -c, its file size limit in KiB, GIT_ALLOC_LIMIT, 1 when SIGXFSZ
+  # is ignored, which is bit 24 of SigIgn, and its stall limits
   cat >"$MOCK_DIR/git" <<EOF
 #!/usr/bin/env bash
 configs=()
-while [[ "\${1:-}" == -c && \$# -ge 2 ]]; do
-  configs+=(-c "\$2")
-  shift 2
+while [[ "\${1:-}" == -c && \$# -ge 2 || "\${1:-}" == --config-env=* ]]; do
+  if [[ "\$1" == -c ]]; then
+    configs+=(-c "\$2")
+    shift
+  else
+    configs+=("\$1")
+  fi
+  shift
 done
 if [[ " \$* " == *" clone "* ]]; then
-  echo "\${GIT_ALLOW_PROTOCOL:-unset} \${@: -2:1}" >>"$TEST_TMPDIR/git-clone"
+  echo "\${GIT_ALLOW_PROTOCOL:-unset} \$(/usr/bin/git "\${configs[@]}" ls-remote --get-url "\${@: -2:1}")" >>"$TEST_TMPDIR/git-clone"
   echo "\${*:2:\$#-3}" >>"$TEST_TMPDIR/git-clone-options"
   ignored=\$(awk '/^SigIgn:/ { print \$2 }' /proc/\$\$/status)
-  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1))" >>"$TEST_TMPDIR/git-clone-limits"
+  echo "\${configs[*]} files=\$(ulimit -f) alloc=\${GIT_ALLOC_LIMIT:-unset} xfsz=\$(((0x\$ignored >> 24) & 1)) stall=\${GIT_HTTP_LOW_SPEED_LIMIT-},\${GIT_HTTP_LOW_SPEED_TIME-}" >>"$TEST_TMPDIR/git-clone-limits"
   exec env -u GIT_ALLOW_PROTOCOL /usr/bin/git "\${configs[@]}" clone "\${@:2:\$#-3}" "file://$fake_repo" "\${@: -1}"
 fi
 exec env GIT_NO_LAZY_FETCH=1 /usr/bin/git "\${configs[@]}" "\$@"
@@ -1515,6 +1566,17 @@ EOF
   [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]
 }
 
+@test "git-latest: clones over https past an insteadOf of the user to ssh" {
+  fake_git_upstream
+  create_test_package "test-git" "git-latest" "upstream:
+  type: github
+  project: owner/repo"
+  git config --global url.git@github.com:.insteadOf https://github.com/
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/git-clone")" = "https https://github.com/owner/repo.git" ]
+}
+
 @test "git-latest: asks a silent host nothing" {
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
@@ -1525,6 +1587,23 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"https://git.example.com/repo.git: git.example.com did not answer earlier in this run"* ]]
   [ ! -e "$TEST_TMPDIR/git-clone" ]
+}
+
+@test "git-latest: reads its bare clone under safe.bareRepository=explicit of the user" {
+  fake_git_upstream
+  git -C "$fake_repo" tag v1.0
+  git config --global safe.bareRepository explicit
+  create_test_package "test-git" "git-latest" "upstream:
+  type: git
+  url: https://git.example.com/repo.git
+  branch: $(git -C "$fake_repo" symbolic-ref --short HEAD)"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^r3\.[0-9a-f]{7}$ ]]
+  yq -i '.upstream.describe = "tags"' "$TEST_TMPDIR/packages/test-git.yml"
+  run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^v1\.0\.r0\.g[0-9a-f]{7}$ ]]
 }
 
 @test "git-latest: ends its request after the clone" {
@@ -1543,6 +1622,7 @@ EOF
 # a check. The strategy reads commits and tags only.
 # Servers send any pack, whatever the filter asks
 @test "git-latest: clones under the limits of a fetch in verify" {
+  export GIT_HTTP_LOW_SPEED_LIMIT=0 GIT_HTTP_LOW_SPEED_TIME=0
   fake_git_upstream
   create_test_package "test-git" "git-latest" "upstream:
   type: git
@@ -1550,7 +1630,7 @@ EOF
 
   run "$TEST_TMPDIR/strategies/git-latest.sh" "test-git"
   [ "$status" -eq 0 ]
-  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 files=1048576 alloc=1073741824 xfsz=1" ]
+  [ "$(cat "$TEST_TMPDIR/git-clone-limits")" = "-c credential.helper= -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1 files=1048576 alloc=1073741824 xfsz=1 stall=102400,60" ]
 }
 
 @test "git-latest: clones without trees" {

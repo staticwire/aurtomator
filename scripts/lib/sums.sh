@@ -184,19 +184,20 @@ _git_source_sum() {
   dir="${4}/$(printf '%s#%s' "$url" "$fragment" | sha256sum | cut -d' ' -f1).git"
   # Deltas of a few bytes can make git allocate gigabytes at once, in each thread of
   # index-pack, and the budget refuses such a file only after the fetch
-  local -x GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=''
+  local -x GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+    GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
   if [[ ! -d "$dir" ]]; then
     left=$(_download_left "$4") || return 1
     GIT_ALLOC_LIMIT=$((left > 64 * 1024 * 1024 ? left : 64 * 1024 * 1024))
     refspec="$ref"
     [[ "${fragment%%=*}" != tag ]] || refspec="refs/tags/${ref}:refs/tags/${ref}"
-    if ! git init -q --bare "$dir"; then
+    if ! git init -q --bare --template= --object-format=sha1 "$dir"; then
       rm -rf "$dir"
       log_err "Could not fetch ${fragment} of $url"
       return 1
     fi
     fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
-      -c http.lowSpeedLimit=102400 -c http.lowSpeedTime=60 -C "$dir" fetch -q)
+      -C "$dir" fetch -q)
     if url_host "$url" >/dev/null && ! git_request_begin "$url"; then
       rm -rf "$dir"
       return 1
