@@ -7610,6 +7610,20 @@ key_records() {
   done
 }
 
+# Without the blank line after BEGIN, gpg reads the first line of the key data as an armor header
+# and quotes that whole line in its error
+@test "check-updates: Setup GPG prints no key data of a secret without the blank line of its armor" {
+  local key body
+  key=$(make_gpg_subkey one 1y)
+  body=$(sed '/^-----/d; /^$/d' <<<"$key")
+  body=${body//$'\n'/}
+  [ "${#body}" -gt 200 ]
+  run_setup_gpg_step "-----BEGIN PGP PRIVATE KEY BLOCK-----"$'\n'"$body"$'\n'"-----END PGP PRIVATE KEY BLOCK-----"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"${body:0:40}"* ]]
+  [[ "$output" == *"::error::'gpg' could not import 'GPG_SIGNING_KEY'"* ]]
+}
+
 # The stand-in kills the agent once gpg holds a connection to it; getinfo connections counts
 # its own connection too, and each wait ends with 97 after 10 s
 @test "check-updates: Setup GPG reports a sign error when the agent dies during the sign of a usable key" {
