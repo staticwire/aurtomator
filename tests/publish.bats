@@ -500,6 +500,18 @@ current: '1.0.0'"
   [ ! -e "$TEST_TMPDIR/out/demo" ]
 }
 
+# bash and python print warnings of their own under these variables
+@test "update-pkg --prepare: runs namcap without the locale and the python variables of the user" {
+  local var
+  namcap_case
+  printf '#!/usr/bin/env bash\n[[ "${LC_ALL:-}" != de_DE.UTF-8 && -z "${PYTHONWARNINGS:-}${PYTHONVERBOSE:-}" ]] || echo "a warning"\n' >"$MOCK_DIR/namcap"
+  for var in LC_ALL=de_DE.UTF-8 PYTHONWARNINGS=default PYTHONVERBOSE=1; do
+    echo "$var"
+    run env "$var" "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out-$var"
+    [ "$status" -eq 0 ]
+  done
+}
+
 @test "update-pkg --prepare: takes the findings of namcap of every package of a split PKGBUILD" {
   namcap_case
   printf '#!/usr/bin/env bash\necho "PKGBUILD (demo-a) W: Missing Maintainer tag"\necho "PKGBUILD (demo-b) I: Info"\n' >"$MOCK_DIR/namcap"
