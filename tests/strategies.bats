@@ -512,11 +512,17 @@ local_github_repo() {
   grep -qx "GIT_CONFIG_VALUE_1=Authorization: Basic $basic" "$TEST_TMPDIR/git.env"
 }
 
+# Helper: the login header of a user, built here since GitHub reports its full text as a secret
+login_header() {
+  printf 'Authorization: Basic %s' "$(printf user:user | base64)"
+}
+
 @test "github-tag: gives git one Authorization header beside the extraHeader of the user for GitHub" {
-  local line
+  local line login
+  login=$(login_header)
   create_test_package "test-gh-tag" "github-tag" "upstream:
   project: owner/repo"
-  git config --global http.https://github.com/.extraHeader "Authorization: Basic dXNlcjp1c2Vy"
+  git config --global http.https://github.com/.extraHeader "$login"
   GITHUB_TOKEN=standin-token run "$TEST_TMPDIR/strategies/github-tag.sh" "test-gh-tag"
   [ "$status" -eq 0 ]
   [ "$output" = "2.0.0" ]
@@ -524,7 +530,7 @@ local_github_repo() {
   while IFS= read -r line; do
     export "${line?}"
   done <"$TEST_TMPDIR/ls-remote.env"
-  [ "$(/usr/bin/git config --get-all http.https://github.com/.extraHeader)" = "Authorization: Basic dXNlcjp1c2Vy" ]
+  [ "$(/usr/bin/git config --get-all http.https://github.com/.extraHeader)" = "$login" ]
 }
 
 # Helper: succeeds when git of github-tag gets GITHUB_TOKEN beside the config $1=$2 and $3=$4 of the user
@@ -537,21 +543,23 @@ token_beside() {
 }
 
 @test "github-tag: adds no token to an Authorization header of the user before another header" {
-  local key
+  local key login
+  login=$(login_header)
   for key in http.extraHeader http.https://github.com/.extraHeader http.https://github.com/owner/.extraHeader; do
     echo "$key"
     rm -f "$TEST_TMPDIR/ls-remote.env"
-    run token_beside "$key" "authorization: Basic dXNlcjp1c2Vy" http.https://github.com/owner/.extraHeader "X-Trace: 1"
+    run token_beside "$key" "${login,}" http.https://github.com/owner/.extraHeader "X-Trace: 1"
     [ "$status" -eq 1 ]
   done
   rm -f "$TEST_TMPDIR/ls-remote.env"
-  run token_beside 'http.https://a"b\.extraHeader' "X-Trace: 1" http.extraHeader "Authorization: Basic dXNlcjp1c2Vy"
+  run token_beside 'http.https://a"b\.extraHeader' "X-Trace: 1" http.extraHeader "$login"
   [ "$status" -eq 1 ]
 }
 
 # git sends no header of another URL, none less specific than one before it and none before an empty value
 @test "github-tag: adds the token when git sends no Authorization header of the user" {
-  local login="Authorization: Basic dXNlcjp1c2Vy" site=http.https://github.com/.extraHeader
+  local login site=http.https://github.com/.extraHeader
+  login=$(login_header)
   run token_beside http.https://github.com/other/.extraHeader "$login" "$site" "X-Trace: 1"
   [ "$status" -eq 0 ]
   rm "$TEST_TMPDIR/ls-remote.env"
