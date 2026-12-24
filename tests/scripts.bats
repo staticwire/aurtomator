@@ -3148,6 +3148,24 @@ alerts:
   done
 }
 
+# vercmp reads 2026.01.02 and 2026.1.2 as equal, and a version in another spelling starts at pkgrel 1
+@test "lib.sh: aur_version_ok refuses an equal version in another spelling below the AUR pkgrel" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  create_test_package "pkg" "github-release" "current: 2026.01.02"
+  printf 'pkgbase = pkg\n\tpkgver = 2026.01.02\n\tpkgrel = 2\n' >"$TEST_TMPDIR/.SRCINFO"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.01.02 offline
+  [ "$status" -eq 0 ]
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 1 ]
+  create_test_package "pkg" "github-release" "allow_downgrade: true"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 0 ]
+  create_test_package "pkg" "github-release" "current: 2026.01.02"
+  printf 'pkgbase = pkg\n\tpkgver = 2026.01.02\n\tpkgrel = 1\n' >"$TEST_TMPDIR/.SRCINFO"
+  run aur_version_ok pkg "$TEST_TMPDIR/packages/pkg.yml" "$TEST_TMPDIR/.SRCINFO" 2026.1.2 offline
+  [ "$status" -eq 0 ]
+}
+
 # === pep440.sh ===
 
 # Helper: checks pep440_cmp on lines of "a b order" in one shell, and prints the lines that fail

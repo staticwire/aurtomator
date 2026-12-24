@@ -1076,7 +1076,7 @@ version_jump() {
 # Fails when version $4 of package $1 with file $2 goes below the pkgver of AUR .SRCINFO $3 without
 # allow_downgrade, jumps from it without allow_version_jump, or an alert holds it, as fired_alerts mode $5 finds
 aur_version_ok() {
-  local aur_pkgver="" allow_downgrade allow_version_jump alerts held current order
+  local aur_pkgver="" aur_pkgrel allow_downgrade allow_version_jump alerts held current order
   [[ ! -f "$3" ]] || aur_pkgver=$(srcinfo_pkgver "$3") || return 1
   allow_downgrade=$(pkg_bool "$2" .allow_downgrade) || return 1
   allow_version_jump=$(pkg_bool "$2" .allow_version_jump) || return 1
@@ -1094,6 +1094,15 @@ aur_version_ok() {
   if [[ "$order" -gt 0 && "$allow_downgrade" != true ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and $4 is below it"
     return 1
+  fi
+  # Another spelling of an equal version, as 2026.1.2 of 2026.01.02, starts at pkgrel 1
+  if [[ "$order" -eq 0 && "$allow_downgrade" != true ]]; then
+    aur_pkgrel=$(srcinfo_value "$3" pkgrel) || return 1
+    order=$(vercmp "$aur_pkgver-${aur_pkgrel:-1}" "$4-1") || return 1
+    if [[ "$order" -gt 0 ]]; then
+      log_err "$1 has $aur_pkgver-$aur_pkgrel on the AUR, and $4-1 is below it"
+      return 1
+    fi
   fi
   if version_jump "$aur_pkgver" "$4" && [[ "$allow_version_jump" != true ]]; then
     log_err "$1 has $aur_pkgver on the AUR, and $aur_pkgver to $4 is a version jump"

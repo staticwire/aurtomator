@@ -152,6 +152,20 @@ current: '0.9.0'"
 
 # Without current, the rules of check-all.sh compare the new version with nothing, so
 # update-pkg.sh compares it with pkgver of the AUR .SRCINFO
+@test "update-pkg --prepare: prepares no equal version in another spelling below the AUR pkgrel" {
+  write_pkgbuild "$OLD" 1.0.0 2 "sha256sums=('SKIP' 'SKIP')"
+  write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 2 SKIP SKIP
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools
+  mock_source_tools
+  create_test_package "demo" "github-nightly" "upstream:
+  project: owner/repo
+current: 1.0.0"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.00.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
 @test "update-pkg --prepare: without current, holds a downgrade, a jump and a held alert against the AUR" {
   write_pkgbuild "$OLD" 1.0.0 1 "sha256sums=('SKIP' 'SKIP')"
   write_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0.0 1 SKIP SKIP
