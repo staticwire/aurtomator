@@ -825,6 +825,33 @@ EOF
 
 # The values can come from a file a commit changed, so they show before the
 # question, a key path as the file it names
+# gh auth status checks the login of every host, such as that of a GitHub Enterprise server
+@test "setup secrets: sets the secrets when the login of another host fails" {
+  write_full_config ""
+  log_gh_calls
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-login"
+  printf '#!/usr/bin/env bash\n[[ "$*" != "auth status" ]] || exit 1\nexec "%s/gh-login" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  grep -qx 'secret set AUR_SSH_KEY -R test/repo' "$TEST_TMPDIR/gh.args"
+}
+
+@test "setup secrets: sets nothing through gh when GitHub refuses its login" {
+  write_full_config ""
+  log_gh_calls
+  mv "$MOCK_DIR/gh" "$MOCK_DIR/gh-login"
+  # gh prints the saved token without a request, and its other reads fail
+  printf '#!/usr/bin/env bash\n[[ "$1 $2" == "auth token" || "$1" == secret ]] || exit 1\nexec "%s/gh-login" "$@"\n' "$MOCK_DIR" >"$MOCK_DIR/gh"
+  chmod +x "$MOCK_DIR/gh"
+
+  run "$TEST_TMPDIR/scripts/setup.sh" secrets --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Contents of: $TEST_TMPDIR/ssh/aur.pem"* ]]
+  [[ ! -f "$TEST_TMPDIR/gh.args" || "$(<"$TEST_TMPDIR/gh.args")" != *"secret set"* ]]
+}
+
 @test "setup secrets: shows each value and the key file before it sets them" {
   write_full_config "600D000000000123"
   sed -i "s|^AUR_SSH_KEY=.*|AUR_SSH_KEY='ssh/../ssh/aur.pem'|" "$TEST_TMPDIR/.aurtomator.conf"

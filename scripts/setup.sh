@@ -566,10 +566,12 @@ setup_secrets() {
   fi
 
   local has_gh=false
-  if command -v gh &>/dev/null && gh auth status &>/dev/null 2>&1; then
+  # Any login that GitHub takes can read its rate limit, and gh auth status fails for a bad login of any host
+  if command -v gh &>/dev/null && gh api --hostname github.com rate_limit --silent &>/dev/null; then
     has_gh=true
     local gh_user
-    gh_user=$(gh api user --jq '.login' 2>/dev/null || echo "unknown")
+    # gh prints the body of an error answer on stdout
+    gh_user=$(gh api user --jq '.login' 2>/dev/null) || gh_user="unknown"
     ok "gh CLI authenticated ($gh_user)"
   else
     warn "gh CLI not available or not authenticated"
