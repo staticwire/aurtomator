@@ -97,6 +97,21 @@ teardown() {
   [ "$output" = "$BATS_TEST_TMPDIR/-P/packages/foo.yml" ]
 }
 
+# git lists the variables that name a repository, and those of its config belong to the user
+@test "lib.sh: drops the variables that name a repository of the caller" {
+  local name
+  local -a names
+  mapfile -t names < <(git rev-parse --local-env-vars | grep -vxE 'GIT_CONFIG_(PARAMETERS|COUNT)')
+  [[ " ${names[*]} " == *" GIT_INDEX_FILE "* ]]
+  # shellcheck disable=SC2016
+  run env "${names[@]/%/=x}" bash -c 'source "$0/scripts/lib.sh"; compgen -e' "$TEST_TMPDIR"
+  [ "$status" -eq 0 ]
+  for name in "${names[@]}"; do
+    echo "$name"
+    [[ $'\n'"$output"$'\n' != *$'\n'"$name"$'\n'* ]]
+  done
+}
+
 @test "lib.sh: pkg_get reads YAML field" {
   create_test_package "mypkg" "github-release" "upstream:
   type: github

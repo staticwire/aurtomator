@@ -849,12 +849,26 @@ failing_hook() {
   [ "$status" -eq 0 ]
 }
 
+# git hands the options of git -c to the command of an alias in this variable
+@test "pgp: runs no hook that GIT_CONFIG_PARAMETERS names in the fetch of a signed tag" {
+  upstream_git
+  make_ring "$RING" "$KEYS/a-new.asc"
+  failing_hook "$TEST_TMPDIR/hooks"
+  GIT_CONFIG_PARAMETERS="'core.hooksPath'='$TEST_TMPDIR/hooks'" \
+    run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+}
+
 @test "pgp: runs no hook of GIT_TEMPLATE_DIR in the fetch of a signed tag" {
   upstream_git
   make_ring "$RING" "$KEYS/a-new.asc"
   failing_hook "$TEST_TMPDIR/template/hooks"
-  GIT_TEMPLATE_DIR="$TEST_TMPDIR/template" \
-    run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  export GIT_TEMPLATE_DIR="$TEST_TMPDIR/template"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
+  [ "$status" -eq 0 ]
+  # The fetch of the whole tag goes into a new repository
+  : >"$TEST_TMPDIR/dumb-http"
+  run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+https://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 0 ]
 }
 

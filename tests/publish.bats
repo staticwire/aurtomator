@@ -3762,27 +3762,39 @@ EOF
   [ "$(cat "$TEST_TMPDIR/mine")" = mine ]
 }
 
-# Helper: the checksum of a git source with git config key $1 set to $2 in the environment of the user
-sum_with_config() {
+# Helper: the checksum of a git source with the variables $@ in the environment of the user
+sum_with_env() {
   setup_verify
   make_upstream
   mkdir "$TEST_TMPDIR/downloads"
   hash -r
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$1" GIT_CONFIG_VALUE_0="$2" run _git_source_sum \
-    "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
+  local -x "$@"
+  run _git_source_sum "demo::git+https://example.com/demo.git#tag=v1.1.0" sha256 "$TEST_TMPDIR/aur-work-demo" "$TEST_TMPDIR/downloads"
 }
 
 @test "_git_source_sum: reads no insteadOf of the user from GIT_CONFIG_COUNT" {
-  sum_with_config url.file:///nonexistent/.insteadOf file://
+  sum_with_env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file:///nonexistent/.insteadOf GIT_CONFIG_VALUE_0=file://
   [ "$status" -eq 0 ]
   [ "$output" = "$GIT_SUM" ]
 }
 
-@test "_git_source_sum: runs no hook that GIT_CONFIG_COUNT names" {
+# Helper: a hook in $TEST_TMPDIR/hooks that fails every change of a ref
+failing_ref_hook() {
   mkdir "$TEST_TMPDIR/hooks"
   printf '#!/bin/sh\nexit 1\n' >"$TEST_TMPDIR/hooks/reference-transaction"
   chmod +x "$TEST_TMPDIR/hooks/reference-transaction"
-  sum_with_config core.hooksPath "$TEST_TMPDIR/hooks"
+}
+
+@test "_git_source_sum: runs no hook that GIT_CONFIG_COUNT names" {
+  failing_ref_hook
+  sum_with_env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$TEST_TMPDIR/hooks"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$GIT_SUM" ]
+}
+
+@test "_git_source_sum: runs no hook that GIT_CONFIG_PARAMETERS names" {
+  failing_ref_hook
+  sum_with_env "GIT_CONFIG_PARAMETERS='core.hooksPath'='$TEST_TMPDIR/hooks'"
   [ "$status" -eq 0 ]
   [ "$output" = "$GIT_SUM" ]
 }
