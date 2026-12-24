@@ -6572,6 +6572,14 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date _packages=c
   [ "$status" -eq 0 ]
   grep -q '^issue close 5' "$GH_LOG"
+  # Held, pending and skipped updates are no failures
+  local status_line
+  for status_line in "held: 1.2" "moved: 1.1" "pending: 1.2" "cooldown: 2026-12-31" "jump_skipped: 2026.1" "downgrade_skipped: 1.0"; do
+    echo "$status_line"
+    GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date d="$status_line"
+    [ "$status" -eq 0 ]
+    grep -q '^issue close 5' "$GH_LOG"
+  done
   # Unread bodies stop the step and close nothing
   GH_VIEW_FAIL=1 GH_BODY=$group GH_OPEN=$'5 ❌ 2 failed packages of run 7' run_close_step c=up_to_date d=up_to_date
   [ "$status" -ne 0 ]
@@ -6600,6 +6608,11 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7\n6 ❌ foo: check failed' run_close_step foo="new_version: 1.2" _packages=foo
   grep -q '^issue close 6 ' "$GH_LOG"
   no_call '^issue close 5'
+  # Issues of other packages do not count for foo
+  GH_BODY=$'- `foo`: `boom`' GH_OPEN=$'5 ❌ 1 failed packages of run 7\n6 ❌ bar: update failed' \
+    run_close_step foo="new_version: 1.2" bar="update_failed: boom" _packages=$'bar\nfoo'
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 # Repositories of 3000 packages can hold more than 1000 open issues of one label
@@ -7062,6 +7075,15 @@ list_agent_keys() {
   run_setup_ssh_step
   [ "$status" -eq 0 ]
   grep -qx '  ConnectTimeout 30' "$KEYS_DIR/home/.ssh/config"
+}
+
+# The packages of publish share one connection, which outlives the timeout of a publish
+@test "check-updates: Setup AUR SSH ends a connection that stays silent for a minute" {
+  run_setup_ssh_step
+  [ "$status" -eq 0 ]
+  run as_builder ssh -G -F "$KEYS_DIR/home/.ssh/config" aur.archlinux.org
+  [ "$status" -eq 0 ]
+  grep -qx 'serveraliveinterval 15' <<<"$output"
 }
 
 # https://aur.archlinux.org lists the Ed25519 host key as SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4

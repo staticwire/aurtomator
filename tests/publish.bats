@@ -971,7 +971,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/clone-urls")" = "ssh://aur@aur.archlinux.org/demo.git" ]
-  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
+  [ "$(sh -c "printf '%s|' $(cat "$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: keeps the GIT_SSH_COMMAND of the user" {
@@ -13069,7 +13069,7 @@ current: '1.0.0'"
   run env -u GIT_SSH_COMMAND "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$TEST_TMPDIR/out/demo"
   [ "$status" -eq 0 ]
   grep -qx 'pkgver=1.1.0' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
-  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|" ]
+  [ "$(sh -c "printf '%s|' $(<"$TEST_TMPDIR/git-ssh")")" = "ssh|-i|$key|-o|IdentitiesOnly=yes|-o|ConnectTimeout=30|-o|ServerAliveInterval=15|" ]
 }
 
 @test "update-pkg: with a relative TMPDIR, reads the signatures of the AUR log and warns of an unsigned commit under the AUR author" {

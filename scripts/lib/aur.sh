@@ -30,7 +30,8 @@ aur_git_ssh() {
     log_err "'AUR_SSH_KEY' starts with ~ and holds % or \$: set its absolute path, see https://aurtomator.dev/setup/#configuration-file"
     return 1
   fi
-  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes"
+  # The limits of git for a stall hold over https alone, and ssh by default waits for a silent server without end
+  export GIT_SSH_COMMAND="ssh -i '${AUR_SSH_KEY_PATH//"'"/"'\\''"}' -o IdentitiesOnly=yes -o ConnectTimeout=30 -o ServerAliveInterval=15"
 }
 
 # Print URL $1 of a git repo, or for an AUR repo over ssh the https URL of the same repo, since
