@@ -451,6 +451,7 @@ start_silent_server() {
 s = socket.create_server(("127.0.0.1", int(sys.argv[1])))
 open(sys.argv[2], "w").close()
 time.sleep(30)' "$SILENT_PORT" "$TEST_TMPDIR/silent-ready" >/dev/null 2>&1 3>&- &
+  # shellcheck disable=SC2034 # tests end the server by it
   SILENT_PID=$!
   for _ in $(seq 50); do
     [[ ! -e "$TEST_TMPDIR/silent-ready" ]] || return 0
