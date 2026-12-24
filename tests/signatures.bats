@@ -358,11 +358,11 @@ uid_signers() {
 
 # The gpg stub exits 0 on an import into the keyring and imports nothing
 @test "pgp: refuses a key that the import into the keyring leaves out" {
-  _pgp_ring "$RING"
   printf '%s\n' '#!/usr/bin/env bash' \
     "[[ \" \$* \" != *\" --homedir $RING \"*\" --import \"* ]] || { cat >/dev/null; exit 0; }" \
     'exec /usr/bin/gpg "$@"' >"$MOCK_DIR/gpg"
   chmod +x "$MOCK_DIR/gpg"
+  _pgp_ring "$RING"
   run pgp_take "$RING" "$A_FPR" "$KEYS/a-new.asc" "$RING.scratch"
   [ "$status" -eq 1 ]
   [ -z "$(ring_keys "$RING")" ]
@@ -1321,4 +1321,16 @@ keys/pgp/$A_FPR.asc" ]
 PKGBUILD
 keys/pgp/$A_FPR.asc" ]
   [ "$(git -C "$AUR_REMOTE" show "HEAD:keys/pgp/$A_FPR.asc")" = "$(export_of "$KEYS/a-new.asc" "$A_FPR")" ]
+}
+
+# Writes of gpg past 1 KiB fail, as on a full disk
+@test "pgp: ends with the error of gpg and asks no keyserver when gpg cannot write a keyring" {
+  printf '%s\n' '#!/usr/bin/env bash' "trap '' XFSZ" 'ulimit -f 1' 'exec /usr/bin/gpg "$@"' >"$MOCK_DIR/gpg"
+  chmod +x "$MOCK_DIR/gpg"
+  cp "$KEYS/a-new.asc" "$AUR/keys/pgp/$A_FPR.asc"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  run pgp_collect "$RING" "$AUR" "$OUT" "$A_FPR"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"File too large"* ]]
+  [ ! -s "$KS_DIR/requests" ]
 }

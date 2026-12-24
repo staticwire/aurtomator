@@ -32,9 +32,13 @@ pgp_git() {
     -c gpg.ssh.allowedSignersFile=/dev/null -c log.showSignature=false -c i18n.logOutputEncoding=UTF-8 "$@"
 }
 
-# Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it
+# Make keyring directory $1; gpg.conf keeps gpg, makepkg and git from starting a gpg-agent for it.
+# Fails with the error of gpg when gpg cannot use it, so that callers do not blame a key.
 _pgp_ring() {
-  { [[ -d "$1" ]] || mkdir -m 0700 -- "$1"; } && printf 'no-autostart\n' >"$1/gpg.conf"
+  { [[ -d "$1" ]] || mkdir -m 0700 -- "$1"; } && printf 'no-autostart\n' >"$1/gpg.conf" || return 1
+  _pgp_gpg "$1" --list-keys >/dev/null && return 0
+  log_err "gpg cannot use its keyring, see its error above"
+  return 1
 }
 
 # Succeeds when keyring $1 holds a key whose primary fingerprint is $2
