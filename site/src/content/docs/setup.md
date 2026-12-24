@@ -166,7 +166,7 @@ Calling jobs set the token permissions for the whole called workflow, and called
 
 Commands are `sample`, `pin`, `check-pins`, `version` or the name of a script of `scripts/` without `.sh`, and the arguments after them go to that script. The script runs with your repository as `AURTOMATOR_DATA_DIR`, from any directory. `validate-pkg`, `check-update` and `update-pkg` take the name of a package or the path of its YAML in `packages/`, as a shell completes it: `packages/<name>.yml`. `update-pkg` runs the PKGBUILD of the AUR package on your machine, with `--dry-run` too, and your SSH key in reach of its code, see [Test the update](/add-a-package/#5-test-the-update). Scripts of the CI jobs, such as `publish-pkg`, run after a warning.
 
-Local runs clone AUR repositories under `fetch.fsckObjects` and `transfer.fsckObjects` of your git config. With either set to `true`, git refuses a repository whose history holds a malformed object, and its error names the object.
+Local runs clone AUR repositories under `fetch.fsckObjects` of your git config, and under `transfer.fsckObjects` when the first is not set. With `true` there, git refuses a repository whose history holds a malformed object, and its error names the object.
 
 The pin comes from the one `uses:` line of `.github/workflows/check-updates.yml` that names `check-updates.yml` at a commit SHA, and pins in comments change nothing. The script also reads the file with `yq`, as GitHub does, and stops unless the jobs call `check-updates.yml` once, at the pin of that line: pins in quotes, on the next line or through an alias stop it, and so do `uses:` lines inside a block of text. It stops as well on files with two YAML documents, a merge key `<<` or a key twice in one mapping.
 
