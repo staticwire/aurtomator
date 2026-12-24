@@ -165,7 +165,7 @@ teardown() {
     [[ ! -d "$dir" || "$(gpgconf --homedir "$dir" --list-dirs socketdir)" == "$dir" ]] ||
       gpgconf --homedir "$dir" --remove-socketdir 2>/dev/null || true
   done
-  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/sigexp" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
+  for dir in "$TEST_TMPDIR/gnupg" "$TEST_TMPDIR/make-ring" "$TEST_TMPDIR/adopted" "$TEST_TMPDIR/expired" "$TEST_TMPDIR/sigexp" "$TEST_TMPDIR/signers" "$TEST_TMPDIR/signers.scratch"; do
     [[ ! -d "$dir" ]] || end_ring "$dir"
   done
   unset GNUPGHOME
@@ -1252,4 +1252,32 @@ EOF
   fail_git '--format=%H%x00%an%x00%ae'
   run aur_own_commit "$AUR_DIR" HEAD ""
   [ "$status" -eq 1 ]
+}
+
+# C holds the primary key of A as a subkey of the same creation time, so with the same fingerprint, and stands
+# before A in the keyring, where gpg lists the keys in the order of their import
+@test "gpg-real: setup.sh refuses a primary key that another key holds as a subkey" {
+  local a_fpr c_fpr created grip id make="$TEST_TMPDIR/make-ring"
+  mkdir -m 0700 "$make" "$TEST_TMPDIR/adopted"
+  GNUPGHOME="$make"
+  v5_gpg --quick-gen-key 'Key A <a@test>' ed25519 sign never
+  a_fpr=$(key_fpr a@test)
+  gpg --batch --export-secret-keys "$a_fpr" >"$TEST_TMPDIR/a.sec"
+  created=$(last_field a@test sec 6)
+  grip=$(last_field a@test grp 10)
+  v5_gpg --faked-system-time "$((created - 100))!" --quick-gen-key 'Key C <c@test>' ed25519 cert never
+  c_fpr=$(key_fpr c@test)
+  printf '%s\n' addkey 13 "$grip" Q 0 save |
+    v5_gpg --no-tty --expert --faked-system-time "$created!" --command-fd 0 --edit-key "$c_fpr"
+  gpg --batch --export-secret-keys "$c_fpr" >"$TEST_TMPDIR/c.sec"
+  end_ring "$make"
+  GNUPGHOME="$TEST_TMPDIR/adopted"
+  gpg --batch --quiet --import "$TEST_TMPDIR/c.sec" 2>/dev/null
+  gpg --batch --quiet --import "$TEST_TMPDIR/a.sec" 2>/dev/null
+  [ "$(gpg --batch --with-colons --list-secret-keys "$a_fpr" | awk -F: '$1 == "fpr" { print $10; exit }')" = "$c_fpr" ]
+  for id in "$a_fpr" "${a_fpr: -16}" "${a_fpr: -8}"; do
+    run_setup gpg --gpg-key "$id" --non-interactive
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"is a primary key"* ]]
+  done
 }

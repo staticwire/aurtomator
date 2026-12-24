@@ -287,17 +287,19 @@ gpg_signing_secret() {
 # primary key ends with them, or starts with them for v5 keys, whose fingerprints have 64 digits
 # Args: $1=key id
 gpg_is_primary_key() {
-  local id="${1#0x}" fpr
-  fpr=$(gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
-    awk -F: '$1 == "fpr" { print $10; exit }')
-  fpr=${fpr^^}
+  local id="${1#0x}" fpr fprs
+  # An ID can name the primary key of one key and a subkey of another
+  fprs=$(gpg --list-secret-keys --with-colons "$1" 2>/dev/null |
+    awk -F: '$1 == "sec" { want = 1; next } $1 == "fpr" && want { print toupper($10); want = 0 }')
   id=${id^^}
-  [[ -n "$fpr" ]] || return 1
-  if ((${#fpr} == 64)); then
-    [[ "$fpr" == "$id"* ]]
-  else
-    [[ "$fpr" == *"$id" ]]
-  fi
+  while IFS= read -r fpr; do
+    if ((${#fpr} == 64)); then
+      [[ "$fpr" != "$id"* ]] || return 0
+    elif [[ -n "$fpr" && "$fpr" == *"$id" ]]; then
+      return 0
+    fi
+  done <<<"$fprs"
+  return 1
 }
 
 # gpg also takes e-mail addresses, names and IDs with !, which can select the primary key
