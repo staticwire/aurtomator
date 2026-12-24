@@ -391,7 +391,7 @@ aur_log() {
 # Args: $1=clone directory, $2=version, $3=strategy (for the commit message),
 #       $4=pkgrel, 1 by default, $5=arches put back, for "Add <arches> to <version>"
 aur_commit_push() {
-  local dir="$1" version="$2" message attempt delay sign_key key_list url request_url
+  local dir="$1" version="$2" message attempt delay sign_key key_list program url request_url
   delay=$(env_seconds AURTOMATOR_RETRY_DELAY 5) || return 1
   [[ "${4:-1}" == 1 ]] || version+="-$4"
   message="$version release from $3"
@@ -407,11 +407,12 @@ aur_commit_push() {
   }
 
   if [[ -n "${GPG_KEY_ID:-}" ]]; then
-    # The ! on a subkey ID makes gpg sign with that subkey, as setup checks and exports it;
-    # gpg.format=openpgp overrides the format of the user config
-    sign_key="$GPG_KEY_ID"
-    key_list=$(gpg --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
-    if awk -F: -v id="${GPG_KEY_ID^^}" '
+    # The ! on a subkey ID makes gpg sign with that subkey, as setup checks and exports it. gpg takes an ID with
+    # 0x and a fingerprint with spaces, and lists fingerprints without them.
+    sign_key="${GPG_KEY_ID//[[:space:]]/}"
+    sign_key="${sign_key#0[xX]}"
+    key_list=$(gpg --no-options --batch --with-colons --list-secret-keys -- "$GPG_KEY_ID" 2>/dev/null) || key_list=""
+    if awk -F: -v id="${sign_key^^}" '
       $1 == "sec" { in_sub = 0; next }
       $1 == "ssb" { in_sub = 1; next }
       $1 == "fpr" && in_sub {
@@ -423,9 +424,14 @@ aur_commit_push() {
       }
       END { exit !found }' <<<"$key_list"; then
       sign_key+="!"
+    else
+      sign_key="$GPG_KEY_ID"
     fi
-    git -C "$dir" -c user.signingkey="$sign_key" \
-      -c gpg.format=openpgp -c commit.gpgsign=true \
+    # git takes the last of both keys. gpg.format=openpgp overrides the format of the user config, and the stub
+    # keeps gpg.conf out, whose local-user adds a signer.
+    program=$(git -C "$dir" config --type=path --get-regexp '^gpg\.(openpgp\.)?program$' | tail -n 1) || program=""
+    AUR_GPG_PROGRAM="${program#* }" git -C "$dir" -c user.signingkey="$sign_key" \
+      -c gpg.openpgp.program="$AURTOMATOR_DIR/scripts/lib/gpg-sign-stub.sh" -c gpg.format=openpgp -c commit.gpgsign=true \
       commit --amend --no-edit || {
       log_err "GPG signing with key $GPG_KEY_ID failed, nothing pushed"
       return 1

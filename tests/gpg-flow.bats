@@ -473,6 +473,26 @@ two_signing_subkeys() {
   [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
 }
 
+@test "aur_commit_push: signs with the subkey that a GPG_KEY_ID with 0x names" {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  stage_aur_update
+  GPG_KEY_ID="0x$TWO_SUB_A" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
+@test "aur_commit_push: signs with the subkey whose fingerprint GPG_KEY_ID holds with spaces" {
+  local spaced
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  two_signing_subkeys
+  spaced=$(sed -E 's/.{4}/& /g; s/ $//' <<<"$TWO_SUB_A_FPR")
+  stage_aur_update
+  GPG_KEY_ID="$spaced" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format=%GK)" = "$TWO_SUB_A" ]
+}
+
 # Key IDs of a v5 key are the first 64 bits of its fingerprint; the older of two signing subkeys
 @test "aur_commit_push: signs with the subkey of a v5 key that GPG_KEY_ID names" {
   local fpr sub
@@ -522,6 +542,25 @@ signed_push_with_format() {
 
 @test "aur_commit_push: signs as OpenPGP when the user config sets gpg.format x509" {
   signed_push_with_format x509
+}
+
+# Helper: push a commit signed with GPG_KEY_ID under the line local-user $1 in gpg.conf
+signed_push_with_local_user() {
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  stage_aur_update
+  echo "local-user $1" >"$GNUPGHOME/gpg.conf"
+  GPG_KEY_ID="$NOPASS_SUBKEY_ID" run aur_commit_push "$AUR_DIR" 2.0.0 test
+  [ "$status" -eq 0 ]
+  [[ "$(git -C "$TEST_TMPDIR/aur-remote.git" log -1 --format='%G? %GK')" == [GU]" $NOPASS_SUBKEY_ID" ]]
+}
+
+@test "aur_commit_push: signs with GPG_KEY_ID alone when gpg.conf sets local-user" {
+  signed_push_with_local_user "$OTHER_FPR"
+}
+
+@test "aur_commit_push: asks no passphrase of the local-user of gpg.conf" {
+  echo "pinentry-program /usr/bin/false" >>"$GNUPGHOME/gpg-agent.conf"
+  signed_push_with_local_user withpass@test
 }
 
 # Setup GPG of publish gives builder a keyring with the public key alone, and a redirect to the
