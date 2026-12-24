@@ -7064,6 +7064,15 @@ list_agent_keys() {
   grep -qx '  ConnectTimeout 30' "$KEYS_DIR/home/.ssh/config"
 }
 
+# The packages of publish share one connection, which outlives the timeout of a publish
+@test "check-updates: Setup AUR SSH ends a connection that stays silent for a minute" {
+  run_setup_ssh_step
+  [ "$status" -eq 0 ]
+  run as_builder ssh -G -F "$KEYS_DIR/home/.ssh/config" aur.archlinux.org
+  [ "$status" -eq 0 ]
+  grep -qx 'serveraliveinterval 15' <<<"$output"
+}
+
 # https://aur.archlinux.org lists the Ed25519 host key as SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
 @test "check-updates: Setup AUR SSH trusts the AUR host key alone" {
   local ssh_dir

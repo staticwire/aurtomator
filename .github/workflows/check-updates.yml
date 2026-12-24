@@ -1020,6 +1020,7 @@ jobs:
             "  IdentityAgent $SSH_DIR/agent.sock" \
             "  User aur" \
             "  ConnectTimeout 30" \
+            "  ServerAliveInterval 15" \
             "  StrictHostKeyChecking yes" \
             "  ControlMaster auto" \
             "  ControlPath $SSH_DIR/cm-%r@%h:%p" \
