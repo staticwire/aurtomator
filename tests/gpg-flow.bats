@@ -283,6 +283,19 @@ EOF
   gpgconf --kill gpg-agent
 }
 
+# Helper: a gh that writes the value of each secret to $TEST_TMPDIR/secret-<name>
+gh_keeps_secrets() {
+  cat >"$MOCK_DIR/gh" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  auth) exit 0 ;;
+  secret) [[ "\$2" != set ]] || cat >"$TEST_TMPDIR/secret-\$3" ;;
+esac
+exit 0
+EOF
+  chmod +x "$MOCK_DIR/gh"
+}
+
 # The key gets a second secret subkey without a passphrase, which gpg would export beside the copy
 @test "setup gpg secrets: gh gets the secret of the named subkey alone" {
   local packets enc grip
@@ -294,15 +307,7 @@ EOF
   env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE gpg-connect-agent "PASSWD $grip" /bye
   [[ "$(gpg-connect-agent "KEYINFO $grip" /bye)" == "S KEYINFO $grip D - - - C "* ]]
   gpgconf --kill gpg-agent
-  cat >"$MOCK_DIR/gh" <<EOF
-#!/usr/bin/env bash
-case "\$1" in
-  auth) exit 0 ;;
-  secret) [[ "\$2" != set ]] || cat >"$TEST_TMPDIR/secret-\$3" ;;
-esac
-exit 0
-EOF
-  chmod +x "$MOCK_DIR/gh"
+  gh_keeps_secrets
   ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" gpg secrets \
     --gpg-key "$WITHPASS_SUBKEY_ID" --ssh-key "$TEST_TMPDIR/aur" < <(printf 'y\ny\n')
@@ -318,15 +323,7 @@ EOF
   local verify="$TEST_TMPDIR/verify" sub
   sig_commit aurtomator aurtomator@users.noreply.github.com "1.0.0 release from github-release" "$NOPASS_SUBKEY_ID!"
   sub=$(add_subkey nopass@test ed25519 sign)
-  cat >"$MOCK_DIR/gh" <<EOF
-#!/usr/bin/env bash
-case "\$1" in
-  auth) exit 0 ;;
-  secret) [[ "\$2" != set ]] || cat >"$TEST_TMPDIR/secret-\$3" ;;
-esac
-exit 0
-EOF
-  chmod +x "$MOCK_DIR/gh"
+  gh_keeps_secrets
   ssh-keygen -q -t ed25519 -N "" -f "$TEST_TMPDIR/aur"
   run env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE "$TEST_TMPDIR/scripts/setup.sh" gpg secrets \
     --gpg-key "$sub" --ssh-key "$TEST_TMPDIR/aur" < <(printf 'y\ny\n')
@@ -366,6 +363,30 @@ EOF
   run_setup gpg --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
   [ "$status" -eq 0 ]
   [[ "$output" == *"no passphrase, ready for CI"* ]]
+  grep -qx "GPG_KEY_ID='$NOPASS_SUBKEY_ID'" "$TEST_TMPDIR/.aurtomator.conf"
+}
+
+@test "setup gpg: makes the copy of a subkey with a passphrase when gpg refuses gpg.conf" {
+  use_fake_pinentry
+  echo no-such-option >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$WITHPASS_SUBKEY_ID" <<<y
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"passphrase-free copy created for CI"* ]]
+}
+
+@test "setup gpg: refuses a primary key when gpg refuses gpg.conf" {
+  echo no-such-option >"$GNUPGHOME/gpg.conf"
+  run_setup gpg --gpg-key "$NOPASS_MASTER_ID" --non-interactive
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$NOPASS_MASTER_ID is a primary key"* ]]
+}
+
+@test "setup secrets: sets the subkey and its public key when gpg refuses gpg.conf" {
+  gh_keeps_secrets
+  echo no-such-option >"$GNUPGHOME/gpg.conf"
+  run_setup gpg secrets --gpg-key "$NOPASS_SUBKEY_ID" --non-interactive
+  [ "$status" -eq 0 ]
+  [[ "$(<"$TEST_TMPDIR/secret-GPG_SIGNING_KEY")" == *"BEGIN PGP PRIVATE KEY BLOCK"*"BEGIN PGP PUBLIC KEY BLOCK"* ]]
 }
 
 # Without a refusal, --non-interactive goes on without GPG and exit code 0
