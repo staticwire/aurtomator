@@ -399,7 +399,7 @@ aur_commit_push() {
   local -x GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-aurtomator}"
   local -x GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-aurtomator@users.noreply.github.com}"
   local -x GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-  git -C "$dir" commit --no-gpg-sign -m "$message" || {
+  git -C "$dir" -c i18n.commitEncoding=UTF-8 commit --no-gpg-sign -m "$message" || {
     log_err "git commit failed in $dir"
     return 1
   }
@@ -430,7 +430,7 @@ aur_commit_push() {
     program=$(git -C "$dir" config --type=path --get-regexp '^gpg\.(openpgp\.)?program$' | tail -n 1) || program=""
     AUR_GPG_PROGRAM="${program#* }" git -C "$dir" -c user.signingkey="$sign_key" \
       -c gpg.openpgp.program="$AURTOMATOR_DIR/scripts/lib/gpg-sign-stub.sh" -c gpg.format=openpgp -c commit.gpgsign=true \
-      commit --amend --no-edit || {
+      -c i18n.commitEncoding=UTF-8 commit --amend --no-edit || {
       log_err "GPG signing with key $GPG_KEY_ID failed, nothing pushed"
       return 1
     }

@@ -9555,6 +9555,19 @@ MOCKGIT
   [ "$output" = "$(git -C "$TEST_TMPDIR/aur.git" rev-parse master)" ]
 }
 
+# git log turns the name into UTF-8 from the encoding that the commit names
+@test "aur_commit_push: makes an own commit under another i18n.commitEncoding of the user" {
+  make_unpushable_repo
+  git init -q --bare "$TEST_TMPDIR/pushed.git"
+  git -C "$TEST_TMPDIR/clone" remote add origin "$TEST_TMPDIR/pushed.git"
+  git config --global i18n.commitEncoding ISO-8859-1
+  export GIT_AUTHOR_NAME=$'J\xc3\xbcrgen'
+  run aur_commit_push "$TEST_TMPDIR/clone" 1.0.0 test
+  [ "$status" -eq 0 ]
+  run aur_by_author "$TEST_TMPDIR/clone" HEAD
+  [ "$output" = 1 ]
+}
+
 @test "aur_commit_push: signs nothing without GPG_KEY_ID past commit.gpgsign in GIT_CONFIG_COUNT" {
   make_staged_aur_clone aur
   printf '#!/bin/sh\necho "$*" >>"%s"\nexit 1\n' "$TEST_TMPDIR/sign.log" >"$MOCK_DIR/sign"
