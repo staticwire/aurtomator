@@ -866,24 +866,31 @@ _bumped_any_rel() {
   fi
 }
 
-# Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
-# as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
-_holds_old_commit() {
-  local LC_ALL=C old new text="" rest="$1" code char re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
-  [[ "$2" =~ $re ]] || return 1
-  old="${BASH_REMATCH[3]}"
-  [[ "$3" =~ $re ]] || return 1
-  new="${BASH_REMATCH[3]}"
-  [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
-  # The id in %40abc1234 follows @, not the digit 0
+# Print line $1 with each percent code as the character it stands for, read as _chars_before reads it
+_percent_decoded() {
+  local LC_ALL=C text="" rest="$1" code char
   while [[ "$rest" =~ %[[:xdigit:]][[:xdigit:]] ]]; do
     code="${BASH_REMATCH[0]}"
     _chars_before char "$code"
     text+="${rest%%"$code"*}${char: -1}"
     rest="${rest#*"$code"}"
   done
+  printf '%s\n' "$text$rest"
+}
+
+# Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
+# as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
+_holds_old_commit() {
+  local LC_ALL=C old new text re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
+  [[ "$2" =~ $re ]] || return 1
+  old="${BASH_REMATCH[3]}"
+  [[ "$3" =~ $re ]] || return 1
+  new="${BASH_REMATCH[3]}"
+  [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
+  # The id in %40abc1234 follows @, not the digit 0
+  text=$(_percent_decoded "$1")
   re="(^|[^0-9A-Za-z])g?${old}[0-9a-f]{0,$((40 - ${#old}))}([^0-9A-Za-z]|\$)"
-  [[ "$text$rest" =~ $re ]]
+  [[ "$text" =~ $re ]]
 }
 
 # Succeeds when line $1 holds the commit of old version $2 or a form of it that the check of a line moves to version
@@ -891,8 +898,8 @@ _holds_old_commit() {
 _moves_version() {
   local text line bumped
   local -a texts=("$1")
-  # The % of ${file%24.04} and of sed s%24.04%x% starts no code
-  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }")
+  # The % of ${file%24.04} and of sed s%24.04%x% starts no code, and 28%2B22 holds version 28+22
+  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }" "$(_percent_decoded "$1")")
   for text in "${texts[@]}"; do
     line="$text"
     [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
@@ -900,9 +907,10 @@ _moves_version() {
       bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
       [[ "$bumped" == "$line" ]] || return 0
     fi
+    [[ -z "$7" || "$7" == "$8" || "$text" != *"$7"* ]] || return 0
     ! _holds_old_commit "$text" "$2" "$3" || return 0
   done
-  [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
+  return 1
 }
 
 # Print line $1 without each copy of value $2 that stands whole: after the start, a quote, a blank, ( or =,

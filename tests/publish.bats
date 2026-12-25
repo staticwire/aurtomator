@@ -1574,6 +1574,29 @@ current: '6.00.3091'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+# %2B is the code of +, so jdk-28%2B22 names version 28+22
+@test "update-pkg: refuses a source that holds the old version with a percent code as text" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '28+22'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '# Demo' 'pkgver=28+22' \
+    'https://example.com/demo-${pkgver/+/_}.tar.gz" "https://example.com/jdk-28%2B22/jmods.tar.gz'
+  sed -i "s/^sha256sums=.*/sha256sums=('$H1' '$H2')/" "$OLD"
+  local held="https://example.com/jdk-28%2B22/jmods.tar.gz"
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 28+22 "https://example.com/demo-28_22.tar.gz" "$H1" "$held" "$H2"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 28+23 "https://example.com/demo-28_23.tar.gz" "$H3" "$held" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  printf '#!/usr/bin/env bash\nsed -i s/%s/%s/ PKGBUILD\n' "$H1" "$H3" >"$MOCK_DIR/updpkgsums"
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 28+23
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
 @test "update-pkg: refuses a line that keeps the old version the PKGBUILD derives" {
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
@@ -11446,6 +11469,23 @@ EOF
 @test "check_prepared_srcinfo: stops at a commit id without the g of the old version" {
   check_text_commit 1.0+gabc1234 1.0+gdef5678 abc1234
   [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: stops at a line that holds the old version or asset value in percent codes" {
+  local text old_asset
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0+1 "source = https://example.com/demo-2.0+1.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.0+2 "source = https://example.com/demo-2.0+2.tar.gz"
+  for text in _tag=v2.0%2B1 _tag=v2.0%2b1 _tag=v2%2E0%2B1 _file=demo%2Da1.tar.gz; do
+    echo "$text"
+    old_asset=""
+    [[ "$text" != _file=* ]] || old_asset=demo-a1
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0+2 "" "" 1 "$old_asset" "${old_asset:+demo-a2}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+  # Other versions in percent codes stay
+  run check_prepared_srcinfo "_tag=v2.0%2B12" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0+2
+  [ "$status" -eq 0 ]
 }
 
 # Sources that hold the old version as text download the old file at every update
