@@ -4047,6 +4047,11 @@ if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
     exit 1
   fi
 fi
+# GH_WRITE_FAIL names the write to an issue, comment, edit or close, that fails
+if [[ "$1" == issue && "$2" == "${GH_WRITE_FAIL:-}" ]]; then
+  printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
+  exit 1
+fi
 if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
   printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
   exit 1
@@ -4285,6 +4290,46 @@ failure_text() {
   [ "$status" -eq 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+# The notice of a push has one run to be written, so a failure at the issue of another package fails the step at its end
+@test "check-updates: goes on after a failed read of or comment on the open failure issue of a package" {
+  local knob
+  for knob in GH_VIEW_FAIL=1 GH_COMMENTS_FAIL=1 GH_WRITE_FAIL=comment; do
+    export "${knob?}"
+    GH_TITLES="❌ abc: update failed" run_issue_step abc="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$knob" == GH_WRITE_FAIL=* ]] || no_call '^issue comment'
+  done
+}
+
+@test "check-updates: goes on after a failed read of or write to the open issue of a held update" {
+  local knob alerts=$'foo\thold\tRaise makedepends\nzed\tnotice\tCheck it'
+  for knob in GH_WRITE_FAIL=comment GH_WRITE_FAIL=edit GH_VIEW_FAIL=1 GH_COMMENTS_FAIL=1; do
+    export "${knob?}"
+    GH_TITLES="✋ foo: update held" GH_BODY=$(held_body "held: 29+1" $'foo\thold\tRaise makedepends' https://example.invalid/old) \
+      run_issue_step foo="held: 29+2" zed="updated: 2.0" _alerts="$alerts"
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    # The next run finds the old version in the body and writes both
+    [[ "$knob" == GH_WRITE_FAIL=edit ]] || no_call '^issue edit'
+  done
+}
+
+@test "check-updates: goes on after a failed read of or write to the open issue of a moved source" {
+  local knob
+  for knob in GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit; do
+    export "${knob?}"
+    GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" _moved=$'abc\t1\tsha256sums\tx\ta\tb\t' zed="updated: 2.0" \
+      _alerts=$'zed\tnotice\tCheck it'
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$knob" == GH_WRITE_FAIL=* ]] || no_call '^issue edit'
+  done
 }
 
 @test "check-updates: the issue step fails when the open issues cannot be listed" {
