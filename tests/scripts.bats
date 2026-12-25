@@ -2818,6 +2818,27 @@ use_real_git() {
   kill "$SILENT_PID"
 }
 
+# ssh asks for the passphrase of a key on the terminal, which a background process group cannot read
+@test "git connections: aur_clone runs git in its own process group for an https URL alone" {
+  local group
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+[[ " $* " == *" clone "* ]] || exec /usr/bin/git "$@"
+ps -o pgid= -p "$$" >>"$TEST_TMPDIR/groups"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  group=$(ps -o pgid= -p "$BASHPID" | tr -d ' ')
+  run aur_clone ssh://aur@aur.archlinux.org/demo.git "$TEST_TMPDIR/ssh"
+  [ "$status" -eq 0 ]
+  [ "$(tr -d ' ' <"$TEST_TMPDIR/groups")" = "$group" ]
+  : >"$TEST_TMPDIR/groups"
+  run aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/https"
+  [ "$status" -eq 0 ]
+  [ -s "$TEST_TMPDIR/groups" ]
+  [ "$(tr -d ' ' <"$TEST_TMPDIR/groups")" != "$group" ]
+}
+
 # git writes no trace to a relative path
 @test "git connections: a relative TMPDIR keeps the limit" {
   use_real_git
