@@ -2818,6 +2818,34 @@ use_real_git() {
   kill "$SILENT_PID"
 }
 
+# git writes no trace to a relative path
+@test "git connections: a relative TMPDIR keeps the limit" {
+  use_real_git
+  start_silent_server
+  cd "$TEST_TMPDIR"
+  TMPDIR=traces run_short_connect git_connected git ls-remote "https://127.0.0.1:$SILENT_PORT/demo.git"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no connection within 1 s"* ]]
+  no_silent_git
+  [ -z "$(ls -A "$TEST_TMPDIR/traces")" ]
+  kill "$SILENT_PID"
+}
+
+@test "git connections: a relative AURTOMATOR_RUN_CACHE keeps the limit" {
+  use_real_git
+  start_silent_server
+  mkdir "$TEST_TMPDIR/cache"
+  cd "$TEST_TMPDIR"
+  AURTOMATOR_RUN_CACHE=cache run_short_connect git_connected git ls-remote "https://127.0.0.1:$SILENT_PORT/demo.git"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no connection within 1 s"* ]]
+  no_silent_git
+  [ -z "$(ls -A "$TEST_TMPDIR/cache")" ]
+  kill "$SILENT_PID"
+}
+
 @test "git connections: both fetches of _git_source_sum end without a connection" {
   use_real_git
   start_silent_server

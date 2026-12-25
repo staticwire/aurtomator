@@ -578,6 +578,8 @@ _git_traced() {
   trap '_git_pass_signal INT' INT
   trap '_git_pass_signal HUP' HUP
   trace=$(download_temp) || return 1
+  # git takes only an absolute path for a trace file
+  [[ "$trace" == /* ]] || trace="$PWD/$trace"
   GIT_TRACE_CURL=$trace GIT_TRACE_CURL_NO_DATA=1 GIT_TRACE_REDACT=1 timeout --kill-after=10 "$@" &
   pid=$!
 }
