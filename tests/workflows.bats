@@ -7602,7 +7602,7 @@ key_records() {
     run_setup_gpg_step "$key"
     [ "$status" -eq 1 ]
     if [[ "$kind" == junk ]]; then
-      [[ "$output" == *"::error::'gpg' could not import 'GPG_SIGNING_KEY'"* ]]
+      [[ "$output" == *"::error::'GPG_SIGNING_KEY' is damaged or incomplete"* ]]
     else
       [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
     fi
@@ -7621,7 +7621,7 @@ key_records() {
   run_setup_gpg_step "-----BEGIN PGP PRIVATE KEY BLOCK-----"$'\n'"$body"$'\n'"-----END PGP PRIVATE KEY BLOCK-----"
   [ "$status" -eq 1 ]
   [[ "$output" != *"${body:0:40}"* ]]
-  [[ "$output" == *"::error::'gpg' could not import 'GPG_SIGNING_KEY'"* ]]
+  [[ "$output" == *"::error::'GPG_SIGNING_KEY' is damaged or incomplete"* ]]
 }
 
 # The stand-in kills the agent once gpg holds a connection to it; getinfo connections counts

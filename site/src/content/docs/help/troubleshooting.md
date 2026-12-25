@@ -22,7 +22,7 @@ title: Troubleshooting
 
 ## GPG: No secret key / unusable secret key
 
-**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or with `The GPG signing key of 'GPG_SIGNING_KEY' expired on <date>`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
+**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' is damaged or incomplete`, with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or with `The GPG signing key of 'GPG_SIGNING_KEY' expired on <date>`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
 
 **Causes:**
 
@@ -30,6 +30,7 @@ title: Troubleshooting
 2. The subkey expired. `gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>` extends it, and `./aurtomator.sh setup gpg secrets` sets the secret again, since CI holds the earlier copy, see [Extend the subkey](/gpg-signing/#extend-the-subkey).
 3. The key is in another keyring, such as one of another `GNUPGHOME` or one that a `keyring` line of `gpg.conf` names. aurtomator does not read your `gpg.conf`.
 4. The secret `GPG_SIGNING_KEY` holds a public key block alone, or a key with a passphrase. `./aurtomator.sh setup gpg secrets` sets a copy without the passphrase, see [GPG signing](/gpg-signing/).
+5. The secret `GPG_SIGNING_KEY` holds a part of the key. `./aurtomator.sh setup gpg secrets` sets it again. By hand, paste the whole output of both commands of [Export for CI](/gpg-signing/#export-for-ci), with the `-----BEGIN` and `-----END` lines and the blank line after each `-----BEGIN` line.
 
 ## gh: not logged in / authentication failed
 
