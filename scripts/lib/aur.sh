@@ -62,7 +62,9 @@ aur_https_remote() {
 # seconds apart. The variables that end a stall win over the http section of the user.
 aur_clone() {
   local attempt delay request_url
-  local -a options
+  local -a options connected=()
+  # ssh keeps the terminal, on which it asks for the passphrase of a key
+  [[ "$1" != https://* ]] || connected=(git_connected)
   output_lines options no_hook_options || return 1
   # The program of core.fsmonitor of the user stays out of the clone too
   options+=(--config core.fsmonitor=false)
@@ -72,8 +74,8 @@ aur_clone() {
   git_request_begin "$request_url" || return 1
   for attempt in 1 2 3; do
     if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-      git -c credential.helper= "${HTTPS_OPTIONS[@]}" clone -q --origin origin "${options[@]}" "${@:3}" \
-      "$HTTPS_REMOTE" "$2"; then
+      "${connected[@]}" git -c credential.helper= "${HTTPS_OPTIONS[@]}" clone -q --origin origin \
+      "${options[@]}" "${@:3}" "$HTTPS_REMOTE" "$2"; then
       request_end
       # The name that stands for the URL means nothing to git without the options
       ((${#HTTPS_OPTIONS[@]} == 0)) || git -C "$2" remote set-url origin "$1" || return 1

@@ -147,17 +147,6 @@ EOF
   chmod +x "$MOCK_DIR/timeout"
 }
 
-# Fails when a process of git, such as git-remote-https, stays connected to the silent server
-no_silent_git() {
-  local _
-  for _ in {1..20}; do
-    pgrep -f -- "https://127.0.0.1:$SILENT_PORT/" >/dev/null || return 0
-    sleep 0.1
-  done
-  pgrep -af -- "https://127.0.0.1:$SILENT_PORT/"
-  return 1
-}
-
 # Writes the calling workflow of the repository with the uses: line $1 and the release $2 after it,
 # v1.0.0 by default
 pin() {

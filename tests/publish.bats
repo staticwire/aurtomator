@@ -9539,10 +9539,11 @@ for n in range(0, len(cps), 10):
 
 # === aur_clone and aur_commit_push ===
 
-# Helper: a sleep on PATH that logs its argument to $TEST_TMPDIR/sleeps, and
-# a git whose clone always fails
+# Helper: a sleep on PATH that logs its argument to $TEST_TMPDIR/sleeps, apart from the 1 of
+# git_connected, which sleeps, and a git whose clone always fails
 mock_sleep_and_clone() {
-  printf '#!/usr/bin/env bash\necho "$1" >>"%s/sleeps"\n' "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
+  printf '#!/usr/bin/env bash\n[[ "$1" != 1 ]] || exec /usr/bin/sleep 1\necho "$1" >>"%s/sleeps"\n' \
+    "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
   printf '#!/usr/bin/env bash\n[[ " $* " == *" clone "* ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/sleep" "$MOCK_DIR/git"
 }

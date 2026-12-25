@@ -100,29 +100,33 @@ _download_source() {
   printf '%s\n' "$file"
 }
 
-# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk or the command
-# passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
+# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk, a connection takes
+# GIT_CONNECT_SECONDS or the command passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb
+# http writes a file per object
 git_fetch_capped() (
-  local repo=$1 max=$2 pid='' size
-  # timeout runs the fetch in a process group of its own, which the timeout of a package and Ctrl+C
-  # miss; this shell passes them on as TERM, since a background timeout ignores SIGINT
-  trap 'kill "$pid" 2>/dev/null; trap - TERM; kill -TERM "$BASHPID"' TERM
-  trap 'kill "$pid" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT
-  trap 'kill "$pid" 2>/dev/null; trap - HUP; kill -HUP "$BASHPID"' HUP
-  timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
-  pid=$!
+  local repo=$1 max=$2 trace='' pid='' size rc=0 stop=''
+  _git_traced "$GIT_FETCH_SECONDS" "${@:3}" || return 1
   while kill -0 "$pid" 2>/dev/null; do
     size=$(du -sB1 -- "$repo" 2>/dev/null | cut -f1) || size=0
     if ((${size:-0} > max)); then
+      stop=size
+    elif ! git_connect_ok "$trace"; then
+      stop=connection
+    fi
+    if [[ -n "$stop" ]]; then
       kill "$pid" 2>/dev/null
-      wait "$pid" 2>/dev/null
-      return 1
+      break
     fi
     sleep 1
   done
-  wait "$pid" && return 0
-  (($? != 124)) || log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
-  return 1
+  wait "$pid" 2>/dev/null || rc=$?
+  rm -f -- "$trace"
+  if [[ "$stop" == connection ]]; then
+    log_err "git got no connection within $GIT_CONNECT_SECONDS s"
+  elif ((rc == 124)); then
+    log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
+  fi
+  [[ -z "$stop" ]] && ((rc == 0))
 )
 
 # Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
@@ -205,7 +209,8 @@ _git_source_sum() {
     # The pack goes into one file under a size limit of the budget left, and a stall ends the
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
     (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
-      { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }) || rc=$?
+      { git_connected "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" ||
+        _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }) || rc=$?
     request_end "$rc"
     if ((rc != 0)); then
       size=$(du -sB1 -- "$dir" | cut -f1)

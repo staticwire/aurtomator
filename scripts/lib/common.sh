@@ -548,6 +548,77 @@ download_temp() {
   fi
 }
 
+# The seconds git gets for an https connection, TLS handshake included, which no setting of git limits
+GIT_CONNECT_SECONDS=60
+# The connection without a request that git_connect_ok saw last, and when it saw it first
+CONNECT_OPEN='' CONNECT_SINCE=0
+
+# Fail once a connection in trace file $1 of a running git waits GIT_CONNECT_SECONDS for its request
+git_connect_ok() {
+  local open
+  # CONNECT goes to a proxy, and the handshake with the host follows it
+  open=$(LC_ALL=C awk '/== Info: +Trying / && open == "" { open = $0 }
+    /=> Send header: (GET|POST) / { open = "" }
+    END { print open }' "$1") || return 0
+  if [[ -z "$open" ]]; then
+    # git appends to the file, which would grow with each request of a long fetch
+    : >"$1"
+  elif [[ "$open" != "$CONNECT_OPEN" ]]; then
+    CONNECT_SINCE=$SECONDS
+  elif ((SECONDS - CONNECT_SINCE >= GIT_CONNECT_SECONDS)); then
+    return 1
+  fi
+  CONNECT_OPEN=$open
+}
+
+# Run git command $2... in the background for $1 seconds at most, 0 for no limit, with its connections in the
+# new trace file $trace, and set $pid. timeout ends git-remote-https with git, in a process group of its own
+_git_traced() {
+  trap '_git_pass_signal TERM' TERM
+  trap '_git_pass_signal INT' INT
+  trap '_git_pass_signal HUP' HUP
+  trace=$(download_temp) || return 1
+  GIT_TRACE_CURL=$trace GIT_TRACE_CURL_NO_DATA=1 GIT_TRACE_REDACT=1 timeout --kill-after=10 "$@" &
+  pid=$!
+}
+
+# Pass signal $1 on to the git of _git_traced as TERM, since the timeout of a package and Ctrl+C miss its
+# process group and a background job ignores SIGINT, and end this shell by the signal
+_git_pass_signal() {
+  kill ${pid:+"$pid"} ${watcher:+"$watcher"} 2>/dev/null || true
+  # git creates the trace file again while it runs
+  wait ${pid:+"$pid"} ${watcher:+"$watcher"} 2>/dev/null || true
+  rm -f -- ${trace:+"$trace"}
+  trap - "$1"
+  kill -"$1" "$BASHPID"
+}
+
+# Run git command $@, whose stdin is empty, and end it when a connection takes GIT_CONNECT_SECONDS; the
+# transfer has no limit here
+git_connected() (
+  local trace='' pid='' watcher='' rc=0 watched=0
+  _git_traced 0 "$@" || return 1
+  # The last sleep outlives the watcher, so it holds no output that the caller reads
+  (
+    while sleep 1; do
+      if ! git_connect_ok "$trace"; then
+        kill "$pid"
+        exit 1
+      fi
+    done
+  ) >/dev/null 2>&1 3>&- &
+  watcher=$!
+  wait "$pid" || rc=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" || watched=$?
+  rm -f -- "$trace"
+  if ((rc != 0 && watched == 1)); then
+    log_err "git got no connection within $GIT_CONNECT_SECONDS s"
+    return 1
+  fi
+  return "$rc"
+)
+
 # Args: $1=URL, the rest: curl options, which come after these and win. curl waits the
 # Retry-After of a server before a retry, so no retry starts 75 s after the first try.
 _curl_get() {

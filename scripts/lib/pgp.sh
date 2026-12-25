@@ -338,7 +338,8 @@ git_tag_fetch() {
   local refspec="+refs/tags/$tag:refs/tags/$tag"
   local -a fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
     -C "$work/clone" fetch --quiet)
-  if _pgp_fetch "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" 2>"$work/clone.err"; then
+  if _pgp_fetch git_connected "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" \
+    2>"$work/clone.err"; then
     return 0
   fi
   # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
