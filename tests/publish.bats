@@ -2109,6 +2109,115 @@ current: '1.0.0'"
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
 }
 
+# Helper: an own push of asset value V246_3 at the version of current, on 2026-12-10 and over a commit of Jane Doe,
+# whose YAML commit was lost; sets OTHER to that commit
+setup_lost_asset_push() {
+  local work="$TEST_TMPDIR/aur-work-demo" yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_asset_package 2.4.6 "$V246_2" 1 2.4.6 "$V246_3" 2
+  yq -i '.last_updated = "2001-01-01"' "$yml"
+  others_under_push "$work"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/first" >/dev/null 2>&1
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3" >/dev/null 2>&1
+  [ "$(pkg_get "$yml" .current_asset)" = "$V246_3" ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+}
+
+# Helper: an own commit and a commit of Jane Doe on it in AUR work copy $1; sets OTHER to the second one
+others_under_push() {
+  git -C "$1" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$1" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$1" push -q "$AUR_REMOTE" master
+  OTHER=$(git -C "$1" rev-parse HEAD)
+}
+
+# The cooldown of the next version counts from the day of the lost push
+@test "publish-pkg: writes the day of an own asset push to last_updated on the sync of its lost YAML commit" {
+  setup_lost_asset_push
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2026-12-10" ]
+}
+
+# YAML files without current_asset get it with no report of a push
+@test "publish-pkg: reports no push for a YAML without current_asset" {
+  setup_lost_asset_push
+  yq -i 'del(.current_asset)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2001-01-01" ]
+}
+
+@test "check-all --publish: reports an own asset push whose YAML commit was lost, with the commits of others under it" {
+  setup_lost_asset_push
+  yq -i '.upstream.asset_regex = "^demo_(.+)_amd64\.deb$"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out/prepared"
+  [ "$status" -eq 2 ]
+  hand_aur_log "$TEST_TMPDIR/out/prepared/demo"
+  checked_status demo "new_build: 2.4.6"
+  printf 'demo\t%s\n' "$V246_3" >"$TEST_TMPDIR/.status/_assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/demo")" = "rebuilt: 2.4.6" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "demo"$'\t'"2.4.6-2"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_synced")" = "demo"$'\t'"2026-12-10T12:00:00Z" ]
+}
+
+@test "publish-pkg: a retry on its own asset push writes the day of that push to last_updated" {
+  setup_lost_asset_push
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2026-12-10" ]
+}
+
+@test "check-all --publish: reports an own push that put an arch back and lost its YAML commit, with the commits of others under it" {
+  local pkg=jdk-temurin-ea-bin yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  others_under_push "$TEST_TMPDIR/aur-work-$pkg"
+  yq -i '.last_updated = "2001-01-01"' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+23 ""
+  run publish_pkg "$pkg" 28+23 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" "$pkg" 28+23 --arch-out "" --prepare "$TEST_TMPDIR/next/prepared"
+  [ "$status" -eq 2 ]
+  hand_aur_log "$TEST_TMPDIR/next/prepared/$pkg"
+  checked_status "$pkg" "arch_back: 28+23 aarch64"
+  printf '%s\t28+23\t\t\n' "$pkg" >"$TEST_TMPDIR/.status/_arches"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/next"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" '[has("arch_out"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+  [ "$(cat "$TEST_TMPDIR/.status/$pkg")" = "arch_added: 28+23 aarch64" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "$pkg"$'\t'"28+23-1"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+# Rebuilds with checksums other than SKIP find their own files on the AUR
+@test "publish-pkg --rebuild: reports the own rebuild whose files the AUR holds and whose YAML commit was lost" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
+  others_under_push "$TEST_TMPDIR/aur-work-demo"
+  MOVED="$OTHER" yq -i ".accept_moved = {\"commit\": \"$c\", \"aur\": strenv(MOVED)} | .last_updated = \"2001-01-01\"" "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/first" >/dev/null 2>&1
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 run publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3" \
+    --rebuild --source "$c" ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2026-12-10" ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/others")" = "2.4.6-3"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
 @test "publish-pkg: pushes nothing when yq fails on current" {
   setup_publish
   refuse_yq '.current // ""'

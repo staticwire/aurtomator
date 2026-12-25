@@ -216,14 +216,27 @@ if ((handed_rc == 0)); then
   # The AUR holds this version without a commit of this YAML
   lags=""
   yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
-  if [[ "$yml_current" != "$VERSION" ]]; then
+  # YAML files without current_asset get it with no report of a push
+  yml_asset=""
+  [[ -z "$ASSET" ]] || yml_asset=$(pkg_get "$YML" '.current_asset // ""') || exit 1
+  # Own heads other than the head of the accepted move are its rebuild
+  moved_at=""
+  [[ -z "$REBUILD" || -z "$head_own" ]] || moved_at=$(pkg_get "$YML" '.accept_moved.aur // ""') || exit 1
+  if [[ "$yml_current" != "$VERSION" ]] || [[ -n "$yml_asset" && "$yml_asset" != "$ASSET" ]] ||
+    [[ "$moved_at" =~ ^[0-9a-f]{40}$ && "$head" != "$moved_at" ]]; then
     lags=1
     date_by_head || exit 1
   fi
+  # Pushes that put an arch of arch_out back keep last_updated, so that arch alone shows a lost YAML commit
+  came_back=""
+  out_keys=$(pkg_get "$YML" '.arch_out // {} | keys | .[]') || exit 1
+  while IFS= read -r arch; do
+    [[ -z "$arch" || " $final_words " != *" $arch "* ]] || came_back=1
+  done <<<"$out_keys"
   pkg_set_current "$YML" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
-  # Versions other than current end the record of its sources and the accept of its moved source, as a push
+  # Pushes that the YAML lacks end the record of its sources and the accept of its moved source, as a push
   # does, and verify found the sources of the rebuild behind the checksums of the AUR
   [[ -n "$SOURCE" || -z "$lags" ]] || yq -i 'del(.current_source)' "$YML"
   [[ -z "$REBUILD$lags" ]] || yq -i 'del(.accept_moved)' "$YML"
@@ -240,7 +253,7 @@ if ((handed_rc == 0)); then
   if [[ "$head" == "$base" ]]; then
     # The run of an own push on the head can end before its YAML commit and its notice, so
     # the sync reports that push, as exit code 4 reports the push of an earlier attempt
-    [[ -z "$lags" ]] || write_others "$prepared_rel" lost || exit 1
+    [[ -z "$lags$came_back" ]] || write_others "$prepared_rel" lost || exit 1
     if [[ -n "$own_head" ]]; then
       # The notice of the run of that push, created after its commit, holds back the notice of the sync
       aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
