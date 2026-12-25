@@ -2220,6 +2220,47 @@ others_under_push() {
   [ "$(cat "$TEST_TMPDIR/.status/_others")" = "$pkg"$'\t'"28+23-1"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
+@test "publish-pkg: reports no push while the arch of arch_out stays out at an own head" {
+  local pkg=jdk-temurin-ea-bin work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" "$pkg" 28+23 --arch-out aarch64 --prepare "$TEST_TMPDIR/next"
+  [ "$status" -eq 2 ]
+  run publish_pkg "$pkg" 28+23 "$TEST_TMPDIR/next/$pkg" --arch-out aarch64
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/$pkg.yml" '.arch_out | has("aarch64")')" = true ]
+}
+
+# Helper: publish an accepted move whose checksums the AUR holds under an own head; accept_moved.aur names
+# that head with $1=head and is missing otherwise
+publish_moved_at_own_head() {
+  local c yml="$TEST_TMPDIR/packages/demo.yml" work="$TEST_TMPDIR/aur-work-demo"
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 2
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  yq -i ".accept_moved = {\"commit\": \"$c\"} | .last_updated = \"2001-01-01\"" "$yml"
+  [[ "$1" != head ]] || MOVED=$(git -C "$work" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+}
+
+@test "publish-pkg --rebuild: reports no push at the own head that accept_moved names" {
+  publish_moved_at_own_head head
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+}
+
+@test "publish-pkg --rebuild: reports no push at an own head when accept_moved names none" {
+  publish_moved_at_own_head none
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+}
+
 # Rebuilds with checksums other than SKIP find their own files on the AUR
 @test "publish-pkg --rebuild: reports the own rebuild whose files the AUR holds and whose YAML commit was lost" {
   local c yml="$TEST_TMPDIR/packages/demo.yml"
@@ -4770,7 +4811,7 @@ setup_lost_asset() {
   setup_publish
   yq -i '.upstream.asset_var = "_build" | .current_asset = "1"' "$TEST_TMPDIR/packages/demo.yml"
   write_pkgbuild "$work/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' '$H4')"
-  printf '_build=%s\n' "$1" >>"$work/PKGBUILD"
+  sed -i "/^pkgrel=/a _build=$1" "$work/PKGBUILD"
   write_srcinfo "$work/.SRCINFO" 1.1.0 1 "$H3" "$H4"
   git -C "$work" add PKGBUILD .SRCINFO
   git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
@@ -4778,7 +4819,7 @@ setup_lost_asset() {
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
-  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  sed -i '/^pkgrel=/a _build=2' "$PREPARED/PKGBUILD"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
 }
 
@@ -4887,6 +4928,22 @@ stale_srcinfo_head() {
 }
 
 # The YAML names the version of that head, so an allowed downgrade below it waits for the lost push too
+@test "publish-pkg: pushes the update over an own push at current when the YAML has no current_asset" {
+  setup_lost_asset b1
+  yq -i '.current = "1.1.0" | del(.current_asset)' "$TEST_TMPDIR/packages/demo.yml"
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.2.0 2" ]
+}
+
+@test "publish-pkg: takes no asset value with a blank from an own push at current" {
+  setup_lost_asset "'a b'"
+  yq -i '.current = "1.1.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 1 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 1" ]
+}
+
 @test "publish-pkg: takes the asset value of a lost push at current before a downgrade" {
   local head
   setup_lost_asset 7
