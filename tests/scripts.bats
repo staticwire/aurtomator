@@ -2943,6 +2943,17 @@ mock_traced() {
   [[ "$output" != *"no connection within"* ]]
 }
 
+@test "git_connect_ok: empties the trace file unless a connection waits for its request" {
+  local trace="$TEST_TMPDIR/trace" try='05:45:20.1 http.c:1 == Info:   Trying 192.0.2.1:443...'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' "$try" '05:45:20.2 http.c:1 => Send header: GET /a HTTP/1.1' >"$trace"
+  git_connect_ok "$trace"
+  [ ! -s "$trace" ]
+  printf '%s\n' "$try" >"$trace"
+  git_connect_ok "$trace"
+  [ "$(cat "$trace")" = "$try" ]
+}
+
 @test "git connections: the exit code of the command stays and its trace file goes" {
   use_real_git
   mkdir "$TEST_TMPDIR/repo"
