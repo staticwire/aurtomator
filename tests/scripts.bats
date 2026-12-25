@@ -2933,6 +2933,16 @@ mock_traced() {
   done
 }
 
+@test "git connections: a POST is the request of a second connection" {
+  local try='05:45:20.1 http.c:1 == Info:   Trying 192.0.2.1:443...\n'
+  use_real_git
+  mock_traced "$try"'05:45:20.2 http.c:1 => Send header: GET /a HTTP/1.1\n'"$try"'05:45:20.3 http.c:1 => Send header: POST /b HTTP/1.1\n' \
+    'sleep 4; exit 7'
+  run_short_connect git_connected "$TEST_TMPDIR/traced"
+  [ "$status" -eq 7 ]
+  [[ "$output" != *"no connection within"* ]]
+}
+
 @test "git connections: the exit code of the command stays and its trace file goes" {
   use_real_git
   mkdir "$TEST_TMPDIR/repo"
