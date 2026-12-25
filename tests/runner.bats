@@ -118,6 +118,46 @@ path_without_gh() {
   echo "$bin"
 }
 
+# Helper: a git whose command $1 reaches a server that stays silent before the TLS handshake
+mock_silent_git() {
+  start_silent_server
+  cat >"$MOCK_DIR/git" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" $1 "* ]]; then
+  : >"$TEST_TMPDIR/reached"
+  set -- -c "url.https://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
+fi
+exec /usr/bin/git "\$@"
+EOF
+  chmod +x "$MOCK_DIR/git"
+  unset GIT_ALLOW_PROTOCOL
+}
+
+# Helper: a timeout whose limit of 60 seconds is 1 second; commit SHAs can start with 60
+mock_short_timeout() {
+  cat >"$MOCK_DIR/timeout" <<'EOF'
+#!/usr/bin/env bash
+args=()
+for arg; do
+  [[ "$arg" != 60 ]] || arg=1
+  args+=("$arg")
+done
+exec /usr/bin/timeout "${args[@]}"
+EOF
+  chmod +x "$MOCK_DIR/timeout"
+}
+
+# Fails when a process of git, such as git-remote-https, stays connected to the silent server
+no_silent_git() {
+  local _
+  for _ in {1..20}; do
+    pgrep -f -- "https://127.0.0.1:$SILENT_PORT/" >/dev/null || return 0
+    sleep 0.1
+  done
+  pgrep -af -- "https://127.0.0.1:$SILENT_PORT/"
+  return 1
+}
+
 # Writes the calling workflow of the repository with the uses: line $1 and the release $2 after it,
 # v1.0.0 by default
 pin() {
@@ -770,22 +810,17 @@ shape() {
 }
 
 @test "runner: pin and check-pins end a tag listing that gets no answer" {
-  local call
-  start_silent_server
-  # The stall limit of 60 seconds is 1 second here
-  cat >"$MOCK_DIR/git" <<EOF
-#!/usr/bin/env bash
-[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
-[[ " \$* " != *" ls-remote "* ]] || set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
-exec /usr/bin/git "\$@"
-EOF
-  chmod +x "$MOCK_DIR/git"
-  unset GIT_ALLOW_PROTOCOL
+  local call out="$TEST_TMPDIR/out"
+  mock_silent_git ls-remote
+  mock_short_timeout
   for call in check-pins "pin v1.1.0"; do
+    status=0
+    # A file takes the output, since run waits for every process that holds its pipe
     # shellcheck disable=SC2086
-    run timeout 10 "$REPO/aurtomator.sh" $call
+    timeout 10 "$REPO/aurtomator.sh" $call >"$out" 2>&1 || status=$?
     [ "$status" -eq 1 ]
-    [ "${lines[-1]}" = "Could not list the tags of staticwire/aurtomator" ]
+    [ "$(tail -n 1 "$out")" = "Could not list the tags of staticwire/aurtomator" ]
+    no_silent_git
   done
   kill "$SILENT_PID"
 }
@@ -798,26 +833,46 @@ EOF
 }
 
 @test "runner: ends a fetch of the pinned commit that gets no answer" {
-  start_silent_server
-  # The stall limit of 60 seconds is 1 second here
-  cat >"$MOCK_DIR/git" <<EOF
-#!/usr/bin/env bash
-[[ "\${GIT_HTTP_LOW_SPEED_TIME:-}" != 60 ]] || export GIT_HTTP_LOW_SPEED_TIME=1
-if [[ " \$* " == *" fetch "* ]]; then
-  : >"$TEST_TMPDIR/fetched"
-  set -- -c "url.http://127.0.0.1:$SILENT_PORT/.insteadOf=https://github.com/staticwire/" "\$@"
-fi
-exec /usr/bin/git "\$@"
-EOF
-  chmod +x "$MOCK_DIR/git"
-  unset GIT_ALLOW_PROTOCOL
-  run timeout 10 "$REPO/aurtomator.sh" show-args
-  kill "$SILENT_PID"
-  [ -e "$TEST_TMPDIR/fetched" ]
+  local out="$TEST_TMPDIR/out"
+  mock_silent_git fetch
+  mock_short_timeout
+  status=0
+  # A file takes the output, since run waits for every process that holds its pipe
+  timeout 10 "$REPO/aurtomator.sh" show-args >"$out" 2>&1 || status=$?
+  [ -e "$TEST_TMPDIR/reached" ]
   [ "$status" -ne 0 ]
   [ "$status" -ne 124 ]
+  [ "$(tail -n 1 "$out")" = "Could not fetch the pinned commit $PINNED of staticwire/aurtomator within 60 seconds" ]
+  no_silent_git
+  kill "$SILENT_PID"
   # No directory of the fetch stays in the cache
   [ -z "$(find "$XDG_CACHE_HOME/aurtomator" -mindepth 1 -maxdepth 1)" ]
+}
+
+@test "runner: Ctrl+C, TERM and HUP end a tag listing and a fetch with git" {
+  local command signal pid number _
+  for command in ls-remote fetch; do
+    mock_silent_git "$command"
+    for signal in INT TERM HUP; do
+      # The script gets a process group, which Ctrl+C reaches as a whole; background jobs ignore SIGINT
+      setsid env --default-signal=INT "$REPO/aurtomator.sh" sample >/dev/null 2>&1 3>&- &
+      pid=$!
+      for _ in {1..100}; do
+        ! pgrep -f -- "git-remote-https .*https://127.0.0.1:$SILENT_PORT/" >/dev/null || break
+        sleep 0.1
+      done
+      SECONDS=0
+      kill -s "$signal" -- "-$pid"
+      status=0
+      wait "$pid" || status=$?
+      number=$(kill -l "$signal")
+      [ "$status" -eq $((128 + number)) ]
+      [ "$SECONDS" -lt 10 ]
+      no_silent_git
+      [ -z "$(find "$XDG_CACHE_HOME" -mindepth 2 -maxdepth 2)" ]
+    done
+    kill "$SILENT_PID"
+  done
 }
 
 @test "runner: check-pins with GITHUB_TOKEN stops without gh" {
