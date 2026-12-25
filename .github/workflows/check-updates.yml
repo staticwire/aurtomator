@@ -1838,7 +1838,7 @@ jobs:
           [[ -d "$STATUS_DIR" ]] || exit 0
 
           # Repositories can have Issues turned off, so the step reads has_issues first and ends with
-          # a notice. Any failure of a list fails the step.
+          # a notice. Failed lists fail the step at its end.
           kinds=false
           for f in "$STATUS_DIR"/*; do
             [[ -f "$f" ]] || continue
@@ -1893,14 +1893,19 @@ jobs:
             keep_notice "$1" "$body" "${4:-}"
           }
 
-          # Creates label $1 with color $2 and description $3 when it is
-          # missing and lists the numbers and titles of its open issues, once per label
-          declare -A titles=() numbered=()
+          # Creates label $1 with color $2 and description $3 when it is missing and lists the numbers and titles of its
+          # open issues, once per label; fails without a list, and the run writes no issue of that label
+          declare -A titles=() numbered=() unlisted=()
           use_label() {
+            [[ -z "${unlisted[$1]:-}" ]] || return 1
             [[ -z "${titles[$1]+set}" ]] || return 0
             lib issue_write label create "$1" --color "$2" --description "$3" 2>/dev/null || true
             # sh -e loses the status of a command left of a pipe, so the list goes into a variable first
-            listed=$(lib open_issues "$1")
+            if ! listed=$(lib open_issues "$1"); then
+              unlisted[$1]=1
+              missed "The run read no list of the open issues with label $1, so it writes none of them"
+              return 1
+            fi
             numbered[$1]=$listed
             titles[$1]=$(cut -d ' ' -f 2- <<<"$listed")
           }
@@ -1926,7 +1931,11 @@ jobs:
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
             created="" body=""
-            use_label "$1" "$2" "$3"
+            if ! use_label "$1" "$2" "$3"; then
+              body=$(lib "$5" "$6" "$RUN_URL")
+              created=false
+              return 0
+            fi
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
               return 0
@@ -2000,8 +2009,11 @@ jobs:
               echo "The open issue names the sources of upstream: $title"
               return 0
             fi
-            use_label update-held fbca04 "Update waits for a hand edit"
-            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            use_label update-held fbca04 "Update waits for a hand edit" || return 0
+            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch) || {
+              missed "The run read no default branch for the link in the issue $title, so it does not write the issue"
+              return 0
+            }
             counts=$(lib moved_compare_counts "$2")
             body=$(lib moved_issue_body "$2" "$RUN_URL" "$default_branch" "$counts")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
@@ -2032,7 +2044,7 @@ jobs:
           # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
           held_issue() {
             local title="✋ $1: update held" body number old version new comments newest comment old_text new_text rc=0
-            use_label update-held fbca04 "Update waits for a hand edit"
+            use_label update-held fbca04 "Update waits for a hand edit" || return 0
             body=$(lib alert_issue_body "$2" "$RUN_URL")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
               create_issue update-held "$title" "$body"
@@ -2219,7 +2231,7 @@ jobs:
             for pkg_name in "${list[@]}"; do
               shared[$pkg_name]=1
             done
-            use_label auto-update d73a4a "Automated update failure"
+            use_label auto-update d73a4a "Automated update failure" || continue
             if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to $verb" <<<"${titles[auto-update]}"; then
               echo "Issue of the failed packages of $host already open"
               [[ "$NEWER" == true ]] || host_open "$verb $host" "${list[@]}"
@@ -2245,7 +2257,7 @@ jobs:
             case "$status" in
               check_failed:*|update_failed:*)
                 kind="${status%%:*}"
-                use_label auto-update d73a4a "Automated update failure"
+                use_label auto-update d73a4a "Automated update failure" || continue
 
                 # Matches whole titles, since a search for foo also finds the issue of foo-bar
                 if grep -qxF -e "❌ $pkg_name: check failed" -e "❌ $pkg_name: update failed" <<<"${titles[auto-update]}"; then
@@ -2333,7 +2345,7 @@ jobs:
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
                 "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue
-              use_label arch-missing e99695 "Published without some arches"
+              use_label arch-missing e99695 "Published without some arches" || continue
               if awk -v p="⚠️ $pkg_name: " 'index($0, p) == 1 { found = 1 } END { exit !found }' <<<"${titles[arch-missing]}"; then
                 echo "Issue already open for the arches of $pkg_name"
                 continue
@@ -2379,6 +2391,10 @@ jobs:
                 return 0
               fi
             done
+            if ! use_label update-notice 1d76db "Published update needs a hand edit"; then
+              log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+              return 0
+            fi
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
               body=$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")
               create_issue update-notice "$title" "$body"
@@ -2400,7 +2416,6 @@ jobs:
             keep_notice "$title" "$body" "comment on the notice"
           }
           if [[ -s "$STATUS_DIR/_others" ]]; then
-            use_label update-notice 1d76db "Published update needs a hand edit"
             others=$(cut -f 1 "$STATUS_DIR/_others" | sort -u)
             while read -r pkg_name; do
               [[ -n "$pkg_name" ]] || continue
@@ -2439,8 +2454,9 @@ jobs:
                   (($? == 3))
               done
             elif [[ -z "$numbers" ]]; then
-              use_label missing-key fbca04 "Package YAML needs a python or ruby key"
-              create_issue missing-key "$title" "$body"
+              if use_label missing-key fbca04 "Package YAML needs a python or ruby key"; then
+                create_issue missing-key "$title" "$body"
+              fi
             else
               for number in $numbers; do
                 old=$(gh issue view "$number" --json body --jq .body)

@@ -4017,6 +4017,7 @@ if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   exit 0
 fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .default_branch" ]]; then
+  [[ -z "${GH_BRANCH_FAIL:-}" ]] || exit 1
   echo trunk
   exit 0
 fi
@@ -4321,7 +4322,7 @@ failure_text() {
 
 @test "check-updates: goes on after a failed read of or write to the open issue of a moved source" {
   local knob
-  for knob in GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit; do
+  for knob in GH_BRANCH_FAIL=1 GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit; do
     export "${knob?}"
     GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" _moved=$'abc\t1\tsha256sums\tx\ta\tb\t' zed="updated: 2.0" \
       _alerts=$'zed\tnotice\tCheck it'
@@ -4337,6 +4338,21 @@ failure_text() {
   [ "$status" -ne 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: goes on after a failed list of the issues of one label" {
+  GH_FAIL_LABEL=auto-update run_issue_step abc="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  no_call '^issue create --title ❌'
+  [ "$status" -eq 1 ]
+  # The run cannot tell which notices are open, so their bodies go into the log
+  GH_FAIL_LABEL=update-notice run_issue_step abc="update_failed: boom" yes="updated: 2.0" zed="updated: 2.0" \
+    _alerts=$'zed\tnotice\tCheck the port' _others=$'yes\t2.0-1\tc3\tJohn\tFix'
+  grep -q '^issue create --title ❌ abc: update failed ' "$GH_LOG"
+  no_call '^issue create --title 🔔'
+  [[ "$output" == *"Check the port"* ]]
+  [[ "$output" == *$'\n'"body"$'\n'* ]]
+  [ "$status" -eq 1 ]
 }
 
 # GH_FAIL fails each list, so the step reads has_issues before any list
