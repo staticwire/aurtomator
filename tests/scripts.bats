@@ -12250,6 +12250,33 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
 }
 
+# Helper: the accept_moved lines of the issue for a move of pkg without a record, with assets $1 in _sources
+issue_block() {
+  local dir="$TEST_TMPDIR/moved"
+  mkdir -p "$dir"
+  echo "moved: 1.0.0" >"$dir/pkg"
+  source_line pkg "$(repeat_char c 40)" "$1" "" >"$dir/_sources"
+  printf 'pkg\t1\tsha256sums\thttps://github.com/owner/repo/archive/v1.0.0.tar.gz\t%s\t%s\t%s\n' \
+    "$(repeat_char 1 64)" "$(repeat_char 2 64)" "$(repeat_char e 40)" >"$dir/_moved"
+  GITHUB_REPOSITORY=owner/ci bash -c 'source "$1/scripts/lib.sh" && moved_issue_body "$2" https://example.invalid/run main' \
+    _ "$TEST_TMPDIR" "$dir/pkg" | sed -n '/^accept_moved:/,/^```/{/^```/d;p}'
+}
+
+# Without a record the check compares the fields of accept_moved alone
+@test "check-all: the lines of the issue of a move without a record accept no assets replaced after it" {
+  local assets
+  assets=$(repeat_char a 64)
+  moved_package "$(issue_block "$assets")"
+  stand_in_source "$(repeat_char c 40)" "$assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+}
+
 # Helper: pkg of strategy github-asset at current 20261001, which its strategy gives, with the YAML lines $1
 asset_source_package() {
   stand_in_strategy github-asset 20261001
