@@ -10905,7 +10905,75 @@ a%E2%80%930.3.51/x 0.3.51 0.3.52 a%E2%80%930.3.52/x
 100%0.3.51 0.3.51 0.3.52 100%0.3.52
 %40demo%4040/x 40 41 %40demo%4041/x
 demo%2Fv2/x 2 3 demo%2Fv3/x
+cli-0.3.51%31/x 0.3.51 0.3.52 cli-0.3.51%31/x
+cli-0.3.51%2Fx 0.3.51 0.3.52 cli-0.3.52%2Fx
+dep-1.2%2E9/x 1.2.3 1.3.0 dep-1.2%2E9/x
 EOF
+}
+
+@test "_with_rel: reads a percent code as the character it stands for" {
+  local line version want
+  while read -r line version want; do
+    echo "$line"
+    run _with_rel "$line" "$version" 1 2
+    [ "$output" = "$want" ]
+  done <<'EOF'
+cli@0.3.51-1/x 0.3.51 cli@0.3.51-2/x
+cli%400.3.51-1/x 0.3.51 cli%400.3.51-2/x
+cli%400.3.51_1/x 0.3.51 cli%400.3.51_2/x
+cli%310.3.51-1/x 0.3.51 cli%310.3.51-1/x
+cli%2E0.3.51-1/x 0.3.51 cli%2E0.3.51-1/x
+cli%40-1/x 40 cli%40-1/x
+%40-1/demo%4040-1/x 40 %40-1/demo%4040-2/x
+cli-0.3.51-1%31/x 0.3.51 cli-0.3.51-1%31/x
+cli-0.3.51-1%2E5/x 0.3.51 cli-0.3.51-1%2E5/x
+cli-0.3.51-1%2Fx 0.3.51 cli-0.3.51-2%2Fx
+EOF
+}
+
+@test "_bump_dash_form: reads a percent code as the character it stands for" {
+  local line old new dash code want
+  while read -r line old new dash code want; do
+    echo "$line"
+    run _bump_dash_form "$line" "$old" "$new" "$dash"
+    [ "$status" -eq "$code" ]
+    [ "$output" = "$want" ]
+  done <<'EOF'
+cli@1.0-2/x 1.0_2 1.0_3 _ 0 cli@1.0-3/x
+cli%401.0-2/x 1.0_2 1.0_3 _ 0 cli%401.0-3/x
+cli%311.0-2/x 1.0_2 1.0_3 _ 0 cli%311.0-2/x
+cli@1-0_2/x 1_0_2 1_0_3 _ 1
+cli%401-0_2/x 1_0_2 1_0_3 _ 1
+cli%311-0_2/x 1_0_2 1_0_3 _ 0 cli%311-0_2/x
+cli%2E1-0_2/x 1_0_2 1_0_3 _ 0 cli%2E1-0_2/x
+cli-1-0_2%31/x 1_0_2 1_0_3 _ 0 cli-1-0_2%31/x
+cli-1-0_25/cli-1-0_2 1_0_2 1_0_3 _ 1
+cli%F0-1/x 01 02 drop 0 cli%F0-1/x
+EOF
+}
+
+# The PKGBUILD writes %40${pkgver}-${pkgrel} in the URL
+@test "check_prepared_srcinfo: accepts the version and pkgrel after a percent code" {
+  local base="source = https://example.com/%40demo%2Fcli%40" text='cli%40${pkgver}-${pkgrel}/demo.tar.gz'
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.3.51 "${base}0.3.51-2/demo.tar.gz"
+  sed -i 's/pkgrel = 1/pkgrel = 2/' "$TEST_TMPDIR/old.SRCINFO"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.3.52 "${base}0.3.52-1/demo.tar.gz"
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0.3.52
+  [ "$status" -eq 0 ]
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.3.52 "${base}0.3.52-2/demo.tar.gz"
+  run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0.3.52
+  [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: finds no dash form inside a percent code" {
+  local base="source = https://example.com/cli%40-1"
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0_1 "$base/demo-0-1.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0_2 "$base/demo-0-2.tar.gz"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0_2 _
+  [ "$status" -eq 0 ]
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0_2 "${base/-1/_1}/demo-0-2.tar.gz"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0_2 _
+  [ "$status" -eq 1 ]
 }
 
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
@@ -11144,6 +11212,22 @@ check_text_commit() {
 @test "check_prepared_srcinfo: stops at a full commit id that starts with the old hash" {
   check_text_commit 1.0+abc1234 1.0+def5678 abc1234def5678900000000000000000000000aa
   [ "$status" -eq 1 ]
+}
+
+@test "check_prepared_srcinfo: reads a percent code beside a commit id as its character" {
+  local commit code
+  while read -r commit code; do
+    echo "$commit"
+    check_text_commit 1.0+abc1234 1.0+def5678 "$commit"
+    [ "$status" -eq "$code" ]
+  done <<'EOF'
+@abc1234def567 1
+%40abc1234def567 1
+%31abc1234def567 0
+%abc12345 0
+abc1234def567%7A 0
+abc1234def567%2Fx 1
+EOF
 }
 
 @test "check_prepared_srcinfo: keeps a commit id of another commit or of the new hash" {
