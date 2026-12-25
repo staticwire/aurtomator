@@ -4017,7 +4017,11 @@ if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   exit 0
 fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .default_branch" ]]; then
-  [[ -z "${GH_BRANCH_FAIL:-}" ]] || exit 1
+  # gh prints the JSON of an error answer on stdout, with --jq too
+  if [[ -n "${GH_BRANCH_FAIL:-}" ]]; then
+    printf '{"message":"You have exceeded a secondary rate limit.","status":"403"}'
+    exit 1
+  fi
   echo trunk
   exit 0
 fi
@@ -4345,12 +4349,18 @@ failure_text() {
   local knob
   for knob in GH_BRANCH_FAIL=1 GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit; do
     export "${knob?}"
-    GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" _moved=$'abc\t1\tsha256sums\tx\ta\tb\t' zed="updated: 2.0" \
-      _alerts=$'zed\tnotice\tCheck it'
+    GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" def="moved: 1.0" zed="updated: 2.0" \
+      _moved=$'abc\t1\tsha256sums\tx\ta\tb\t\ndef\t1\tsha256sums\tx\ta\tb\t' _alerts=$'zed\tnotice\tCheck it'
     unset "${knob%%=*}"
     grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
     [ "$status" -eq 1 ]
     [[ "$knob" == GH_WRITE_FAIL=* ]] || no_call '^issue edit'
+    # The link of each issue of a moved source names the default branch
+    if [[ "$knob" == GH_BRANCH_FAIL=1 ]]; then
+      no_call '^issue create --title ✋ def: source moved '
+    else
+      grep -q '^issue create --title ✋ def: source moved ' "$GH_LOG"
+    fi
   done
 }
 

@@ -2029,6 +2029,8 @@ jobs:
             fi
             use_label update-held fbca04 "Update waits for a hand edit" || return 0
             [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch) || {
+              # gh prints the JSON of an error answer on stdout
+              default_branch=""
               missed "The run read no default branch for the link in the issue $title, so it does not write the issue"
               return 0
             }
