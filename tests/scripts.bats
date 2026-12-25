@@ -12216,6 +12216,20 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
+@test "check-all: logs an accept_moved that does not count beside an arch that comes back" {
+  moved_package "arch_out:
+  aarch64: '$(repeat_char a 40)'
+  riscv64: '$(repeat_char b 40)'
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  stand_in_arch $'riscv64\n\n'
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "arch_back: 1.0.0 aarch64" ]
+  [[ "$output" == *"pkg: 'accept_moved' names assets none"* ]]
+}
+
 # Runs write the full lines into the issue only after another comparison
 @test "check-all: compares the sources again while the open issue of a move without a record names no assets" {
   moved_package

@@ -7050,6 +7050,15 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   [ "$output" = "2" ]
 }
 
+@test "check-updates: the close of a host issue past the limits of GitHub fails no step" {
+  local pairs
+  mapfile -t pairs < <(host_failures 4 api.github.com a)
+  ISSUE_WRITE_MAX=0 GH_OPEN="21 ❌ api.github.com: 6 packages failed to check" CLOSE_STEP="Close resolved host issues" \
+    run_close_step "${pairs[@]}" _packages=a1
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
+}
+
 @test "check-updates: closes the issues of the failed checks and updates of a host apart" {
   local pairs
   mapfile -t pairs < <(host_failures 4 aur.archlinux.org u update && host_failures 5 aur.archlinux.org c)
@@ -8276,6 +8285,13 @@ EOF
   [ "$status" -eq 0 ]
   grep -q '^issue close 7 --comment ' "$BATS_TEST_TMPDIR/gh.log"
   grep -qxF "issue create --title ⚠️ signing key expires on $later --label signing-key --body-file -" "$BATS_TEST_TMPDIR/gh.log"
+}
+
+@test "check-updates: writes of the signing step past the limits of GitHub fail no step" {
+  ISSUE_WRITE_MAX=0 GH_OPEN="7 ⚠️ signing key expires on $(date -u -d "+10 days" +%F)" run_signing_step "$(date -u -d "+20 days" +%F)"
+  [ "$status" -eq 0 ]
+  run grep -c '^issue ' "$BATS_TEST_TMPDIR/gh.log"
+  [ "$output" = 0 ]
 }
 
 @test "check-updates: the signing step writes nothing without Issues or a date" {
