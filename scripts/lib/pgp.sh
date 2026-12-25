@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # pgp.sh - The keyring of the upstream signatures of a PKGBUILD with validpgpkeys, built from the
-# keys/pgp files of its AUR repository and from keyservers
+# keys/pgp files of its AUR repository and from keyservers, and the checks of the tags of git sources
 
 # Keyservers in the order they are asked; the first answer that holds a key ends its round
 PGP_SERVERS=(keyserver.ubuntu.com keys.openpgp.org openpgp.circl.lu pgpkeys.eu)
@@ -252,25 +252,75 @@ _pgp_fetch() {
     export LC_ALL=C GIT_ALLOC_LIMIT=$SOURCE_FILE_MAX GIT_ALLOW_PROTOCOL=https && "$@")
 }
 
-# Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
-# without blobs in directory $2; the fingerprints of validpgpkeys follow
-pgp_verify_tag() {
-  local ring="$1" work="$2" entry="$3" url fragment="" tag status reason held
-  shift 3
-  url=${entry#*::}
-  [[ "$url" != *#* ]] || fragment=${url#*#}
-  fragment=${fragment%\?*}
-  url=${url#git+}
-  url=${url%%#*}
-  url=${url%%\?*}
-  if [[ "${fragment%%=*}" != tag ]]; then
-    log_err "$entry: aurtomator checks the signatures of tags alone, not of ${fragment:-the default branch}"
+# Split source entry $1 of git into its address, set in variable $2, and the ref after its #, set in
+# variable $3, as makepkg reads them
+_git_source_split() {
+  local split_url=${1#*::} split_ref=""
+  [[ "$split_url" != *#* ]] || split_ref=${split_url#*#}
+  split_url=${split_url#git+}
+  split_url=${split_url%%#*}
+  printf -v "$2" '%s' "${split_url%%\?*}"
+  printf -v "$3" '%s' "${split_ref%\?*}"
+}
+
+# Succeeds when source entry $1 is a git source at #tag=
+git_source_tagged() {
+  local url fragment
+  [[ "${1#*::}" =~ ^(git\+|git://) ]] || return 1
+  _git_source_split "$1" url fragment
+  [[ "${fragment%%=*}" == tag ]]
+}
+
+# Print the git sources at #tag= of .SRCINFO $1
+git_tagged_sources() {
+  local entry sources
+  sources=$(_pgp_sources "$1") || return 1
+  while IFS= read -r entry; do
+    ! git_source_tagged "$entry" || printf '%s\n' "$entry"
+  done <<<"$sources"
+}
+
+# Fail when the object of tag $2 in git directory $1, fetched from URL $3, names another tag; lightweight
+# tags name none. makepkg compares the names only when it extracts the source for a build
+git_tag_name_ok() {
+  local held
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0 GIT_CONFIG_PARAMETERS=''
+  if ! held=$(git --git-dir="$1" tag -l --format='%(tag)' -- "$2"); then
+    log_err "Could not read the tag $2 of $3"
     return 1
   fi
+  if [[ -n "$held" && "$held" != "$2" ]]; then
+    log_err "The tag $2 of $3 holds the tag $held, and makepkg stops on such a forged tag"
+    return 1
+  fi
+}
+
+# Check the tag name of each git source at #tag= of .SRCINFO $1 in the clones of makepkg in directory $2
+git_tag_names_ok() {
+  local entry url fragment name
+  local -a tagged
+  output_lines tagged git_tagged_sources "$1" || return 1
+  for entry in "${tagged[@]}"; do
+    _git_source_split "$entry" url fragment
+    if [[ "$entry" == *::* ]]; then
+      name=${entry%%::*}
+    else
+      name=${url%/}
+      name=${name##*/}
+      name=${name%%.git*}
+    fi
+    git_tag_name_ok "$2/$name" "${fragment##*=}" "$url" || return 1
+  done
+}
+
+# Fetch the tag of git source entry $1 without blobs into the new repo $2/clone
+git_tag_fetch() {
+  local entry="$1" work="$2" url fragment tag size
+  _git_source_split "$entry" url fragment
   # makepkg takes the tag after the last =
   tag=${fragment##*=}
   if [[ "$url" != https://* ]]; then
-    log_err "$entry: aurtomator fetches signed tags over https alone"
+    log_err "$entry: aurtomator fetches git tags over https alone, so use an https URL"
     return 1
   fi
   if [[ -z "$tag" || "$tag" == -* ]]; then
@@ -285,42 +335,67 @@ pgp_verify_tag() {
   git init --quiet --bare --template= --object-format=sha1 -- "$work/clone" || return 1
   # The fetch names refs/tags/$tag, which clone --branch passes over for a branch of the same name.
   # Servers send any pack, whatever the filter asks, so it stops at 2 GiB for the pack and one object
-  local refspec="+refs/tags/$tag:refs/tags/$tag" fetched=true size
+  local refspec="+refs/tags/$tag:refs/tags/$tag"
   local -a fetch=(git -c pack.threads=1 -c core.bigFileThreshold=16m -c fetch.unpackLimit=1
     -C "$work/clone" fetch --quiet)
-  if ! _pgp_fetch "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" 2>"$work/clone.err"; then
-    # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
-    # in the mirror clone of makepkg
-    fetched=false
-    if grep -qF 'dumb http transport does not support shallow capabilities' "$work/clone.err" &&
-      rm -rf -- "$work/clone" && git init --quiet --bare --template= --object-format=sha1 -- "$work/clone" &&
-      _pgp_fetch git_fetch_capped "$work/clone" "$SOURCE_FILE_MAX" "${fetch[@]}" --no-tags -- "$url" "$refspec" \
-        2>>"$work/clone.err"; then
-      fetched=true
-    fi
+  if _pgp_fetch git_connected "${fetch[@]}" --depth 1 --filter=blob:none --no-tags -- "$url" "$refspec" \
+    2>"$work/clone.err"; then
+    return 0
   fi
-  if ! $fetched; then
-    cat -- "$work/clone.err" >&2
-    size=$(du -sB1 -- "$work/clone" | cut -f1)
-    if ((size >= SOURCE_FILE_MAX)); then
-      log_err "The fetch of the tag $tag of $url passes the limit of 2 GiB of one source"
-    else
-      log_err "Could not fetch the tag $tag of $url"
-    fi
+  # Dumb http serves no shallow fetch, and the whole history of the tag goes into a new repo, as
+  # in the mirror clone of makepkg
+  if grep -qF 'dumb http transport does not support shallow capabilities' "$work/clone.err" &&
+    rm -rf -- "$work/clone" && git init --quiet --bare --template= --object-format=sha1 -- "$work/clone" &&
+    _pgp_fetch git_fetch_capped "$work/clone" "$SOURCE_FILE_MAX" "${fetch[@]}" --no-tags -- "$url" "$refspec" \
+      2>>"$work/clone.err"; then
+    return 0
+  fi
+  cat -- "$work/clone.err" >&2
+  size=$(du -sB1 -- "$work/clone" | cut -f1)
+  if ((size >= SOURCE_FILE_MAX)); then
+    log_err "The fetch of the tag $tag of $url passes the limit of 2 GiB of one source"
+  else
+    log_err "Could not fetch the tag $tag of $url"
+  fi
+  return 1
+}
+
+# Check the tag name of git source entry $1 at #tag= through a clone in directory $2, for a SKIP source,
+# which nothing else fetches
+git_tag_check() {
+  local url fragment rc=0
+  _git_source_split "$1" url fragment
+  # check-all.sh names this download when the verify runs out of time
+  [[ -z "${AURTOMATOR_DOWNLOAD_NOTE:-}" ]] || printf '%s\n' "${1#*::}" >"$AURTOMATOR_DOWNLOAD_NOTE"
+  if url_host "$url" >/dev/null && ! git_request_begin "$url"; then
     return 1
   fi
+  git_tag_fetch "$1" "$2" || rc=$?
+  request_end "$rc"
+  ((rc == 0)) || return 1
+  git_tag_name_ok "$2/clone" "${fragment##*=}" "$url"
+}
+
+# Check the signed git tag of source entry $3 with keyring $1, as makepkg checks it, through a clone
+# without blobs in directory $2; the fingerprints of validpgpkeys follow
+pgp_verify_tag() {
+  local ring="$1" work="$2" entry="$3" url fragment tag status reason
+  shift 3
+  _git_source_split "$entry" url fragment
+  if [[ "${fragment%%=*}" != tag ]]; then
+    log_err "$entry: aurtomator checks the signatures of tags alone, not of ${fragment:-the default branch}"
+    return 1
+  fi
+  tag=${fragment##*=}
+  git_tag_fetch "$entry" "$work" || return 1
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=0 GIT_CONFIG_PARAMETERS=''
   # makepkg names the tag as the source does, and git reads a name of 40 hex digits as an object id
   status=$(GNUPGHOME="$ring" pgp_git -C "$work/clone" verify-tag --raw "$tag" 2>&1 || true)
   if ! reason=$(_pgp_status_check "$status" "$@"); then
     log_err "The tag $tag of $url fails the signature check: $reason"
     return 1
   fi
-  # makepkg stops on a tag whose object names another tag
-  held=$(git -C "$work/clone" tag -l --format='%(tag)' "$tag") || return 1
-  if [[ -n "$held" && "$held" != "$tag" ]]; then
-    log_err "The tag $tag of $url holds the tag $held, and makepkg stops on such a forged tag"
-    return 1
-  fi
+  git_tag_name_ok "$work/clone" "$tag" "$url" || return 1
   log_ok "The tag $tag of $url has a good signature of the key $(_pgp_status_fpr "$status")"
 }
 

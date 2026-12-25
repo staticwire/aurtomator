@@ -178,6 +178,7 @@ same_rebuild() {
 pgp_keys=()
 pgp_arches=()
 signed_sources=()
+tagged_sources=()
 read_signers() {
   if ! (cd "$aur_dir" && makepkg --printsrcinfo) >"${tmp_dir}/signers.SRCINFO"; then
     log_err "'makepkg --printsrcinfo' failed"
@@ -345,6 +346,7 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
     log_err "$PKG_NAME has signature files and 'SKIP' checksums alone, which aurtomator checks only beside real checksums: run 'updpkgsums' and push the 'PKGBUILD' with its checksums to the AUR"
     exit 1
   fi
+  declare -A tag_checked=()
   if ((${#pgp_keys[@]} > 0 && ${#signed_sources[@]} > 0)); then
     log_info "Verifying the signed git tags of validpgpkeys"
     pgp_collect "${tmp_dir}/pgp" "$aur_dir" "${tmp_dir}/keys" "${pgp_keys[@]}" || exit 1
@@ -353,8 +355,15 @@ if has_skip_checksums "${aur_dir}/PKGBUILD" && ! has_remote_hash "${aur_dir}/PKG
         name_missing_keys
         exit 1
       fi
+      tag_checked[$entry]=1
     done
   fi
+  output_lines tagged_sources git_tagged_sources "${tmp_dir}/signers.SRCINFO" || exit 1
+  for entry in "${tagged_sources[@]}"; do
+    [[ -z "${tag_checked[$entry]+set}" ]] || continue
+    git_tag_check "$entry" "${tmp_dir}/tag" || exit 1
+    tag_checked[$entry]=1
+  done
 else
   require_cmd updpkgsums
   parts=$(_updpkgsums_cuts "${aur_dir}/PKGBUILD") || exit 1
@@ -388,6 +397,7 @@ else
       exit 1
     fi
   fi
+  git_tag_names_ok "${tmp_dir}/signers.SRCINFO" "$aur_dir" || exit 1
 fi
 
 if command -v namcap &>/dev/null; then

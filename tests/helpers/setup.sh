@@ -427,13 +427,13 @@ keep_host_memory() {
 }
 
 # Serve HTTP 401 with a Basic challenge at $AUTH_URL, log the paths in $TEST_TMPDIR/requests, and
-# give git an askpass program that logs its calls in $TEST_TMPDIR/asked
+# give git an askpass program that logs its calls in $TEST_TMPDIR/asked; answers wait $1 seconds, 0 by default
 start_auth_server() {
   AUTH_URL="https://127.0.0.1:$(shuf -i 20000-40000 -n 1)"
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
     -keyout "$TEST_TMPDIR/key.pem" -out "$TEST_TMPDIR/cert.pem" >/dev/null 2>&1
   python3 -I "$TESTS_DIR/helpers/auth-server.py" "${AUTH_URL##*:}" "$TEST_TMPDIR/ready" \
-    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" >/dev/null 2>&1 3>&- &
+    "$TEST_TMPDIR/cert.pem" "$TEST_TMPDIR/key.pem" "$TEST_TMPDIR/requests" "${1:-0}" >/dev/null 2>&1 3>&- &
   for _ in $(seq 50); do
     [[ ! -e "$TEST_TMPDIR/ready" ]] || break
     sleep 0.1
@@ -458,6 +458,17 @@ time.sleep(30)' "$SILENT_PORT" "$TEST_TMPDIR/silent-ready" >/dev/null 2>&1 3>&- 
     sleep 0.1
   done
   echo "the silent server did not start" >&2
+  return 1
+}
+
+# Fails when a process of git, such as git-remote-https, stays connected to the silent server
+no_silent_git() {
+  local _
+  for _ in {1..20}; do
+    pgrep -f -- "https://127.0.0.1:$SILENT_PORT/" >/dev/null || return 0
+    sleep 0.1
+  done
+  pgrep -af -- "https://127.0.0.1:$SILENT_PORT/"
   return 1
 }
 

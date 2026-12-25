@@ -2792,6 +2792,206 @@ MOCKGIT
   [ ! -e "$TEST_TMPDIR/helped" ]
 }
 
+# Runs command $@ with the functions of lib.sh, a limit of one second for connections of git and the real
+# git; 25 seconds end it, before the silent server ends
+run_short_connect() {
+  run timeout 25 bash -c 'source "$1/scripts/lib.sh" && GIT_CONNECT_SECONDS=1 && "${@:2}"' _ "$TEST_TMPDIR" "$@"
+}
+
+# The real git, and an empty directory for the trace files
+use_real_git() {
+  export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=https PATH="/usr/bin:$PATH" TMPDIR="$TEST_TMPDIR/traces"
+  mkdir "$TMPDIR"
+}
+
+# The stall limit of git starts after the TLS handshake, and curl waits 300 seconds for that
+@test "git connections: each attempt of aur_clone ends without a connection" {
+  use_real_git
+  start_silent_server
+  git config --global "url.https://127.0.0.1:$SILENT_PORT/.insteadOf" https://aur.archlinux.org/
+  run_short_connect aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/clone"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [ "$(grep -c 'no connection within 1 s' <<<"$output")" -eq 3 ]
+  no_silent_git
+  [ -z "$(ls -A "$TMPDIR")" ]
+  kill "$SILENT_PID"
+}
+
+# ssh asks for the passphrase of a key on the terminal, which a background process group cannot read
+@test "git connections: aur_clone runs git in its own process group for an https URL alone" {
+  local group
+  cat >"$MOCK_DIR/git" <<'MOCKGIT'
+#!/usr/bin/env bash
+[[ " $* " == *" clone "* ]] || exec /usr/bin/git "$@"
+ps -o pgid= -p "$$" >>"$TEST_TMPDIR/groups"
+MOCKGIT
+  chmod +x "$MOCK_DIR/git"
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  group=$(ps -o pgid= -p "$BASHPID" | tr -d ' ')
+  run aur_clone ssh://aur@aur.archlinux.org/demo.git "$TEST_TMPDIR/ssh"
+  [ "$status" -eq 0 ]
+  [ "$(tr -d ' ' <"$TEST_TMPDIR/groups")" = "$group" ]
+  : >"$TEST_TMPDIR/groups"
+  run aur_clone https://aur.archlinux.org/demo.git "$TEST_TMPDIR/https"
+  [ "$status" -eq 0 ]
+  [ -s "$TEST_TMPDIR/groups" ]
+  [ "$(tr -d ' ' <"$TEST_TMPDIR/groups")" != "$group" ]
+}
+
+# git writes no trace to a relative path
+@test "git connections: a relative TMPDIR keeps the limit" {
+  use_real_git
+  start_silent_server
+  cd "$TEST_TMPDIR"
+  TMPDIR=traces run_short_connect git_connected git ls-remote "https://127.0.0.1:$SILENT_PORT/demo.git"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no connection within 1 s"* ]]
+  no_silent_git
+  [ -z "$(ls -A "$TEST_TMPDIR/traces")" ]
+  kill "$SILENT_PID"
+}
+
+@test "git connections: a relative AURTOMATOR_RUN_CACHE keeps the limit" {
+  use_real_git
+  start_silent_server
+  mkdir "$TEST_TMPDIR/cache"
+  cd "$TEST_TMPDIR"
+  AURTOMATOR_RUN_CACHE=cache run_short_connect git_connected git ls-remote "https://127.0.0.1:$SILENT_PORT/demo.git"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no connection within 1 s"* ]]
+  no_silent_git
+  [ -z "$(ls -A "$TEST_TMPDIR/cache")" ]
+  kill "$SILENT_PID"
+}
+
+@test "git connections: both fetches of _git_source_sum end without a connection" {
+  use_real_git
+  start_silent_server
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  run_short_connect _git_source_sum "demo::git+https://127.0.0.1:$SILENT_PORT/demo.git#tag=v1" sha256 \
+    "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [ "$(grep -c 'no connection within 1 s' <<<"$output")" -eq 2 ]
+  no_silent_git
+  [ -z "$(ls -A "$TMPDIR")" ]
+  kill "$SILENT_PID"
+}
+
+@test "git connections: the fetch of pgp_verify_tag ends without a connection" {
+  use_real_git
+  start_silent_server
+  mkdir "$TEST_TMPDIR/ring"
+  run_short_connect pgp_verify_tag "$TEST_TMPDIR/ring" "$TEST_TMPDIR/tag" \
+    "git+https://127.0.0.1:$SILENT_PORT/demo.git#tag=v1?signed" "$(repeat_char A 40)"
+  [ "$status" -ne 124 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no connection within 1 s"* ]]
+  no_silent_git
+  [ -z "$(ls -A "$TMPDIR")" ]
+  kill "$SILENT_PID"
+}
+
+# Both fetches of _git_source_sum get their answer 3 seconds after the request
+@test "git connections: a server that answers later than the limit after its handshake is waited for" {
+  use_real_git
+  start_auth_server 3
+  mkdir "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  SECONDS=0
+  run_short_connect _git_source_sum "demo::git+$AUTH_URL/demo.git#tag=v1" sha256 "$TEST_TMPDIR/aur" "$TEST_TMPDIR/downloads"
+  [ "$status" -eq 1 ]
+  ((SECONDS >= 6))
+  [ "$(grep -c '^/demo.git/info/refs' "$TEST_TMPDIR/requests")" -eq 2 ]
+  [[ "$output" != *"no connection within"* ]]
+}
+
+# Helper: a command that writes $1 to the trace file of git as the lines of curl, logs the path of that file,
+# and then runs $2
+mock_traced() {
+  printf '#!/usr/bin/env bash\nprintf %q >>"$GIT_TRACE_CURL"\necho "$GIT_TRACE_CURL" >>%q\n%s\n' \
+    "$1" "$TEST_TMPDIR/trace-paths" "$2" >"$TEST_TMPDIR/traced"
+  chmod +x "$TEST_TMPDIR/traced"
+}
+
+# The handshake with the host follows the CONNECT to a proxy, and one command can open several connections
+@test "git connections: a CONNECT alone and a second connection without a request end the command" {
+  local lines try='05:45:20.1 http.c:1 == Info:   Trying 192.0.2.1:443...\n'
+  use_real_git
+  mkdir "$TEST_TMPDIR/repo"
+  for lines in "$try"'05:45:20.2 http.c:1 => Send header: CONNECT example.com:443 HTTP/1.1\n' \
+    "$try"'05:45:20.2 http.c:1 => Send header: GET /a HTTP/1.1\n'"$try"; do
+    mock_traced "$lines" 'exec sleep 20'
+    run_short_connect git_connected "$TEST_TMPDIR/traced"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no connection within 1 s"* ]]
+    run_short_connect git_fetch_capped "$TEST_TMPDIR/repo" 1000000000 "$TEST_TMPDIR/traced"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no connection within 1 s"* ]]
+  done
+}
+
+@test "git connections: a POST is the request of a second connection" {
+  local try='05:45:20.1 http.c:1 == Info:   Trying 192.0.2.1:443...\n'
+  use_real_git
+  mock_traced "$try"'05:45:20.2 http.c:1 => Send header: GET /a HTTP/1.1\n'"$try"'05:45:20.3 http.c:1 => Send header: POST /b HTTP/1.1\n' \
+    'sleep 4; exit 7'
+  run_short_connect git_connected "$TEST_TMPDIR/traced"
+  [ "$status" -eq 7 ]
+  [[ "$output" != *"no connection within"* ]]
+}
+
+@test "git_connect_ok: empties the trace file unless a connection waits for its request" {
+  local trace="$TEST_TMPDIR/trace" try='05:45:20.1 http.c:1 == Info:   Trying 192.0.2.1:443...'
+  source "$TEST_TMPDIR/scripts/lib.sh"
+  printf '%s\n' "$try" '05:45:20.2 http.c:1 => Send header: GET /a HTTP/1.1' >"$trace"
+  git_connect_ok "$trace"
+  [ ! -s "$trace" ]
+  printf '%s\n' "$try" >"$trace"
+  git_connect_ok "$trace"
+  [ "$(cat "$trace")" = "$try" ]
+}
+
+@test "git connections: the exit code of the command stays and its trace file goes" {
+  use_real_git
+  mkdir "$TEST_TMPDIR/repo"
+  mock_traced 'one\n' 'exit 0'
+  run_short_connect git_connected "$TEST_TMPDIR/traced"
+  [ "$status" -eq 0 ]
+  run_short_connect git_fetch_capped "$TEST_TMPDIR/repo" 1000000000 "$TEST_TMPDIR/traced"
+  [ "$status" -eq 0 ]
+  mock_traced 'one\n' 'exit 7'
+  run_short_connect git_connected "$TEST_TMPDIR/traced"
+  [ "$status" -eq 7 ]
+  run_short_connect git_fetch_capped "$TEST_TMPDIR/repo" 1000000000 "$TEST_TMPDIR/traced"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c "^$TMPDIR/" "$TEST_TMPDIR/trace-paths")" -eq 4 ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+# check-all ends a package under timeout, which signals its own process group alone; Ctrl+C sends INT and a
+# closed terminal HUP
+@test "git connections: TERM, INT and HUP to the shell end git and remove the trace file" {
+  local sig call rc
+  use_real_git
+  start_silent_server
+  mkdir "$TEST_TMPDIR/repo"
+  for sig in TERM INT HUP; do
+    for call in git_connected "git_fetch_capped $TEST_TMPDIR/repo 1000000000"; do
+      rc=0
+      # Pipes stay open while git runs, so the output goes to a file. $call splits into its words
+      timeout -s "$sig" 2 bash -c 'source "$1/scripts/lib.sh" && "${@:2}"' _ "$TEST_TMPDIR" \
+        $call git ls-remote "https://127.0.0.1:$SILENT_PORT/demo.git" >"$TEST_TMPDIR/out" 2>&1 || rc=$?
+      [ "$rc" -eq 124 ]
+      no_silent_git
+      [ -z "$(ls -A "$TMPDIR")" ]
+    done
+  done
+  kill "$SILENT_PID"
+}
+
 # Emoji carry their own color, so the log reads the same on a terminal, where script from util-linux runs
 # the command, and in a file
 @test "lib.sh: marks each line of the log with an emoji" {

@@ -99,13 +99,35 @@ check_tags() {
     exit 1
   fi
 }
-# git for the copy of aurtomator, without the variables that hooks of the user repository set
+# git with a limit of 60 seconds, after which it exits with 124. timeout --foreground ends git alone and leaves
+# git-remote-https, so git gets a process group of its own, which Ctrl+C misses, and the traps pass signals on
+timed_git() (
+  local pid=''
+  # shellcheck disable=SC2329 # the traps call it
+  pass_on() {
+    trap - "$1"
+    { kill "$pid" && wait "$pid"; } 2>/dev/null || true
+    kill -s "$1" "$BASHPID"
+  }
+  trap 'pass_on INT' INT
+  trap 'pass_on TERM' TERM
+  trap 'pass_on HUP' HUP
+  timeout 60 git "$@" &
+  pid=$!
+  wait "$pid"
+)
+# git for the copy of aurtomator, without the variables that hooks of the user repository set;
+# with --timed as $1 it is timed_git
 cache_git() (
-  local text names
+  local text names run=git
+  if [[ "$1" == --timed ]]; then
+    run=timed_git
+    shift
+  fi
   text=$(git rev-parse --local-env-vars) || exit 1
   mapfile -t names <<<"$text"
   unset "${names[@]}"
-  git "$@"
+  "$run" "$@"
 )
 # The repository of aurtomator, which every pin of the calling workflows names; a
 # fork writes its own here, and each run copies this file of the pinned commit
@@ -209,9 +231,7 @@ https_remote() {
 tag_commit() {
   local remote https_options
   https_remote
-  # git ends a listing or a fetch that stalls for a minute
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-    git "${https_options[@]}" ls-remote --tags "$remote" |
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' timed_git "${https_options[@]}" ls-remote --tags "$remote" |
     awk -v ref="refs/tags/$1" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }'
 }
 
@@ -375,7 +395,7 @@ if [[ "${1:-}" == check-pins ]]; then
   cd "$root"
   use_re='^[0-9]+:[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+([^[:space:]]+)'
   release_re='#[[:space:]]*(v[0-9]+[.][0-9]+[.][0-9]+)'
-  # The time limit of a stall holds for the reads of the base branch too, which fetch what the checkout lacks
+  # The reads of the base branch fetch what the checkout lacks, and git ends one that stalls for a minute
   export GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60
   # The merge commit of a pull request has the base branch as its first parent, which a checkout
   # of one commit leaves out and GitHub serves by the SHA of the merge commit
@@ -587,8 +607,14 @@ if [[ ! -d "$copy" ]]; then
   trap 'rm -rf "$tmp"' EXIT
   cache_git -C "$tmp" init -q --object-format=sha1
   https_remote
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' GIT_HTTP_LOW_SPEED_LIMIT=102400 GIT_HTTP_LOW_SPEED_TIME=60 \
-    cache_git -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha"
+  rc=0
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' \
+    cache_git --timed -C "$tmp" "${https_options[@]}" fetch -q --depth 1 "$remote" "$sha" || rc=$?
+  if ((rc == 124)); then
+    echo "Could not fetch the pinned commit $sha of $repo within 60 seconds" >&2
+    exit 1
+  fi
+  ((rc == 0)) || exit "$rc"
   cache_git -C "$tmp" -c core.autocrlf=false -c core.eol=lf checkout -q FETCH_HEAD
   chmod -R go-w "$tmp"
   # Runs that started at the same time can make the copy first, and so can other accounts

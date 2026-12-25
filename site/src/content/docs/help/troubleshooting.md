@@ -22,7 +22,7 @@ title: Troubleshooting
 
 ## GPG: No secret key / unusable secret key
 
-**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or with `The GPG signing key of 'GPG_SIGNING_KEY' expired on <date>`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
+**Symptom:** `gpg --sign` fails with "No secret key" or "Unusable secret key". In CI, the step `Setup GPG` fails with `'GPG_SIGNING_KEY' is damaged or incomplete`, with `'GPG_SIGNING_KEY' holds no secret key that can sign`, or with `The GPG signing key of 'GPG_SIGNING_KEY' expired on <date>`, or a package gets `update_failed` with `GPG signing with key <id> failed, nothing pushed`.
 
 **Causes:**
 
@@ -30,6 +30,7 @@ title: Troubleshooting
 2. The subkey expired. `gpg --quick-set-expire <master-key-fingerprint> 1y <subkey-fingerprint>` extends it, and `./aurtomator.sh setup gpg secrets` sets the secret again, since CI holds the earlier copy, see [Extend the subkey](/gpg-signing/#extend-the-subkey).
 3. The key is in another keyring, such as one of another `GNUPGHOME` or one that a `keyring` line of `gpg.conf` names. aurtomator does not read your `gpg.conf`.
 4. The secret `GPG_SIGNING_KEY` holds a public key block alone, or a key with a passphrase. `./aurtomator.sh setup gpg secrets` sets a copy without the passphrase, see [GPG signing](/gpg-signing/).
+5. The secret `GPG_SIGNING_KEY` holds a part of the key. `./aurtomator.sh setup gpg secrets` sets it again. By hand, paste the whole output of both commands of [Export for CI](/gpg-signing/#export-for-ci), with the `-----BEGIN` and `-----END` lines and the blank line after each `-----BEGIN` line.
 
 ## gh: not logged in / authentication failed
 
@@ -108,7 +109,7 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 
 ## Signature check fails
 
-**Symptom:** a package with `validpgpkeys` gets `update_failed` with `Checksum or signature verification failed, aborting` after makepkg lines such as `app-1.2.tar.gz ... FAILED (bad signature from public key <id>)`, or with `The tag <tag> of <url> fails the signature check: <reason>`, see [Sources with a signature](/supported-packages/#sources-with-a-signature).
+**Symptom:** a package with `validpgpkeys` gets `update_failed` with `Checksum or signature verification failed, aborting` after makepkg lines such as `app-1.2.tar.gz ... FAILED (bad signature from public key <id>)`, or with `The tag <tag> of <url> fails the signature check: <reason>`, see [Sources with a signature](/supported-packages/#sources-with-a-signature). Causes 8 and 9 also stop packages without `validpgpkeys`.
 
 **Causes:**
 
@@ -118,6 +119,8 @@ With `Permission denied (publickey)` in the log, the AUR does not know the key, 
 4. `bad signature from public key <id>`: the file or the tag differs from what the key signed. Treat the download as tampered until upstream confirms the release.
 5. `public key <id> has been revoked`: the owner of the key revoked it. Add the key that upstream names in its place to `validpgpkeys`.
 6. `no signature found`: the tag of a `?signed` source carries no signature.
-7. `aurtomator checks the signatures of tags alone`, `aurtomator fetches signed tags over https alone` or `has signature files and 'SKIP' checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+7. `aurtomator checks the signatures of tags alone` or `has signature files and 'SKIP' checksums alone`: aurtomator skips `updpkgsums` for the PKGBUILD, since a checksum other than that of a signature is `SKIP` and no remote source has a real checksum. `updpkgsums` gives downloads and git sources at `#tag=` or `#commit=` real checksums, and makepkg then checks their signatures itself.
+8. `aurtomator fetches git tags over https alone, so use an https URL`: a git source at `#tag=` with `SKIP` names another protocol. Give it the `https` URL of the repository and push the PKGBUILD to the AUR.
+9. `The tag <tag> of <url> holds the tag <other tag>, and makepkg stops on such a forged tag`: the tag object names another tag, and makepkg refuses to build the source. Treat the tag as forged until upstream confirms the release.
 
 Warnings `<keyserver> failed for the key <fingerprint> (HTTP <code>, curl exit <code>), so the update of this package asks it nothing more` name a keyserver that times out or fails, and the update asks the others.

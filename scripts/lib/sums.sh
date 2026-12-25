@@ -100,29 +100,33 @@ _download_source() {
   printf '%s\n' "$file"
 }
 
-# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk or the command
-# passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb http writes a file per object
+# Run git command $3... and end it when repo $1 takes more than $2 bytes of the disk, a connection takes
+# GIT_CONNECT_SECONDS or the command passes GIT_FETCH_SECONDS: ulimit -f caps each file alone, and dumb
+# http writes a file per object
 git_fetch_capped() (
-  local repo=$1 max=$2 pid='' size
-  # timeout runs the fetch in a process group of its own, which the timeout of a package and Ctrl+C
-  # miss; this shell passes them on as TERM, since a background timeout ignores SIGINT
-  trap 'kill "$pid" 2>/dev/null; trap - TERM; kill -TERM "$BASHPID"' TERM
-  trap 'kill "$pid" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT
-  trap 'kill "$pid" 2>/dev/null; trap - HUP; kill -HUP "$BASHPID"' HUP
-  timeout --kill-after=10 "$GIT_FETCH_SECONDS" "${@:3}" &
-  pid=$!
+  local repo=$1 max=$2 trace='' pid='' size rc=0 stop=''
+  _git_traced "$GIT_FETCH_SECONDS" "${@:3}" || return 1
   while kill -0 "$pid" 2>/dev/null; do
     size=$(du -sB1 -- "$repo" 2>/dev/null | cut -f1) || size=0
     if ((${size:-0} > max)); then
+      stop=size
+    elif ! git_connect_ok "$trace"; then
+      stop=connection
+    fi
+    if [[ -n "$stop" ]]; then
       kill "$pid" 2>/dev/null
-      wait "$pid" 2>/dev/null
-      return 1
+      break
     fi
     sleep 1
   done
-  wait "$pid" && return 0
-  (($? != 124)) || log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
-  return 1
+  wait "$pid" 2>/dev/null || rc=$?
+  rm -f -- "$trace"
+  if [[ "$stop" == connection ]]; then
+    log_err "git got no connection within $GIT_CONNECT_SECONDS s"
+  elif ((rc == 124)); then
+    log_err "The fetch timed out after $GIT_FETCH_SECONDS s"
+  fi
+  [[ -z "$stop" ]] && ((rc == 0))
 )
 
 # Fetch every ref of URL $2 into repo $1, as the mirror clone of makepkg does, when a shallow fetch
@@ -205,7 +209,8 @@ _git_source_sum() {
     # The pack goes into one file under a size limit of the budget left, and a stall ends the
     # fetch as it ends a download; an ignored SIGXFSZ makes a write past the limit fail, no dump
     (trap '' XFSZ && ulimit -f "$((left / 1024))" && export GIT_ALLOW_PROTOCOL=https &&
-      { "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" || _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }) || rc=$?
+      { git_connected "${fetch[@]}" --depth 1 --no-tags "$url" "$refspec" ||
+        _git_full_fetch "$dir" "$url" "$ref" "$left" "${fetch[@]}"; }) || rc=$?
     request_end "$rc"
     if ((rc != 0)); then
       size=$(du -sB1 -- "$dir" | cut -f1)
@@ -221,6 +226,10 @@ _git_source_sum() {
     fi
     if ! left=$(_download_left "$4" 2>/dev/null); then
       log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
+      return 1
+    fi
+    if [[ "${fragment%%=*}" == tag ]] && ! git_tag_name_ok "$dir" "$ref" "$url"; then
+      rm -rf "$dir"
       return 1
     fi
     # Packs of a few bytes can hold a large file or a tree of many, and the archive reads every file
@@ -274,17 +283,17 @@ _source_sum() {
   printf '%s\n' "${sum%% *}"
 }
 
-# Check each checksum of the prepared update against its source, since prepare computed them
-# where PKGBUILD code runs; check_prepared_files ties the sources to the AUR copy first
+# Check each checksum of the prepared update against its source and the tag name of each git source at
+# #tag=, since prepare runs PKGBUILD code; check_prepared_files ties the sources to the AUR copy first
 # Args: $1=AUR repo, $2=prepared dir, $3=empty directory for the downloads, $4=file for the
 #       key, the source and both checksums of a mismatch, split by tabs
-# Returns: 0 when every checksum matches, 1 otherwise (reason on stderr)
+# Returns: 0 when every checksum and tag name matches, 1 otherwise (reason on stderr)
 verify_prepared_sums() {
   # The checks before it read the prepared files in the C locale, where U+2003 is no space
   local -x LC_ALL=C
   local aur_dir="$1" prepared="$2" downloads="$3" moved="${4:-}"
-  local -A srcinfo=() pkgbuild=()
-  local -a lines=() sum_lines keys=() sums=() sources=()
+  local -A srcinfo=() pkgbuild=() tag_checked=()
+  local -a lines=() sum_lines keys=() sums=() sources=() skipped=()
   local line key value algo i actual text
 
   # mapfile, as check_prepared_srcinfo reads it: a last line without a
@@ -334,14 +343,24 @@ verify_prepared_sums() {
       return 1
     fi
     for i in "${!sums[@]}"; do
-      [[ "${sums[$i]}" != "SKIP" ]] || continue
+      if [[ "${sums[$i]}" == "SKIP" ]]; then
+        skipped+=("${sources[$i]}")
+        continue
+      fi
       actual=$(_source_sum "${sources[$i]}" "$algo" "$aur_dir" "$downloads") || return 1
       if [[ "${sums[$i],,}" != "$actual" ]]; then
         log_err "${key} of ${sources[$i]} is ${sums[$i]}, the source has ${actual}"
         [[ -z "$moved" ]] || printf '%s\t%s\t%s\t%s\n' "$key" "${sources[$i]}" "${sums[$i]}" "$actual" >"$moved"
         return 1
       fi
+      # The checksum of a git source includes the check of its tag name
+      tag_checked[${sources[$i]}]=1
     done
+  done
+  for value in "${skipped[@]}"; do
+    git_source_tagged "$value" && [[ -z "${tag_checked[$value]+set}" ]] || continue
+    git_tag_check "$value" "$downloads/tag" || return 1
+    tag_checked[$value]=1
   done
   return 0
 }

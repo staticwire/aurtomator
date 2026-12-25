@@ -7602,12 +7602,26 @@ key_records() {
     run_setup_gpg_step "$key"
     [ "$status" -eq 1 ]
     if [[ "$kind" == junk ]]; then
-      [[ "$output" == *"::error::'gpg' could not import 'GPG_SIGNING_KEY'"* ]]
+      [[ "$output" == *"::error::'GPG_SIGNING_KEY' is damaged or incomplete"* ]]
     else
       [[ "$output" == *"::error::'GPG_SIGNING_KEY' holds no secret key that can sign"* ]]
     fi
     [ ! -s "$BATS_TEST_TMPDIR/env" ]
   done
+}
+
+# Without the blank line after BEGIN, gpg reads the first line of the key data as an armor header
+# and quotes that whole line in its error
+@test "check-updates: Setup GPG prints no key data of a secret without the blank line of its armor" {
+  local key body
+  key=$(make_gpg_subkey one 1y)
+  body=$(sed '/^-----/d; /^$/d' <<<"$key")
+  body=${body//$'\n'/}
+  [ "${#body}" -gt 200 ]
+  run_setup_gpg_step "-----BEGIN PGP PRIVATE KEY BLOCK-----"$'\n'"$body"$'\n'"-----END PGP PRIVATE KEY BLOCK-----"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"${body:0:40}"* ]]
+  [[ "$output" == *"::error::'GPG_SIGNING_KEY' is damaged or incomplete"* ]]
 }
 
 # The stand-in kills the agent once gpg holds a connection to it; getinfo connections counts

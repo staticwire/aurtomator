@@ -2637,6 +2637,77 @@ push_empty() {
   [ ! -e "$TEST_TMPDIR/gpg-calls" ]
 }
 
+# Helper: unsigned head FORGED by the author name of the runs, pushed after verify with the files $1: old, between
+# (at 1.0.5) or prepared; base names it, or with $2 an older commit that holds its demo.install
+setup_forged_head() {
+  local work="$TEST_TMPDIR/aur-work-demo" dir older=""
+  setup_verify
+  make_own_key
+  for dir in "$PREPARED" "$work"; do
+    sed -i "s/^license=.*/&\ninstall=demo.install/" "$dir/PKGBUILD"
+    sed -i "s/^\tlicense = .*/&\n\tinstall = demo.install/" "$dir/.SRCINFO"
+  done
+  echo "# install" >"$work/demo.install"
+  commit_aur_state "Add an install file"
+  push_empty aurtomator "1.0.0-2 release from github-release" "$OWN_FPR"
+  cp "$work/PKGBUILD" "$TEST_TMPDIR/old.PKGBUILD"
+  cp "$work/.SRCINFO" "$TEST_TMPDIR/old.SRCINFO"
+  if [[ -n "${2:-}" ]]; then
+    echo "# forged" >"$work/demo.install"
+    commit_aur_state "Change the install file"
+    older=$(<"$PREPARED/base")
+    echo "# install" >"$work/demo.install"
+  fi
+  cp "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO" "$work/"
+  commit_aur_state "Update to 1.1.0"
+  if [[ "$1" != prepared ]]; then
+    cp "$TEST_TMPDIR/old.PKGBUILD" "$work/PKGBUILD"
+    cp "$TEST_TMPDIR/old.SRCINFO" "$work/.SRCINFO"
+  fi
+  if [[ "$1" == between ]]; then
+    sed -i "s/^pkgver=.*/pkgver=1.0.5/; s/^pkgrel=.*/pkgrel=1/" "$work/PKGBUILD"
+    sed -i "s/1\.0\.0/1.0.5/; s/pkgrel = .*/pkgrel = 1/" "$work/.SRCINFO"
+  fi
+  echo "# forged" >"$work/demo.install"
+  git -C "$work" add -A
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q -m "1.1.0 release from github-release"
+  FORGED=$(git -C "$work" rev-parse HEAD)
+  echo "${older:-$FORGED}" >"$PREPARED/base"
+  GPG_KEY_ID="$OWN_FPR" "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  git -C "$work" push -q "$AUR_REMOTE" master
+}
+
+# Helper: publish-pkg.sh with signing defers to the next run, which reads the signatures again
+defers_forged_head() {
+  GPG_KEY_ID="$OWN_FPR" run "$TEST_TMPDIR/scripts/publish-pkg.sh" demo 1.1.0 "$PREPARED"
+  echo "status $status, current $(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current), forged $FORGED, AUR head $(git -C "$AUR_REMOTE" log -1 --format='%H %an %s')"
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$FORGED" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .current)" = "1.0.0" ]
+  [ "$status" -eq 3 ]
+}
+
+@test "publish-pkg: defers when base names a forged own head that verify did not see" {
+  setup_forged_head old
+  defers_forged_head
+}
+
+@test "publish-pkg: takes no version from a forged own head that verify did not see" {
+  setup_forged_head between
+  defers_forged_head
+}
+
+@test "publish-pkg: takes no forged head with the prepared files as the push of an earlier attempt" {
+  setup_forged_head prepared
+  defers_forged_head
+}
+
+# The tree of the forged head is that of base with the prepared files
+@test "publish-pkg: takes no forged head on another commit than base as the push of an earlier attempt" {
+  setup_forged_head prepared older
+  defers_forged_head
+}
+
 # === PKGBUILD code runs in prepare alone ===
 
 # Helper: setup_publish with the canary of add_canary in the AUR PKGBUILD and the prepared one,
@@ -3602,6 +3673,69 @@ use_source() {
   run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
   [ "$status" -eq 1 ]
   [[ "$output" == *"demo.git#tag=v1.1.0"* ]]
+}
+
+# Helper: point the tag v1.1.0 of make_upstream at the tag object of v1.0.9 on the same commit
+forge_upstream_tag() {
+  local up="$TEST_TMPDIR/upstream.git"
+  git -C "$up" -c user.name=up -c user.email=up@example.invalid -c tag.gpgSign=false \
+    tag -a -m other v1.0.9 "$GIT_COMMIT"
+  git -C "$up" update-ref refs/tags/v1.1.0 "$(git -C "$up" rev-parse v1.0.9)"
+}
+
+# Helper: use_source with SKIP as the checksum of the source in the AUR repo and the prepared files
+use_skip_source() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  sed -i "s/$H1/SKIP/" "$work/PKGBUILD" "$work/.SRCINFO"
+  sed -i "s/$SUM_REMOTE/SKIP/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  use_source "$1"
+}
+
+# makepkg stops the build at such a tag, whose archive has the checksum of its commit
+@test "verify-pkg: refuses a git source whose tag object names another tag" {
+  setup_verify
+  make_upstream
+  forge_upstream_tag
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/demo.git holds the tag v1.0.9"* ]]
+}
+
+@test "verify-pkg: refuses a SKIP git source whose tag object names another tag" {
+  setup_verify
+  make_upstream
+  forge_upstream_tag
+  use_skip_source "demo::git+https://example.com/demo.git#tag=vVER"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/demo.git holds the tag v1.0.9"* ]]
+}
+
+@test "verify-pkg: fetches the tag of a SKIP git source once and names it as the download" {
+  setup_verify
+  make_upstream
+  local work="$TEST_TMPDIR/aur-work-demo" file
+  # Each file gets a second checksum array of SKIP entries
+  for file in "$work" "$PREPARED"; do
+    sed -i "s/^sha256sums=/b2sums=('SKIP' 'SKIP')\n&/" "$file/PKGBUILD"
+    sed -i "0,/^\tsha256sums = /s//\tb2sums = SKIP\n\tb2sums = SKIP\n&/" "$file/.SRCINFO"
+  done
+  use_skip_source "demo::git+https://example.com/demo.git#tag=vVER"
+  AURTOMATOR_DOWNLOAD_NOTE="$TEST_TMPDIR/note" run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/git-fetch-args")" -eq 1 ]
+  [ "$(cat "$TEST_TMPDIR/note")" = "git+https://example.com/demo.git#tag=v1.1.0" ]
+}
+
+@test "verify-pkg: refuses a SKIP git source at a tag over http" {
+  setup_verify
+  use_skip_source "demo::git+http://example.com/demo.git#tag=vVER"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo::git+http://example.com/demo.git#tag=v1.1.0: aurtomator fetches git tags over https alone, so use an https URL"* ]]
+  [ ! -e "$TEST_TMPDIR/git-fetches" ]
 }
 
 @test "verify-pkg: refuses a git source it cannot fetch" {
@@ -9405,10 +9539,11 @@ for n in range(0, len(cps), 10):
 
 # === aur_clone and aur_commit_push ===
 
-# Helper: a sleep on PATH that logs its argument to $TEST_TMPDIR/sleeps, and
-# a git whose clone always fails
+# Helper: a sleep on PATH that logs its argument to $TEST_TMPDIR/sleeps, apart from the 1 of
+# git_connected, which sleeps, and a git whose clone always fails
 mock_sleep_and_clone() {
-  printf '#!/usr/bin/env bash\necho "$1" >>"%s/sleeps"\n' "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
+  printf '#!/usr/bin/env bash\n[[ "$1" != 1 ]] || exec /usr/bin/sleep 1\necho "$1" >>"%s/sleeps"\n' \
+    "$TEST_TMPDIR" >"$MOCK_DIR/sleep"
   printf '#!/usr/bin/env bash\n[[ " $* " == *" clone "* ]] && exit 128\nexec /usr/bin/git "$@"\n' >"$MOCK_DIR/git"
   chmod +x "$MOCK_DIR/sleep" "$MOCK_DIR/git"
 }

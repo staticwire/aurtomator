@@ -1071,8 +1071,10 @@ jobs:
           install -d -m 0700 "$KEYS/gnupg"
           printf '%s\n' "extra-socket $KEYS/S.gpg-agent.extra" "pinentry-program /usr/bin/false" >"$KEYS/gnupg/gpg-agent.conf"
           export GNUPGHOME="$KEYS/gnupg"
-          if ! printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import; then
-            echo "::error::'gpg' could not import 'GPG_SIGNING_KEY'"
+          repair="Run './aurtomator.sh setup gpg secrets', or paste the key again with its 'BEGIN' and 'END' lines"
+          # gpg quotes a whole line that it cannot read as an armor header, and that line can hold the key
+          if ! printf '%s\n' "$GPG_SIGNING_KEY" | gpg --batch --import 2>/dev/null; then
+            echo "::error::'GPG_SIGNING_KEY' is damaged or incomplete. $repair"
             exit 1
           fi
           keys=$(gpg --batch --with-colons --list-secret-keys)
@@ -1096,7 +1098,7 @@ jobs:
             elif [[ -n "$ended" && "$ended" != live ]]; then
               echo "::error::The GPG ${ended#* } key of 'GPG_SIGNING_KEY' expired on $(date -u -d "@${ended% *}" +%F)"
             else
-              echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign"
+              echo "::error::'GPG_SIGNING_KEY' holds no secret key that can sign. $repair"
             fi
             exit 1
           fi
