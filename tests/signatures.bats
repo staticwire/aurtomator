@@ -1197,6 +1197,14 @@ EOF
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "update-pkg: finds the clone of a git source whose URL ends in a slash" {
+  # shellcheck disable=SC2016
+  hashed_tag_demo 'git+https://example.com/up.git/#tag=v${pkgver}'
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
+}
+
 @test "update-pkg: stops at a git source whose clone it cannot read" {
   # shellcheck disable=SC2016
   hashed_tag_demo 'git+https://example.com/up.git#tag=v${pkgver}'
