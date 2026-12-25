@@ -5402,6 +5402,94 @@ stale_srcinfo_head() {
   [ ! -s "$TEST_TMPDIR/downloads.log" ]
 }
 
+# Helper: write demo at version $4 with asset value $5 and arches $3 to PKGBUILD $1 and .SRCINFO $2; the
+# code %2F of its aarch64 source stands in url= with $6=url, and in the source line otherwise
+write_code_files() {
+  local arch src sum base="https://example.org/team%2Farm" url="https://example.org"
+  local ref="$base"
+  local -a arches sums=() lines=()
+  read -ra arches <<<"$3"
+  # shellcheck disable=SC2016
+  [[ "$6" != url ]] || url="$base" ref='$url'
+  for arch in "${arches[@]}"; do
+    src="https://example.org/x64/b$5/demo-$4.tar.gz"
+    [[ "$arch" != aarch64 ]] || src="$base/b$5/demo-$4.tar.gz"
+    sum=$(printf 'source of %s\n' "$src" | sha256sum | cut -d' ' -f1)
+    sums+=("sha256sums_$arch=('$sum')")
+    lines+=($'\t'"source_$arch = $src" $'\t'"sha256sums_$arch = $sum")
+  done
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=demo' "pkgver=$4" 'pkgrel=1' "_b=$5" "arch=($3)" "url=\"$url\"" \
+    'source_x86_64=("https://example.org/x64/b${_b}/demo-${pkgver}.tar.gz")' \
+    "source_aarch64=(\"$ref"'/b${_b}/demo-${pkgver}.tar.gz")' "${sums[@]}" 'package() {' '  :' '}' >"$1"
+  {
+    printf '%s\n' 'pkgbase = demo' $'\tpkgver = '"$4" $'\tpkgrel = 1' $'\turl = '"$url"
+    printf '\tarch = %s\n' "${arches[@]}"
+    printf '%s\n' "${lines[@]}" '' 'pkgname = demo'
+  } >"$2"
+}
+
+# Helper: update demo from 1.0 with asset value 2 to 1.1 with asset value 3, from the check of the arches to
+# the push, with its code where $1 of write_code_files says; with $2=out, aarch64 is in arch_out
+update_with_code() {
+  local srcinfo work="$TEST_TMPDIR/aur-work-demo" out="$TEST_TMPDIR/out/demo"
+  create_test_package demo github-tag "upstream:
+  project: owner/repo
+  asset_regex: '^x_(.+)\$'
+  asset_var: _b
+current: '1.0'
+current_asset: '2'"
+  write_code_files "$OLD" "$TEST_TMPDIR/old.SRCINFO" "x86_64 aarch64" 1.0 2 "$1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  if [[ "${2:-}" == out ]]; then
+    COMMIT="$AUR_BASE" yq -i '.arch_out.aarch64 = strenv(COMMIT)' "$TEST_TMPDIR/packages/demo.yml"
+    write_code_files "$work/PKGBUILD" "$work/.SRCINFO" x86_64 1.0 2 "$1"
+    git -C "$work" -c user.name=aur -c user.email=aur@example.invalid -c commit.gpgsign=false commit -qam out
+    git -C "$work" push -q "$AUR_REMOTE" master
+  fi
+
+  mock_heads
+  echo 'https://example.org/team%3Farm/b3/demo-1.1.tar.gz' >"$TEST_TMPDIR/missing"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" demo 1.1 --asset 3
+  [ "$status" -eq 0 ]
+  [ -z "${output%%$'\n'*}" ]
+
+  write_code_files "$NEW" "$TEST_TMPDIR/new.SRCINFO" "x86_64 aarch64" 1.1 3 "$1"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  printf '#!/usr/bin/env bash\ncat %q >PKGBUILD\n' "$NEW" >"$MOCK_DIR/updpkgsums"
+  chmod +x "$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1 --asset 3 --arch-out "" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1 "$out" --asset 3 --arch-out ""
+  echo "$output"
+  [ "$status" -eq 0 ]
+  run publish_pkg demo 1.1 "$out" --asset 3 --arch-out ""
+  echo "$output"
+  [ "$status" -eq 0 ]
+
+  grep -qxF 'arch=(x86_64 aarch64)' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  srcinfo=$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
+  [[ "$srcinfo" == *$'\tsource_x86_64 = https://example.org/x64/b3/demo-1.1.tar.gz\n'* ]]
+  [[ "$srcinfo" == *$'\tsource_aarch64 = https://example.org/team%2Farm/b3/demo-1.1.tar.gz\n'* ]]
+}
+
+@test "publish-pkg: pushes an asset update whose source line holds the old value in a percent code" {
+  update_with_code source
+}
+
+@test "publish-pkg: pushes an asset update whose url= holds the old value in a percent code" {
+  update_with_code url
+}
+
+@test "publish-pkg: puts an arch back whose source line holds the old asset value in a percent code" {
+  update_with_code source out
+}
+
+@test "publish-pkg: puts an arch back whose url= holds the old asset value in a percent code" {
+  update_with_code url out
+}
+
 @test "verify-pkg: downloads the archive of an arch that comes back" {
   setup_arch_prepare x86_64 powerpc64le riscv64
   prepare_arch 28+24 ""
@@ -12516,6 +12604,17 @@ write_asset_srcinfo() {
   [ "$status" -eq 1 ]
 }
 
+@test "_bumped_line: keeps percent codes that hold the old asset value" {
+  local old='https://example.org/team%2Farm/b2/x'
+  run _bumped_line "$old" 'https://example.org/team%2Farm/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 0 ]
+  run _bumped_line "$old" 'https://example.org/team%3Farm/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 1 ]
+  # The value stands in the text of team2 too
+  run _bumped_line 'https://example.org/team2/b2/x' 'https://example.org/team2/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 1 ]
+}
+
 @test "check_prepared_pkgbuild: accepts the asset value of the check run" {
   write_asset_pkgbuild "$OLD" 2.4.6 "$V246_3" 1 "$H1"
   write_asset_pkgbuild "$NEW" 2.5.0rc1 "$V250" 1 "$H2"
@@ -12577,6 +12676,21 @@ write_asset_srcinfo() {
   write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 2.5.0 1 "$V250" "$H2"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.5.0 "" "" 1 "$V246_3" "$V250"
   [ "$status" -eq 0 ]
+}
+
+# The update keeps %2F, while the character of %32 is the value itself
+@test "check_prepared_srcinfo: finds the old asset value in text and in the character of a percent code" {
+  local text
+  write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0 1 2 "$H1"
+  write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1 1 3 "$H3"
+  run check_prepared_srcinfo "_dir=team%2Farm" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 2 3
+  [ "$status" -eq 0 ]
+  for text in _dir=team2 _dir=team%32 _dir=team%2F2; do
+    echo "$text"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 2 3
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
 }
 
 @test "check_prepared_srcinfo: rejects a source with another asset value" {

@@ -795,19 +795,26 @@ _bumped_with_dash() {
   [[ "$new" == "$old" ]]
 }
 
-# Args: $1=AUR line, $2=prepared line, $3=old and $4=new version, $5=old and $6=new upstream
-#       version, $7=pkgver_dash or drop, $8=old and $9=new asset value, $10=arch names
-# Returns: 0 when the prepared line is the AUR line with the version and each asset value
-#          replaced, the parts between the asset values compared one by one
+# Set variable $1 to the part of line $2 before the first asset value $3 outside percent codes, as value 2 is no
+# part of %2F; fails without such a value. Asset values hold no %, so none of them crosses a masked code
+_before_asset() {
+  local before_asset_masked="${2//\%[[:xdigit:]][[:xdigit:]]/%%%}"
+  [[ "$before_asset_masked" == *"$3"* ]] || return 1
+  before_asset_masked="${before_asset_masked%%"$3"*}"
+  printf -v "$1" '%s' "${2:0:${#before_asset_masked}}"
+}
+
+# Succeeds when prepared line $2 is AUR line $1 with version $3 as $4 and each asset value $8 outside percent codes
+# as $9, compared part by part; $5 and $6 are the upstream versions, $7 pkgver_dash or drop, $10 arch names
 _bumped_line() {
-  local old="$1" new="$2" bumped
+  local old="$1" new="$2" bumped old_part new_part
   if [[ -n "${8:-}" ]]; then
-    while [[ "$old" == *"$8"* ]]; do
-      if [[ "$new" != *"$9"* ]] || ! _bumped_line "${old%%"$8"*}" "${new%%"$9"*}" "${@:3:5}" "" "" "${10:-}"; then
+    while _before_asset old_part "$old" "$8"; do
+      if ! _before_asset new_part "$new" "$9" || ! _bumped_line "$old_part" "$new_part" "${@:3:5}" "" "" "${10:-}"; then
         return 1
       fi
-      old="${old#*"$8"}"
-      new="${new#*"$9"}"
+      old="${old:${#old_part}+${#8}}"
+      new="${new:${#new_part}+${#9}}"
     done
   fi
   bumped=$(_bump_version "$old" "$3" "$4" "$5" "$6" "${10:-}") || return 1
@@ -907,10 +914,10 @@ _moves_version() {
       bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
       [[ "$bumped" == "$line" ]] || return 0
     fi
-    [[ -z "$7" || "$7" == "$8" || "$text" != *"$7"* ]] || return 0
     ! _holds_old_commit "$text" "$2" "$3" || return 0
   done
-  return 1
+  [[ -n "$7" && "$7" != "$8" ]] || return 1
+  _before_asset line "$1" "$7" || _before_asset line "${texts[-1]}" "$7"
 }
 
 # Print line $1 without each copy of value $2 that stands whole: after the start, a quote, a blank, ( or =,

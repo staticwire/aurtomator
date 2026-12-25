@@ -401,8 +401,8 @@ arch_urls() {
   done <<<"$urls"
 }
 
-# Print line $1 with each asset value $2 replaced by $3; arch names $4 with a letter stay as they are,
-# so value 7 leaves armv7h, and a value that starts where a shorter arch name starts is replaced
+# Print line $1 with each asset value $2 replaced by $3; percent codes and arch names $4 with a letter stay, so
+# value 2 leaves %2F and 7 leaves armv7h, and a value that starts where a shorter arch name starts is replaced
 _replace_asset() {
   local rest="$1" out="" word kept
   local -a words=() names=()
@@ -411,6 +411,11 @@ _replace_asset() {
     [[ "$word" != *[A-Za-z]* ]] || names+=("$word")
   done
   while [[ -n "$rest" ]]; do
+    if [[ "$rest" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+      out+="${rest:0:3}"
+      rest="${rest:3}"
+      continue
+    fi
     kept=""
     for word in "${names[@]}"; do
       if [[ "$rest" == "$word"* ]] && ((${#word} > ${#kept})); then
