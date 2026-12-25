@@ -48,12 +48,12 @@ Values start with a letter or a digit and hold only `A-Za-z0-9 . _ + ~ -`. Tilde
 | `pkgver` against the AUR | Value against the AUR | `pkgrel` |
 |---|---|---|
 | other version | any | `1` |
-| same version | other value, rebuild | AUR `pkgrel` plus one, which must be an integer |
+| same version | other value, rebuild | AUR `pkgrel` plus one, which must be an integer of at most 18 digits |
 | same version | same value | as in the AUR, nothing pushed |
 
-In `.SRCINFO`, each old value in a line stands for the new one, and the rest of the line follows the version rules of step 5 in [Prepare and publish](/internals/update-process/#prepare-and-publish). New values have to change source URLs or checksums.
+In `.SRCINFO`, each old value in a line stands for the new one. Percent codes stay as they are, so value `2` leaves `%2F` in a URL. The rest of the line follows the version rules of step 5 in [Prepare and publish](/internals/update-process/#prepare-and-publish). New values have to change source URLs or checksums.
 
-Verify and publish never run the PKGBUILD, so they find the value by its text. The value text must therefore occur in a line only where the PKGBUILD writes the value. Values that equal the version, or other text of the line, split lines in the wrong places, and publish refuses correct updates. The capture group takes enough of the asset name to rule that out. Release v4.0.1 of `kyutai-labs/pocket-tts` names its Linux binary by its Rust crate version, `pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz`, and `3.3.0` alone would equal `pkgver` in releases where both versions are the same. The group takes the binary name with it:
+Verify and publish never run the PKGBUILD, so they find the value by its text. Outside percent codes, the value text must therefore occur in a line only where the PKGBUILD writes the value. Values that equal the version, or other text of the line, split lines in the wrong places, and publish refuses correct updates. The capture group takes enough of the asset name to rule that out. Release v4.0.1 of `kyutai-labs/pocket-tts` names its Linux binary by its Rust crate version, `pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz`, and `3.3.0` alone would equal `pkgver` in releases where both versions are the same. The group takes the binary name with it:
 
 ```yaml
 name: pocket-tts-bin

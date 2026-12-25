@@ -5,8 +5,8 @@
 #
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
-# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
-# 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
+# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the update,
+# 5 the YAML takes an own push of another version or asset value whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
 # and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit codes 4 and 5
 
@@ -216,14 +216,27 @@ if ((handed_rc == 0)); then
   # The AUR holds this version without a commit of this YAML
   lags=""
   yml_current=$(pkg_get "$YML" '.current // ""') || exit 1
-  if [[ "$yml_current" != "$VERSION" ]]; then
+  # YAML files without current_asset get it with no report of a push
+  yml_asset=""
+  [[ -z "$ASSET" ]] || yml_asset=$(pkg_get "$YML" '.current_asset // ""') || exit 1
+  # Own heads other than the head of the accepted move are its rebuild
+  moved_at=""
+  [[ -z "$REBUILD" || -z "$head_own" ]] || moved_at=$(pkg_get "$YML" '.accept_moved.aur // ""') || exit 1
+  if [[ "$yml_current" != "$VERSION" ]] || [[ -n "$yml_asset" && "$yml_asset" != "$ASSET" ]] ||
+    [[ "$moved_at" =~ ^[0-9a-f]{40}$ && "$head" != "$moved_at" ]]; then
     lags=1
     date_by_head || exit 1
   fi
+  # Pushes that put an arch of arch_out back keep last_updated, so that arch alone shows a lost YAML commit
+  came_back=""
+  out_keys=$(pkg_get "$YML" '.arch_out // {} | keys | .[]') || exit 1
+  while IFS= read -r arch; do
+    [[ -z "$arch" || " $final_words " != *" $arch "* ]] || came_back=1
+  done <<<"$out_keys"
   pkg_set_current "$YML" "$VERSION" "$ASSET"
   [[ -z "$SOURCE" ]] || source_record_write "$YML" "$SOURCE_COMMIT" "$SOURCE_ASSETS" "${PREPARED}/.SRCINFO" \
     "$SOURCE_NAMES"
-  # Versions other than current end the record of its sources and the accept of its moved source, as a push
+  # Pushes that the YAML lacks end the record of its sources and the accept of its moved source, as a push
   # does, and verify found the sources of the rebuild behind the checksums of the AUR
   [[ -n "$SOURCE" || -z "$lags" ]] || yq -i 'del(.current_source)' "$YML"
   [[ -z "$REBUILD$lags" ]] || yq -i 'del(.accept_moved)' "$YML"
@@ -240,7 +253,7 @@ if ((handed_rc == 0)); then
   if [[ "$head" == "$base" ]]; then
     # The run of an own push on the head can end before its YAML commit and its notice, so
     # the sync reports that push, as exit code 4 reports the push of an earlier attempt
-    [[ -z "$lags" ]] || write_others "$prepared_rel" lost || exit 1
+    [[ -z "$lags$came_back" ]] || write_others "$prepared_rel" lost || exit 1
     if [[ -n "$own_head" ]]; then
       # The notice of the run of that push, created after its commit, holds back the notice of the sync
       aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
@@ -291,18 +304,27 @@ sync_lost_push() {
   arch_state_after "$YML" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
 }
 
-# Own heads at a version other than current hold a push whose YAML commit is missing. The YAML takes the
-# state of that push, and the next run checks the update against it.
+# Own heads at another version than current or another asset value than a set current_asset hold a push whose YAML
+# commit is missing. The YAML takes the state of that push, and the next run checks the update against it.
 aur_version=$(srcinfo_pkgver "$aur_files/.SRCINFO" 2>/dev/null) || aur_version=""
 yml_current=$(pkg_get "$PKG_FILE" '.current // ""') || exit 1
-if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$yml_current" ]] &&
+asset_lags=""
+if [[ -n "$ASSET_VAR" ]]; then
+  yml_asset=$(pkg_get "$PKG_FILE" '.current_asset // ""') || exit 1
+  aur_asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR") || exit 1
+  if [[ -n "$yml_asset" && "$aur_asset" != "$yml_asset" ]] && validate_asset_value "$aur_asset" 2>/dev/null; then
+    asset_lags=1
+  fi
+fi
+if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" ]] &&
+  [[ "$aur_version" != "$yml_current" || -n "$asset_lags" ]] &&
   validate_pkgver "$aur_version" 2>/dev/null; then
   aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
   write_others "$aur_rel" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
-    # Runs push the versions that upstream gives, so an own head above the update is a push of no run
+    # Runs push the versions that upstream gives, so an own head above the update and not at current is of no run
     aur_order=$(vercmp "$aur_version" "$VERSION") || exit 1
-    if ((aur_order > 0)); then
+    if ((aur_order > 0)) && [[ "$aur_version" != "$yml_current" ]]; then
       log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
       exit 1
     fi
@@ -340,8 +362,12 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
     "$SOURCE_NAMES"
   yq -i 'del(.accept_moved)' "$YML"
   date_by_head || exit 1
+  # The run of that rebuild can end before its notice, so this run reports it
+  aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+  write_others "$aur_rel" lost || exit 1
+  aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
   yml_end
-  exit 2
+  exit 4
 fi
 
 prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1

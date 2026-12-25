@@ -554,7 +554,7 @@ _update_pkgrel() {
 # Print the pkgrel of an update of a package with asset_var: 1 for a new version, the AUR
 # pkgrel plus one for a new asset value of its version, the AUR pkgrel for the same value
 # Args: $1=AUR PKGBUILD, $2=asset_var, $3=version, $4=asset value
-# Returns: 1 for a refused asset_var line, or a rebuild of a pkgrel that is no integer
+# Returns: 1 for a refused asset_var line, or a rebuild of a pkgrel that is no integer of at most 18 digits
 _asset_pkgrel() {
   local -x LC_ALL=C
   local old_asset old_ver old_rel
@@ -572,8 +572,8 @@ _asset_pkgrel() {
   _rebuild_pkgrel "$1" "$3"
 }
 
-# Print the pkgrel of a rebuild of version $2 against AUR PKGBUILD $1: the AUR pkgrel plus one, or 1
-# for a version the AUR lacks; fails for a rebuild of a pkgrel that is no integer
+# Print the pkgrel of a rebuild of version $2 against AUR PKGBUILD $1: the AUR pkgrel plus one, or 1 for a version
+# the AUR lacks; fails for a pkgrel that is no integer of at most 18 digits, since bash arithmetic wraps past 64 bits
 _rebuild_pkgrel() {
   local -x LC_ALL=C
   local old_ver old_rel
@@ -583,8 +583,8 @@ _rebuild_pkgrel() {
     return 0
   fi
   old_rel=$(_plain_value "$1" pkgrel) || return 1
-  if [[ ! "$old_rel" =~ ^[0-9]+$ ]]; then
-    log_err "Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has ${old_rel}"
+  if [[ ! "$old_rel" =~ ^[0-9]{1,18}$ ]]; then
+    log_err "Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has ${old_rel}"
     return 1
   fi
   echo "$((10#$old_rel + 1))"
@@ -795,19 +795,26 @@ _bumped_with_dash() {
   [[ "$new" == "$old" ]]
 }
 
-# Args: $1=AUR line, $2=prepared line, $3=old and $4=new version, $5=old and $6=new upstream
-#       version, $7=pkgver_dash or drop, $8=old and $9=new asset value, $10=arch names
-# Returns: 0 when the prepared line is the AUR line with the version and each asset value
-#          replaced, the parts between the asset values compared one by one
+# Set variable $1 to the part of line $2 before the first asset value $3 outside percent codes, as value 2 is no
+# part of %2F; fails without such a value. Asset values hold no %, so none of them crosses a masked code
+_before_asset() {
+  local before_asset_masked="${2//\%[[:xdigit:]][[:xdigit:]]/%%%}"
+  [[ "$before_asset_masked" == *"$3"* ]] || return 1
+  before_asset_masked="${before_asset_masked%%"$3"*}"
+  printf -v "$1" '%s' "${2:0:${#before_asset_masked}}"
+}
+
+# Succeeds when prepared line $2 is AUR line $1 with version $3 as $4 and each asset value $8 outside percent codes
+# as $9, compared part by part; $5 and $6 are the upstream versions, $7 pkgver_dash or drop, $10 arch names
 _bumped_line() {
-  local old="$1" new="$2" bumped
+  local old="$1" new="$2" bumped old_part new_part
   if [[ -n "${8:-}" ]]; then
-    while [[ "$old" == *"$8"* ]]; do
-      if [[ "$new" != *"$9"* ]] || ! _bumped_line "${old%%"$8"*}" "${new%%"$9"*}" "${@:3:5}" "" "" "${10:-}"; then
+    while _before_asset old_part "$old" "$8"; do
+      if ! _before_asset new_part "$new" "$9" || ! _bumped_line "$old_part" "$new_part" "${@:3:5}" "" "" "${10:-}"; then
         return 1
       fi
-      old="${old#*"$8"}"
-      new="${new#*"$9"}"
+      old="${old:${#old_part}+${#8}}"
+      new="${new:${#new_part}+${#9}}"
     done
   fi
   bumped=$(_bump_version "$old" "$3" "$4" "$5" "$6" "${10:-}") || return 1
@@ -866,24 +873,31 @@ _bumped_any_rel() {
   fi
 }
 
-# Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
-# as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
-_holds_old_commit() {
-  local LC_ALL=C old new text="" rest="$1" code char re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
-  [[ "$2" =~ $re ]] || return 1
-  old="${BASH_REMATCH[3]}"
-  [[ "$3" =~ $re ]] || return 1
-  new="${BASH_REMATCH[3]}"
-  [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
-  # The id in %40abc1234 follows @, not the digit 0
+# Print line $1 with each percent code as the character it stands for, read as _chars_before reads it
+_percent_decoded() {
+  local LC_ALL=C text="" rest="$1" code char
   while [[ "$rest" =~ %[[:xdigit:]][[:xdigit:]] ]]; do
     code="${BASH_REMATCH[0]}"
     _chars_before char "$code"
     text+="${rest%%"$code"*}${char: -1}"
     rest="${rest#*"$code"}"
   done
+  printf '%s\n' "$text$rest"
+}
+
+# Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
+# as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
+_holds_old_commit() {
+  local LC_ALL=C old new text re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
+  [[ "$2" =~ $re ]] || return 1
+  old="${BASH_REMATCH[3]}"
+  [[ "$3" =~ $re ]] || return 1
+  new="${BASH_REMATCH[3]}"
+  [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
+  # The id in %40abc1234 follows @, not the digit 0
+  text=$(_percent_decoded "$1")
   re="(^|[^0-9A-Za-z])g?${old}[0-9a-f]{0,$((40 - ${#old}))}([^0-9A-Za-z]|\$)"
-  [[ "$text$rest" =~ $re ]]
+  [[ "$text" =~ $re ]]
 }
 
 # Succeeds when line $1 holds the commit of old version $2 or a form of it that the check of a line moves to version
@@ -891,8 +905,8 @@ _holds_old_commit() {
 _moves_version() {
   local text line bumped
   local -a texts=("$1")
-  # The % of ${file%24.04} and of sed s%24.04%x% starts no code
-  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }")
+  # The % of ${file%24.04} and of sed s%24.04%x% starts no code, and 28%2B22 holds version 28+22
+  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }" "$(_percent_decoded "$1")")
   for text in "${texts[@]}"; do
     line="$text"
     [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
@@ -902,7 +916,10 @@ _moves_version() {
     fi
     ! _holds_old_commit "$text" "$2" "$3" || return 0
   done
-  [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
+  [[ -n "$7" && "$7" != "$8" ]] || return 1
+  # Codes hold two digits, so longer values count anywhere, as 120-1 in ${file%120-1} and ${file%b120-1}
+  ((${#7} < 3)) || [[ "$1" != *"$7"* ]] || return 0
+  _before_asset line "$1" "$7" || _before_asset line "${texts[-1]}" "$7"
 }
 
 # Print line $1 without each copy of value $2 that stands whole: after the start, a quote, a blank, ( or =,

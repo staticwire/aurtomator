@@ -189,7 +189,8 @@ moved_issue_body() {
       ;;
   esac
   next=$version
-  [[ ! "$rel" =~ ^[0-9]+$ ]] || next="$version-$((10#$rel + 1))"
+  # _rebuild_pkgrel refuses a longer pkgrel
+  [[ ! "$rel" =~ ^[0-9]{1,18}$ ]] || next="$version-$((10#$rel + 1))"
   block="accept_moved:"$'\n'"  commit: $commit"
   source_assets=""
   if [[ -n "$assets" && "$kind" != assets ]]; then
@@ -208,7 +209,7 @@ moved_issue_body() {
     "$next" "$from" "$pkg" "${GITHUB_REPOSITORY:?}" "$3" "$pkg" "$block")
   [[ -n "$commit" ]] || close="The run read no commit of the tag, so this issue cannot name the \`accept_moved\` that publishes \`$next\`."
   if [[ "$next" == "$version" ]]; then
-    close="Rebuilds need an integer \`pkgrel\`, and the AUR has \`$version-$rel\`. Push a \`PKGBUILD\` with the upstream checksums and an integer \`pkgrel\` to the AUR by hand."
+    close="Rebuilds need an integer \`pkgrel\` of at most 18 digits, and the AUR has \`$version-$rel\`. Push a \`PKGBUILD\` with the upstream checksums and such a \`pkgrel\` to the AUR by hand."
     foot="The run that finds the upstream checksums in the AUR closes this issue."
   fi
   # shellcheck disable=SC2016

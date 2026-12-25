@@ -11685,6 +11685,29 @@ current_asset: '7'"
   [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/demo-1.0.0-8-aarch64.tar.gz\nhttps://example.com/demo-1.0.0-8-x86_64.tar.gz' ]
 }
 
+# Asset 2 stands in the slash of team%2Farm too
+@test "check-arch: keeps percent codes that hold the old asset value" {
+  create_test_package arch-demo github-release "upstream:
+  project: owner/repo
+  asset_regex: '^demo-[0-9.]+-([0-9]+)-x86_64\\.tar\\.gz\$'
+  asset_var: _build
+current: 1.0.0
+current_asset: '2'"
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=arch-demo' 'pkgver=1.0.0' 'pkgrel=1' '_build=2' "arch=('x86_64' 'aarch64')" \
+    'source_x86_64=("https://example.com/x64/demo-${pkgver}-${_build}.tar.gz")' \
+    'source_aarch64=("https://example.com/team%2Farm/demo-${pkgver}-${_build}.tar.gz")' >"$TEST_TMPDIR/PKGBUILD"
+  printf '%s\n' 'pkgbase = arch-demo' $'\tpkgver = 1.0.0' $'\tpkgrel = 1' $'\tarch = x86_64' $'\tarch = aarch64' \
+    $'\tsource_x86_64 = https://example.com/x64/demo-1.0.0-2.tar.gz' \
+    $'\tsource_aarch64 = https://example.com/team%2Farm/demo-1.0.0-2.tar.gz' '' 'pkgname = arch-demo' >"$TEST_TMPDIR/.SRCINFO"
+  make_aur_remote arch-demo "$TEST_TMPDIR/PKGBUILD" "$TEST_TMPDIR/.SRCINFO"
+  mock_heads
+  echo 'https://example.com/team%3Farm/demo-1.1.0-3.tar.gz' >"$TEST_TMPDIR/missing"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" arch-demo 1.1.0 --asset 3
+  [ "$(sort "$TEST_TMPDIR/heads.log")" = $'https://example.com/team%2Farm/demo-1.1.0-3.tar.gz\nhttps://example.com/x64/demo-1.1.0-3.tar.gz' ]
+  [ "$status" -eq 0 ]
+}
+
 @test "check-arch: asks nothing when a URL holds the version with dashes that pkgver_dash does not write" {
   create_test_package arch-demo github-release "upstream:
   project: owner/repo

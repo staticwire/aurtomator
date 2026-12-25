@@ -1574,6 +1574,29 @@ current: '6.00.3091'"
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+# %2B is the code of +, so jdk-28%2B22 names version 28+22
+@test "update-pkg: refuses a source that holds the old version with a percent code as text" {
+  create_test_package "demo" "github-release" "upstream:
+  project: owner/repo
+current: '28+22'"
+  # shellcheck disable=SC2016
+  write_pkgbuild_from "$OLD" '# Demo' 'pkgver=28+22' \
+    'https://example.com/demo-${pkgver/+/_}.tar.gz" "https://example.com/jdk-28%2B22/jmods.tar.gz'
+  sed -i "s/^sha256sums=.*/sha256sums=('$H1' '$H2')/" "$OLD"
+  local held="https://example.com/jdk-28%2B22/jmods.tar.gz"
+  write_srcinfo_sources "$TEST_TMPDIR/old.SRCINFO" 28+22 "https://example.com/demo-28_22.tar.gz" "$H1" "$held" "$H2"
+  write_srcinfo_sources "$TEST_TMPDIR/new.SRCINFO" 28+23 "https://example.com/demo-28_23.tar.gz" "$H3" "$held" "$H2"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  mock_source_tools
+  printf '#!/usr/bin/env bash\nsed -i s/%s/%s/ PKGBUILD\n' "$H1" "$H3" >"$MOCK_DIR/updpkgsums"
+
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 28+23
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"holds the old version in a line the update keeps"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
 @test "update-pkg: refuses a line that keeps the old version the PKGBUILD derives" {
   create_test_package "demo" "github-release" "upstream:
   project: owner/repo
@@ -2107,6 +2130,156 @@ current: '1.0.0'"
   run publish_pkg demo 1.1.0 "$PREPARED"
   [ "$status" -eq 4 ]
   [ "$(pkg_get "$yml" '[.current, has("accept_moved"), has("current_source")] | join(" ")')" = "1.1.0 false false" ]
+}
+
+# Helper: an own push of asset value V246_3 at the version of current, on 2026-12-10 and over a commit of Jane Doe,
+# whose YAML commit was lost; sets OTHER to that commit
+setup_lost_asset_push() {
+  local work="$TEST_TMPDIR/aur-work-demo" yml="$TEST_TMPDIR/packages/demo.yml"
+  setup_asset_package 2.4.6 "$V246_2" 1 2.4.6 "$V246_3" 2
+  yq -i '.last_updated = "2001-01-01"' "$yml"
+  others_under_push "$work"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/first" >/dev/null 2>&1
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3" >/dev/null 2>&1
+  [ "$(pkg_get "$yml" .current_asset)" = "$V246_3" ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+}
+
+# Helper: an own commit and a commit of Jane Doe on it in AUR work copy $1; sets OTHER to the second one
+others_under_push() {
+  git -C "$1" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$1" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$1" push -q "$AUR_REMOTE" master
+  OTHER=$(git -C "$1" rev-parse HEAD)
+}
+
+# The cooldown of the next version counts from the day of the lost push
+@test "publish-pkg: writes the day of an own asset push to last_updated on the sync of its lost YAML commit" {
+  setup_lost_asset_push
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2026-12-10" ]
+}
+
+# YAML files without current_asset get it with no report of a push
+@test "publish-pkg: reports no push for a YAML without current_asset" {
+  setup_lost_asset_push
+  yq -i 'del(.current_asset)' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3"
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2001-01-01" ]
+}
+
+@test "check-all --publish: reports an own asset push whose YAML commit was lost, with the commits of others under it" {
+  setup_lost_asset_push
+  yq -i '.upstream.asset_regex = "^demo_(.+)_amd64\.deb$"' "$TEST_TMPDIR/packages/demo.yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out/prepared"
+  [ "$status" -eq 2 ]
+  hand_aur_log "$TEST_TMPDIR/out/prepared/demo"
+  checked_status demo "new_build: 2.4.6"
+  printf 'demo\t%s\n' "$V246_3" >"$TEST_TMPDIR/.status/_assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/demo")" = "rebuilt: 2.4.6" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "demo"$'\t'"2.4.6-2"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(cat "$TEST_TMPDIR/.status/_synced")" = "demo"$'\t'"2026-12-10T12:00:00Z" ]
+}
+
+@test "publish-pkg: a retry on its own asset push writes the day of that push to last_updated" {
+  setup_lost_asset_push
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3"
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current_asset, .last_updated] | join(" ")')" = "$V246_3 2026-12-10" ]
+}
+
+@test "check-all --publish: reports an own push that put an arch back and lost its YAML commit, with the commits of others under it" {
+  local pkg=jdk-temurin-ea-bin yml="$TEST_TMPDIR/packages/jdk-temurin-ea-bin.yml"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  others_under_push "$TEST_TMPDIR/aur-work-$pkg"
+  yq -i '.last_updated = "2001-01-01"' "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  prepare_arch 28+23 ""
+  run publish_pkg "$pkg" 28+23 "$PREPARED" --arch-out ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" "$pkg" 28+23 --arch-out "" --prepare "$TEST_TMPDIR/next/prepared"
+  [ "$status" -eq 2 ]
+  hand_aur_log "$TEST_TMPDIR/next/prepared/$pkg"
+  checked_status "$pkg" "arch_back: 28+23 aarch64"
+  printf '%s\t28+23\t\t\n' "$pkg" >"$TEST_TMPDIR/.status/_arches"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/next"
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$yml" '[has("arch_out"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+  [ "$(cat "$TEST_TMPDIR/.status/$pkg")" = "arch_added: 28+23 aarch64" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "$pkg"$'\t'"28+23-1"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+@test "publish-pkg: reports no push while the arch of arch_out stays out at an own head" {
+  local pkg=jdk-temurin-ea-bin work="$TEST_TMPDIR/aur-work-jdk-temurin-ea-bin"
+  setup_arch_prepare x86_64 powerpc64le riscv64
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" "$pkg" 28+23 --arch-out aarch64 --prepare "$TEST_TMPDIR/next"
+  [ "$status" -eq 2 ]
+  run publish_pkg "$pkg" 28+23 "$TEST_TMPDIR/next/$pkg" --arch-out aarch64
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/$pkg.yml" '.arch_out | has("aarch64")')" = true ]
+}
+
+# Helper: publish an accepted move whose checksums the AUR holds under an own head; accept_moved.aur names
+# that head with $1=head and is missing otherwise
+publish_moved_at_own_head() {
+  local c yml="$TEST_TMPDIR/packages/demo.yml" work="$TEST_TMPDIR/aur-work-demo"
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 2
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "release from github-tag"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  yq -i ".accept_moved = {\"commit\": \"$c\"} | .last_updated = \"2001-01-01\"" "$yml"
+  [[ "$1" != head ]] || MOVED=$(git -C "$work" rev-parse HEAD) yq -i '.accept_moved.aur = strenv(MOVED)' "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+}
+
+@test "publish-pkg --rebuild: reports no push at the own head that accept_moved names" {
+  publish_moved_at_own_head head
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+}
+
+@test "publish-pkg --rebuild: reports no push at an own head when accept_moved names none" {
+  publish_moved_at_own_head none
+  [ "$status" -eq 2 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2001-01-01" ]
+}
+
+# Rebuilds with checksums other than SKIP find their own files on the AUR
+@test "publish-pkg --rebuild: reports the own rebuild whose files the AUR holds and whose YAML commit was lost" {
+  local c yml="$TEST_TMPDIR/packages/demo.yml"
+  c=$(printf 'c%.0s' {1..40})
+  setup_asset_package 2.4.6 "$V246_3" 2 2.4.6 "$V246_3" 3 moved
+  others_under_push "$TEST_TMPDIR/aur-work-demo"
+  MOVED="$OTHER" yq -i ".accept_moved = {\"commit\": \"$c\", \"aur\": strenv(MOVED)} | .last_updated = \"2001-01-01\"" "$yml"
+  cp "$yml" "$TEST_TMPDIR/yml.before"
+  "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/first" >/dev/null 2>&1
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 run publish_pkg demo 2.4.6 "$TEST_TMPDIR/first/demo" --asset "$V246_3" \
+    --rebuild --source "$c" ""
+  [ "$status" -eq 0 ]
+  cp "$TEST_TMPDIR/yml.before" "$yml"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --rebuild --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 2 ]
+  run publish_pkg demo 2.4.6 "$TEST_TMPDIR/out/demo" --asset "$V246_3" --rebuild --source "$c" ""
+  [ "$status" -eq 4 ]
+  [ "$(pkg_get "$yml" '[has("accept_moved"), .last_updated] | join(" ")')" = "false 2026-12-10" ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/others")" = "2.4.6-3"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
 }
 
 @test "publish-pkg: pushes nothing when yq fails on current" {
@@ -3729,6 +3902,21 @@ use_skip_source() {
   [ "$(cat "$TEST_TMPDIR/note")" = "git+https://example.com/demo.git#tag=v1.1.0" ]
 }
 
+@test "verify-pkg: fetches a git source with a checksum and a SKIP once" {
+  setup_verify
+  make_upstream
+  local work="$TEST_TMPDIR/aur-work-demo" dir
+  for dir in "$work" "$PREPARED"; do
+    sed -i "s/^sha256sums=/b2sums=('SKIP' 'SKIP')\n&/" "$dir/PKGBUILD"
+    sed -i "0,/^\tsha256sums = /s//\tb2sums = SKIP\n\tb2sums = SKIP\n&/" "$dir/.SRCINFO"
+  done
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/git-fetch-args")" -eq 1 ]
+}
+
 @test "verify-pkg: refuses a SKIP git source at a tag over http" {
   setup_verify
   use_skip_source "demo::git+http://example.com/demo.git#tag=vVER"
@@ -4623,7 +4811,7 @@ setup_lost_asset() {
   setup_publish
   yq -i '.upstream.asset_var = "_build" | .current_asset = "1"' "$TEST_TMPDIR/packages/demo.yml"
   write_pkgbuild "$work/PKGBUILD" 1.1.0 1 "sha256sums=('$H3' '$H4')"
-  printf '_build=%s\n' "$1" >>"$work/PKGBUILD"
+  sed -i "/^pkgrel=/a _build=$1" "$work/PKGBUILD"
   write_srcinfo "$work/.SRCINFO" 1.1.0 1 "$H3" "$H4"
   git -C "$work" add PKGBUILD .SRCINFO
   git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
@@ -4631,7 +4819,7 @@ setup_lost_asset() {
   git -C "$work" push -q "$AUR_REMOTE" master
   git -C "$AUR_REMOTE" rev-parse HEAD >"$PREPARED/base"
   write_pkgbuild "$PREPARED/PKGBUILD" 1.2.0 1 "sha256sums=('$H1' '$H2')"
-  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  sed -i '/^pkgrel=/a _build=2' "$PREPARED/PKGBUILD"
   write_srcinfo "$PREPARED/.SRCINFO" 1.2.0 1 "$H1" "$H2"
 }
 
@@ -4712,6 +4900,61 @@ stale_srcinfo_head() {
   write_srcinfo "$PREPARED/.SRCINFO" 1.1.0 2 "$H3" "$H4"
   run publish_pkg demo 1.1.0 "$PREPARED" --asset 2
   [ "$status" -eq 5 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
+}
+
+# The next version waits for the cooldown of the lost push, and the commits of others under it get their notice
+@test "check-all --publish: takes an own asset push whose YAML commit was lost and pushes no newer version over it" {
+  local yml="$TEST_TMPDIR/packages/demo.yml" head old_sum
+  setup_lost_asset_push
+  yq -i '.cooldown_days = 30 | .upstream.asset_regex = "^demo_(.+)_amd64\.deb$"' "$yml"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  old_sum=$NEW_SUM
+  NEW_SUM=$(printf 'source of %s\n' "https://example.com/download/v2.5.0-rc1/demo_${V250}_amd64.deb" | sha256sum | cut -d' ' -f1)
+  write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 2.5.0rc1 1 "$V250" "$NEW_SUM"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  printf '#!/usr/bin/env bash\nsed -i s/%s/%s/ PKGBUILD\n' "$old_sum" "$NEW_SUM" >"$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250" --prepare "$TEST_TMPDIR/out/prepared"
+  [ "$status" -eq 0 ]
+  hand_aur_log "$TEST_TMPDIR/out/prepared/demo"
+  checked_status demo "new_version: 2.5.0rc1"
+  printf 'demo\t%s\n' "$V250" >"$TEST_TMPDIR/.status/_assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ "$(pkg_get "$yml" '[.current, .current_asset, .last_updated] | join(" ")')" = "2.4.6 $V246_3 2026-12-10" ]
+  [ "$(cat "$TEST_TMPDIR/.status/demo")" = "rebuilt: 2.4.6" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "demo"$'\t'"2.4.6-2"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+# The YAML names the version of that head, so an allowed downgrade below it waits for the lost push too
+@test "publish-pkg: pushes the update over an own push at current when the YAML has no current_asset" {
+  setup_lost_asset b1
+  yq -i '.current = "1.1.0" | del(.current_asset)' "$TEST_TMPDIR/packages/demo.yml"
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 0 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.2.0 2" ]
+}
+
+@test "publish-pkg: takes no asset value with a blank from an own push at current" {
+  setup_lost_asset "'a b'"
+  yq -i '.current = "1.1.0"' "$TEST_TMPDIR/packages/demo.yml"
+  run publish_pkg demo 1.2.0 "$PREPARED" --asset 2
+  [ "$status" -eq 1 ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 1" ]
+}
+
+@test "publish-pkg: takes the asset value of a lost push at current before a downgrade" {
+  local head
+  setup_lost_asset 7
+  yq -i '.current = "1.1.0" | .allow_downgrade = true' "$TEST_TMPDIR/packages/demo.yml"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.0.0 1 "$H1" "$H2"
+  run publish_pkg demo 1.0.0 "$PREPARED" --asset 2
+  [ "$status" -eq 5 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
 }
 
@@ -5214,6 +5457,94 @@ stale_srcinfo_head() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"'--arch-out' must name arches other than 'x86_64', separated by single spaces: 'x86_64'"* ]]
   [ ! -s "$TEST_TMPDIR/downloads.log" ]
+}
+
+# Helper: write demo at version $4 with asset value $5 and arches $3 to PKGBUILD $1 and .SRCINFO $2; the
+# code %2F of its aarch64 source stands in url= with $6=url, and in the source line otherwise
+write_code_files() {
+  local arch src sum base="https://example.org/team%2Farm" url="https://example.org"
+  local ref="$base"
+  local -a arches sums=() lines=()
+  read -ra arches <<<"$3"
+  # shellcheck disable=SC2016
+  [[ "$6" != url ]] || url="$base" ref='$url'
+  for arch in "${arches[@]}"; do
+    src="https://example.org/x64/b$5/demo-$4.tar.gz"
+    [[ "$arch" != aarch64 ]] || src="$base/b$5/demo-$4.tar.gz"
+    sum=$(printf 'source of %s\n' "$src" | sha256sum | cut -d' ' -f1)
+    sums+=("sha256sums_$arch=('$sum')")
+    lines+=($'\t'"source_$arch = $src" $'\t'"sha256sums_$arch = $sum")
+  done
+  # shellcheck disable=SC2016
+  printf '%s\n' 'pkgname=demo' "pkgver=$4" 'pkgrel=1' "_b=$5" "arch=($3)" "url=\"$url\"" \
+    'source_x86_64=("https://example.org/x64/b${_b}/demo-${pkgver}.tar.gz")' \
+    "source_aarch64=(\"$ref"'/b${_b}/demo-${pkgver}.tar.gz")' "${sums[@]}" 'package() {' '  :' '}' >"$1"
+  {
+    printf '%s\n' 'pkgbase = demo' $'\tpkgver = '"$4" $'\tpkgrel = 1' $'\turl = '"$url"
+    printf '\tarch = %s\n' "${arches[@]}"
+    printf '%s\n' "${lines[@]}" '' 'pkgname = demo'
+  } >"$2"
+}
+
+# Helper: update demo from 1.0 with asset value 2 to 1.1 with asset value 3, from the check of the arches to
+# the push, with its code where $1 of write_code_files says; with $2=out, aarch64 is in arch_out
+update_with_code() {
+  local srcinfo work="$TEST_TMPDIR/aur-work-demo" out="$TEST_TMPDIR/out/demo"
+  create_test_package demo github-tag "upstream:
+  project: owner/repo
+  asset_regex: '^x_(.+)\$'
+  asset_var: _b
+current: '1.0'
+current_asset: '2'"
+  write_code_files "$OLD" "$TEST_TMPDIR/old.SRCINFO" "x86_64 aarch64" 1.0 2 "$1"
+  make_aur_remote demo "$OLD" "$TEST_TMPDIR/old.SRCINFO"
+  if [[ "${2:-}" == out ]]; then
+    COMMIT="$AUR_BASE" yq -i '.arch_out.aarch64 = strenv(COMMIT)' "$TEST_TMPDIR/packages/demo.yml"
+    write_code_files "$work/PKGBUILD" "$work/.SRCINFO" x86_64 1.0 2 "$1"
+    git -C "$work" -c user.name=aur -c user.email=aur@example.invalid -c commit.gpgsign=false commit -qam out
+    git -C "$work" push -q "$AUR_REMOTE" master
+  fi
+
+  mock_heads
+  echo 'https://example.org/team%3Farm/b3/demo-1.1.tar.gz' >"$TEST_TMPDIR/missing"
+  run --separate-stderr "$TEST_TMPDIR/scripts/check-arch.sh" demo 1.1 --asset 3
+  [ "$status" -eq 0 ]
+  [ -z "${output%%$'\n'*}" ]
+
+  write_code_files "$NEW" "$TEST_TMPDIR/new.SRCINFO" "x86_64 aarch64" 1.1 3 "$1"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  printf '#!/usr/bin/env bash\ncat %q >PKGBUILD\n' "$NEW" >"$MOCK_DIR/updpkgsums"
+  chmod +x "$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1 --asset 3 --arch-out "" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  mock_downloads
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1 "$out" --asset 3 --arch-out ""
+  echo "$output"
+  [ "$status" -eq 0 ]
+  run publish_pkg demo 1.1 "$out" --asset 3 --arch-out ""
+  echo "$output"
+  [ "$status" -eq 0 ]
+
+  grep -qxF 'arch=(x86_64 aarch64)' < <(git -C "$AUR_REMOTE" show HEAD:PKGBUILD)
+  srcinfo=$(git -C "$AUR_REMOTE" show HEAD:.SRCINFO)
+  [[ "$srcinfo" == *$'\tsource_x86_64 = https://example.org/x64/b3/demo-1.1.tar.gz\n'* ]]
+  [[ "$srcinfo" == *$'\tsource_aarch64 = https://example.org/team%2Farm/b3/demo-1.1.tar.gz\n'* ]]
+}
+
+@test "publish-pkg: pushes an asset update whose source line holds the old value in a percent code" {
+  update_with_code source
+}
+
+@test "publish-pkg: pushes an asset update whose url= holds the old value in a percent code" {
+  update_with_code url
+}
+
+@test "publish-pkg: puts an arch back whose source line holds the old asset value in a percent code" {
+  update_with_code source out
+}
+
+@test "publish-pkg: puts an arch back whose url= holds the old asset value in a percent code" {
+  update_with_code url out
 }
 
 @test "verify-pkg: downloads the archive of an arch that comes back" {
@@ -8321,6 +8652,13 @@ EOF
   [[ "$output" == *'`0.16.0-1.1`'*'<!-- aur: '* && "$output" != *accept_moved* && "$output" != *'removes the lines'* ]]
 }
 
+@test "moved_issue_body: gives no accept_moved lines for a pkgrel past 64 bits" {
+  moved_statuses 18446744073709551616 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`0.16.0-18446744073709551616`'* && "$output" != *accept_moved* ]]
+}
+
 # === others_issue_body ===
 
 # aur_others keeps the newest 1000 commits
@@ -11285,6 +11623,23 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "check_prepared_srcinfo: stops at a line that holds the old version or asset value in percent codes" {
+  local text old_asset
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 2.0+1 "source = https://example.com/demo-2.0+1.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 2.0+2 "source = https://example.com/demo-2.0+2.tar.gz"
+  for text in _tag=v2.0%2B1 _tag=v2.0%2b1 _tag=v2%2E0%2B1 _file=demo%2Da1.tar.gz; do
+    echo "$text"
+    old_asset=""
+    [[ "$text" != _file=* ]] || old_asset=demo-a1
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0+2 "" "" 1 "$old_asset" "${old_asset:+demo-a2}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+  # Other versions in percent codes stay
+  run check_prepared_srcinfo "_tag=v2.0%2B12" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.0+2
+  [ "$status" -eq 0 ]
+}
+
 # Sources that hold the old version as text download the old file at every update
 @test "check_prepared_srcinfo: stops at a source of the PKGBUILD that holds the old version" {
   # shellcheck disable=SC2016
@@ -12313,6 +12668,17 @@ write_asset_srcinfo() {
   [ "$status" -eq 1 ]
 }
 
+@test "_bumped_line: keeps percent codes that hold the old asset value" {
+  local old='https://example.org/team%2Farm/b2/x'
+  run _bumped_line "$old" 'https://example.org/team%2Farm/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 0 ]
+  run _bumped_line "$old" 'https://example.org/team%3Farm/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 1 ]
+  # The value stands in the text of team2 too
+  run _bumped_line 'https://example.org/team2/b2/x' 'https://example.org/team2/b3/x' 1.0 1.0 "" "" "" 2 3
+  [ "$status" -eq 1 ]
+}
+
 @test "check_prepared_pkgbuild: accepts the asset value of the check run" {
   write_asset_pkgbuild "$OLD" 2.4.6 "$V246_3" 1 "$H1"
   write_asset_pkgbuild "$NEW" 2.5.0rc1 "$V250" 1 "$H2"
@@ -12374,6 +12740,35 @@ write_asset_srcinfo() {
   write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 2.5.0 1 "$V250" "$H2"
   run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 2.5.0 "" "" 1 "$V246_3" "$V250"
   [ "$status" -eq 0 ]
+}
+
+# The update keeps %2F, while the character of %32 is the value itself
+@test "check_prepared_srcinfo: finds the old asset value in text and in the character of a percent code" {
+  local text
+  write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0 1 2 "$H1"
+  write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1 1 3 "$H3"
+  run check_prepared_srcinfo "_dir=team%2Farm" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 2 3
+  [ "$status" -eq 0 ]
+  for text in _dir=team2 _dir=team%32 _dir=team%2F2; do
+    echo "$text"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 2 3
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+}
+
+# The % of bash and of sed stands there, so %12 and %b1 are no codes
+@test "check_prepared_srcinfo: stops at a line that holds the old asset value after a plain %" {
+  local text
+  write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0 1 120-1 "$H1"
+  write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1 1 121-1 "$H3"
+  # shellcheck disable=SC2016
+  for text in '_dir=${_file%120-1.tar.gz}' '_dir=${_file%b120-1.tar.gz}' "sed -i 's%120-1%x%' build.txt"; do
+    echo "$text"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 120-1 121-1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
 }
 
 @test "check_prepared_srcinfo: rejects a source with another asset value" {
@@ -12560,7 +12955,7 @@ write_asset_dirs() {
   write_asset_dirs 2.4.6 "$V246_2" 1.1 2.4.6 "$V246_3" 2
   run check_prepared_files "$TEST_TMPDIR/aur" "$TEST_TMPDIR/prepared" 2.4.6 drop "" _deb "$V246_3"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has 1.1"* ]]
+  [[ "$output" == *"Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has 1.1"* ]]
 }
 
 # Helper: the AUR at <old pkgver>, <old _deb> and <old pkgrel> of the package of write_asset_pkgbuild,
@@ -12682,6 +13077,24 @@ pkgver_dash: ''"
   [ "$status" -eq 1 ]
 }
 
+# Bash arithmetic wraps past 64 bits, so the rebuild would go out below the AUR pkgrel
+@test "update-pkg --prepare: refuses a rebuild of a pkgrel past 64 bits" {
+  setup_asset_package 2.4.6 "$V246_2" 18446744073709551616 2.4.6 "$V246_3" 1
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "_rebuild_pkgrel: raises a pkgrel of 18 digits and refuses a longer one" {
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=999999999999999999' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = 1000000000000000000 ]
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=9223372036854775807' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 1 ]
+}
+
 @test "update-pkg --rebuild: takes pkgrel 1 for a version the AUR lacks, and refuses a pkgrel that is no integer" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo"
@@ -12692,7 +13105,7 @@ pkgver_dash: ''"
   mock_source_tools
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has 2.1"* ]]
+  [[ "$output" == *"Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has 2.1"* ]]
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   grep -qx 'pkgrel=1' "$TEST_TMPDIR/out/demo/PKGBUILD"
@@ -12846,7 +13259,7 @@ publish_skip_rebuild() {
   c=$(printf 'c%.0s' {1..40})
   setup_skip_rebuild
   publish_skip_rebuild --rebuild --source "$c" ""
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
@@ -12857,8 +13270,28 @@ publish_skip_rebuild() {
   GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 setup_skip_rebuild
   yq -i '.last_updated = "2001-01-01"' "$TEST_TMPDIR/packages/demo.yml"
   publish_skip_rebuild --rebuild
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = 2026-12-10 ]
+}
+
+@test "publish-pkg --rebuild: lists the commits of others under the own rebuild whose YAML commit was lost" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_skip_move
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-tag"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  MOVED="$other" yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  set_aur_work 1.0.0 3
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 push_aur_work aurtomator "1.0.0-3 release from github-tag"
+  publish_skip_rebuild --rebuild
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("accept_moved")')" = false ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/others")" = "1.0.0-3"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/synced")" = 2026-12-10T12:00:00Z ]
+  [ "$status" -eq 4 ]
 }
 
 @test "publish-pkg --rebuild: failed writes on the own rebuild leave the YAML unchanged" {
@@ -12878,7 +13311,7 @@ publish_skip_rebuild() {
 @test "publish-pkg --rebuild: takes the rebuild of the author that GIT_AUTHOR_NAME names" {
   setup_skip_rebuild "Jane Doe"
   GIT_AUTHOR_NAME="Jane Doe" publish_skip_rebuild --rebuild
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
 }
 

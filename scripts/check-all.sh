@@ -1545,13 +1545,15 @@ run_package() {
       record_synced "$pkg_name"
       ;;
     publish:5)
-      # Exit code 5: the YAML took an own push of another version, whose notice and event come from the status of
-      # that push, and the next run checks this one again
+      # Exit code 5: the YAML took an own push of another version or asset value, whose notice and event come from
+      # the status of that push, and the next run checks this one again
       synced=$(pkg_get "$pkg_file" '.current // ""')
       cmp=0
       [[ -z "$current" ]] || cmp=$(vercmp "$synced" "$current")
       if ((cmp < 0)); then
         echo "downgrade: $synced" >"${STATUS_DIR}/${pkg_name}"
+      elif [[ "$synced" == "$current" ]]; then
+        echo "rebuilt: $synced" >"${STATUS_DIR}/${pkg_name}"
       else
         echo "updated: $synced" >"${STATUS_DIR}/${pkg_name}"
       fi
