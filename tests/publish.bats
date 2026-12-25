@@ -10878,6 +10878,36 @@ write_srcinfo_line() {
   [ "$output" = "demo.1" ]
 }
 
+@test "check_prepared_srcinfo: accepts the version after a percent code" {
+  local base="source = https://example.com/%40demo%2Fcli%40"
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.3.51 "${base}0.3.51/demo.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.3.52 "${base}0.3.52/demo.tar.gz"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0.3.52
+  [ "$status" -eq 0 ]
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.3.52 "${base}0.3.51/demo.tar.gz"
+  run check_prepared_srcinfo "" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 0.3.52
+  [ "$status" -eq 1 ]
+}
+
+@test "_bump_version: reads a percent code as the character it stands for" {
+  local line old new want
+  while read -r line old new want; do
+    echo "$line"
+    run _bump_version "$line" "$old" "$new"
+    [ "$output" = "$want" ]
+  done <<'EOF'
+cli%400.3.51/x 0.3.51 0.3.52 cli%400.3.52/x
+cli%2F0.3.51/x 0.3.51 0.3.52 cli%2F0.3.52/x
+cli%310.3.51/x 0.3.51 0.3.52 cli%310.3.51/x
+cli%2E0.3.51/x 0.3.51 0.3.52 cli%2E0.3.52/x
+cli1%2E0.3.51/x 0.3.51 0.3.52 cli1%2E0.3.51/x
+a%E2%80%930.3.51/x 0.3.51 0.3.52 a%E2%80%930.3.52/x
+100%0.3.51 0.3.51 0.3.52 100%0.3.52
+%40demo%4040/x 40 41 %40demo%4041/x
+demo%2Fv2/x 2 3 demo%2Fv3/x
+EOF
+}
+
 @test "check_prepared_srcinfo: accepts the version cut at the first plus sign" {
   write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 0.13.0+dev+1853+g6edb38ca98 "provides = neovim=0.13.0"
   write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 0.14.0+dev+5+gabcdef0 "provides = neovim=0.14.0"

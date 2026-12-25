@@ -590,13 +590,31 @@ _rebuild_pkgrel() {
   echo "$((10#$old_rel + 1))"
 }
 
-# Replace the old version in line $1 by the new one, also in the forms _ for . and +, the commit
-# hash after the last +, before the first +, and without the last component while a dot stays;
-# longest first, never inside a number, and a hash never inside a word
+# Set variable $1 to the last two characters of text $2, where a percent code is the character it stands for;
+# control characters, bytes past ASCII and places before the start of the text count as spaces
+_chars_before() {
+  local -n chars_before_out=$1
+  local chars_before_text="$2" chars_before_char
+  chars_before_out=""
+  for _ in 1 2; do
+    chars_before_char=" "
+    if [[ "$chars_before_text" == *%[[:xdigit:]][[:xdigit:]] ]]; then
+      [[ "${chars_before_text: -2}" != [2-7]? ]] || printf -v chars_before_char '%b' "\\x${chars_before_text: -2}"
+      chars_before_text="${chars_before_text%???}"
+    elif [[ -n "$chars_before_text" ]]; then
+      chars_before_char="${chars_before_text: -1}"
+      chars_before_text="${chars_before_text%?}"
+    fi
+    chars_before_out="$chars_before_char$chars_before_out"
+  done
+}
+
+# Replace the old version in line $1, also with _ for . and +, as the commit hash after the last +, cut at the first +
+# and without its last component while a dot stays: longest first, never in a number or percent code, no hash in a word
 # Args: $1=line, $2=old version, $3=new version, $4=old upstream version, $5=new upstream version,
 #       $6=arch names, which stay as they are, separated by spaces
 _bump_version() {
-  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept before after
+  local rest="$1" old="$2" new="$3" out="" i matched word kept before after
   local short=-1 hash=-1 hash_re='^g?[0-9a-f]{7,40}$'
   if [[ -z "$old" ]]; then
     printf '%s\n' "$rest"
@@ -633,8 +651,6 @@ _bump_version() {
     news+=("$5")
   fi
 
-  # lead is the line after a space, so its character at the length of the
-  # part already read is the one before rest
   while [[ -n "$rest" ]]; do
     # The longest arch name that starts here stays as it is, so x86_64 keeps the 64 of version 64
     kept=""
@@ -648,22 +664,28 @@ _bump_version() {
       rest="${rest:${#kept}}"
       continue
     fi
+    # Version 2 is no part of %2F
+    if [[ "$rest" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+      out+="${rest:0:3}"
+      rest="${rest:3}"
+      continue
+    fi
     matched=false
-    before="${lead:${#1}-${#rest}:1}"
     for i in "${!olds[@]}"; do
       # Empty forms, as before the + of +1, would match at every position and never move on
       [[ -n "${olds[$i]}" && "$rest" == "${olds[$i]}"* ]] || continue
+      _chars_before before "${1:0:${#1}-${#rest}}"
       after="${rest:${#olds[$i]}:2}"
       # Tags put a dot before a hash, as v1.0-dev.ce29402 does; the version without its last
       # component before a dot and a digit is part of another, as in dep-1.2.9
       if ((i == hash)); then
-        [[ "$before" != [0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
-      elif [[ "$before" == [0-9] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
+        [[ "$before" != ?[0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
+      elif [[ "$before" == ?[0-9] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
         continue
-      elif [[ "$before" == . ]]; then
+      elif [[ "$before" == ?. ]]; then
         # Names can join words and the whole version with dots, as Demo.Reader.1.2.3.AppImage
         # does; demo.1 is a man page
-        [[ "$i" == 0 && "${olds[0]}" == *.* && "${lead:${#1}-${#rest}-1:1}" == [A-Za-z] ]] || continue
+        [[ "$i" == 0 && "${olds[0]}" == *.* && "$before" == [A-Za-z]? ]] || continue
       fi
       out+="${news[$i]}"
       rest="${rest:${#olds[$i]}}"
