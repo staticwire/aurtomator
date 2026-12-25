@@ -50,7 +50,7 @@ accept_moved:
 
 Rebuilds need an integer `pkgrel` of at most 18 digits. When the AUR has another one, such as `0.16.0-1.1` after a push by hand, the issue holds no `accept_moved` lines and asks for a push by hand with the upstream checksums and such a `pkgrel`. The run that finds these checksums in the AUR closes the issue.
 
-When upstream moves the sources once more, or lines written by hand leave out a field that counts, the run publishes nothing and logs `<package>: 'accept_moved' names <field> <value>, and upstream gives <value> for <version>`, with `none` for a field that is left out. It compares the sources again, and the issue gets the lines of these sources.
+When upstream moves the sources once more, or lines written by hand leave out a field that they need, `accept_moved` does not count, and the run logs `<package>: 'accept_moved' names <field> <value>, and upstream gives <value> for <version>`, with `none` for a field that is left out. Unless the open issue names the sources that upstream gives, the run compares them again, and the issue gets their lines.
 
 ## Assets of fixed tags
 
