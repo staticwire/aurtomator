@@ -38,7 +38,7 @@ GitHub allows 500 writes of content an hour, and the job token has 1,000 GraphQL
 
 When GitHub fails a read of an open issue, a comment on it or an edit of its body, the run goes on with the other issues and fails the step Create issues at its end, and the next run writes the change.
 
-Notices of a push are the exception: they come from the records of that push, and no later run writes them again. Notices that GitHub refuses or that come past these limits print their body in the log of the step Create issues and fail the step, so the run fails and its run issue opens, and so do the lists of commits by others that a push adds to an open notice. Closes of notices of other versions that GitHub refuses or that come past these limits wait for a later run, which closes each version notice of a package but the newest.
+Notices of a push are the exception: they come from the records of that push, and no later run writes them again. Notices that GitHub refuses or that come past these limits print their body in the log of the step Create issues and fail the step, so the run fails and its run issue opens, and so do the lists of commits by others that a push adds to an open notice. The body goes into the log too when GitHub fails a read that tells whether the notice exists. Closes of notices of other versions that GitHub refuses or that come past these limits wait for a later run, which closes each version notice of a package but the newest.
 
 ## Commits of others in the AUR
 

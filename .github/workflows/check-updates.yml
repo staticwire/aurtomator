@@ -1885,6 +1885,13 @@ jobs:
             printf '%s\n' "$2"
             echo "::$token::"
           }
+          # Keeps notice $1 in the log, with the body that function $2 of scripts/lib/issue.sh writes from status file $3,
+          # after a failed read that decides whether GitHub has the notice; $4 as for keep_notice
+          log_notice() {
+            body=$(lib "$2" "$3" "$RUN_URL")
+            created=false
+            keep_notice "$1" "$body" "${4:-}"
+          }
 
           # Creates label $1 with color $2 and description $3 when it is
           # missing and lists the numbers and titles of its open issues, once per label
@@ -2363,7 +2370,10 @@ jobs:
               numbers+=" $(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$listed")"
             fi
             for number in $numbers; do
-              old=$(posted "$number")
+              if ! old=$(posted "$number"); then
+                log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+                return 0
+              fi
               if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
                 echo "Issue closed: $title"
                 return 0
@@ -2376,7 +2386,10 @@ jobs:
               return 0
             fi
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-notice]}")
-            old=$(posted "$number")
+            if ! old=$(posted "$number"); then
+              log_notice "$title" others_comment "$STATUS_DIR/$1" "comment on the notice"
+              return 0
+            fi
             if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
               echo "Issue already open: $title"
               return 0

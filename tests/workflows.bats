@@ -5167,6 +5167,23 @@ issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file
   [[ "$output" == *$'\n'"comment"$'\n'* ]]
 }
 
+# Lists that the run cannot compare with the open or closed notice go into the log
+@test "check-updates: goes on after a failed read of a notice of commits by others" {
+  local title="🔔 abc: commits by others in the AUR" others=$'abc\t2.0-1\tc1\tJane\tFix\nzed\t2.0-1\tc3\tJohn\tFix'
+  GH_VIEW_FAIL=1 GH_TITLES=$title run_issue_step abc="updated: 2.0" zed="updated: 2.0" _others="$others"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  [ "$status" -eq 1 ]
+  no_call '^issue comment'
+  [[ "$output" == *$'\n'"comment"$'\n'* ]]
+  GH_VIEW_FAIL=1 GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$title GH_LATER=$title run_issue_step abc="updated: 2.0" zed="updated: 2.0" \
+    _others="$others"
+  grep -q '^issue view 61 ' "$GH_LOG"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  no_call '^issue create --title 🔔 abc: '
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'\n'"body"$'\n'* ]]
+}
+
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
 # issues of $GH_OPEN, the issues of another account of $GH_OTHER_OPEN and the pull requests of
 # $GH_PULLS and logs to $GH_LOG, and the issue functions log to $BODY_LOG
