@@ -1226,6 +1226,24 @@ EOF
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
 }
 
+@test "pgp: git_tag_check fetches nothing from a silent host" {
+  upstream_git
+  keep_host_memory example.com
+  run git_tag_check 'git+https://example.com/up.git#tag=v1.1.0' "$TEST_TMPDIR/tag"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"example.com did not answer earlier in this run"* ]]
+  [ ! -e "$TEST_TMPDIR/tag-fetches" ]
+}
+
+@test "pgp: git_tag_check records a failed fetch in the host memory" {
+  upstream_git
+  keep_host_memory
+  run git_tag_check 'git+https://example.com/up.git#tag=v9.9.9' "$TEST_TMPDIR/tag"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$AURTOMATOR_HOSTS_DIR/failed")" = https://example.com/up.git ]
+  [ ! -s "$AURTOMATOR_HOSTS_DIR/request" ]
+}
+
 @test "update-pkg --prepare: hands over no SKIP source whose tag object names another tag" {
   # shellcheck disable=SC2016
   git_demo 'git+https://example.com/up.git#tag=forged-${pkgver}' SKIP
