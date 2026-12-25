@@ -2152,10 +2152,10 @@ jobs:
             host_commented[$1]=$(lib host_named <<<"$comments")
           }
           # Rewrites the open issue of key $1, check or update and a host, for its failed packages $2... when they
-          # differ from those it names, and names the new ones in a comment, which reaches the subscribers of the issue
+          # differ from those it names, and first names the new ones in a comment, which reaches the subscribers of the issue
           host_open() {
-            local key="$1" verb host pkg named counted body comment names
-            local -a added=()
+            local key="$1" verb host pkg named counted body comment names rc=0
+            local -a added=() joined=()
             read -r verb host <<<"$key"
             shift
             read_host_issue "$key" || return 0
@@ -2184,12 +2184,25 @@ jobs:
             else
               ((${#added[@]} > 0 || names != $#)) || return 0
             fi
+            if ((${#added[@]} > 0)); then
+              read_host_comments "$key" || return 0
+              for pkg in "${added[@]}"; do
+                grep -qxF -e "$pkg" <<<"${host_commented[$key]}" || joined+=("$pkg")
+              done
+            fi
+            if ((${#joined[@]} > 0)); then
+              comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "${host_mark[$key]}" "${joined[@]}")
+              printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || rc=$?
+              # The next run finds the packages neither in the body nor in a comment on it and writes both
+              if ((rc != 0)); then
+                ((rc == 3)) || missed "The run did not write the comment on the issue of the failed packages of $host"
+                return 0
+              fi
+            fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
             printf '%s' "$body" | lib issue_write issue edit "${host_number[$key]}" \
-              --title "❌ $host: $# packages failed to $verb" --body-file - || (($? == 3))
-            ((${#added[@]} > 0)) || return 0
-            comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "" "${added[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
+              --title "❌ $host: $# packages failed to $verb" --body-file - || (($? == 3)) ||
+              missed "The run did not write the body of the issue of the failed packages of $host"
           }
           while read -r verb host packages; do
             [[ -n "$host" ]] || continue
@@ -2299,7 +2312,8 @@ jobs:
             read -ra list <<<"${host_new[$key]}"
             read -r verb host <<<"$key"
             comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "${host_mark[$key]}" "${list[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3)) ||
+              missed "The run did not write the comment on the issue of the failed packages of $host"
           done
 
           # Packages published without some arches have one issue, whatever version its title names

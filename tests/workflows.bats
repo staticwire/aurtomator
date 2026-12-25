@@ -4784,8 +4784,8 @@ named_update_body() {
   mapfile -t pairs < <(host_failures 6 aur.archlinux.org u update)
   GH_BODY=$(named_update_body 5) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -
-issue comment 41 --body-file -" ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -
+issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -" ]
   grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5 u6' "$BODY_LOG"
 }
 
@@ -4795,8 +4795,8 @@ issue comment 41 --body-file -" ]
   mapfile -t pairs < <(host_failures 6 api.github.com a)
   GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -
-issue comment 41 --body-file -" ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -
+issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
   grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5 a6' "$BODY_LOG"
   # Re-runs after a newer run leave it to that run
   NEWER=true GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
@@ -4992,6 +4992,45 @@ issue comment 41 --body-file -" ]
   [ "$output" = "1" ]
   run grep -c '^api repos/owner/fork/issues?labels=update-held&' "$GH_LOG"
   [ "$output" = "1" ]
+}
+
+@test "check-updates: goes on after a failed write to the open issue of a host" {
+  local pairs verb
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  for verb in edit comment; do
+    GH_WRITE_FAIL=$verb GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+      run_issue_step "${pairs[@]}" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+  done
+  # Runs under the count comment after the loop over the packages, before the lists of commits by others
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_WRITE_FAIL=comment GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" zed="updated: 2.0" _others=$'zed\t2.0-1\tc3\tJohn\tFix' \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  [ "$status" -eq 1 ]
+}
+
+# Bodies that name a package hold back its comment in every later run
+@test "check-updates: a package joins the body of a host issue only once a comment names it" {
+  local pairs comments
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_COMMENT_LIMIT=1 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue edit'
+  # The label takes the first write of the run and the comment the second
+  ISSUE_WRITE_MAX=2 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue edit'
+  # The next run finds the comment on that body and writes the body alone
+  comments=$(jq -n --rawfile b "$GH_BODY_LOG.last" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$comments GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 --title ❌ api.github.com: 6 packages failed to check ' "$GH_LOG"
+  no_call '^issue comment'
 }
 
 # Packages of a refused host issue would get no issue at all
