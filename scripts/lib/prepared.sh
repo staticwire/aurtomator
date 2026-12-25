@@ -917,8 +917,8 @@ _moves_version() {
     ! _holds_old_commit "$text" "$2" "$3" || return 0
   done
   [[ -n "$7" && "$7" != "$8" ]] || return 1
-  # Values longer than the two digits of a code also count after a plain %, as in ${file%120-1}
-  ((${#7} < 3)) || [[ "$1" != *"%$7"* ]] || return 0
+  # Codes hold two digits, so longer values count anywhere, as 120-1 in ${file%120-1} and ${file%b120-1}
+  ((${#7} < 3)) || [[ "$1" != *"$7"* ]] || return 0
   _before_asset line "$1" "$7" || _before_asset line "${texts[-1]}" "$7"
 }
 

@@ -12700,13 +12700,13 @@ write_asset_srcinfo() {
   done
 }
 
-# The % of bash and of sed stands before the value there, and %12 is no code
+# The % of bash and of sed stands there, so %12 and %b1 are no codes
 @test "check_prepared_srcinfo: stops at a line that holds the old asset value after a plain %" {
   local text
   write_asset_srcinfo "$TEST_TMPDIR/old.SRCINFO" 1.0 1 120-1 "$H1"
   write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 1.1 1 121-1 "$H3"
   # shellcheck disable=SC2016
-  for text in '_dir=${_file%120-1.tar.gz}' "sed -i 's%120-1%x%' build.txt"; do
+  for text in '_dir=${_file%120-1.tar.gz}' '_dir=${_file%b120-1.tar.gz}' "sed -i 's%120-1%x%' build.txt"; do
     echo "$text"
     run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 1.1 "" "" 1 120-1 121-1
     [ "$status" -eq 1 ]
