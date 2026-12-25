@@ -8267,6 +8267,12 @@ $block"
       [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "check_failed: the check run accepts sources that 'accept_moved' does not name" ]
     done
   done
+  # Without current_source the block has to name the assets too
+  yq -i 'del(.accept_moved.assets)' "$TEST_TMPDIR/packages/pkg.yml"
+  checked_status pkg "new_build: 1.0.0"
+  printf 'pkg\t%s\t%s\taccept\tv1.0.0\towner/repo\t\t\t\n' "$c" "$(printf 'a%.0s' {1..64})" >"$TEST_TMPDIR/.status/_sources"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "check_failed: the check run accepts sources that 'accept_moved' does not name" ]
   [ ! -e "$TEST_TMPDIR/publish-pkg.sh.args" ]
 }
 

@@ -196,7 +196,8 @@ moved_issue_body() {
   if [[ -n "$assets" && "$kind" != assets ]]; then
     source_assets=$(_line_field "$dir/_sources" "$pkg" 8) || source_assets=""
   fi
-  if [[ -n "$assets" && ("$kind" == assets || -n "$source_assets") ]]; then
+  # Without current_source the check takes only an accept_moved that names each source upstream gives
+  if [[ -n "$assets" && ("$kind" == assets || -n "$source_assets" || -z "$old") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
   aur_value=$(_line_field "$dir/_moved" "$pkg" 5)

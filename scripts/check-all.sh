@@ -825,22 +825,34 @@ observe_source() {
 # Print field<TAB>value for each field of map $2 of package file $1, or of map $3, whose value in $2 is
 # not what upstream gives: SOURCE_COMMIT for commit, SOURCE_ASSETS for assets
 source_map_diff() {
-  local field value other observed
+  local field value other observed whole=false
+  # Without map $3 the fields that map $2 leaves out count too
+  [[ -z "${3:-}" ]] || source_map_ok "$1" "$3" || whole=true
   for field in commit assets; do
     value=$(pkg_get "$1" ".$2.$field // \"\"") || return 1
     other=""
     [[ -n "$value" || -z "${3:-}" ]] || other=$(pkg_get "$1" ".$3.$field // \"\"") || return 1
-    [[ -n "$value" || -n "$other" ]] || continue
+    [[ -n "$value" || -n "$other" || "$whole" == true ]] || continue
     observed=$SOURCE_COMMIT
     [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
     [[ "$value" == "$observed" ]] || printf '%s\t%s\n' "$field" "$value"
   done
 }
 
+# Log each line of $3, which source_map_diff printed for the accept_moved of package $1 at version $2
+log_accept_diff() {
+  local field value observed
+  while IFS=$'\t' read -r field value; do
+    observed=$SOURCE_COMMIT
+    [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
+    log_warn "$1: 'accept_moved' names $field ${value:-none}, and upstream gives ${observed:-none} for $2"
+  done <<<"$3"
+}
+
 # Sets SOURCE_FLAG for up-to-date package $2 (file $1) at version $3: accept for an accept_moved of what upstream gives,
 # check for a current_source of other sources or none in the first checks of the run with SOURCE_FIRST, else nothing
 source_current() {
-  local file="$1" pkg="$2" version="$3" record=false accept=false diff field value observed fixed
+  local file="$1" pkg="$2" version="$3" record=false accept=false diff fixed
   SOURCE_FLAG="" SOURCE_FIRST=""
   ! source_map_ok "$file" current_source || record=true
   ! source_map_ok "$file" accept_moved || accept=true
@@ -855,11 +867,7 @@ source_current() {
       SOURCE_FLAG=accept
       return 0
     fi
-    while IFS=$'\t' read -r field value; do
-      observed=$SOURCE_COMMIT
-      [[ "$field" == commit ]] || observed=$SOURCE_ASSETS
-      log_warn "$pkg: 'accept_moved' names $field ${value:-none}, and upstream gives ${observed:-none} for $version"
-    done <<<"$diff"
+    log_accept_diff "$pkg" "$version" "$diff"
   fi
   if [[ "$record" == true ]]; then
     diff=$(source_map_diff "$file" current_source) || return 1
@@ -948,14 +956,17 @@ moved_open() {
 }
 
 # Succeeds when the open issue of the moved source of package $1 (file $2) names the head of the AUR, the commit
-# that upstream gives and its assets, as source_map_diff compares them: when the issue or current_source names assets
+# that upstream gives and its assets, which a current_source without assets and an issue without them leave out
 moved_confirmed() {
-  local commit assets current_assets head now rc=0
+  local commit assets current_assets="" head now rc=0
   moved_open "$1" || return 1
   IFS=, read -r commit assets head <<<"${MOVED_OPEN[$1]}"
   [[ "$commit" == "$SOURCE_COMMIT" ]] || return 1
-  current_assets=$(pkg_get "$2" '.current_source.assets // ""') || return 1
-  [[ -z "$assets" && -z "$current_assets" ]] || [[ "$assets" == "$SOURCE_ASSETS" ]] || return 1
+  if source_map_ok "$2" current_source; then
+    current_assets=$(pkg_get "$2" '.current_source.assets // ""') || return 1
+    [[ -n "$assets$current_assets" ]] || assets=$SOURCE_ASSETS
+  fi
+  [[ "$assets" == "$SOURCE_ASSETS" ]] || return 1
   [[ -n "$head" ]] || return 1
   # shellcheck disable=SC2016
   now=$(bounded "$CHECK_TIMEOUT" bash -c 'source "$1/scripts/lib.sh" && aur_head "$2"' _ "$AURTOMATOR_DIR" "$1") || rc=$?
@@ -1426,7 +1437,12 @@ run_package() {
     observe_source "$pkg_name" "$latest"
     if [[ -n "$SOURCE_COMMIT" ]] && source_map_ok "$pkg_file" accept_moved; then
       source_diff=$(source_map_diff "$pkg_file" accept_moved current_source) || return 1
-      [[ -n "$source_diff" ]] || SOURCE_FLAG=accept
+      if [[ -z "$source_diff" ]]; then
+        SOURCE_FLAG=accept
+      elif [[ -z "$current" || "$latest" == "$current" ]]; then
+        # Beside a new version, accept_moved names the sources of current
+        log_accept_diff "$pkg_name" "$latest" "$source_diff"
+      fi
     fi
   elif [[ "$MODE" == prepare || "$MODE" == publish ]]; then
     handed_source "$pkg_name"

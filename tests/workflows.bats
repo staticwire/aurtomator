@@ -4017,6 +4017,11 @@ if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .has_issues" ]]; then
   exit 0
 fi
 if [[ "$*" == "api repos/$GITHUB_REPOSITORY --jq .default_branch" ]]; then
+  # gh prints the JSON of an error answer on stdout, with --jq too
+  if [[ -n "${GH_BRANCH_FAIL:-}" ]]; then
+    printf '{"message":"You have exceeded a secondary rate limit.","status":"403"}'
+    exit 1
+  fi
   echo trunk
   exit 0
 fi
@@ -4047,6 +4052,16 @@ if [[ "$1 $2" == "issue create" && "$*" == *" failed packages of run "* ]]; then
     exit 1
   fi
 fi
+# GH_WRITE_FAIL names the write to an issue, comment, edit or close, that fails
+if [[ "$1" == issue && "$2" == "${GH_WRITE_FAIL:-}" ]]; then
+  printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
+  exit 1
+fi
+# GH_WRITE_LIMIT names the write to an issue, comment, edit or close, that GitHub refuses for its limits
+if [[ "$1" == issue && "$2" == "${GH_WRITE_LIMIT:-}" ]]; then
+  printf 'GraphQL: was submitted too quickly\n' >&2
+  exit 1
+fi
 if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
   printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
   exit 1
@@ -4074,6 +4089,8 @@ fi
 # Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88;
 # runs 7000 and 7001 give no workflow and number, run 8000 fails, and GitHub holds no other run
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
+  # GH_RUN_FAIL is the run whose read fails
+  [[ "${2##*/}" != "${GH_RUN_FAIL:-}" ]] || exit 1
   case "${2##*/}" in
     4000) run='{"workflow_id": 77, "run_number": 6}' ;;
     4007) run='{"workflow_id": 77, "run_number": 7}' ;;
@@ -4097,6 +4114,10 @@ fi
 [[ "$1 $2" != "issue list" ]] || exit 2
 [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues?labels="* ]] || exit 0
 [[ -z "${GH_FAIL:-}" ]] || exit 1
+# GH_FAIL_LIST is the part of the address of each list that fails
+[[ -z "${GH_FAIL_LIST:-}" || "$2" != *"$GH_FAIL_LIST"* ]] || exit 1
+# GH_FAIL_RETRY fails the list after the first issue of the failed packages past the writes
+[[ -z "${GH_FAIL_RETRY:-}" || ! -e "$GH_LOG.grouped" ]] || exit 1
 label=${2#*labels=}
 label=${label%%&*}
 # Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
@@ -4212,6 +4233,21 @@ EOF
   no_call '^issue edit'
 }
 
+# The failed packages past the limits of GitHub get their issue after that of the missing keys
+@test "check-updates: goes on after a failed read of or write to the issue of the missing keys" {
+  local knob list
+  for knob in GH_FAIL_LABEL=missing-key GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit GH_WRITE_FAIL=close; do
+    list=$'foo\tpython'
+    [[ "$knob" != GH_WRITE_FAIL=close ]] || list=""
+    export "${knob?}"
+    GH_CREATE_LIMIT=1 GH_TITLES="⚠️ Packages need a python or ruby key" run_issue_step a="check_failed: boom" _requirements="$list"
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title ❌ 1 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::"*"missing-key"* || "$output" == *"::error::"*"Packages need a python or ruby key"* ]]
+  done
+}
+
 @test "check-updates: an open issue of another package holds back no issue" {
   GH_TITLES="❌ foo-bar: update failed" run_issue_step foo="update_failed: boom"
   [ "$status" -eq 0 ]
@@ -4287,11 +4323,98 @@ failure_text() {
   [ "$output" = "0" ]
 }
 
+# The notice of a push has one run to be written, so a failure at the issue of another package fails the step at its end
+@test "check-updates: goes on after a failed read of or comment on the open failure issue of a package" {
+  local knob
+  for knob in GH_VIEW_FAIL=1 GH_COMMENTS_FAIL=1 GH_WRITE_FAIL=comment; do
+    export "${knob?}"
+    GH_TITLES="❌ abc: update failed" run_issue_step abc="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$knob" == GH_WRITE_FAIL=* ]] || no_call '^issue comment'
+  done
+}
+
+@test "check-updates: goes on after a failed read of or write to the open issue of a held update" {
+  local knob alerts=$'foo\thold\tRaise makedepends\nzed\tnotice\tCheck it'
+  for knob in GH_WRITE_FAIL=comment GH_WRITE_FAIL=edit GH_VIEW_FAIL=1 GH_COMMENTS_FAIL=1; do
+    export "${knob?}"
+    GH_TITLES="✋ foo: update held" GH_BODY=$(held_body "held: 29+1" $'foo\thold\tRaise makedepends' https://example.invalid/old) \
+      run_issue_step foo="held: 29+2" zed="updated: 2.0" _alerts="$alerts"
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    # The next run finds the old version in the body and writes both
+    [[ "$knob" == GH_WRITE_FAIL=edit ]] || no_call '^issue edit'
+  done
+}
+
+@test "check-updates: goes on after a failed read of or write to the open issue of a moved source" {
+  local knob
+  for knob in GH_BRANCH_FAIL=1 GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit; do
+    export "${knob?}"
+    GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" def="moved: 1.0" zed="updated: 2.0" \
+      _moved=$'abc\t1\tsha256sums\tx\ta\tb\t\ndef\t1\tsha256sums\tx\ta\tb\t' _alerts=$'zed\tnotice\tCheck it'
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$knob" == GH_WRITE_FAIL=* ]] || no_call '^issue edit'
+    # The link of each issue of a moved source names the default branch
+    if [[ "$knob" == GH_BRANCH_FAIL=1 ]]; then
+      no_call '^issue create --title ✋ def: source moved '
+    else
+      grep -q '^issue create --title ✋ def: source moved ' "$GH_LOG"
+    fi
+  done
+}
+
+# The next run makes these writes
+@test "check-updates: writes to open issues past the limits of GitHub fail no step" {
+  local pairs keyed="⚠️ Packages need a python or ruby key"
+  GH_WRITE_LIMIT=edit GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" _moved=$'abc\t1\tsha256sums\tx\ta\tb\t'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=edit GH_TITLES="✋ foo: update held" GH_BODY=$(held_body "held: 29+1" $'foo\thold\tRaise makedepends' https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=comment GH_TITLES="❌ abc: update failed" run_issue_step abc="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -q '^issue comment 41 ' "$GH_LOG"
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_WRITE_LIMIT=comment GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  grep -q '^issue comment 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=edit GH_TITLES=$keyed run_issue_step _requirements=$'foo\tpython'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=close GH_TITLES=$keyed run_issue_step _requirements=
+  [ "$status" -eq 0 ]
+  grep -q '^issue close 41 ' "$GH_LOG"
+}
+
 @test "check-updates: the issue step fails when the open issues cannot be listed" {
   GH_FAIL=1 run_issue_step foo="update_failed: boom"
   [ "$status" -ne 0 ]
   run grep -c '^issue create' "$GH_LOG"
   [ "$output" = "0" ]
+}
+
+@test "check-updates: goes on after a failed list of the issues of one label" {
+  GH_FAIL_LABEL=auto-update run_issue_step abc="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  no_call '^issue create --title ❌'
+  [ "$status" -eq 1 ]
+  # The run cannot tell which notices are open, so their bodies go into the log
+  GH_FAIL_LABEL=update-notice run_issue_step abc="update_failed: boom" yes="updated: 2.0" zed="updated: 2.0" \
+    _alerts=$'zed\tnotice\tCheck the port' _others=$'yes\t2.0-1\tc3\tJohn\tFix'
+  grep -q '^issue create --title ❌ abc: update failed ' "$GH_LOG"
+  no_call '^issue create --title 🔔'
+  [[ "$output" == *"Check the port"* ]]
+  [[ "$output" == *$'\n'"body"$'\n'* ]]
+  [ "$status" -eq 1 ]
 }
 
 # GH_FAIL fails each list, so the step reads has_issues before any list
@@ -4309,11 +4432,15 @@ failure_text() {
   grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
-@test "check-updates: the issue step fails when it cannot read whether Issues are on" {
-  GH_API_FAIL=1 run_issue_step foo="update_failed: boom"
-  [ "$status" -ne 0 ]
-  run grep -c '^issue ' "$GH_LOG"
-  [ "$output" = "0" ]
+# Without the answer the step goes on. With Issues off GitHub lists no issue and refuses each new one
+@test "check-updates: a failed read of whether Issues are on loses no notice" {
+  GH_API_FAIL=1 run_issue_step foo="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck the port'
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  GH_API_FAIL=1 GH_WRITE_FAIL=create run_issue_step foo="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck the port'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* ]]
 }
 
 @test "check-updates: the issue step asks GitHub nothing when no package failed" {
@@ -4475,6 +4602,43 @@ no_issue_write() {
   [ "$status" -ne 0 ]
   grep -q '^api repos/owner/fork/issues?labels=update-notice&state=all&since=2026-12-10T06:30:00Z&' "$GH_LOG"
   no_call '^issue create'
+}
+
+# Lists of closed and later notices tell whether GitHub has the notice of a push, so without them its body goes into the log
+@test "check-updates: goes on after a failed list of the notices that hold back another one" {
+  local list alerts=$'abc\tnotice\tCheck the port\nzed\tnotice\tCheck it' others=$'yes\t2.0-1\tc3\tJohn\tFix'
+  local synced=$'abc\t2026-12-10T06:30:00Z\nyes\t2026-12-10T06:30:00Z'
+  # Closed issues of a re-run
+  GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=update-notice&state=closed' run_issue_step abc="updated: 2.0" yes="updated: 2.0" \
+    _alerts=$'abc\tnotice\tCheck the port' _others="$others" _without=$'zed\t2.0\taarch64'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* && "$output" == *$'\n'"body"$'\n'* ]]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ zed: 2.0 without aarch64 --label arch-missing --body-file -" ]
+  # The next run opens an arch issue
+  GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=arch-missing&state=closed' run_issue_step zed="updated: 2.0" \
+    _without=$'zed\t2.0\taarch64' _others=$'zed\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 1 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 zed: commits by others in the AUR --label update-notice --body-file -" ]
+  # Notices created or changed after the commit of a synced push
+  for list in state=all state=closed; do
+    GH_FAIL_LIST="labels=update-notice&$list&since=2026-12-10T06:30:00Z" run_issue_step abc="updated: 2.0" yes="updated: 2.0" \
+      zed="updated: 2.0" _alerts="$alerts" _others="$others" _synced="$synced"
+    [ "$status" -eq 1 ]
+    grep -q '^issue create --title 🔔 zed: 2.0 notice ' "$GH_LOG"
+    if [[ "$list" == state=all ]]; then
+      no_call '^issue create --title 🔔 abc: '
+      [[ "$output" == *"Check the port"* ]]
+    else
+      no_call '^issue create --title 🔔 yes: '
+      [[ "$output" == *$'\n'"body"$'\n'* ]]
+    fi
+  done
+  # Notices of later runs in an older re-run
+  NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=update-notice&state=all' run_issue_step abc="updated: 2.0" \
+    yes="updated: 2.0" _alerts=$'abc\tnotice\tCheck the port' _others="$others"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* ]]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 yes: commits by others in the AUR --label update-notice --body-file -" ]
 }
 
 # The run of a push whose YAML commit is missing can give its list of commits by others, as a notice or as a comment
@@ -4739,8 +4903,8 @@ named_update_body() {
   mapfile -t pairs < <(host_failures 6 aur.archlinux.org u update)
   GH_BODY=$(named_update_body 5) GH_TITLES="❌ aur.archlinux.org: 5 packages failed to update" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -
-issue comment 41 --body-file -" ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -
+issue edit 41 --title ❌ aur.archlinux.org: 6 packages failed to update --body-file -" ]
   grep -qx 'host_issue_body .status aur.archlinux.org https://example.invalid/run u1 u2 u3 u4 u5 u6' "$BODY_LOG"
 }
 
@@ -4750,8 +4914,8 @@ issue comment 41 --body-file -" ]
   mapfile -t pairs < <(host_failures 6 api.github.com a)
   GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
   [ "$status" -eq 0 ]
-  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -
-issue comment 41 --body-file -" ]
+  [ "$(grep -E '^issue (create|edit|comment|close)' "$GH_LOG")" = "issue comment 41 --body-file -
+issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file -" ]
   grep -qx 'host_issue_body .status api.github.com https://example.invalid/run a1 a2 a3 a4 a5 a6' "$BODY_LOG"
   # Re-runs after a newer run leave it to that run
   NEWER=true GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
@@ -4949,6 +5113,45 @@ issue comment 41 --body-file -" ]
   [ "$output" = "1" ]
 }
 
+@test "check-updates: goes on after a failed write to the open issue of a host" {
+  local pairs verb
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  for verb in edit comment; do
+    GH_WRITE_FAIL=$verb GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+      run_issue_step "${pairs[@]}" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck it'
+    grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+  done
+  # Runs under the count comment after the loop over the packages, before the lists of commits by others
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_WRITE_FAIL=comment GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" zed="updated: 2.0" _others=$'zed\t2.0-1\tc3\tJohn\tFix' \
+    "a4=unchecked: the check ran out of its 20 minutes in this run"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  [ "$status" -eq 1 ]
+}
+
+# Bodies that name a package hold back its comment in every later run
+@test "check-updates: a package joins the body of a host issue only once a comment names it" {
+  local pairs comments
+  mapfile -t pairs < <(host_failures 6 api.github.com a)
+  GH_COMMENT_LIMIT=1 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue edit'
+  # The label takes the first write of the run and the comment the second
+  ISSUE_WRITE_MAX=2 GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -qx 'issue comment 41 --body-file -' "$GH_LOG"
+  no_call '^issue edit'
+  # The next run finds the comment on that body and writes the body alone
+  comments=$(jq -n --rawfile b "$GH_BODY_LOG.last" '[{user: {login: "github-actions[bot]"}, body: $b}]')
+  GH_COMMENTS=$comments GH_BODY=$(named_host_body 5) GH_TITLES="❌ api.github.com: 5 packages failed to check" run_issue_step "${pairs[@]}"
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 --title ❌ api.github.com: 6 packages failed to check ' "$GH_LOG"
+  no_call '^issue comment'
+}
+
 # Packages of a refused host issue would get no issue at all
 @test "check-updates: the packages of a refused host issue get issues of their own" {
   local pairs
@@ -5018,6 +5221,11 @@ issue comment 41 --body-file -" ]
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 1 ]
   [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  # Without the list the run cannot tell whether GitHub created the issue, so it makes no second one
+  GH_FAIL_RETRY=1 GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 1 ]
+  [[ "$output" == *"::error::"*"❌ 2 failed packages of run 7"* ]]
   # GitHub can create the issue that it answers with an error, and the try finds it open
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 GH_GROUPED_KEPT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 0 ]
@@ -5034,6 +5242,15 @@ issue comment 41 --body-file -" ]
     b="update_failed: boom"
   [ "$status" -eq 0 ]
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+}
+
+# Close resolved issues closes each version notice of a package but the newest in a later run
+@test "check-updates: goes on after a failed close of an older notice" {
+  GH_WRITE_FAIL=close GH_TITLES="🔔 abc: 1.0 notice" run_issue_step abc="updated: 2.0" zed="updated: 2.0" \
+    _alerts=$'abc\tnotice\tCheck it\nzed\tnotice\tCheck it'
+  grep -q '^issue close 41 ' "$GH_LOG"
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  [ "$status" -eq 0 ]
 }
 
 # Notices come from the records of one push, and failure issues come back in each run
@@ -5072,6 +5289,23 @@ issue comment 41 --body-file -" ]
     _others=$'bar\t2.0-1\tc3\tJohn\tFix'
   [ "$status" -ne 0 ]
   [[ "$output" == *$'\n'"comment"$'\n'* ]]
+}
+
+# Lists that the run cannot compare with the open or closed notice go into the log
+@test "check-updates: goes on after a failed read of a notice of commits by others" {
+  local title="🔔 abc: commits by others in the AUR" others=$'abc\t2.0-1\tc1\tJane\tFix\nzed\t2.0-1\tc3\tJohn\tFix'
+  GH_VIEW_FAIL=1 GH_TITLES=$title run_issue_step abc="updated: 2.0" zed="updated: 2.0" _others="$others"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  [ "$status" -eq 1 ]
+  no_call '^issue comment'
+  [[ "$output" == *$'\n'"comment"$'\n'* ]]
+  GH_VIEW_FAIL=1 GITHUB_RUN_ATTEMPT=2 GH_CLOSED_TITLES=$title GH_LATER=$title run_issue_step abc="updated: 2.0" zed="updated: 2.0" \
+    _others="$others"
+  grep -q '^issue view 61 ' "$GH_LOG"
+  grep -q '^issue create --title 🔔 zed: commits by others in the AUR ' "$GH_LOG"
+  no_call '^issue create --title 🔔 abc: '
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'\n'"body"$'\n'* ]]
 }
 
 # Runs the close step of the issues job with the name=status pairs as statuses; gh lists the
@@ -6239,12 +6473,18 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     if [[ "$run" == 9999 ]]; then
       [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "$both" ]
     else
-      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG"
+      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG" && [ "$(grep -c 'Check it' <<<"$output")" -eq 2 ]
     fi || {
       echo "$run: $output"
       return 1
     }
   done
+  # The run reads its own workflow too
+  GH_RUN_FAIL=4007 NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
+    run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
+  [ "$status" -eq 1 ]
+  no_call '^issue create'
+  [[ "$output" == *"Check it"* ]]
 }
 
 # The start of the run goes into the program of jq that lists the issues
@@ -6808,6 +7048,15 @@ MOVED_LINE=$'pkg\t1\tsha256sums\thttps://example.com/pkg-1.0.0.tar.gz\t1111\t222
   grep -qx 'issue close 23 --comment Fewer than 5 packages of `gitlab.com` failed to check in https://example.invalid/run.' "$GH_LOG"
   run grep -c '^issue close' "$GH_LOG"
   [ "$output" = "2" ]
+}
+
+@test "check-updates: the close of a host issue past the limits of GitHub fails no step" {
+  local pairs
+  mapfile -t pairs < <(host_failures 4 api.github.com a)
+  ISSUE_WRITE_MAX=0 GH_OPEN="21 ❌ api.github.com: 6 packages failed to check" CLOSE_STEP="Close resolved host issues" \
+    run_close_step "${pairs[@]}" _packages=a1
+  [ "$status" -eq 0 ]
+  no_call '^issue close'
 }
 
 @test "check-updates: closes the issues of the failed checks and updates of a host apart" {
@@ -8036,6 +8285,13 @@ EOF
   [ "$status" -eq 0 ]
   grep -q '^issue close 7 --comment ' "$BATS_TEST_TMPDIR/gh.log"
   grep -qxF "issue create --title ⚠️ signing key expires on $later --label signing-key --body-file -" "$BATS_TEST_TMPDIR/gh.log"
+}
+
+@test "check-updates: writes of the signing step past the limits of GitHub fail no step" {
+  ISSUE_WRITE_MAX=0 GH_OPEN="7 ⚠️ signing key expires on $(date -u -d "+10 days" +%F)" run_signing_step "$(date -u -d "+20 days" +%F)"
+  [ "$status" -eq 0 ]
+  run grep -c '^issue ' "$BATS_TEST_TMPDIR/gh.log"
+  [ "$output" = 0 ]
 }
 
 @test "check-updates: the signing step writes nothing without Issues or a date" {

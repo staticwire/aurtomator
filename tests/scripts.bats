@@ -11883,11 +11883,34 @@ accept_moved:
 @test "check-all: gives a rebuild of current for an accept_moved with the AUR head of the move" {
   moved_package "accept_moved:
   commit: $(repeat_char c 40)
+  assets: $(repeat_char a 64)
   aur: $(repeat_char e 40)"
   stand_in_source
   run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$status" -eq 0 ]
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+}
+
+# Without a current_source nothing else shows which sources the maintainer looked at
+@test "check-all: an accept_moved without a current_source has to name each source that upstream gives" {
+  moved_package "accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names assets none, and upstream gives $(repeat_char a 64) for 1.0.0"* ]]
+  # Tags without release assets
+  stand_in_source "$(repeat_char c 40)" ""
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+  yq -i ".accept_moved = {\"assets\": \"$(repeat_char a 64)\"}" "$TEST_TMPDIR/packages/pkg.yml"
+  stand_in_source
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  [[ "$output" == *"pkg: 'accept_moved' names commit none, and upstream gives $(repeat_char c 40) for 1.0.0"* ]]
 }
 
 @test "check-all: checks the sources and names both when accept_moved names others than upstream gives" {
@@ -12193,6 +12216,40 @@ current: '1.0.0'"
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
 }
 
+@test "check-all: logs an accept_moved that does not count beside an arch that comes back" {
+  moved_package "arch_out:
+  aarch64: '$(repeat_char a 40)'
+  riscv64: '$(repeat_char b 40)'
+accept_moved:
+  commit: $(repeat_char c 40)"
+  stand_in_source
+  stand_in_arch $'riscv64\n\n'
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "arch_back: 1.0.0 aarch64" ]
+  [[ "$output" == *"pkg: 'accept_moved' names assets none"* ]]
+}
+
+# Runs write the full lines into the issue only after another comparison
+@test "check-all: compares the sources again while the open issue of a move without a record names no assets" {
+  moved_package
+  stand_in_source
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)" "$(repeat_char a 64)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+  # Tags without release assets
+  stand_in_source "$(repeat_char c 40)" ""
+  moved_issues "✋ pkg: source moved" "$(repeat_char c 40)"
+  GITHUB_REPOSITORY=owner/ci run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "moved: 1.0.0" ]
+}
+
 @test "check-all: holds the rebuild of an accepted moved source for the cooldown" {
   moved_package "current_source:
   commit: $(repeat_char d 40)
@@ -12232,6 +12289,12 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
   [ "$(cat "$TEST_TMPDIR/check-source.args")" = "pkg 2.0.0" ]
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line pkg "$(repeat_char c 40)" "$(repeat_char a 64)" "" "$(repeat_char d 40)")" ]
+  # The accept of current is no mismatch of the new version
+  yq -i ".accept_moved.commit = \"$(repeat_char e 40)\"" "$TEST_TMPDIR/packages/pkg.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_version: 2.0.0" ]
+  [[ "$output" != *"'accept_moved' names"* ]]
 }
 
 # The AUR of a package without current can hold the version of the check, whose prepare hands it over
@@ -12246,8 +12309,39 @@ accept_moved:
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" "")" ]
   yq -i ".accept_moved.commit = \"$(repeat_char c 40)\"" "$TEST_TMPDIR/packages/nomm.yml"
   run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_version: 0.16.0" ]
+  [[ "$output" == *"nomm: 'accept_moved' names assets none, and upstream gives $(repeat_char a 64) for 0.16.0"* ]]
+  yq -i ".accept_moved.assets = \"$(repeat_char a 64)\"" "$TEST_TMPDIR/packages/nomm.yml"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
   [ "$(cat "$TEST_TMPDIR/.status/nomm")" = "new_build: 0.16.0" ]
   [ "$(cat "$TEST_TMPDIR/.status/_sources")" = "$(source_line nomm "$(repeat_char c 40)" "$(repeat_char a 64)" accept)" ]
+}
+
+# Helper: the accept_moved lines of the issue for a move of pkg without a record, with assets $1 in _sources
+issue_block() {
+  local dir="$TEST_TMPDIR/moved"
+  mkdir -p "$dir"
+  echo "moved: 1.0.0" >"$dir/pkg"
+  source_line pkg "$(repeat_char c 40)" "$1" "" >"$dir/_sources"
+  printf 'pkg\t1\tsha256sums\thttps://github.com/owner/repo/archive/v1.0.0.tar.gz\t%s\t%s\t%s\n' \
+    "$(repeat_char 1 64)" "$(repeat_char 2 64)" "$(repeat_char e 40)" >"$dir/_moved"
+  GITHUB_REPOSITORY=owner/ci bash -c 'source "$1/scripts/lib.sh" && moved_issue_body "$2" https://example.invalid/run main' \
+    _ "$TEST_TMPDIR" "$dir/pkg" | sed -n '/^accept_moved:/,/^```/{/^```/d;p}'
+}
+
+@test "check-all: the lines of the issue of a move without a record accept no assets replaced after it" {
+  local assets
+  assets=$(repeat_char a 64)
+  moved_package "$(issue_block "$assets")"
+  stand_in_source "$(repeat_char c 40)" "$assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "new_build: 1.0.0" ]
+  stand_in_source "$(repeat_char c 40)" "$(repeat_char b 64)"
+  run "$TEST_TMPDIR/scripts/check-all.sh"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TEST_TMPDIR/.status/pkg")" = "source_check: 1.0.0" ]
 }
 
 # Helper: pkg of strategy github-asset at current 20261001, which its strategy gives, with the YAML lines $1

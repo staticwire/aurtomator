@@ -1838,7 +1838,7 @@ jobs:
           [[ -d "$STATUS_DIR" ]] || exit 0
 
           # Repositories can have Issues turned off, so the step reads has_issues first and ends with
-          # a notice. Any failure of a list fails the step.
+          # a notice. After a failed read it goes on, and failed lists fail the step at its end.
           kinds=false
           for f in "$STATUS_DIR"/*; do
             [[ -f "$f" ]] || continue
@@ -1851,7 +1851,8 @@ jobs:
           done
           if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" || -s "$STATUS_DIR/_others" ]] ||
             grep -qs . "$STATUS_DIR/_without"; then
-            has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
+            has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues) ||
+              echo "::warning::The run did not read whether Issues are on in $GITHUB_REPOSITORY, so it goes on"
             if [[ "$has_issues" == "false" ]]; then
               echo "::notice::Issues are disabled in $GITHUB_REPOSITORY, so the run opens no issue"
               exit 0
@@ -1866,29 +1867,46 @@ jobs:
           export ISSUE_WRITES="$RUNNER_TEMP/issue-writes"
           grouped=()
 
+          # Logs error $1 of a read or write that fails the step at its end, after the issues of the other packages
+          lost=0
+          missed() {
+            lost=$((lost + 1))
+            echo "::error::$1"
+          }
+
           # Notices come from the records of one push, which no later run writes again, so a notice or comment $3
           # on one that the run did not write prints title $1 and body $2 and fails the step at its end
-          lost=0
           keep_notice() {
             local token
             [[ "$created" == false || "$created" == later ]] || return 0
-            lost=$((lost + 1))
-            echo "::error::The ${3:-notice} $1 is not created, and its body follows"
+            missed "The ${3:-notice} $1 is not created, and its body follows"
             # The body holds text from upstream and from commits of others, so workflow commands stop until a token no one knows
             token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
             echo "::stop-commands::$token"
             printf '%s\n' "$2"
             echo "::$token::"
           }
+          # Keeps notice $1 in the log, with the body that function $2 of scripts/lib/issue.sh writes from status file $3,
+          # after a failed read that decides whether GitHub has the notice; $4 as for keep_notice
+          log_notice() {
+            body=$(lib "$2" "$3" "$RUN_URL")
+            created=false
+            keep_notice "$1" "$body" "${4:-}"
+          }
 
-          # Creates label $1 with color $2 and description $3 when it is
-          # missing and lists the numbers and titles of its open issues, once per label
-          declare -A titles=() numbered=()
+          # Creates label $1 with color $2 and description $3 when it is missing and lists the numbers and titles of its
+          # open issues, once per label; fails without a list, and the run writes no issue of that label
+          declare -A titles=() numbered=() unlisted=()
           use_label() {
+            [[ -z "${unlisted[$1]:-}" ]] || return 1
             [[ -z "${titles[$1]+set}" ]] || return 0
             lib issue_write label create "$1" --color "$2" --description "$3" 2>/dev/null || true
             # sh -e loses the status of a command left of a pipe, so the list goes into a variable first
-            listed=$(lib open_issues "$1")
+            if ! listed=$(lib open_issues "$1"); then
+              unlisted[$1]=1
+              missed "The run read no list of the open issues with label $1, so it writes none of them"
+              return 1
+            fi
             numbered[$1]=$listed
             titles[$1]=$(cut -d ' ' -f 2- <<<"$listed")
           }
@@ -1914,7 +1932,11 @@ jobs:
           # and function $5 of scripts/lib/issue.sh writes the body from status file $6.
           open_issue() {
             created="" body=""
-            use_label "$1" "$2" "$3"
+            if ! use_label "$1" "$2" "$3"; then
+              body=$(lib "$5" "$6" "$RUN_URL")
+              created=false
+              return 0
+            fi
             if grep -qxF -e "$4" <<<"${titles[$1]}"; then
               echo "Issue already open: $4"
               return 0
@@ -1924,13 +1946,19 @@ jobs:
           }
 
           # Publish of a re-run reports the pushes of the earlier attempts, and a newer run or the maintainer can close
-          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run
-          declare -A closed=()
+          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run, once;
+          # fails without a list, and the run opens no issue of that label
+          declare -A closed=() unclosed=()
           use_closed() {
+            [[ -z "${unclosed[$1]:-}" ]] || return 1
             [[ -z "${closed[$1]+set}" ]] || return 0
             closed[$1]=""
             [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || return 0
-            listed=$(lib open_issues "$1" closed "$RUN_CREATED")
+            if ! listed=$(lib open_issues "$1" closed "$RUN_CREATED"); then
+              unclosed[$1]=1
+              missed "The run read no list of the closed issues with label $1, so it opens none"
+              return 1
+            fi
             closed[$1]=$listed
           }
           # Prints the numbers of the closed issues of label $1 with title $2 that use_closed listed
@@ -1939,33 +1967,44 @@ jobs:
           }
 
           # Notices of newer pushes name a later run of this workflow in their Run line, and older re-runs list the open
-          # and closed notices created after the start of the run once, with the workflow and number of each run they name
-          later="" later_listed="" later_workflow=""
+          # and closed notices created after the start of the run once, with the workflow and number of each run they name;
+          # fails when GitHub does not answer one of these reads, and the run opens no version notice
+          later="" later_read="" later_workflow=""
           declare -A later_newer=()
           use_later() {
-            [[ -z "$later_listed" ]] || return 0
-            later_listed=1
-            later=$(lib open_issues update-notice all "$RUN_CREATED" runs)
+            [[ -z "$later_read" ]] || return "$later_read"
+            later_read=1
             local number run title found
+            if ! later=$(lib open_issues update-notice all "$RUN_CREATED" runs); then
+              missed "The run read no list of the notices created after its start"
+              return 1
+            fi
             while read -r number run title; do
               [[ -n "$number" && "$run" =~ ^[0-9]+$ && ! -v later_newer[$run] ]] || continue
-              [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+              [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id) || {
+                missed "The run read no workflow of its own"
+                return 1
+              }
               later_newer[$run]=""
-              # Notices of runs that GitHub answers 404 for hold back nothing, and other errors fail the step for a re-run
+              # Notices of runs that GitHub answers 404 for hold back nothing
               if ! found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.workflow_id) \(.run_number)"' 2>"$RUNNER_TEMP/run-read"); then
                 cat "$RUNNER_TEMP/run-read" >&2
-                grep -qF "(HTTP 404)" "$RUNNER_TEMP/run-read" || exit 1
+                grep -qF "(HTTP 404)" "$RUNNER_TEMP/run-read" || {
+                  missed "The run did not read run $run, which a notice names"
+                  return 1
+                }
                 echo "::warning::GitHub answers 404 for run $run, which a notice names, so that notice holds back nothing"
                 continue
               fi
               [[ "$found" =~ ^([0-9]+)\ ([0-9]+)$ ]] || {
-                echo "::error::GitHub gives no workflow and number of run $run, which a notice names"
-                exit 1
+                missed "GitHub gives no workflow and number of run $run, which a notice names"
+                return 1
               }
               if [[ "${BASH_REMATCH[1]}" == "$later_workflow" ]] && ((BASH_REMATCH[2] > GITHUB_RUN_NUMBER)); then
                 later_newer[$run]=1
               fi
             done <<<"$later"
+            later_read=0
           }
           # Succeeds when use_later listed a version notice of package $1 from a later run of this workflow
           later_notice() {
@@ -1988,8 +2027,13 @@ jobs:
               echo "The open issue names the sources of upstream: $title"
               return 0
             fi
-            use_label update-held fbca04 "Update waits for a hand edit"
-            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+            use_label update-held fbca04 "Update waits for a hand edit" || return 0
+            [[ -n "$default_branch" ]] || default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch) || {
+              # gh prints the JSON of an error answer on stdout
+              default_branch=""
+              missed "The run read no default branch for the link in the issue $title, so it does not write the issue"
+              return 0
+            }
             counts=$(lib moved_compare_counts "$2")
             body=$(lib moved_issue_body "$2" "$RUN_URL" "$default_branch" "$counts")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
@@ -1997,7 +2041,10 @@ jobs:
               return 0
             fi
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
-            old=$(gh issue view "$number" --json body --jq .body)
+            if ! old=$(gh issue view "$number" --json body --jq .body); then
+              missed "The run read no body of the issue $title, so it leaves the issue as it is"
+              return 0
+            fi
             # Each run names itself in the line Run, and any other change gets the body, with the hidden head of the
             # AUR that verify compared, which the checks of later runs read
             old_text=$(sed '/^Run: /d' <<<"$old") && new_text=$(sed '/^Run: /d' <<<"$body") || return 1
@@ -2009,21 +2056,25 @@ jobs:
               echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
               return 0
             fi
-            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
+            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3)) ||
+              missed "The run did not write the body of the issue $title"
           }
 
           # Opens the issue of the held update of package $1 with status file $2, or writes the body of this run into the
           # open one; a new held version first gets a comment, unless the newest held key of this workflow names it
           held_issue() {
             local title="✋ $1: update held" body number old version new comments newest comment old_text new_text rc=0
-            use_label update-held fbca04 "Update waits for a hand edit"
+            use_label update-held fbca04 "Update waits for a hand edit" || return 0
             body=$(lib alert_issue_body "$2" "$RUN_URL")
             if ! grep -qxF -e "$title" <<<"${titles[update-held]}"; then
               create_issue update-held "$title" "$body"
               return 0
             fi
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-held]}")
-            old=$(gh issue view "$number" --json body --jq .body)
+            if ! old=$(gh issue view "$number" --json body --jq .body); then
+              missed "The run read no body of the issue $title, so it leaves the issue as it is"
+              return 0
+            fi
             new=$(<"$2")
             new=${new#held: }
             version=$(awk 'sub(/^Held version: `/, "") && sub(/`$/, "") && /^[^`]+$/ { print; exit }' <<<"$old")
@@ -2035,22 +2086,28 @@ jobs:
                 return 0
               fi
             else
-              comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
-                --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+              if ! comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+                --jq '.[] | select(.user.login == "github-actions[bot]") | .body'); then
+                missed "The run read no comments of the issue $title, so it leaves the issue as it is"
+                return 0
+              fi
               newest=$(awk 'sub(/^<!-- held: /, "") && sub(/ -->$/, "") { v = $0 } END { print v }' <<<"$comments")
               if [[ "$newest" != "$new" ]]; then
                 comment=$(lib held_comment "$2" "$version" "$RUN_URL")
                 printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || rc=$?
                 # The next run finds the old version in the body and writes both
-                ((rc != 3)) || return 0
-                ((rc == 0)) || return "$rc"
+                if ((rc != 0)); then
+                  ((rc == 3)) || missed "The run did not write the comment on the issue $title"
+                  return 0
+                fi
               fi
             fi
             if [[ "$NEWER" == true ]]; then
               echo "A newer run of the workflow completed, so the run leaves the body of $title as it is"
               return 0
             fi
-            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
+            printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3)) ||
+              missed "The run did not write the body of the issue $title"
           }
 
           # Comments the error of status file $2 on the open failure issue of package $1, of either kind, when
@@ -2059,15 +2116,19 @@ jobs:
             local number body comments comment
             number=$(awk -v a="❌ $1: check failed" -v b="❌ $1: update failed" \
               '{ t = substr($0, index($0, " ") + 1) } t == a || t == b { print $1; exit }' <<<"${numbered[auto-update]}")
-            body=$(gh issue view "$number" --json body --jq .body)
-            comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            if ! body=$(gh issue view "$number" --json body --jq .body) ||
+              ! comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" --paginate \
+                --jq '.[] | select(.user.login == "github-actions[bot]") | .body'); then
+              missed "The run did not read the open failure issue of $1 with its comments, so it adds no comment"
+              return 0
+            fi
             if ! printf '%s\n%s\n' "$body" "$comments" | lib failure_changed "$2"; then
               echo "Issue already open for $1, skipping"
               return 0
             fi
             comment=$(lib failure_comment "$2" "$RUN_URL")
-            printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || (($? == 3))
+            printf '%s' "$comment" | lib issue_write issue comment "$number" --body-file - || (($? == 3)) ||
+              missed "The run did not write the comment on the open failure issue of $1"
           }
 
           # Closes the open notices of package $1 for versions other than $2, whose new notice replaces them;
@@ -2080,7 +2141,9 @@ jobs:
               version=${title#"🔔 $1: "}
               version=${version%" notice"}
               [[ "$version" =~ ^[A-Za-z0-9._+]+$ && "$version" != "$2" ]] || continue
-              lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
+              # Close resolved issues of a later run closes each version notice of a package but the newest
+              lib issue_write issue close "$number" --comment "$comment" || (($? == 3)) ||
+                echo "::warning::The run did not close the older notice $title"
             done <<<"${numbered[update-notice]}"
           }
 
@@ -2110,8 +2173,7 @@ jobs:
             host_number[$1]=$(grep -m 1 -E "^[0-9]+ ❌ ${host//./\\.}: [0-9]+ packages failed to $verb$" <<<"${numbered[auto-update]}" | cut -d ' ' -f 1)
             if ! body=$(gh issue view "${host_number[$1]}" --json body --jq .body); then
               host_unread[$1]=1
-              lost=$((lost + 1))
-              echo "::error::The run read no body of the issue of the failed packages of $host, so it leaves the issue as it is"
+              missed "The run read no body of the issue of the failed packages of $host, so it leaves the issue as it is"
               return 1
             fi
             host_names[$1]=$(lib host_named <<<"$body")
@@ -2125,17 +2187,16 @@ jobs:
             if ! comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/${host_number[$1]}/comments" --paginate \
               --jq ".[] | select(.user.login == \"github-actions[bot]\") | .body | select(contains(\"<!-- body: ${host_mark[$1]} -->\"))"); then
               host_unread[$1]=1
-              lost=$((lost + 1))
-              echo "::error::The run read no comments of the issue of the failed packages of ${1#* }, so it leaves the issue as it is"
+              missed "The run read no comments of the issue of the failed packages of ${1#* }, so it leaves the issue as it is"
               return 1
             fi
             host_commented[$1]=$(lib host_named <<<"$comments")
           }
           # Rewrites the open issue of key $1, check or update and a host, for its failed packages $2... when they
-          # differ from those it names, and names the new ones in a comment, which reaches the subscribers of the issue
+          # differ from those it names, and first names the new ones in a comment, which reaches the subscribers of the issue
           host_open() {
-            local key="$1" verb host pkg named counted body comment names
-            local -a added=()
+            local key="$1" verb host pkg named counted body comment names rc=0
+            local -a added=() joined=()
             read -r verb host <<<"$key"
             shift
             read_host_issue "$key" || return 0
@@ -2164,12 +2225,25 @@ jobs:
             else
               ((${#added[@]} > 0 || names != $#)) || return 0
             fi
+            if ((${#added[@]} > 0)); then
+              read_host_comments "$key" || return 0
+              for pkg in "${added[@]}"; do
+                grep -qxF -e "$pkg" <<<"${host_commented[$key]}" || joined+=("$pkg")
+              done
+            fi
+            if ((${#joined[@]} > 0)); then
+              comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "${host_mark[$key]}" "${joined[@]}")
+              printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || rc=$?
+              # The next run finds the packages neither in the body nor in a comment on it and writes both
+              if ((rc != 0)); then
+                ((rc == 3)) || missed "The run did not write the comment on the issue of the failed packages of $host"
+                return 0
+              fi
+            fi
             body=$(lib host_issue_body "$STATUS_DIR" "$host" "$RUN_URL" "$@")
             printf '%s' "$body" | lib issue_write issue edit "${host_number[$key]}" \
-              --title "❌ $host: $# packages failed to $verb" --body-file - || (($? == 3))
-            ((${#added[@]} > 0)) || return 0
-            comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "" "${added[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
+              --title "❌ $host: $# packages failed to $verb" --body-file - || (($? == 3)) ||
+              missed "The run did not write the body of the issue of the failed packages of $host"
           }
           while read -r verb host packages; do
             [[ -n "$host" ]] || continue
@@ -2177,7 +2251,7 @@ jobs:
             for pkg_name in "${list[@]}"; do
               shared[$pkg_name]=1
             done
-            use_label auto-update d73a4a "Automated update failure"
+            use_label auto-update d73a4a "Automated update failure" || continue
             if grep -qxE "❌ ${host//./\\.}: [0-9]+ packages failed to $verb" <<<"${titles[auto-update]}"; then
               echo "Issue of the failed packages of $host already open"
               [[ "$NEWER" == true ]] || host_open "$verb $host" "${list[@]}"
@@ -2203,7 +2277,7 @@ jobs:
             case "$status" in
               check_failed:*|update_failed:*)
                 kind="${status%%:*}"
-                use_label auto-update d73a4a "Automated update failure"
+                use_label auto-update d73a4a "Automated update failure" || continue
 
                 # Matches whole titles, since a search for foo also finds the issue of foo-bar
                 if grep -qxF -e "❌ $pkg_name: check failed" -e "❌ $pkg_name: update failed" <<<"${titles[auto-update]}"; then
@@ -2245,7 +2319,10 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   title="🔔 $pkg_name: ${status#*: } notice"
-                  use_closed update-notice
+                  if ! use_closed update-notice; then
+                    log_notice "$title" alert_issue_body "$status_file"
+                    continue
+                  fi
                   closed_found=$(closed_numbers update-notice "$title")
                   if [[ -n "$closed_found" ]]; then
                     echo "Issue closed: $title"
@@ -2254,14 +2331,20 @@ jobs:
                   # Pushes whose YAML commit is missing have the notice of their run, created after their commit
                   synced=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
                   if [[ -n "$synced" ]]; then
-                    listed=$(lib open_issues update-notice all "$synced")
+                    if ! listed=$(lib open_issues update-notice all "$synced"); then
+                      log_notice "$title" alert_issue_body "$status_file"
+                      continue
+                    fi
                     if awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
                       echo "The push of $pkg_name has its notice: $title"
                       continue
                     fi
                   fi
                   if [[ "$NOTICES_ONLY" == true ]]; then
-                    use_later
+                    if ! use_later; then
+                      log_notice "$title" alert_issue_body "$status_file"
+                      continue
+                    fi
                     if later_notice "$pkg_name"; then
                       echo "$pkg_name has a notice of a newer push, so the run writes no $title"
                       continue
@@ -2279,7 +2362,8 @@ jobs:
             read -ra list <<<"${host_new[$key]}"
             read -r verb host <<<"$key"
             comment=$(lib host_added_comment "$verb" "$host" "$RUN_URL" "${host_mark[$key]}" "${list[@]}")
-            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3))
+            printf '%s' "$comment" | lib issue_write issue comment "${host_number[$key]}" --body-file - || (($? == 3)) ||
+              missed "The run did not write the comment on the issue of the failed packages of $host"
           done
 
           # Packages published without some arches have one issue, whatever version its title names
@@ -2290,13 +2374,13 @@ jobs:
               status=$(cat "$STATUS_DIR/$pkg_name" 2>/dev/null) || status=""
               [[ "$NOTICES_ONLY" != true || "$status" == "updated: "* || "$status" == "downgrade: "* ||
                 "$status" == "rebuilt: "* || "$status" == "arch_added: "* ]] || continue
-              use_label arch-missing e99695 "Published without some arches"
+              use_label arch-missing e99695 "Published without some arches" || continue
               if awk -v p="⚠️ $pkg_name: " 'index($0, p) == 1 { found = 1 } END { exit !found }' <<<"${titles[arch-missing]}"; then
                 echo "Issue already open for the arches of $pkg_name"
                 continue
               fi
               title="⚠️ $pkg_name: $version without $arches"
-              use_closed arch-missing
+              use_closed arch-missing || continue
               closed_found=$(closed_numbers arch-missing "$title")
               if [[ -n "$closed_found" ]]; then
                 echo "Issue closed: $title"
@@ -2318,21 +2402,34 @@ jobs:
           others_notice() {
             local title="🔔 $1: commits by others in the AUR" key number numbers old body synced
             key=$(lib others_key "$STATUS_DIR/$1")
-            use_closed update-notice
+            if ! use_closed update-notice; then
+              log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+              return 0
+            fi
             numbers=$(closed_numbers update-notice "$title")
             # Pushes whose YAML commit is missing gave their list in their run, after their commit
             synced=$(awk -F'\t' -v p="$1" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
             if [[ -n "$synced" ]]; then
-              listed=$(lib open_issues update-notice closed "$synced" changed)
+              if ! listed=$(lib open_issues update-notice closed "$synced" changed); then
+                log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+                return 0
+              fi
               numbers+=" $(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$listed")"
             fi
             for number in $numbers; do
-              old=$(posted "$number")
+              if ! old=$(posted "$number"); then
+                log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+                return 0
+              fi
               if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
                 echo "Issue closed: $title"
                 return 0
               fi
             done
+            if ! use_label update-notice 1d76db "Published update needs a hand edit"; then
+              log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+              return 0
+            fi
             if ! grep -qxF -e "$title" <<<"${titles[update-notice]}"; then
               body=$(lib others_issue_body "$STATUS_DIR/$1" "$RUN_URL")
               create_issue update-notice "$title" "$body"
@@ -2340,7 +2437,10 @@ jobs:
               return 0
             fi
             number=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1; exit }' <<<"${numbered[update-notice]}")
-            old=$(posted "$number")
+            if ! old=$(posted "$number"); then
+              log_notice "$title" others_comment "$STATUS_DIR/$1" "comment on the notice"
+              return 0
+            fi
             if grep -qxF -e "<!-- others: $key -->" <<<"$old"; then
               echo "Issue already open: $title"
               return 0
@@ -2351,7 +2451,6 @@ jobs:
             keep_notice "$title" "$body" "comment on the notice"
           }
           if [[ -s "$STATUS_DIR/_others" ]]; then
-            use_label update-notice 1d76db "Published update needs a hand edit"
             others=$(cut -f 1 "$STATUS_DIR/_others" | sort -u)
             while read -r pkg_name; do
               [[ -n "$pkg_name" ]] || continue
@@ -2378,25 +2477,28 @@ jobs:
                 awk -F'\t' '{ printf "- `%s`: %s\n", $1, $2 }' "$STATUS_DIR/_requirements"
               } >>"$GITHUB_STEP_SUMMARY"
             fi
-            # sh -e loses the status of a command left of a pipe, so a failed list stops the step here
-            # before a second issue with the title opens
-            keyed=$(lib open_issues missing-key)
-            numbers=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$keyed")
-            if [[ "$NEWER" == true && -n "$numbers" ]]; then
+            # After a failed list no second issue with the title opens
+            if ! keyed=$(lib open_issues missing-key) ||
+              ! numbers=$(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$keyed"); then
+              missed "The run read no list of the open issues with label missing-key, so it writes none of them"
+            elif [[ "$NEWER" == true && -n "$numbers" ]]; then
               echo "A newer run of the workflow completed, so the run leaves the issue as it is"
             elif [[ -z "$body" ]]; then
               for number in $numbers; do
                 lib issue_write issue close "$number" --comment "No package misses the source of its requirements in $RUN_URL." ||
-                  (($? == 3))
+                  (($? == 3)) || missed "The run did not close the issue $title"
               done
             elif [[ -z "$numbers" ]]; then
-              use_label missing-key fbca04 "Package YAML needs a python or ruby key"
-              create_issue missing-key "$title" "$body"
+              if use_label missing-key fbca04 "Package YAML needs a python or ruby key"; then
+                create_issue missing-key "$title" "$body"
+              fi
             else
               for number in $numbers; do
-                old=$(gh issue view "$number" --json body --jq .body)
-                if [[ "$old" != "$body" ]]; then
-                  printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3))
+                if ! old=$(gh issue view "$number" --json body --jq .body); then
+                  missed "The run read no body of the issue $title, so it leaves the issue as it is"
+                elif [[ "$old" != "$body" ]]; then
+                  printf '%s' "$body" | lib issue_write issue edit "$number" --body-file - || (($? == 3)) ||
+                    missed "The run did not write the body of the issue $title"
                 fi
               done
             fi
@@ -2415,21 +2517,21 @@ jobs:
             # GitHub asks for a minute after a refusal for its limits, and can create an issue that it answers with an error
             if [[ "$created" != true ]]; then
               sleep "${ISSUE_RETRY_S:-60}"
-              listed=$(lib open_issues auto-update)
-              if awk -v t="$grouped_title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
+              if ! listed=$(lib open_issues auto-update); then
+                missed "The run did not read whether GitHub created the issue $grouped_title, so it does not try again"
+              elif awk -v t="$grouped_title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
                 created=true
               else
                 create_issue auto-update "$grouped_title" "$body"
               fi
             fi
             if [[ "$created" != true ]]; then
-              echo "::error::The issue $grouped_title is not created, and the log of the step Write the run summary holds the errors"
-              lost=$((lost + 1))
+              missed "The issue $grouped_title is not created, and the log of the step Write the run summary holds the errors"
             fi
           fi
 
           if ((lost > 0)); then
-            echo "::error::$lost issues, notices or comments are not written, and the log of this step names each and holds the bodies of the notices"
+            echo "::error::$lost reads or writes of issues did not go through, and the log of this step names each and holds the bodies of the notices"
             exit 1
           fi
 
