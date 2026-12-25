@@ -5,7 +5,7 @@
 #
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
-# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the prepared files,
+# 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the update,
 # 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
 # and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit codes 4 and 5
@@ -353,8 +353,12 @@ if [[ -n "$REBUILD" && "$head" == "$base" ]] && rebuild_pushed; then
     "$SOURCE_NAMES"
   yq -i 'del(.accept_moved)' "$YML"
   date_by_head || exit 1
+  # The run of that rebuild can end before its notice, so this run reports it
+  aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
+  write_others "$aur_rel" lost || exit 1
+  aur_commit_time "$aur_dir" "$head" %Y-%m-%dT%H:%M:%SZ >"${PREPARED}/synced"
   yml_end
-  exit 2
+  exit 4
 fi
 
 prepared_ver=$(sed -n 's/^pkgver=//p' "${PREPARED}/PKGBUILD" | head -1) || exit 1

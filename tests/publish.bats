@@ -12970,7 +12970,7 @@ publish_skip_rebuild() {
   c=$(printf 'c%.0s' {1..40})
   setup_skip_rebuild
   publish_skip_rebuild --rebuild --source "$c" ""
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
   [ "$(yq 'has("accept_moved")' "$TEST_TMPDIR/packages/demo.yml")" = false ]
   [ "$(yq -r .current_source.commit "$TEST_TMPDIR/packages/demo.yml")" = "$c" ]
@@ -12981,8 +12981,28 @@ publish_skip_rebuild() {
   GIT_COMMITTER_DATE=2026-12-10T06:30:00+03:00 setup_skip_rebuild
   yq -i '.last_updated = "2001-01-01"' "$TEST_TMPDIR/packages/demo.yml"
   publish_skip_rebuild --rebuild
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" .last_updated)" = 2026-12-10 ]
+}
+
+@test "publish-pkg --rebuild: lists the commits of others under the own rebuild whose YAML commit was lost" {
+  local work="$TEST_TMPDIR/aur-work-demo" other
+  setup_skip_move
+  git -C "$work" -c user.name=aurtomator -c user.email=aurtomator@users.noreply.github.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m "1.0.0-2 release from github-tag"
+  git -C "$work" -c user.name="Jane Doe" -c user.email=jane@example.invalid -c commit.gpgsign=false \
+    commit -q --allow-empty -m "Fix the desktop file"
+  git -C "$work" push -q "$AUR_REMOTE" master
+  other=$(git -C "$work" rev-parse HEAD)
+  MOVED="$other" yq -i '.accept_moved.aur = strenv(MOVED)' "$TEST_TMPDIR/packages/demo.yml"
+  set_aur_work 1.0.0 3
+  GIT_COMMITTER_DATE=2026-12-10T12:00:00+00:00 push_aur_work aurtomator "1.0.0-3 release from github-tag"
+  publish_skip_rebuild --rebuild
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" 'has("accept_moved")')" = false ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/others")" = "1.0.0-3"$'\t'"$other"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+  [ "$(cat "$TEST_TMPDIR/out/demo/synced")" = 2026-12-10T12:00:00Z ]
+  [ "$status" -eq 4 ]
 }
 
 @test "publish-pkg --rebuild: failed writes on the own rebuild leave the YAML unchanged" {
@@ -13002,7 +13022,7 @@ publish_skip_rebuild() {
 @test "publish-pkg --rebuild: takes the rebuild of the author that GIT_AUTHOR_NAME names" {
   setup_skip_rebuild "Jane Doe"
   GIT_AUTHOR_NAME="Jane Doe" publish_skip_rebuild --rebuild
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 4 ]
   [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$(cat "$TEST_TMPDIR/head.before")" ]
 }
 
