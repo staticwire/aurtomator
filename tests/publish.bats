@@ -8595,6 +8595,13 @@ EOF
   [[ "$output" == *'`0.16.0-1.1`'*'<!-- aur: '* && "$output" != *accept_moved* && "$output" != *'removes the lines'* ]]
 }
 
+@test "moved_issue_body: gives no accept_moved lines for a pkgrel past 64 bits" {
+  moved_statuses 18446744073709551616 "x.tar.gz::https://example.com/x.tar.gz" "" v1 owner/repo
+  GITHUB_REPOSITORY=owner/aur-packages run moved_issue_body "$TEST_TMPDIR/pkg" https://example.invalid/run main
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'`0.16.0-18446744073709551616`'* && "$output" != *accept_moved* ]]
+}
+
 # === others_issue_body ===
 
 # aur_others keeps the newest 1000 commits
@@ -12877,7 +12884,7 @@ write_asset_dirs() {
   write_asset_dirs 2.4.6 "$V246_2" 1.1 2.4.6 "$V246_3" 2
   run check_prepared_files "$TEST_TMPDIR/aur" "$TEST_TMPDIR/prepared" 2.4.6 drop "" _deb "$V246_3"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has 1.1"* ]]
+  [[ "$output" == *"Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has 1.1"* ]]
 }
 
 # Helper: the AUR at <old pkgver>, <old _deb> and <old pkgrel> of the package of write_asset_pkgbuild,
@@ -12999,6 +13006,24 @@ pkgver_dash: ''"
   [ "$status" -eq 1 ]
 }
 
+# Bash arithmetic wraps past 64 bits, so the rebuild would go out below the AUR pkgrel
+@test "update-pkg --prepare: refuses a rebuild of a pkgrel past 64 bits" {
+  setup_asset_package 2.4.6 "$V246_2" 18446744073709551616 2.4.6 "$V246_3" 1
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.4.6 --asset "$V246_3" --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "_rebuild_pkgrel: raises a pkgrel of 18 digits and refuses a longer one" {
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=999999999999999999' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 0 ]
+  [ "$output" = 1000000000000000000 ]
+  printf '%s\n' 'pkgver=1.0.0' 'pkgrel=9223372036854775807' >"$OLD"
+  run _rebuild_pkgrel "$OLD" 1.0.0
+  [ "$status" -eq 1 ]
+}
+
 @test "update-pkg --rebuild: takes pkgrel 1 for a version the AUR lacks, and refuses a pkgrel that is no integer" {
   create_test_package "demo" "github-nightly" "upstream:
   project: owner/repo"
@@ -13009,7 +13034,7 @@ pkgver_dash: ''"
   mock_source_tools
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.0.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has 2.1"* ]]
+  [[ "$output" == *"Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has 2.1"* ]]
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --rebuild --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   grep -qx 'pkgrel=1' "$TEST_TMPDIR/out/demo/PKGBUILD"

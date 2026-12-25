@@ -554,7 +554,7 @@ _update_pkgrel() {
 # Print the pkgrel of an update of a package with asset_var: 1 for a new version, the AUR
 # pkgrel plus one for a new asset value of its version, the AUR pkgrel for the same value
 # Args: $1=AUR PKGBUILD, $2=asset_var, $3=version, $4=asset value
-# Returns: 1 for a refused asset_var line, or a rebuild of a pkgrel that is no integer
+# Returns: 1 for a refused asset_var line, or a rebuild of a pkgrel that is no integer of at most 18 digits
 _asset_pkgrel() {
   local -x LC_ALL=C
   local old_asset old_ver old_rel
@@ -572,8 +572,8 @@ _asset_pkgrel() {
   _rebuild_pkgrel "$1" "$3"
 }
 
-# Print the pkgrel of a rebuild of version $2 against AUR PKGBUILD $1: the AUR pkgrel plus one, or 1
-# for a version the AUR lacks; fails for a rebuild of a pkgrel that is no integer
+# Print the pkgrel of a rebuild of version $2 against AUR PKGBUILD $1: the AUR pkgrel plus one, or 1 for a version
+# the AUR lacks; fails for a pkgrel that is no integer of at most 18 digits, since bash arithmetic wraps past 64 bits
 _rebuild_pkgrel() {
   local -x LC_ALL=C
   local old_ver old_rel
@@ -583,8 +583,8 @@ _rebuild_pkgrel() {
     return 0
   fi
   old_rel=$(_plain_value "$1" pkgrel) || return 1
-  if [[ ! "$old_rel" =~ ^[0-9]+$ ]]; then
-    log_err "Rebuilds need an integer 'pkgrel' in the AUR 'PKGBUILD', it has ${old_rel}"
+  if [[ ! "$old_rel" =~ ^[0-9]{1,18}$ ]]; then
+    log_err "Rebuilds need an integer 'pkgrel' of at most 18 digits in the AUR 'PKGBUILD', it has ${old_rel}"
     return 1
   fi
   echo "$((10#$old_rel + 1))"

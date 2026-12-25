@@ -48,7 +48,7 @@ Values start with a letter or a digit and hold only `A-Za-z0-9 . _ + ~ -`. Tilde
 | `pkgver` against the AUR | Value against the AUR | `pkgrel` |
 |---|---|---|
 | other version | any | `1` |
-| same version | other value, rebuild | AUR `pkgrel` plus one, which must be an integer |
+| same version | other value, rebuild | AUR `pkgrel` plus one, which must be an integer of at most 18 digits |
 | same version | same value | as in the AUR, nothing pushed |
 
 In `.SRCINFO`, each old value in a line stands for the new one. Percent codes stay as they are, so value `2` leaves `%2F` in a URL. The rest of the line follows the version rules of step 5 in [Prepare and publish](/internals/update-process/#prepare-and-publish). New values have to change source URLs or checksums.
