@@ -3729,6 +3729,21 @@ use_skip_source() {
   [ "$(cat "$TEST_TMPDIR/note")" = "git+https://example.com/demo.git#tag=v1.1.0" ]
 }
 
+@test "verify-pkg: fetches a git source with a checksum and a SKIP once" {
+  setup_verify
+  make_upstream
+  local work="$TEST_TMPDIR/aur-work-demo" dir
+  for dir in "$work" "$PREPARED"; do
+    sed -i "s/^sha256sums=/b2sums=('SKIP' 'SKIP')\n&/" "$dir/PKGBUILD"
+    sed -i "0,/^\tsha256sums = /s//\tb2sums = SKIP\n\tb2sums = SKIP\n&/" "$dir/.SRCINFO"
+  done
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/git-fetch-args")" -eq 1 ]
+}
+
 @test "verify-pkg: refuses a SKIP git source at a tag over http" {
   setup_verify
   use_skip_source "demo::git+http://example.com/demo.git#tag=vVER"
