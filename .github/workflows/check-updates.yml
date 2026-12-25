@@ -673,8 +673,8 @@ jobs:
           merge-multiple: true
           path: /data/handoffs
 
-      # The newest attempt that handed over all three prepared files of a package wins, else the newest with its status:
-      # re-runs of prepare can end a package at the deadline or during its copy after an earlier attempt prepared it
+      # The newest attempt with all three prepared files of a package at the version of the check run wins, else the newest
+      # with its status: re-runs of prepare can fail after an earlier attempt prepared it, and re-runs of all jobs check again
       - name: Take the newest handoffs
         env:
           DATA: /data
@@ -693,14 +693,25 @@ jobs:
             for f in "handoffs/$attempt"/prepared/* "handoffs/$attempt"/status/*; do
               name=${f##*/}
               [[ "$name" =~ $name_re ]] || continue
-              ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
+              files="handoffs/$attempt/prepared/$name"
               whole=1
+              [[ ! -L "$files" ]] || whole=""
               for file in PKGBUILD .SRCINFO base; do
-                [[ -f "$f/$file" && ! -L "$f/$file" ]] || whole=""
+                [[ -f "$files/$file" && ! -L "$files/$file" ]] || whole=""
               done
-              if [[ -n "$whole" && ! -L "$f" ]] && ((attempt > ${prepared[$name]:-0})); then
-                prepared[$name]=$attempt
+              if [[ -n "$whole" ]]; then
+                found=""
+                [[ ! -f "status/$name" || -L "status/$name" ]] || found=$(<"status/$name")
+                version=""
+                case "$found" in
+                  "new_version: "* | "available_downgrade: "* | "new_build: "* | "source_check: "*) version=${found#*: } ;;
+                  "arch_back: "*) version=${found#arch_back: } version=${version%% *} ;;
+                esac
+                pkgver=$(sed -n '/^[[:space:]]*pkgver = /{s///p;q}' "$files/.SRCINFO")
+                [[ -z "$version" || "$pkgver" == "$version" ]] || continue
+                ((attempt <= ${prepared[$name]:-0})) || prepared[$name]=$attempt
               fi
+              ((attempt <= ${newest[$name]:-0})) || newest[$name]=$attempt
             done
           done
           for name in "${!newest[@]}"; do

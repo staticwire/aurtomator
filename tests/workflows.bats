@@ -1986,6 +1986,57 @@ run_take_step() {
     './status/bar update_failed: late')" ]
 }
 
+# Helper: gives .SRCINFO of package $2 in attempt $1 the pkgver $3, and writes $4 as its status of the check run
+checked_attempt() {
+  local ws="$BATS_TEST_TMPDIR/ws"
+  printf 'pkgbase = %s\n\tpkgver = %s\n\tpkgrel = 1\n' "$2" "$3" >"$ws/handoffs/$1/prepared/$2/.SRCINFO"
+  mkdir -p "$ws/status"
+  echo "$4" >"$ws/status/$2"
+}
+
+# Re-runs of all jobs check again, and a version released between the attempts makes the files of the older one stale
+@test "check-updates: verify takes the failure of the newest attempt over prepared files of another version" {
+  local dir="$BATS_TEST_TMPDIR/ws/handoffs"
+  add_attempt 1 foo old
+  add_attempt 1 bar old
+  checked_attempt 1 foo 1.1.0 "new_version: 1.2.0"
+  checked_attempt 1 bar 1.1.0 "arch_back: 1.2.0 aarch64"
+  mkdir -p "$dir/2/status" "$dir/2/hosts"
+  echo "update_failed: boom" | tee "$dir/2/status/foo" "$dir/2/status/bar" >/dev/null
+  echo github.com >"$dir/2/hosts/foo"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf '%s\n' './hosts/foo github.com' './status/bar update_failed: boom' './status/foo update_failed: boom')" ]
+}
+
+@test "check-updates: verify takes no prepared files of another version without a newer attempt" {
+  add_attempt 1 foo old
+  checked_attempt 1 foo 1.1.0 "new_version: 1.2.0"
+  mkdir -p "$BATS_TEST_TMPDIR/ws/handoffs/1/status"
+  echo "update_failed: old" >"$BATS_TEST_TMPDIR/ws/handoffs/1/status/foo"
+  run run_take_step
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "check-updates: verify takes the prepared files of an older attempt at the version of the check run" {
+  local ws="$BATS_TEST_TMPDIR/ws" found
+  for found in "new_version: 1.1.0" "available_downgrade: 1.1.0" "new_build: 1.1.0" "source_check: 1.1.0" "arch_back: 1.1.0 aarch64"; do
+    add_attempt 1 foo old
+    checked_attempt 1 foo 1.1.0 "$found"
+    mkdir -p "$ws/handoffs/2/status"
+    echo "update_failed: boom" >"$ws/handoffs/2/status/foo"
+    run run_take_step
+    [ "$status" -eq 0 ]
+    run bash -c 'cd "$1" && find . -type f | LC_ALL=C sort' _ "$ws/handoff"
+    [ "$output" = "$(printf '%s\n' ./prepared/foo/.SRCINFO ./prepared/foo/PKGBUILD ./prepared/foo/base)" ] || {
+      echo "$found: $output"
+      return 1
+    }
+    rm -rf "$ws/handoffs" "$ws/handoff"
+  done
+}
+
 @test "check-updates: verify takes no link, no other name and no other attempt directory" {
   local ws="$BATS_TEST_TMPDIR/ws"
   echo secret >"$BATS_TEST_TMPDIR/secret"
