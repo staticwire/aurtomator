@@ -889,13 +889,19 @@ _holds_old_commit() {
 # Succeeds when line $1 holds the commit of old version $2 or a form of it that the check of a line moves to version
 # $3: $4 and $5 are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
 _moves_version() {
-  local line="$1" bumped
-  [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
-  if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
-    bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
-    [[ "$bumped" == "$line" ]] || return 0
-  fi
-  ! _holds_old_commit "$1" "$2" "$3" || return 0
+  local text line bumped
+  local -a texts=("$1")
+  # The % of ${file%24.04} and of sed s%24.04%x% starts no code
+  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }")
+  for text in "${texts[@]}"; do
+    line="$text"
+    [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
+    if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
+      bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
+      [[ "$bumped" == "$line" ]] || return 0
+    fi
+    ! _holds_old_commit "$text" "$2" "$3" || return 0
+  done
   [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
 }
 

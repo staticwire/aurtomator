@@ -11225,10 +11225,28 @@ check_text_commit() {
 @abc1234def567 1
 %40abc1234def567 1
 %31abc1234def567 0
-%abc12345 0
-abc1234def567%7A 0
+%abc12345 1
+abc1234def567%7A 1
 abc1234def567%2Fx 1
 EOF
+}
+
+# %24 is the code of $ in a URL, and the first digits of 24.04 after the % of sed and of bash
+@test "check_prepared_srcinfo: stops at a line that holds the old version after a plain %" {
+  local text
+  write_srcinfo_line "$TEST_TMPDIR/old.SRCINFO" 24.04 "source = https://example.com/demo-24.04.tar.gz"
+  write_srcinfo_line "$TEST_TMPDIR/new.SRCINFO" 24.10 "source = https://example.com/demo-24.10.tar.gz"
+  # shellcheck disable=SC2016
+  for text in "sed -i 's%24.04%rolling%' version.txt" '_dir=${_file%24.04.tar.gz}' '_dir=${_file%%24_04*}'; do
+    echo "$text"
+    run check_prepared_srcinfo "$text" "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 24.10
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"holds the old version in a line the update keeps: $text."* ]]
+  done
+  # Other versions after a plain % stay
+  # shellcheck disable=SC2016
+  run check_prepared_srcinfo '_dir=${_file%24.041.tar.gz}' "$TEST_TMPDIR/old.SRCINFO" "$TEST_TMPDIR/new.SRCINFO" 24.10
+  [ "$status" -eq 0 ]
 }
 
 @test "check_prepared_srcinfo: keeps a commit id of another commit or of the new hash" {
