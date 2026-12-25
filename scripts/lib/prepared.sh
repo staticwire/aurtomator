@@ -590,13 +590,45 @@ _rebuild_pkgrel() {
   echo "$((10#$old_rel + 1))"
 }
 
-# Replace the old version in line $1 by the new one, also in the forms _ for . and +, the commit
-# hash after the last +, before the first +, and without the last component while a dot stays;
-# longest first, never inside a number, and a hash never inside a word
+# Set variable $1 to the last two characters of text $2, where a percent code is the character it stands for;
+# control characters, bytes past ASCII and places before the start of the text count as spaces
+_chars_before() {
+  local -n chars_before_out=$1
+  local chars_before_text="$2" chars_before_char
+  chars_before_out=""
+  for _ in 1 2; do
+    chars_before_char=" "
+    if [[ "$chars_before_text" == *%[[:xdigit:]][[:xdigit:]] ]]; then
+      [[ "${chars_before_text: -2}" != [2-7]? ]] || printf -v chars_before_char '%b' "\\x${chars_before_text: -2}"
+      chars_before_text="${chars_before_text%???}"
+    elif [[ -n "$chars_before_text" ]]; then
+      chars_before_char="${chars_before_text: -1}"
+      chars_before_text="${chars_before_text%?}"
+    fi
+    chars_before_out="$chars_before_char$chars_before_out"
+  done
+}
+
+# Set variable $1 to the first two characters of text $2, read as _chars_before reads them
+_chars_after() {
+  # Spaces stand for the places after the end of the text
+  local chars_after_text="$2  " chars_after_len=0
+  for _ in 1 2; do
+    if [[ "${chars_after_text:chars_after_len}" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+      chars_after_len=$((chars_after_len + 3))
+    else
+      chars_after_len=$((chars_after_len + 1))
+    fi
+  done
+  _chars_before "$1" "${chars_after_text:0:chars_after_len}"
+}
+
+# Replace the old version in line $1, also with _ for . and +, as the commit hash after the last +, cut at the first +
+# and without its last component while a dot stays: longest first, never in a number or percent code, no hash in a word
 # Args: $1=line, $2=old version, $3=new version, $4=old upstream version, $5=new upstream version,
 #       $6=arch names, which stay as they are, separated by spaces
 _bump_version() {
-  local rest="$1" lead=" $1" old="$2" new="$3" out="" i matched word kept before after
+  local rest="$1" old="$2" new="$3" out="" i matched word kept before after
   local short=-1 hash=-1 hash_re='^g?[0-9a-f]{7,40}$'
   if [[ -z "$old" ]]; then
     printf '%s\n' "$rest"
@@ -633,8 +665,6 @@ _bump_version() {
     news+=("$5")
   fi
 
-  # lead is the line after a space, so its character at the length of the
-  # part already read is the one before rest
   while [[ -n "$rest" ]]; do
     # The longest arch name that starts here stays as it is, so x86_64 keeps the 64 of version 64
     kept=""
@@ -648,22 +678,28 @@ _bump_version() {
       rest="${rest:${#kept}}"
       continue
     fi
+    # Version 2 is no part of %2F
+    if [[ "$rest" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+      out+="${rest:0:3}"
+      rest="${rest:3}"
+      continue
+    fi
     matched=false
-    before="${lead:${#1}-${#rest}:1}"
     for i in "${!olds[@]}"; do
       # Empty forms, as before the + of +1, would match at every position and never move on
       [[ -n "${olds[$i]}" && "$rest" == "${olds[$i]}"* ]] || continue
-      after="${rest:${#olds[$i]}:2}"
+      _chars_before before "${1:0:${#1}-${#rest}}"
+      _chars_after after "${rest:${#olds[$i]}}"
       # Tags put a dot before a hash, as v1.0-dev.ce29402 does; the version without its last
       # component before a dot and a digit is part of another, as in dep-1.2.9
       if ((i == hash)); then
-        [[ "$before" != [0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
-      elif [[ "$before" == [0-9] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
+        [[ "$before" != ?[0-9A-Za-z] && "$after" != [0-9A-Za-z]* ]] || continue
+      elif [[ "$before" == ?[0-9] || "$after" == [0-9]* ]] || { ((i == short)) && [[ "$after" == .[0-9] ]]; }; then
         continue
-      elif [[ "$before" == . ]]; then
+      elif [[ "$before" == ?. ]]; then
         # Names can join words and the whole version with dots, as Demo.Reader.1.2.3.AppImage
         # does; demo.1 is a man page
-        [[ "$i" == 0 && "${olds[0]}" == *.* && "${lead:${#1}-${#rest}-1:1}" == [A-Za-z] ]] || continue
+        [[ "$i" == 0 && "${olds[0]}" == *.* && "$before" == [A-Za-z]? ]] || continue
       fi
       out+="${news[$i]}"
       rest="${rest:${#olds[$i]}}"
@@ -693,9 +729,15 @@ _undash_version() {
       re+="[$c]"
     fi
   done
-  while [[ -n "$re" && "$rest" =~ $re ]]; do
+  # Percent codes match first and stay, so 0-1 is no part of %40-1
+  while [[ -n "$re" && "$rest" =~ %[[:xdigit:]][[:xdigit:]]|$re ]]; do
     match="${BASH_REMATCH[0]}"
-    out+="${rest%%"$match"*}${version}"
+    out+="${rest%%"$match"*}"
+    if [[ "$match" == %* ]]; then
+      out+="$match"
+    else
+      out+="$version"
+    fi
     rest="${rest#*"$match"}"
   done
   printf '%s\n' "$out$rest"
@@ -704,7 +746,7 @@ _undash_version() {
 # Print line $1 with version $2 in the form ${pkgver//<pkgver_dash $4>/-} turned into version $3, arch
 # names $5 kept; fails when $1 holds $2 with dashes in any other form, which the check does not derive
 _bump_dash_form() {
-  local line="$1" old="$2" new="$3" dash="$4" re="" rest c i match
+  local line="$1" old="$2" new="$3" dash="$4" re="^" rest c i match before after
   # Empty versions match an empty string at every pass of the loop below
   if [[ -z "$dash" || -z "$old" || "$old" == "$new" ]]; then
     printf '%s\n' "$line"
@@ -721,14 +763,23 @@ _bump_dash_form() {
       re+="[$c]"
     fi
   done
-  re="(^|[^0-9.])($re)([^0-9]|$)"
   rest="$line"
-  while [[ "$rest" =~ $re ]]; do
-    match="${BASH_REMATCH[2]}"
-    if [[ "$match" != "$old" && ("$dash" == drop || "$match" != "${old//"$dash"/-}") ]]; then
-      return 1
+  while [[ -n "$rest" ]]; do
+    if [[ "$rest" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+      rest="${rest:3}"
+      continue
     fi
-    rest="${rest#*"${BASH_REMATCH[1]}$match"}"
+    if [[ "$rest" =~ $re ]]; then
+      match="${BASH_REMATCH[0]}"
+      _chars_before before "${line:0:${#line}-${#rest}}"
+      _chars_after after "${rest:${#match}}"
+      if [[ "$before" != ?[0-9.] && "$after" != [0-9]* ]]; then
+        [[ "$match" == "$old" || ("$dash" != drop && "$match" == "${old//"$dash"/-}") ]] || return 1
+        rest="${rest:${#match}}"
+        continue
+      fi
+    fi
+    rest="${rest:1}"
   done
   [[ "$dash" == drop ]] || line=$(_bump_version "$line" "${old//"$dash"/-}" "${new//"$dash"/-}" "" "" "${5:-}")
   printf '%s\n' "$line"
@@ -777,16 +828,25 @@ _srcinfo_arch_words() {
 # Print line $1 with pkgrel $4 in each <version $2>-<pkgrel $3> and <version>_<pkgrel> that has
 # no digit or dot before it and no digit, or dot and digit, after it
 _with_rel() {
-  local LC_ALL=C line="$1" rest out find before joint
+  local LC_ALL=C line="$1" rest out find before after joint
   for joint in - _; do
     rest="$line" out="" find="$2$joint$3"
     while [[ "$rest" == *"$find"* ]]; do
-      before="${rest%%"$find"*}"
-      rest="${rest#*"$find"}"
-      if [[ "$before" == *[0-9.] || "$rest" == [0-9]* || "$rest" == .[0-9]* ]]; then
-        out+="$before$find"
+      if [[ "$rest" == %[[:xdigit:]][[:xdigit:]]* ]]; then
+        out+="${rest:0:3}"
+        rest="${rest:3}"
+      elif [[ "$rest" == "$find"* ]]; then
+        rest="${rest:${#find}}"
+        _chars_before before "$out"
+        _chars_after after "$rest"
+        if [[ "$before" == ?[0-9.] || "$after" == [0-9]* || "$after" == .[0-9] ]]; then
+          out+="$find"
+        else
+          out+="$2$joint$4"
+        fi
       else
-        out+="$before$2$joint$4"
+        out+="${rest:0:1}"
+        rest="${rest:1}"
       fi
     done
     line="$out$rest"
@@ -809,26 +869,39 @@ _bumped_any_rel() {
 # Succeeds when line $1 holds a commit id of 40 digits at most that starts with the hash of old version $2,
 # as 1.0+g<hash>, r5.<hash> or 1.0.r5.g<hash> end in one, while new version $3 ends in that of another commit
 _holds_old_commit() {
-  local LC_ALL=C old new re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
+  local LC_ALL=C old new text="" rest="$1" code char re='(\+|(^|\.)r[0-9]+\.)g?([0-9a-f]{7,40})$'
   [[ "$2" =~ $re ]] || return 1
   old="${BASH_REMATCH[3]}"
   [[ "$3" =~ $re ]] || return 1
   new="${BASH_REMATCH[3]}"
   [[ "$old" != "$new"* && "$new" != "$old"* ]] || return 1
+  # The id in %40abc1234 follows @, not the digit 0
+  while [[ "$rest" =~ %[[:xdigit:]][[:xdigit:]] ]]; do
+    code="${BASH_REMATCH[0]}"
+    _chars_before char "$code"
+    text+="${rest%%"$code"*}${char: -1}"
+    rest="${rest#*"$code"}"
+  done
   re="(^|[^0-9A-Za-z])g?${old}[0-9a-f]{0,$((40 - ${#old}))}([^0-9A-Za-z]|\$)"
-  [[ "$1" =~ $re ]]
+  [[ "$text$rest" =~ $re ]]
 }
 
 # Succeeds when line $1 holds the commit of old version $2 or a form of it that the check of a line moves to version
 # $3: $4 and $5 are the upstream versions, $6 pkgver_dash or drop, $7 and $8 the old and new asset value, $9 arch names
 _moves_version() {
-  local line="$1" bumped
-  [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
-  if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
-    bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
-    [[ "$bumped" == "$line" ]] || return 0
-  fi
-  ! _holds_old_commit "$1" "$2" "$3" || return 0
+  local text line bumped
+  local -a texts=("$1")
+  # The % of ${file%24.04} and of sed s%24.04%x% starts no code
+  [[ "$1" != *%[[:xdigit:]][[:xdigit:]]* ]] || texts+=("${1//\%/ }")
+  for text in "${texts[@]}"; do
+    line="$text"
+    [[ -z "$6" ]] || line=$(_undash_version "$line" "$2" "$6")
+    if [[ "$line" == *"${2:0:1}"* || "$line" == *"${2##*+}"* || (-n "$4" && "$line" == *"${4:0:1}"*) ]]; then
+      bumped=$(_bump_version "$line" "$2" "$3" "$4" "$5" "$9")
+      [[ "$bumped" == "$line" ]] || return 0
+    fi
+    ! _holds_old_commit "$text" "$2" "$3" || return 0
+  done
   [[ -n "$7" && "$7" != "$8" && "$1" == *"$7"* ]]
 }
 
