@@ -4057,6 +4057,11 @@ if [[ "$1" == issue && "$2" == "${GH_WRITE_FAIL:-}" ]]; then
   printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2
   exit 1
 fi
+# GH_WRITE_LIMIT names the write to an issue, comment, edit or close, that GitHub refuses for its limits
+if [[ "$1" == issue && "$2" == "${GH_WRITE_LIMIT:-}" ]]; then
+  printf 'GraphQL: was submitted too quickly\n' >&2
+  exit 1
+fi
 if [[ "$1 $2" == "issue comment" && -n "${GH_COMMENT_LIMIT:-}" ]]; then
   printf 'GraphQL: was submitted too quickly (addComment)\n' >&2
   exit 1
@@ -4362,6 +4367,32 @@ failure_text() {
       grep -q '^issue create --title ✋ def: source moved ' "$GH_LOG"
     fi
   done
+}
+
+# The next run makes these writes
+@test "check-updates: writes to open issues past the limits of GitHub fail no step" {
+  local pairs keyed="⚠️ Packages need a python or ruby key"
+  GH_WRITE_LIMIT=edit GH_TITLES="✋ abc: source moved" run_issue_step abc="moved: 1.0" _moved=$'abc\t1\tsha256sums\tx\ta\tb\t'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=edit GH_TITLES="✋ foo: update held" GH_BODY=$(held_body "held: 29+1" $'foo\thold\tRaise makedepends' https://example.invalid/old) \
+    run_issue_step foo="held: 29+2" _alerts=$'foo\thold\tRaise makedepends'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=comment GH_TITLES="❌ abc: update failed" run_issue_step abc="update_failed: boom"
+  [ "$status" -eq 0 ]
+  grep -q '^issue comment 41 ' "$GH_LOG"
+  mapfile -t pairs < <(host_failures 3 api.github.com a)
+  GH_WRITE_LIMIT=comment GH_BODY=$(named_host_body 2) GH_TITLES="❌ api.github.com: 5 packages failed to check" \
+    run_issue_step "${pairs[@]}" "a4=unchecked: the check ran out of its 20 minutes in this run"
+  [ "$status" -eq 0 ]
+  grep -q '^issue comment 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=edit GH_TITLES=$keyed run_issue_step _requirements=$'foo\tpython'
+  [ "$status" -eq 0 ]
+  grep -q '^issue edit 41 ' "$GH_LOG"
+  GH_WRITE_LIMIT=close GH_TITLES=$keyed run_issue_step _requirements=
+  [ "$status" -eq 0 ]
+  grep -q '^issue close 41 ' "$GH_LOG"
 }
 
 @test "check-updates: the issue step fails when the open issues cannot be listed" {
