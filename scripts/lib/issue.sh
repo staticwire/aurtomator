@@ -196,7 +196,7 @@ moved_issue_body() {
   if [[ -n "$assets" && "$kind" != assets ]]; then
     source_assets=$(_line_field "$dir/_sources" "$pkg" 8) || source_assets=""
   fi
-  # Without a recorded commit the check compares only the fields of accept_moved
+  # Without current_source the check takes only an accept_moved that names each source upstream gives
   if [[ -n "$assets" && ("$kind" == assets || -n "$source_assets" || -z "$old") ]]; then
     block+=$'\n'"  assets: $assets"
   fi
