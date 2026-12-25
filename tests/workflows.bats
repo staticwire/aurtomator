@@ -4107,6 +4107,8 @@ fi
 [[ -z "${GH_FAIL:-}" ]] || exit 1
 # GH_FAIL_LIST is the part of the address of each list that fails
 [[ -z "${GH_FAIL_LIST:-}" || "$2" != *"$GH_FAIL_LIST"* ]] || exit 1
+# GH_FAIL_RETRY fails the list after the first issue of the failed packages past the writes
+[[ -z "${GH_FAIL_RETRY:-}" || ! -e "$GH_LOG.grouped" ]] || exit 1
 label=${2#*labels=}
 label=${label%%&*}
 # Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
@@ -4220,6 +4222,21 @@ EOF
   [ "$status" -ne 0 ]
   no_call '^issue create'
   no_call '^issue edit'
+}
+
+# The failed packages past the limits of GitHub get their issue after that of the missing keys
+@test "check-updates: goes on after a failed read of or write to the issue of the missing keys" {
+  local knob list
+  for knob in GH_FAIL_LABEL=missing-key GH_VIEW_FAIL=1 GH_WRITE_FAIL=edit GH_WRITE_FAIL=close; do
+    list=$'foo\tpython'
+    [[ "$knob" != GH_WRITE_FAIL=close ]] || list=""
+    export "${knob?}"
+    GH_CREATE_LIMIT=1 GH_TITLES="⚠️ Packages need a python or ruby key" run_issue_step a="check_failed: boom" _requirements="$list"
+    unset "${knob%%=*}"
+    grep -qx 'issue create --title ❌ 1 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::"*"missing-key"* || "$output" == *"::error::"*"Packages need a python or ruby key"* ]]
+  done
 }
 
 @test "check-updates: an open issue of another package holds back no issue" {
@@ -5159,6 +5176,11 @@ issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=2 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 1 ]
   [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 2 ]
+  # Without the list the run cannot tell whether GitHub created the issue, so it makes no second one
+  GH_FAIL_RETRY=1 GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^issue create --title ❌ 2 failed packages of run 7 ' "$GH_LOG")" -eq 1 ]
+  [[ "$output" == *"::error::"*"❌ 2 failed packages of run 7"* ]]
   # GitHub can create the issue that it answers with an error, and the try finds it open
   GH_CREATE_LIMIT=1 GH_GROUPED_FAIL=1 GH_GROUPED_KEPT=1 run_issue_step a="check_failed: boom" b="update_failed: boom"
   [ "$status" -eq 0 ]
