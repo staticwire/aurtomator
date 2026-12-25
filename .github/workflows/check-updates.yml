@@ -1838,7 +1838,7 @@ jobs:
           [[ -d "$STATUS_DIR" ]] || exit 0
 
           # Repositories can have Issues turned off, so the step reads has_issues first and ends with
-          # a notice. Failed lists fail the step at its end.
+          # a notice. After a failed read it goes on, and failed lists fail the step at its end.
           kinds=false
           for f in "$STATUS_DIR"/*; do
             [[ -f "$f" ]] || continue
@@ -1851,7 +1851,8 @@ jobs:
           done
           if [[ "$kinds" == true || -s "$STATUS_DIR/_alerts" || -f "$STATUS_DIR/_requirements" || -s "$STATUS_DIR/_others" ]] ||
             grep -qs . "$STATUS_DIR/_without"; then
-            has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues)
+            has_issues=$(gh api "repos/$GITHUB_REPOSITORY" --jq .has_issues) ||
+              echo "::warning::The run did not read whether Issues are on in $GITHUB_REPOSITORY, so it goes on"
             if [[ "$has_issues" == "false" ]]; then
               echo "::notice::Issues are disabled in $GITHUB_REPOSITORY, so the run opens no issue"
               exit 0

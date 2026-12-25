@@ -4391,11 +4391,15 @@ failure_text() {
   grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
 }
 
-@test "check-updates: the issue step fails when it cannot read whether Issues are on" {
-  GH_API_FAIL=1 run_issue_step foo="update_failed: boom"
-  [ "$status" -ne 0 ]
-  run grep -c '^issue ' "$GH_LOG"
-  [ "$output" = "0" ]
+# Without the answer the step goes on. With Issues off GitHub lists no issue and refuses each new one
+@test "check-updates: a failed read of whether Issues are on loses no notice" {
+  GH_API_FAIL=1 run_issue_step foo="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck the port'
+  [ "$status" -eq 0 ]
+  grep -q '^issue create --title ❌ foo: update failed ' "$GH_LOG"
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  GH_API_FAIL=1 GH_WRITE_FAIL=create run_issue_step foo="update_failed: boom" zed="updated: 2.0" _alerts=$'zed\tnotice\tCheck the port'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* ]]
 }
 
 @test "check-updates: the issue step asks GitHub nothing when no package failed" {
