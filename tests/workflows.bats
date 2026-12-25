@@ -4080,6 +4080,8 @@ fi
 # Run 4007 is this run 7 of workflow 77, runs 4000 and 5041 of it come before and after, run 6000 is of workflow 88;
 # runs 7000 and 7001 give no workflow and number, run 8000 fails, and GitHub holds no other run
 if [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
+  # GH_RUN_FAIL is the run whose read fails
+  [[ "${2##*/}" != "${GH_RUN_FAIL:-}" ]] || exit 1
   case "${2##*/}" in
     4000) run='{"workflow_id": 77, "run_number": 6}' ;;
     4007) run='{"workflow_id": 77, "run_number": 7}' ;;
@@ -4103,6 +4105,8 @@ fi
 [[ "$1 $2" != "issue list" ]] || exit 2
 [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/issues?labels="* ]] || exit 0
 [[ -z "${GH_FAIL:-}" ]] || exit 1
+# GH_FAIL_LIST is the part of the address of each list that fails
+[[ -z "${GH_FAIL_LIST:-}" || "$2" != *"$GH_FAIL_LIST"* ]] || exit 1
 label=${2#*labels=}
 label=${label%%&*}
 # Closed issues of the workflow come from $GH_CLOSED_TITLES and are numbered from 61
@@ -4536,6 +4540,43 @@ no_issue_write() {
   [ "$status" -ne 0 ]
   grep -q '^api repos/owner/fork/issues?labels=update-notice&state=all&since=2026-12-10T06:30:00Z&' "$GH_LOG"
   no_call '^issue create'
+}
+
+# Lists of closed and later notices tell whether GitHub has the notice of a push, so without them its body goes into the log
+@test "check-updates: goes on after a failed list of the notices that hold back another one" {
+  local list alerts=$'abc\tnotice\tCheck the port\nzed\tnotice\tCheck it' others=$'yes\t2.0-1\tc3\tJohn\tFix'
+  local synced=$'abc\t2026-12-10T06:30:00Z\nyes\t2026-12-10T06:30:00Z'
+  # Closed issues of a re-run
+  GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=update-notice&state=closed' run_issue_step abc="updated: 2.0" yes="updated: 2.0" \
+    _alerts=$'abc\tnotice\tCheck the port' _others="$others" _without=$'zed\t2.0\taarch64'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* && "$output" == *$'\n'"body"$'\n'* ]]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title ⚠️ zed: 2.0 without aarch64 --label arch-missing --body-file -" ]
+  # The next run opens an arch issue
+  GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=arch-missing&state=closed' run_issue_step zed="updated: 2.0" \
+    _without=$'zed\t2.0\taarch64' _others=$'zed\t2.0-1\tc3\tJohn\tFix'
+  [ "$status" -eq 1 ]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 zed: commits by others in the AUR --label update-notice --body-file -" ]
+  # Notices created or changed after the commit of a synced push
+  for list in state=all state=closed; do
+    GH_FAIL_LIST="labels=update-notice&$list&since=2026-12-10T06:30:00Z" run_issue_step abc="updated: 2.0" yes="updated: 2.0" \
+      zed="updated: 2.0" _alerts="$alerts" _others="$others" _synced="$synced"
+    [ "$status" -eq 1 ]
+    grep -q '^issue create --title 🔔 zed: 2.0 notice ' "$GH_LOG"
+    if [[ "$list" == state=all ]]; then
+      no_call '^issue create --title 🔔 abc: '
+      [[ "$output" == *"Check the port"* ]]
+    else
+      no_call '^issue create --title 🔔 yes: '
+      [[ "$output" == *$'\n'"body"$'\n'* ]]
+    fi
+  done
+  # Notices of later runs in an older re-run
+  NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_FAIL_LIST='labels=update-notice&state=all' run_issue_step abc="updated: 2.0" \
+    yes="updated: 2.0" _alerts=$'abc\tnotice\tCheck the port' _others="$others"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Check the port"* ]]
+  [ "$(grep '^issue create' "$GH_LOG")" = "issue create --title 🔔 yes: commits by others in the AUR --label update-notice --body-file -" ]
 }
 
 # The run of a push whose YAML commit is missing can give its list of commits by others, as a notice or as a comment
@@ -6365,12 +6406,18 @@ issue create --title 🔔 foo: commits by others in the AUR --label update-notic
     if [[ "$run" == 9999 ]]; then
       [ "$status" -eq 0 ] && [[ "$output" == *"::warning::"*" $run"* ]] && [ "$(grep -E '^issue (create|close)' "$GH_LOG")" = "$both" ]
     else
-      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG"
+      [ "$status" -ne 0 ] && ! grep -q '^issue create' "$GH_LOG" && [ "$(grep -c 'Check it' <<<"$output")" -eq 2 ]
     fi || {
       echo "$run: $output"
       return 1
     }
   done
+  # The run reads its own workflow too
+  GH_RUN_FAIL=4007 NOTICES_ONLY=true GITHUB_RUN_ATTEMPT=2 GH_TITLES=$'🔔 foo: 1.9 notice' GH_LATER=$'🔔 foo: 1.9 notice' \
+    run_issue_step foo="updated: 2.0" _alerts=$'foo\tnotice\tCheck it'
+  [ "$status" -eq 1 ]
+  no_call '^issue create'
+  [[ "$output" == *"Check it"* ]]
 }
 
 # The start of the run goes into the program of jq that lists the issues

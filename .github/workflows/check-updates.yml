@@ -1945,13 +1945,19 @@ jobs:
           }
 
           # Publish of a re-run reports the pushes of the earlier attempts, and a newer run or the maintainer can close
-          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run
-          declare -A closed=()
+          # their notices in between, so re-runs list the closed issues of label $1 created after the start of the run, once;
+          # fails without a list, and the run opens no issue of that label
+          declare -A closed=() unclosed=()
           use_closed() {
+            [[ -z "${unclosed[$1]:-}" ]] || return 1
             [[ -z "${closed[$1]+set}" ]] || return 0
             closed[$1]=""
             [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || return 0
-            listed=$(lib open_issues "$1" closed "$RUN_CREATED")
+            if ! listed=$(lib open_issues "$1" closed "$RUN_CREATED"); then
+              unclosed[$1]=1
+              missed "The run read no list of the closed issues with label $1, so it opens none"
+              return 1
+            fi
             closed[$1]=$listed
           }
           # Prints the numbers of the closed issues of label $1 with title $2 that use_closed listed
@@ -1960,33 +1966,44 @@ jobs:
           }
 
           # Notices of newer pushes name a later run of this workflow in their Run line, and older re-runs list the open
-          # and closed notices created after the start of the run once, with the workflow and number of each run they name
-          later="" later_listed="" later_workflow=""
+          # and closed notices created after the start of the run once, with the workflow and number of each run they name;
+          # fails when GitHub does not answer one of these reads, and the run opens no version notice
+          later="" later_read="" later_workflow=""
           declare -A later_newer=()
           use_later() {
-            [[ -z "$later_listed" ]] || return 0
-            later_listed=1
-            later=$(lib open_issues update-notice all "$RUN_CREATED" runs)
+            [[ -z "$later_read" ]] || return "$later_read"
+            later_read=1
             local number run title found
+            if ! later=$(lib open_issues update-notice all "$RUN_CREATED" runs); then
+              missed "The run read no list of the notices created after its start"
+              return 1
+            fi
             while read -r number run title; do
               [[ -n "$number" && "$run" =~ ^[0-9]+$ && ! -v later_newer[$run] ]] || continue
-              [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+              [[ -n "$later_workflow" ]] || later_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id) || {
+                missed "The run read no workflow of its own"
+                return 1
+              }
               later_newer[$run]=""
-              # Notices of runs that GitHub answers 404 for hold back nothing, and other errors fail the step for a re-run
+              # Notices of runs that GitHub answers 404 for hold back nothing
               if ! found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.workflow_id) \(.run_number)"' 2>"$RUNNER_TEMP/run-read"); then
                 cat "$RUNNER_TEMP/run-read" >&2
-                grep -qF "(HTTP 404)" "$RUNNER_TEMP/run-read" || exit 1
+                grep -qF "(HTTP 404)" "$RUNNER_TEMP/run-read" || {
+                  missed "The run did not read run $run, which a notice names"
+                  return 1
+                }
                 echo "::warning::GitHub answers 404 for run $run, which a notice names, so that notice holds back nothing"
                 continue
               fi
               [[ "$found" =~ ^([0-9]+)\ ([0-9]+)$ ]] || {
-                echo "::error::GitHub gives no workflow and number of run $run, which a notice names"
-                exit 1
+                missed "GitHub gives no workflow and number of run $run, which a notice names"
+                return 1
               }
               if [[ "${BASH_REMATCH[1]}" == "$later_workflow" ]] && ((BASH_REMATCH[2] > GITHUB_RUN_NUMBER)); then
                 later_newer[$run]=1
               fi
             done <<<"$later"
+            later_read=0
           }
           # Succeeds when use_later listed a version notice of package $1 from a later run of this workflow
           later_notice() {
@@ -2299,7 +2316,10 @@ jobs:
                 # The alerts of a published update are notices, since a hold stops the update
                 if awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { found = 1 } END { exit !found }' "$STATUS_DIR/_alerts" 2>/dev/null; then
                   title="🔔 $pkg_name: ${status#*: } notice"
-                  use_closed update-notice
+                  if ! use_closed update-notice; then
+                    log_notice "$title" alert_issue_body "$status_file"
+                    continue
+                  fi
                   closed_found=$(closed_numbers update-notice "$title")
                   if [[ -n "$closed_found" ]]; then
                     echo "Issue closed: $title"
@@ -2308,14 +2328,20 @@ jobs:
                   # Pushes whose YAML commit is missing have the notice of their run, created after their commit
                   synced=$(awk -F'\t' -v p="$pkg_name" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
                   if [[ -n "$synced" ]]; then
-                    listed=$(lib open_issues update-notice all "$synced")
+                    if ! listed=$(lib open_issues update-notice all "$synced"); then
+                      log_notice "$title" alert_issue_body "$status_file"
+                      continue
+                    fi
                     if awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { found = 1 } END { exit !found }' <<<"$listed"; then
                       echo "The push of $pkg_name has its notice: $title"
                       continue
                     fi
                   fi
                   if [[ "$NOTICES_ONLY" == true ]]; then
-                    use_later
+                    if ! use_later; then
+                      log_notice "$title" alert_issue_body "$status_file"
+                      continue
+                    fi
                     if later_notice "$pkg_name"; then
                       echo "$pkg_name has a notice of a newer push, so the run writes no $title"
                       continue
@@ -2351,7 +2377,7 @@ jobs:
                 continue
               fi
               title="⚠️ $pkg_name: $version without $arches"
-              use_closed arch-missing
+              use_closed arch-missing || continue
               closed_found=$(closed_numbers arch-missing "$title")
               if [[ -n "$closed_found" ]]; then
                 echo "Issue closed: $title"
@@ -2373,12 +2399,18 @@ jobs:
           others_notice() {
             local title="🔔 $1: commits by others in the AUR" key number numbers old body synced
             key=$(lib others_key "$STATUS_DIR/$1")
-            use_closed update-notice
+            if ! use_closed update-notice; then
+              log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+              return 0
+            fi
             numbers=$(closed_numbers update-notice "$title")
             # Pushes whose YAML commit is missing gave their list in their run, after their commit
             synced=$(awk -F'\t' -v p="$1" '$1 "" == p "" { print $2; exit }' "$STATUS_DIR/_synced" 2>/dev/null) || synced=""
             if [[ -n "$synced" ]]; then
-              listed=$(lib open_issues update-notice closed "$synced" changed)
+              if ! listed=$(lib open_issues update-notice closed "$synced" changed); then
+                log_notice "$title" others_issue_body "$STATUS_DIR/$1"
+                return 0
+              fi
               numbers+=" $(awk -v t="$title" 'substr($0, index($0, " ") + 1) == t { print $1 }' <<<"$listed")"
             fi
             for number in $numbers; do
