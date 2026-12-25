@@ -2102,7 +2102,9 @@ jobs:
               version=${title#"🔔 $1: "}
               version=${version%" notice"}
               [[ "$version" =~ ^[A-Za-z0-9._+]+$ && "$version" != "$2" ]] || continue
-              lib issue_write issue close "$number" --comment "$comment" || (($? == 3))
+              # Close resolved issues of a later run closes each version notice of a package but the newest
+              lib issue_write issue close "$number" --comment "$comment" || (($? == 3)) ||
+                echo "::warning::The run did not close the older notice $title"
             done <<<"${numbered[update-notice]}"
           }
 

@@ -5120,6 +5120,15 @@ issue edit 41 --title ❌ api.github.com: 6 packages failed to check --body-file
   grep -qx 'issue create --title ❌ 2 failed packages of run 7 --label auto-update --body-file -' "$GH_LOG"
 }
 
+# Close resolved issues closes each version notice of a package but the newest in a later run
+@test "check-updates: goes on after a failed close of an older notice" {
+  GH_WRITE_FAIL=close GH_TITLES="🔔 abc: 1.0 notice" run_issue_step abc="updated: 2.0" zed="updated: 2.0" \
+    _alerts=$'abc\tnotice\tCheck it\nzed\tnotice\tCheck it'
+  grep -q '^issue close 41 ' "$GH_LOG"
+  grep -qx 'issue create --title 🔔 zed: 2.0 notice --label update-notice --body-file -' "$GH_LOG"
+  [ "$status" -eq 0 ]
+}
+
 # Notices come from the records of one push, and failure issues come back in each run
 # Each issue of the step sets created anew, and an open notice sets nothing
 @test "check-updates: an open notice after a refused issue of another package fails no step" {
