@@ -3675,6 +3675,69 @@ use_source() {
   [[ "$output" == *"demo.git#tag=v1.1.0"* ]]
 }
 
+# Helper: point the tag v1.1.0 of make_upstream at the tag object of v1.0.9 on the same commit
+forge_upstream_tag() {
+  local up="$TEST_TMPDIR/upstream.git"
+  git -C "$up" -c user.name=up -c user.email=up@example.invalid -c tag.gpgSign=false \
+    tag -a -m other v1.0.9 "$GIT_COMMIT"
+  git -C "$up" update-ref refs/tags/v1.1.0 "$(git -C "$up" rev-parse v1.0.9)"
+}
+
+# Helper: use_source with SKIP as the checksum of the source in the AUR repo and the prepared files
+use_skip_source() {
+  local work="$TEST_TMPDIR/aur-work-demo"
+  sed -i "s/$H1/SKIP/" "$work/PKGBUILD" "$work/.SRCINFO"
+  sed -i "s/$SUM_REMOTE/SKIP/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  use_source "$1"
+}
+
+# makepkg stops the build at such a tag, whose archive has the checksum of its commit
+@test "verify-pkg: refuses a git source whose tag object names another tag" {
+  setup_verify
+  make_upstream
+  forge_upstream_tag
+  use_source "demo::git+https://example.com/demo.git#tag=vVER"
+  sed -i "s/$SUM_REMOTE/$GIT_SUM/" "$PREPARED/PKGBUILD" "$PREPARED/.SRCINFO"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/demo.git holds the tag v1.0.9"* ]]
+}
+
+@test "verify-pkg: refuses a SKIP git source whose tag object names another tag" {
+  setup_verify
+  make_upstream
+  forge_upstream_tag
+  use_skip_source "demo::git+https://example.com/demo.git#tag=vVER"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag v1.1.0 of https://example.com/demo.git holds the tag v1.0.9"* ]]
+}
+
+@test "verify-pkg: fetches the tag of a SKIP git source once and names it as the download" {
+  setup_verify
+  make_upstream
+  local work="$TEST_TMPDIR/aur-work-demo" file
+  # Each file gets a second checksum array of SKIP entries
+  for file in "$work" "$PREPARED"; do
+    sed -i "s/^sha256sums=/b2sums=('SKIP' 'SKIP')\n&/" "$file/PKGBUILD"
+    sed -i "0,/^\tsha256sums = /s//\tb2sums = SKIP\n\tb2sums = SKIP\n&/" "$file/.SRCINFO"
+  done
+  use_skip_source "demo::git+https://example.com/demo.git#tag=vVER"
+  AURTOMATOR_DOWNLOAD_NOTE="$TEST_TMPDIR/note" run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$TEST_TMPDIR/git-fetch-args")" -eq 1 ]
+  [ "$(cat "$TEST_TMPDIR/note")" = "git+https://example.com/demo.git#tag=v1.1.0" ]
+}
+
+@test "verify-pkg: refuses a SKIP git source at a tag over http" {
+  setup_verify
+  use_skip_source "demo::git+http://example.com/demo.git#tag=vVER"
+  run "$TEST_TMPDIR/scripts/verify-pkg.sh" demo 1.1.0 "$PREPARED"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"demo::git+http://example.com/demo.git#tag=v1.1.0: aurtomator fetches git tags over https alone, so use an https URL"* ]]
+  [ ! -e "$TEST_TMPDIR/git-fetches" ]
+}
+
 @test "verify-pkg: refuses a git source it cannot fetch" {
   setup_verify
   # No make_upstream, so the fetch finds no repository

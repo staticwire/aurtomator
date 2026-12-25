@@ -223,6 +223,10 @@ _git_source_sum() {
       log_err "The fetch of ${fragment} of $url passes the budget of 4 GiB of the package"
       return 1
     fi
+    if [[ "${fragment%%=*}" == tag ]] && ! git_tag_name_ok "$dir" "$ref" "$url"; then
+      rm -rf "$dir"
+      return 1
+    fi
     # Packs of a few bytes can hold a large file or a tree of many, and the archive reads every file
     size=$(git -C "$dir" ls-tree -r -l "$ref" | awk -v max="$GIT_TREE_MAX" '
       NR > max { over = 1; exit }
@@ -274,17 +278,17 @@ _source_sum() {
   printf '%s\n' "${sum%% *}"
 }
 
-# Check each checksum of the prepared update against its source, since prepare computed them
-# where PKGBUILD code runs; check_prepared_files ties the sources to the AUR copy first
+# Check each checksum of the prepared update against its source and the tag name of each git source at
+# #tag=, since prepare runs PKGBUILD code; check_prepared_files ties the sources to the AUR copy first
 # Args: $1=AUR repo, $2=prepared dir, $3=empty directory for the downloads, $4=file for the
 #       key, the source and both checksums of a mismatch, split by tabs
-# Returns: 0 when every checksum matches, 1 otherwise (reason on stderr)
+# Returns: 0 when every checksum and tag name matches, 1 otherwise (reason on stderr)
 verify_prepared_sums() {
   # The checks before it read the prepared files in the C locale, where U+2003 is no space
   local -x LC_ALL=C
   local aur_dir="$1" prepared="$2" downloads="$3" moved="${4:-}"
-  local -A srcinfo=() pkgbuild=()
-  local -a lines=() sum_lines keys=() sums=() sources=()
+  local -A srcinfo=() pkgbuild=() tag_checked=()
+  local -a lines=() sum_lines keys=() sums=() sources=() skipped=()
   local line key value algo i actual text
 
   # mapfile, as check_prepared_srcinfo reads it: a last line without a
@@ -334,14 +338,24 @@ verify_prepared_sums() {
       return 1
     fi
     for i in "${!sums[@]}"; do
-      [[ "${sums[$i]}" != "SKIP" ]] || continue
+      if [[ "${sums[$i]}" == "SKIP" ]]; then
+        skipped+=("${sources[$i]}")
+        continue
+      fi
       actual=$(_source_sum "${sources[$i]}" "$algo" "$aur_dir" "$downloads") || return 1
       if [[ "${sums[$i],,}" != "$actual" ]]; then
         log_err "${key} of ${sources[$i]} is ${sums[$i]}, the source has ${actual}"
         [[ -z "$moved" ]] || printf '%s\t%s\t%s\t%s\n' "$key" "${sources[$i]}" "${sums[$i]}" "$actual" >"$moved"
         return 1
       fi
+      # The checksum of a git source includes the check of its tag name
+      tag_checked[${sources[$i]}]=1
     done
+  done
+  for value in "${skipped[@]}"; do
+    git_source_tagged "$value" && [[ -z "${tag_checked[$value]+set}" ]] || continue
+    git_tag_check "$value" "$downloads/tag" || return 1
+    tag_checked[$value]=1
   done
   return 0
 }

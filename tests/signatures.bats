@@ -1085,10 +1085,10 @@ EOF
   make_ring "$RING" "$KEYS/a-new.asc"
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git://example.com/up.git#tag=v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0?signed: aurtomator fetches signed tags over https alone"* ]]
+  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0?signed: aurtomator fetches git tags over https alone"* ]]
   run pgp_verify_tag "$RING" "$TEST_TMPDIR/tag" "git+file://$KEYS/up#tag=v1.1.0?signed" "$A_FPR"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"aurtomator fetches signed tags over https alone"* ]]
+  [[ "$output" == *"aurtomator fetches git tags over https alone"* ]]
   [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
@@ -1142,6 +1142,125 @@ EOF
   run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
   [ "$status" -eq 0 ]
   [ ! -e "$KS_DIR/requests" ]
+  [ "$(wc -l <"$TEST_TMPDIR/tag-fetches")" -eq 1 ]
+}
+
+# Usage: git_demo <source> <sha256sum> [<line>]; demo 1.0.0 on the AUR for any arch, with the git source, its
+# checksum and the line; its tools are those of signed_demo
+git_demo() {
+  local old="$TEST_TMPDIR/old.PKGBUILD"
+  create_test_package demo github-release "upstream:
+  project: owner/repo
+current: '1.0.0'"
+  printf '%s\n' pkgname=demo pkgver=1.0.0 pkgrel=1 'pkgdesc="demo"' "arch=('any')" \
+    'url="https://example.com"' "license=('MIT')" ${3:+"$3"} "source=(\"$1\")" \
+    "sha256sums=('$2')" '' 'package() {' '  :' '}' >"$old"
+  demo_remote "$old"
+}
+
+# Usage: hashed_tag_demo <source> [<line>]; git_demo with a real checksum; updpkgsums clones the source
+# into SRCDEST as makepkg does, and makepkg passes
+hashed_tag_demo() {
+  git_demo "$1" "$(printf '1%.0s' {1..64})" "${2:-}"
+  serve keyserver.ubuntu.com "$A_FPR" "$KEYS/a-new.asc"
+  cat >"$MOCK_DIR/updpkgsums" <<EOF
+#!/usr/bin/env bash
+exec /usr/bin/git clone -q --mirror "file://$KEYS/up" "\$SRCDEST/up"
+EOF
+}
+
+@test "update-pkg: pushes a signed git tag beside a real checksum" {
+  # shellcheck disable=SC2016
+  hashed_tag_demo 'git+https://example.com/up.git#tag=v${pkgver}?signed' "validpgpkeys=('$A_FPR')"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
+}
+
+# makepkg --verifysource passes such a tag, and the build stops at it
+@test "update-pkg: stops at a signed tag of another name beside a real checksum" {
+  # shellcheck disable=SC2016
+  hashed_tag_demo 'git+https://example.com/up.git#tag=forged-${pkgver}?signed' "validpgpkeys=('$A_FPR')"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "update-pkg: stops at an unsigned source whose tag object names another tag" {
+  # shellcheck disable=SC2016
+  hashed_tag_demo 'src::git+https://example.com/up.git#tag=forged-${pkgver}'
+  sed -i 's,SRCDEST/up",SRCDEST/src",' "$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "update-pkg: stops at a git source whose clone it cannot read" {
+  # shellcheck disable=SC2016
+  hashed_tag_demo 'git+https://example.com/up.git#tag=v${pkgver}'
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Could not read the tag v1.1.0 of https://example.com/up.git"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "update-pkg: pushes a SKIP source whose tag object names its tag" {
+  # shellcheck disable=SC2016
+  git_demo 'git+https://example.com/up.git#tag=v${pkgver}' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" log -1 --format=%s)" = "1.1.0 release from github-release" ]
+}
+
+@test "update-pkg: stops at a SKIP source whose tag object names another tag" {
+  # shellcheck disable=SC2016
+  git_demo 'git+https://example.com/up.git#tag=forged-${pkgver}' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$AUR_BASE" ]
+}
+
+@test "update-pkg --prepare: hands over no SKIP source whose tag object names another tag" {
+  # shellcheck disable=SC2016
+  git_demo 'git+https://example.com/up.git#tag=forged-${pkgver}' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg --prepare: checks the tag name of a signed SKIP source without validpgpkeys" {
+  # shellcheck disable=SC2016
+  git_demo 'git+https://example.com/up.git#tag=forged-${pkgver}?signed' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"The tag forged-1.1.0 of https://example.com/up.git holds the tag v1.1.0"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg --prepare: stops at a SKIP source at a tag over another protocol than https" {
+  # shellcheck disable=SC2016
+  git_demo 'git://example.com/up.git#tag=v${pkgver}' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git://example.com/up.git#tag=v1.1.0: aurtomator fetches git tags over https alone, so use an https URL"* ]]
+  [ ! -e "$TEST_TMPDIR/out/demo" ]
+}
+
+@test "update-pkg --prepare: fetches nothing for a SKIP source without a tag" {
+  git_demo 'git://example.com/up.git#branch=main' SKIP
+  upstream_git
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 1.1.0 --prepare "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
   [ ! -e "$TEST_TMPDIR/tag-fetches" ]
 }
 
