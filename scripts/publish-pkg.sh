@@ -6,7 +6,7 @@
 # Usage: ./scripts/publish-pkg.sh <package-name> <version> <prepared-dir> [--asset <value>] [--arch-out <arches>] [--rebuild] [--source <commit> <assets>] [--dry-run]
 # Exit codes: 0 pushed, 1 failed, 2 the AUR already has the version, 3 the AUR moved since the prepare,
 # 4 an earlier attempt of the run or an own push whose YAML commit is missing pushed the update,
-# 5 the YAML takes an own push of another version whose YAML commit is missing, and nothing is pushed.
+# 5 the YAML takes an own push of another version or asset value whose YAML commit is missing, and nothing is pushed.
 # <prepared-dir>/others lists the commits of others in the AUR under a push
 # and <prepared-dir>/synced the commit time of an own head whose YAML commit is missing, on exit codes 4 and 5
 
@@ -304,18 +304,27 @@ sync_lost_push() {
   arch_state_after "$YML" "$words" "${lost_out[0]:-}" "${lost_out[1]:-}" "$aur_files/PKGBUILD" "$keep"
 }
 
-# Own heads at a version other than current hold a push whose YAML commit is missing. The YAML takes the
-# state of that push, and the next run checks the update against it.
+# Own heads at another version than current or another asset value than a set current_asset hold a push whose YAML
+# commit is missing. The YAML takes the state of that push, and the next run checks the update against it.
 aur_version=$(srcinfo_pkgver "$aur_files/.SRCINFO" 2>/dev/null) || aur_version=""
 yml_current=$(pkg_get "$PKG_FILE" '.current // ""') || exit 1
-if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" && "$aur_version" != "$yml_current" ]] &&
+asset_lags=""
+if [[ -n "$ASSET_VAR" ]]; then
+  yml_asset=$(pkg_get "$PKG_FILE" '.current_asset // ""') || exit 1
+  aur_asset=$(_plain_value "$aur_files/PKGBUILD" "$ASSET_VAR") || exit 1
+  if [[ -n "$yml_asset" && "$aur_asset" != "$yml_asset" ]] && validate_asset_value "$aur_asset" 2>/dev/null; then
+    asset_lags=1
+  fi
+fi
+if [[ "$head" == "$base" && "$DRY_RUN" != "--dry-run" ]] &&
+  [[ "$aur_version" != "$yml_current" || -n "$asset_lags" ]] &&
   validate_pkgver "$aur_version" 2>/dev/null; then
   aur_rel=$(_plain_value "$aur_files/PKGBUILD" pkgrel) || exit 1
   write_others "$aur_rel" lost "$aur_version" || exit 1
   if [[ -n "$own_head" ]]; then
-    # Runs push the versions that upstream gives, so an own head above the update is a push of no run
+    # Runs push the versions that upstream gives, so an own head above the update and not at current is of no run
     aur_order=$(vercmp "$aur_version" "$VERSION") || exit 1
-    if ((aur_order > 0)); then
+    if ((aur_order > 0)) && [[ "$aur_version" != "$yml_current" ]]; then
       log_err "The AUR head of $PKG_NAME holds $aur_version under the author of the runs, above $VERSION, so the run pushes nothing"
       exit 1
     fi

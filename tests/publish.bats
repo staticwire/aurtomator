@@ -4839,6 +4839,45 @@ stale_srcinfo_head() {
   [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
 }
 
+# The next version waits for the cooldown of the lost push, and the commits of others under it get their notice
+@test "check-all --publish: takes an own asset push whose YAML commit was lost and pushes no newer version over it" {
+  local yml="$TEST_TMPDIR/packages/demo.yml" head old_sum
+  setup_lost_asset_push
+  yq -i '.cooldown_days = 30 | .upstream.asset_regex = "^demo_(.+)_amd64\.deb$"' "$yml"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  old_sum=$NEW_SUM
+  NEW_SUM=$(printf 'source of %s\n' "https://example.com/download/v2.5.0-rc1/demo_${V250}_amd64.deb" | sha256sum | cut -d' ' -f1)
+  write_asset_srcinfo "$TEST_TMPDIR/new.SRCINFO" 2.5.0rc1 1 "$V250" "$NEW_SUM"
+  mock_pkg_tools "$TEST_TMPDIR/new.SRCINFO"
+  printf '#!/usr/bin/env bash\nsed -i s/%s/%s/ PKGBUILD\n' "$old_sum" "$NEW_SUM" >"$MOCK_DIR/updpkgsums"
+  run "$TEST_TMPDIR/scripts/update-pkg.sh" demo 2.5.0rc1 --asset "$V250" --prepare "$TEST_TMPDIR/out/prepared"
+  [ "$status" -eq 0 ]
+  hand_aur_log "$TEST_TMPDIR/out/prepared/demo"
+  checked_status demo "new_version: 2.5.0rc1"
+  printf 'demo\t%s\n' "$V250" >"$TEST_TMPDIR/.status/_assets"
+  run "$TEST_TMPDIR/scripts/check-all.sh" --publish "$TEST_TMPDIR/out"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ "$(pkg_get "$yml" '[.current, .current_asset, .last_updated] | join(" ")')" = "2.4.6 $V246_3 2026-12-10" ]
+  [ "$(cat "$TEST_TMPDIR/.status/demo")" = "rebuilt: 2.4.6" ]
+  [ "$(cat "$TEST_TMPDIR/.status/_others")" = "demo"$'\t'"2.4.6-2"$'\t'"$OTHER"$'\tJane Doe\tunsigned\tFix the desktop file' ]
+}
+
+# The YAML names the version of that head, so an allowed downgrade below it waits for the lost push too
+@test "publish-pkg: takes the asset value of a lost push at current before a downgrade" {
+  local head
+  setup_lost_asset 7
+  yq -i '.current = "1.1.0" | .allow_downgrade = true' "$TEST_TMPDIR/packages/demo.yml"
+  head=$(git -C "$AUR_REMOTE" rev-parse HEAD)
+  write_pkgbuild "$PREPARED/PKGBUILD" 1.0.0 1 "sha256sums=('$H1' '$H2')"
+  printf '_build=2\n' >>"$PREPARED/PKGBUILD"
+  write_srcinfo "$PREPARED/.SRCINFO" 1.0.0 1 "$H1" "$H2"
+  run publish_pkg demo 1.0.0 "$PREPARED" --asset 2
+  [ "$status" -eq 5 ]
+  [ "$(git -C "$AUR_REMOTE" rev-parse HEAD)" = "$head" ]
+  [ "$(pkg_get "$TEST_TMPDIR/packages/demo.yml" '[.current, .current_asset] | join(" ")')" = "1.1.0 7" ]
+}
+
 @test "publish-pkg --dry-run: writes no state of a lost push" {
   setup_lost_push
   run publish_pkg demo 1.2.0 "$PREPARED" --dry-run
