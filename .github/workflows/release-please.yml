@@ -36,7 +36,7 @@ jobs:
     steps:
       # GitHub runs the CI of a pull request opened with the workflow token only after an approval,
       # and main requires that CI; a pull request of the release App runs it at once
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -311,7 +311,7 @@ jobs:
 
       # The pins are lines of workflow files, which only a token with the workflows permission changes.
       # The steps before this one run the pin commands, so none of them can read the token.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
