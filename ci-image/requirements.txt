@@ -185,9 +185,9 @@ click==8.2.1 \
     --hash=sha256:27c491cc05d968d271d5a1db13e3b5a184636d9d930f148c50b038f0d0646202 \
     --hash=sha256:61a3265b914e850b85317d0b3109c7f8cd35a670f963866005d6ef1d5175a12b
     # via codecov-cli
-codecov-cli==11.3.2 \
-    --hash=sha256:1f6817cea987d70c47e95944f854b5d925e736f11c4aefdba72caad1cdec1cb2 \
-    --hash=sha256:efe8c3aad2fae8f1645d9498d56647e57acfc8f97bcb22167233f7f9f3dfb95b
+codecov-cli==11.4.0 \
+    --hash=sha256:6b11b7f86f9b6280582e93288f855a717e521c5020eaa15227cc6e7e559f23a5 \
+    --hash=sha256:a7a8ddcc8157f97c7140447ee68cdb769257411d59079fc84ac237f3fc2befef
     # via -r requirements.in
 idna==3.20 \
     --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44 \
